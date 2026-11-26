@@ -35,7 +35,6 @@ import {
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
-import * as Account from "./Account.ts";
 import * as AuthClient from "./AuthClient.ts";
 import * as BrowserOpen from "./BrowserOpen.ts";
 import { DeviceActivity } from "./DeviceActivity.ts";
@@ -749,23 +748,25 @@ const program = Effect.gen(function* () {
       ),
     );
   };
-  const switches = Option.isSome(device)
-    ? Option.some(
-        yield* DeviceSwitches.run({
-          device: device.value,
-          auth,
-          environments: deviceEnvironments,
-          // The Environment's names from its Lazurio, read as the main window's page reads them:
-          // with that window's session, so its cookie and its tailnet's proxy, and nothing more.
-          readNames: (origin) =>
-            ShellNames.read(origin, (url, init) =>
-              Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init),
-            ),
-          permissions,
-          offByItself: switchNotice,
-        }),
-      )
-    : Option.none<DeviceSwitches.DeviceSwitches>();
+  const switches: DeviceSwitches.DeviceSwitches = Option.isSome(device)
+    ? yield* DeviceSwitches.run({
+        device: device.value,
+        auth,
+        environments: deviceEnvironments,
+        // The Environment's names from its Lazurio, read as the main window's page reads them:
+        // with that window's session, so its cookie and its tailnet's proxy, and nothing more.
+        readNames: (origin) =>
+          ShellNames.read(origin, (url, init) =>
+            Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init),
+          ),
+        permissions,
+        offByItself: switchNotice,
+      })
+    : yield* DeviceSwitches.withoutDevice({
+        state: deviceHelper === undefined ? "absent" : "failed",
+        auth,
+        environments: deviceEnvironments,
+      });
   // Without a Device helper no switch can go on: each the person left on says so.
   if (Option.isNone(device)) {
     for (const origin of deviceEnvironments.origins()) {
@@ -775,17 +776,11 @@ const program = Effect.gen(function* () {
     }
   }
   const openWindow = Effect.sync(openAgentDesktop);
-  const permissionControls = {
+  const deviceControls: DeviceIpc.DeviceControls = {
+    ...switches,
+    openWindow,
     openPermissionSettings: permissions.openSettings,
     restartApp: permissions.restartApp,
-  };
-  // Without the helper's switches, Agent Desktop's section still shows and ends the app's account.
-  const deviceControls: DeviceIpc.DeviceControls = {
-    ...(Option.isSome(switches)
-      ? switches.value
-      : yield* Account.withoutSwitches(deviceHelper === undefined ? "absent" : "failed", auth)),
-    openWindow,
-    ...permissionControls,
   };
   const panelServices = yield* Effect.context<never>();
   devicePanel = Option.some(
@@ -948,7 +943,7 @@ const program = Effect.gen(function* () {
   // Only the app's local windows may start the sign-in for the person's networks.
   yield* SignInIpc.serve(
     signInAddress.attempt(auth.signIn),
-    Account.signOutOf(switches, auth),
+    switches.signOut,
     Effect.suspend(() =>
       Option.match(signInAddress.current(), {
         onNone: () => Effect.fail(new SignInIpc.NoSignInUnderWay()),
@@ -1209,7 +1204,7 @@ const program = Effect.gen(function* () {
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {
-        if (Option.isSome(switches)) switches.value.pageShown(url);
+        switches.pageShown(url);
       },
       pageOutcome: (outcome) => {
         page = outcome;
