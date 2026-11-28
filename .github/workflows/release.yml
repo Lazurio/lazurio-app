@@ -150,10 +150,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pnpm build:helpers --release --app-version "$VERSION"
       - run: pnpm --filter @lazurio/app-desktop build
+      # Signs only with a complete set of a system's names; a partial set, as while someone enters
+      # them one by one, builds as before and says what is missing, so no run fails on it.
+      - name: Signing identities
+        id: identities
+        shell: bash
+        env:
+          MAC_NAMES: >-
+            CSC_LINK=${{ secrets.CSC_LINK != '' }}
+            CSC_KEY_PASSWORD=${{ secrets.CSC_KEY_PASSWORD != '' }}
+            APPLE_API_KEY_P8=${{ secrets.APPLE_API_KEY_P8 != '' }}
+            APPLE_API_KEY_ID=${{ secrets.APPLE_API_KEY_ID != '' }}
+            APPLE_API_ISSUER=${{ secrets.APPLE_API_ISSUER != '' }}
+            APPLE_TEAM_ID=${{ vars.APPLE_TEAM_ID != '' }}
+          WINDOWS_NAMES: >-
+            AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID != '' }}
+            AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID != '' }}
+            AZURE_SIGNING_ENDPOINT=${{ vars.AZURE_SIGNING_ENDPOINT != '' }}
+            AZURE_SIGNING_ACCOUNT=${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
+            AZURE_SIGNING_PROFILE=${{ vars.AZURE_SIGNING_PROFILE != '' }}
+            AZURE_SIGNING_PUBLISHER=${{ vars.AZURE_SIGNING_PUBLISHER != '' }}
+        run: |
+          set -euo pipefail
+          complete() {
+            local system=$1 names=$2 present=() missing=()
+            for pair in $names; do
+              if [[ "${pair#*=}" == "true" ]]; then present+=("${pair%%=*}"); else missing+=("${pair%%=*}"); fi
+            done
+            if [[ ${#missing[@]} -eq 0 ]]; then
+              echo "$system=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$system=false" >> "$GITHUB_OUTPUT"
+              if [[ ${#present[@]} -gt 0 ]]; then
+                echo "::warning::$system builds unsigned: the Environment lacks ${missing[*]}"
+              fi
+            fi
+          }
+          case "${{ runner.os }}" in
+            macOS) complete mac "$MAC_NAMES"; echo "windows=false" >> "$GITHUB_OUTPUT" ;;
+            Windows) complete windows "$WINDOWS_NAMES"; echo "mac=false" >> "$GITHUB_OUTPUT" ;;
+            *) printf 'mac=false\nwindows=false\n' >> "$GITHUB_OUTPUT" ;;
+          esac
       # Windows: Artifact Signing signs through the Azure CLI's session, from GitHub's OIDC token,
       # with no secret, once the Environment names the identity (docs/signing.md).
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        if: runner.os == 'Windows' && vars.AZURE_CLIENT_ID != ''
+        if: steps.identities.outputs.windows == 'true'
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -167,6 +208,8 @@ jobs:
         shell: bash
         working-directory: apps/desktop
         env:
+          SIGN_MAC: ${{ steps.identities.outputs.mac }}
+          SIGN_WINDOWS: ${{ steps.identities.outputs.windows }}
           CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
           APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
@@ -180,7 +223,7 @@ jobs:
           set -euo pipefail
           sign=()
           if [[ "${{ runner.os }}" == "macOS" ]]; then
-            if [[ -n "$CSC_LINK" && -n "$APPLE_API_KEY_P8" ]]; then
+            if [[ "$SIGN_MAC" == "true" ]]; then
               # The notary key exists as a file only on this runner, for this step.
               export APPLE_API_KEY="$RUNNER_TEMP/notary-key.p8"
               printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
@@ -196,7 +239,7 @@ jobs:
               sign=(-c.mac.identity=- -c.mac.hardenedRuntime=false)
               echo "Mac: ad hoc, no Developer ID in the Environment"
             fi
-          elif [[ "${{ runner.os }}" == "Windows" && -n "$AZURE_SIGNING_ENDPOINT" ]]; then
+          elif [[ "$SIGN_WINDOWS" == "true" ]]; then
             sign=(
               -c.win.azureSignOptions.endpoint="$AZURE_SIGNING_ENDPOINT"
               -c.win.azureSignOptions.codeSigningAccountName="$AZURE_SIGNING_ACCOUNT"
@@ -229,8 +272,8 @@ jobs:
         shell: bash
         working-directory: apps/desktop
         env:
-          SIGNED_MAC: ${{ runner.os == 'macOS' && secrets.CSC_LINK != '' && secrets.APPLE_API_KEY_P8 != '' }}
-          SIGNED_WINDOWS: ${{ runner.os == 'Windows' && vars.AZURE_SIGNING_ENDPOINT != '' }}
+          SIGNED_MAC: ${{ steps.identities.outputs.mac }}
+          SIGNED_WINDOWS: ${{ steps.identities.outputs.windows }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
