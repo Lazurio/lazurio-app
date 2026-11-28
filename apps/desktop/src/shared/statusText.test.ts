@@ -54,6 +54,7 @@ describe("statusText", () => {
     const text = statusText({
       appName: "Lazurio App (Alpha)",
       platform: "win32",
+      logFile: "%APPDATA%\\Lazurio App\\logs\\main.log",
       status: STATUS,
       device: DEVICE,
       at: "2026-11-18T23:00:00.000Z",
@@ -72,6 +73,7 @@ describe("statusText", () => {
         "  lazurio-tailnet: ready 0.1.0-nightly.20261118.17",
         "  lazurio-device: failed",
         "Page: failed (-111)",
+        "Log file: %APPDATA%\\Lazurio App\\logs\\main.log",
         "Agent Desktop: ready; account signed-in; agent working",
         "  Environment 1: off (auth: unknown-environment); channel off",
         "",
@@ -90,6 +92,7 @@ describe("statusText", () => {
       statusText({
         appName: "Lazurio App",
         platform: "darwin",
+        logFile: "~/logs/main.log",
         status,
         device: DEVICE,
         at: "2026-11-28T21:40:00.000Z",
@@ -123,6 +126,7 @@ describe("statusText", () => {
     const text = statusText({
       appName: "Lazurio App (Alpha)",
       platform: "win32",
+      logFile: "~/logs/main.log",
       status: {
         ...STATUS,
         updates: {

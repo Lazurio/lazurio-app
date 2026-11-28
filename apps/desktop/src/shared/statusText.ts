@@ -7,6 +7,8 @@ import type { AppStatus, DeviceStatus } from "./bridge.ts";
 export const statusText = (options: {
   readonly appName: string;
   readonly platform: string;
+  // Where the main process's log lies, without the user's name (LogFile.displayPath).
+  readonly logFile: string;
   readonly status: AppStatus;
   readonly device: DeviceStatus;
   // When the status was copied, as an ISO 8601 time.
@@ -40,6 +42,7 @@ export const statusText = (options: {
         : `  ${helper.name}: failed`,
     ),
     `Page: ${pageLine(status.page)}`,
+    `Log file: ${options.logFile}`,
     `Agent Desktop: ${device.state}; account ${device.account}; agent ${agentLine(device.agent)}`,
     // Each Environment by its place in the list, never by its host.
     ...device.switches.map(
