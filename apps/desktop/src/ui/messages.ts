@@ -1,6 +1,7 @@
 // Every text a person sees in the app's local windows, in Czech and English. Components never
 // carry text of their own.
 
+import type { NetworksProblemCode } from "../shared/networkBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import type { FailureReason } from "../shared/pageProblem.ts";
 import type { TabApp } from "../shared/tabTitle.ts";
@@ -33,6 +34,11 @@ export interface Text {
   readonly networkBarSteps: {
     readonly reading: string;
     readonly notRead: string;
+    // Why, after notRead (shared/networkBar.ts NetworksProblemCode); {names} names the networks.
+    readonly notReadBecause: Readonly<Record<NetworksProblemCode, string>>;
+    // Networks without addresses the app left out; the others are used. {names} names them.
+    readonly skippedOne: string;
+    readonly skippedMany: string;
     readonly empty: string;
     readonly signingIn: string;
     readonly tryAgain: string;
@@ -46,6 +52,11 @@ export interface Text {
   };
   // The heading of the nodes' addresses under the technical details.
   readonly addresses: string;
+  // The whole explanation ("What to do") for a read that failed, and for left-out networks.
+  readonly networkNotReadHelp: string;
+  readonly networkSkippedHelp: string;
+  // Networks routed by their control server's suffix, under the networks; {names} names them.
+  readonly networksByControlServer: string;
   // Signing in for the person's networks, while the app has none from their account yet.
   readonly networksSignIn: string;
   readonly networksSignInHint: string;
@@ -328,6 +339,10 @@ const cs: Text = {
   tailnets: "Síť Organizace",
   noTailnets: "Žádná síť",
   addresses: "Adresy v síti",
+  networkNotReadHelp: `${APP_NAME} nenačetla sítě vašeho účtu Lazurio a dál používá ty, které znala. Zkuste to znovu. Když se to opakuje, otevřete stav aplikace, zkopírujte ho a pošlete Adminovi své Organizace.`,
+  networkSkippedHelp: `Lazurio zatím nezná adresy některých vašich sítí, takže je ${APP_NAME} nepřipojí. Ostatní sítě používá. Až adresy doplní Lazurio nebo Admin vaší Organizace, ${APP_NAME} je připojí po dalším přihlášení nebo spuštění.`,
+  networksByControlServer:
+    "Adresy sítě {names} vzala aplikace z jejího řídicího serveru, protože je Lazurio zatím nezná.",
   networkBar: "Síť vaší Organizace zatím není nastavená.",
   networkHelp: "Co dělat",
   networkMissing: `Síť vaší Organizace zatím není nastavená. Přihlaste se účtem Lazurio, se kterým vás Admin přidal do Organizace; ${APP_NAME} pak síť načte a sama se spustí znovu. Když k účtu žádná síť nepatří, požádejte Admina své Organizace, aby vás přidal, a ${APP_NAME} spusťte znovu.`,
@@ -336,6 +351,17 @@ const cs: Text = {
   networkBarSteps: {
     reading: "Načítají se sítě vašeho účtu Lazurio…",
     notRead: "Sítě vašeho účtu Lazurio se nepodařilo načíst.",
+    notReadBecause: {
+      unreachable: "Přihlašovací služba Lazuria neodpověděla.",
+      unauthorized: "Lazurio nepřijalo přihlášení, přihlaste se znovu.",
+      unavailable: "Lazurio je teď nemůže přečíst.",
+      inconsistent: "Záznamy Lazuria o vašich sítích nesedí.",
+      unexpected: "Odpovědi Lazuria aplikace nerozumí.",
+      refused: "Síť {names} má adresu, kterou aplikace nepřijme.",
+      "not-saved": "Seznam nejde uložit na tento počítač.",
+    },
+    skippedOne: "Síť {names} zatím nejde použít, protože k ní Lazurio nezná adresy.",
+    skippedMany: "Sítě {names} zatím nejdou použít, protože k nim Lazurio nezná adresy.",
     empty: "K vašemu účtu Lazurio zatím nepatří žádná síť Organizace.",
     signingIn: "Dokončete přihlášení v prohlížeči.",
     tryAgain: "Zkusit znovu",
@@ -500,7 +526,8 @@ const cs: Text = {
     problems: {
       signInFailed: "Přihlášení se nedokončilo.",
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
-      unknownEnvironment: "Lazurio toto Prostředí pro ovládání počítače nezná.",
+      unknownEnvironment:
+        "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních to zatím nejde.",
       notPermitted: "Toto Prostředí není přiřazené vám.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
@@ -525,7 +552,7 @@ const cs: Text = {
       // Auth answers 404 both for an Environment it does not know and for one that has not moved to
       // the new sign-in to Environments yet; the app cannot tell them apart, so the text fits both.
       unknownEnvironment:
-        "Buď toto Prostředí ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
+        "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
       notPermitted:
         "Lazurio toto Prostředí vede jako přiřazené někomu jinému, a proto s ním tento počítač propojit nejde. Agent Desktop jde zapnout jen pro vaše Prostředí.",
       environmentStateConflict:
@@ -641,6 +668,10 @@ const en: Text = {
   tailnets: "Organization networks",
   noTailnets: "No network",
   addresses: "Addresses in the network",
+  networkNotReadHelp: `${APP_NAME} could not read the networks of your Lazurio account and keeps using the ones it knew. Try again. If it keeps happening, open the app's status, copy it and send it to your Organization's Admin.`,
+  networkSkippedHelp: `Lazurio does not know the addresses of some of your networks yet, so ${APP_NAME} does not join them. It uses your other networks. Once Lazurio or your Organization's Admin adds the addresses, ${APP_NAME} joins them after the next sign-in or start.`,
+  networksByControlServer:
+    "The app took the addresses of the network {names} from its control server, because Lazurio does not know them yet.",
   networkBar: "Your Organization's network is not set up yet.",
   networkHelp: "What to do",
   networkMissing: `Your Organization's network is not set up yet. Sign in with the Lazurio account your Admin added to the Organization; ${APP_NAME} then reads the network and starts again by itself. If no network belongs to the account, ask your Organization's Admin to add you, then start ${APP_NAME} again.`,
@@ -649,6 +680,19 @@ const en: Text = {
   networkBarSteps: {
     reading: "Reading the networks of your Lazurio account…",
     notRead: "The networks of your Lazurio account could not be read.",
+    notReadBecause: {
+      unreachable: "Lazurio's sign-in service did not answer.",
+      unauthorized: "Lazurio did not accept the sign-in. Sign in again.",
+      unavailable: "Lazurio cannot read them right now.",
+      inconsistent: "Lazurio's records of your networks do not match.",
+      unexpected: "The app does not understand Lazurio's answer.",
+      refused: "The network {names} has an address the app does not accept.",
+      "not-saved": "The list cannot be saved on this computer.",
+    },
+    skippedOne:
+      "The network {names} cannot be used yet, because Lazurio does not know its addresses.",
+    skippedMany:
+      "The networks {names} cannot be used yet, because Lazurio does not know their addresses.",
     empty: "No Organization's network belongs to your Lazurio account yet.",
     signingIn: "Finish the sign-in in your browser.",
     tryAgain: "Try again",
@@ -815,7 +859,8 @@ const en: Text = {
     problems: {
       signInFailed: "The sign-in did not finish.",
       signedOut: "Your sign-in to your Lazurio account ended.",
-      unknownEnvironment: "Lazurio does not know this Environment for using a computer.",
+      unknownEnvironment:
+        "Lazurio does not know this Environment. Personal ones cannot do this yet.",
       notPermitted: "This Environment is not assigned to you.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
@@ -838,7 +883,7 @@ const en: Text = {
       signedOut:
         "Lazurio no longer accepts this app's sign-in, for example because it expired or you signed out elsewhere. Turn the switch on again and sign in.",
       unknownEnvironment:
-        "Either this Environment has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
+        "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
         "Lazurio has this Environment assigned to someone else, so this computer cannot be connected to it. Agent Desktop can be turned on only for your own Environments.",
       environmentStateConflict:

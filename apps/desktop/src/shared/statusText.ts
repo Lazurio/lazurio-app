@@ -26,6 +26,13 @@ export const statusText = (options: {
               tailnet.state === "stopped" ? ` (${tailnet.reason ?? "problem"})` : ""
             }`,
         )),
+    `Network list: ${networkListLine(status)}`,
+    ...(status.networksByControlServer.length === 0
+      ? []
+      : [`  routed by the control server: ${status.networksByControlServer.join(", ")}`]),
+    ...(status.networksSkipped.length === 0
+      ? []
+      : [`  left out, no addresses: ${status.networksSkipped.join(", ")}`]),
     "Helper programs:",
     ...status.helpers.map((helper) =>
       helper.state === "ready"
@@ -45,6 +52,16 @@ export const statusText = (options: {
     ),
   ];
   return `${lines.join("\n")}\n`;
+};
+
+// The latest read of the person's networks: its problem as a code, the HTTP status and the networks
+// it names, never an address.
+const networkListLine = (status: AppStatus): string => {
+  const problem = status.networksProblem;
+  if (problem === null) return status.tailnetSource;
+  const http = problem.status === undefined ? "" : `, HTTP ${problem.status}`;
+  const names = problem.tailnets.length === 0 ? "" : `: ${problem.tailnets.join(", ")}`;
+  return `${status.tailnetSource}; not read (${problem.code}${http}${names})`;
 };
 
 const updateLine = (state: AppStatus["updates"]["state"]): string => {

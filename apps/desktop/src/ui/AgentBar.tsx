@@ -2,8 +2,15 @@ import { useEffect, useState } from "react";
 
 import { workingAgent } from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
-import { networkBarSentence, offersSignIn, type NetworkBarSentence } from "../shared/networkBar.ts";
+import {
+  networkBarSentence,
+  networkBarShown,
+  offersSignIn,
+  type NetworkBarSentence,
+} from "../shared/networkBar.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
+import type { AppStatus } from "../shared/bridge.ts";
+import { notReadSentence, skippedSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 
 // The bar across the top of the main window while an agent holds the computer (?view=agent-bar):
@@ -15,7 +22,7 @@ export function AgentBar() {
   // Fixed for the app's run; once the network appears, the app starts again (SettingWatch.ts and
   // NetworkDirectory.ts).
   const network = useNetworkSignIn();
-  const networkMissing = network.status?.networkMissing ?? false;
+  const networkShown = network.status !== undefined && networkBarShown(network.status);
   const [stopping, setStopping] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
   useEffect(() => {
@@ -26,7 +33,7 @@ export function AgentBar() {
   const words = messages[localeOf(navigator.language)];
   const text = words.device;
   const agent = workingAgent(status);
-  if (agent === null && networkMissing && network.step !== undefined) {
+  if (agent === null && networkShown && network.step !== undefined) {
     const signs = offersSignIn(network.step);
     // While the sign-in waits in the browser, the bar says so and offers only to copy its
     // address, once the attempt has one; otherwise the sentence, the sign-in and the help.
@@ -37,6 +44,7 @@ export function AgentBar() {
         : barSentence(
             networkBarSentence(network.step, (network.status?.tailnets.length ?? 0) > 0),
             words,
+            network.status,
           );
     return (
       <div
@@ -115,14 +123,22 @@ export function AgentBar() {
   );
 }
 
-const barSentence = (sentence: NetworkBarSentence, words: Text): string => {
+const barSentence = (
+  sentence: NetworkBarSentence,
+  words: Text,
+  status: AppStatus | undefined,
+): string => {
   switch (sentence) {
     case "own-networks":
       return words.networkBarSteps.ownNetworks;
     case "reading":
       return words.networkBarSteps.reading;
     case "not-read":
-      return words.networkBarSteps.notRead;
+      return status?.networksProblem == null
+        ? words.networkBarSteps.notRead
+        : notReadSentence(status.networksProblem, words);
+    case "skipped":
+      return skippedSentence(status?.networksSkipped ?? [], words);
     case "empty":
       return words.networkBarSteps.empty;
     default:
