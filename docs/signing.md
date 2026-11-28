@@ -30,7 +30,8 @@ They live in the GitHub Environment **`lazurio-app-signing`** of `Lazurio/lazuri
 | `AZURE_SIGNING_PROFILE`   | variable | the certificate profile (Public Trust)                                                |
 | `AZURE_SIGNING_PUBLISHER` | variable | the publisher exactly as in the certificate's subject; updates are checked against it |
 
-- **A Mac build signs** only when `CSC_LINK` and `APPLE_API_KEY_P8` both exist.
+- **A Mac build signs** only with the whole set: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and `APPLE_TEAM_ID`.
+  - With part of the set (while the values are being entered) it builds ad hoc as before and leaves a warning that names what is missing, never a value. No order of entering can fail a run.
   - The build then has hardened runtime and is notarized, and the ticket is stapled.
   - It carries `macSelfUpdate=true`, so that it updates itself through Squirrel.Mac.
   - The notary key exists as a file only on the runner, during the Package step.
