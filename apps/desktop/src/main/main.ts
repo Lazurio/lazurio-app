@@ -32,6 +32,7 @@ import {
   type PageOutcome,
   type UpdatesOffReason,
 } from "../shared/bridge.ts";
+import type { NetworksProblem } from "../shared/networkBar.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
@@ -877,8 +878,11 @@ const program = Effect.gen(function* () {
   let account = yield* auth.state;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
-  // Set when the latest read of the person's networks failed for another reason.
-  let networksNotRead = false;
+  // Why the latest read of the person's networks was not taken, and which networks of the latest
+  // read are routed by their control server's suffix or left out.
+  let networksProblem: NetworksProblem | null = null;
+  let networksByControlServer: ReadonlyArray<string> = [];
+  let networksSkipped: ReadonlyArray<string> = [];
   const status = (): AppStatus => ({
     appVersion: Electron.app.getVersion(),
     generation: "GEN4",
@@ -887,7 +891,9 @@ const program = Effect.gen(function* () {
     networkMissing: joining.networkMissing,
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
-    networksNotRead,
+    networksProblem,
+    networksByControlServer,
+    networksSkipped,
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
     page,
@@ -914,7 +920,7 @@ const program = Effect.gen(function* () {
         signInAddress.clear();
         if (state === "signedOut") {
           needsSignIn = false;
-          networksNotRead = false;
+          networksProblem = null;
         }
         broadcastStatus();
       }),
@@ -931,8 +937,12 @@ const program = Effect.gen(function* () {
       computer: NodeOS.hostname(),
       onRead: (outcome) =>
         Effect.sync(() => {
-          if (outcome !== "not-read") needsSignIn = outcome === "needs-sign-in";
-          networksNotRead = outcome === "not-read";
+          if (outcome.kind !== "not-read") needsSignIn = outcome.kind === "needs-sign-in";
+          networksProblem = outcome.kind === "not-read" ? outcome.problem : null;
+          if (outcome.kind === "read") {
+            networksByControlServer = outcome.byControlServer;
+            networksSkipped = outcome.skipped;
+          }
           broadcastStatus();
         }),
       // A new list starts the app again once no agent works, with the run's one restart.

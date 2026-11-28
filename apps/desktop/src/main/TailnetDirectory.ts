@@ -67,6 +67,20 @@ export const refusalOf = (entry: DirectoryEntry): string | undefined => {
   return undefined;
 };
 
+// The one DNS suffix of a network's control server, for an Organization's network that Lazurio Auth
+// answers without its zones (Auth's docs/network-directory-read.md, The zones and Required consumer
+// proof): its control server is exactly `https://headscale.<label>.lazurio.io`, so the suffix is
+// `<label>.lazurio.io`. None for any other form, so nothing is routed by a guess.
+const CONTROL_SERVER = /^headscale\.([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.lazurio\.io$/u;
+export const controlServerSuffix = (controlUrl: string): string | undefined => {
+  const control = URL.parse(controlUrl);
+  if (control === null || control.protocol !== "https:") return undefined;
+  if (control.username !== "" || control.password !== "" || control.port !== "") return undefined;
+  if (control.pathname !== "/" && control.pathname !== "") return undefined;
+  const label = CONTROL_SERVER.exec(control.hostname.toLowerCase())?.[1];
+  return label === undefined ? undefined : `${label}.lazurio.io`;
+};
+
 export interface Directory {
   readonly tailnets: ReadonlyArray<TailnetConfig>;
   // The entries the app does not join, with the reason, for the log.

@@ -21,8 +21,8 @@ import {
   readSaved,
   type ReadOutcome,
   restartWhenIdle,
+  routed,
   textOf,
-  unroutable,
 } from "./NetworkDirectory.ts";
 import * as TailnetDirectory from "./TailnetDirectory.ts";
 
@@ -149,6 +149,8 @@ const withFollow = <E>(
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
+const kinds = (outcomes: ReadonlyArray<ReadOutcome>) => outcomes.map((outcome) => outcome.kind);
+
 describe("NetworkDirectory.follow", () => {
   it.effect("saves the person's networks after a sign-in and starts the app again with them", () =>
     withFollow(
@@ -222,7 +224,7 @@ describe("NetworkDirectory.follow", () => {
             [],
           );
           assert.strictEqual(changes(), 1);
-          assert.deepStrictEqual(outcomes, ["read"]);
+          assert.deepStrictEqual(outcomes, [{ kind: "read", byControlServer: [], skipped: [] }]);
         }),
     ),
   );
@@ -240,18 +242,102 @@ describe("NetworkDirectory.follow", () => {
     ),
   );
 
-  // The read names only the person's memberships: a shared network may show one Organization.
-  it.effect("keeps the last complete list for a network answered without its zones", () =>
+  // Auth's contract (Required consumer proof): a network answered without its zones is routed by
+  // the one suffix of its control server and never keeps the person's other networks out.
+  it.effect("routes a network without zones by its control server and uses the others", () =>
     withFollow(
       () =>
         Effect.succeed([
           EXAMPLE,
+          { tailnet: "zoneless", controlUrl: "https://headscale.zoneless.lazurio.io" },
+        ]),
+      Option.some(textOf([EXAMPLE])),
+      ({ auth, savedPath, changes, outcomes, handled }) =>
+        Effect.gen(function* () {
+          yield* auth.signIn;
+          yield* handled;
+          const routedText = textOf([
+            EXAMPLE,
+            {
+              tailnet: "zoneless",
+              controlUrl: "https://headscale.zoneless.lazurio.io",
+              domains: ["zoneless.lazurio.io"],
+            },
+          ]);
+          assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(routedText));
+          assert.strictEqual(changes(), 1);
+          assert.deepStrictEqual(outcomes, [
+            { kind: "read", byControlServer: ["zoneless"], skipped: [] },
+          ]);
+          const directory = yield* TailnetDirectory.fromText(routedText, "Desktop-1");
+          assert.deepStrictEqual(
+            directory.tailnets.map((tailnet) => [tailnet.tailnet, tailnet.domains]),
+            [
+              ["lazurioexampleorganization", ["lazurioexampleorganization.lazurio.io"]],
+              ["zoneless", ["zoneless.lazurio.io"]],
+            ],
+          );
+        }),
+    ),
+  );
+
+  it.effect("leaves out a network without zones whose control server has another form", () =>
+    withFollow(
+      () =>
+        Effect.succeed([
+          EXAMPLE,
+          { tailnet: "odd", controlUrl: "https://control.odd.lazurio.io" },
           {
-            tailnet: "shared-host",
-            controlUrl: "https://headscale.shared-host.lazurio.io",
+            tailnet: "personal-net",
+            controlUrl: "https://headscale.personal.lazurio.io",
+            personal: true,
           },
         ]),
       Option.some(textOf([EXAMPLE])),
+      ({ auth, savedPath, changes, outcomes, handled }) =>
+        Effect.gen(function* () {
+          yield* auth.signIn;
+          yield* handled;
+          assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([EXAMPLE])));
+          assert.strictEqual(changes(), 0);
+          assert.deepStrictEqual(outcomes, [
+            { kind: "read", byControlServer: [], skipped: ["odd", "personal-net"] },
+          ]);
+        }),
+    ),
+  );
+
+  it("routes only an Organization's network of the exact control server form by its suffix", () => {
+    const routes = routed([
+      EXAMPLE,
+      { tailnet: "plain", controlUrl: "https://headscale.plain.lazurio.io" },
+      { tailnet: "empty", controlUrl: "https://headscale.empty.lazurio.io", domains: [] },
+      { tailnet: "deep", controlUrl: "https://headscale.a.b.lazurio.io" },
+      { tailnet: "ai", controlUrl: "https://headscale.x.lazurio.ai" },
+      { tailnet: "port", controlUrl: "https://headscale.port.lazurio.io:8443" },
+      { tailnet: "http", controlUrl: "http://headscale.http.lazurio.io" },
+      { tailnet: "own", controlUrl: "https://headscale.own.lazurio.io", personal: true },
+    ]);
+    assert.deepStrictEqual(routes.byControlServer, ["plain", "empty"]);
+    assert.deepStrictEqual(routes.skipped, ["deep", "ai", "port", "http", "own"]);
+    assert.deepStrictEqual(
+      routes.networks.map((network) => [network.tailnet, network.domains]),
+      [
+        ["lazurioexampleorganization", ["lazurioexampleorganization.lazurio.io"]],
+        ["plain", ["plain.lazurio.io"]],
+        ["empty", ["empty.lazurio.io"]],
+      ],
+    );
+  });
+
+  it.effect("keeps the last list when a name occurs twice, a skipped network's too", () =>
+    withFollow(
+      () =>
+        Effect.succeed([
+          EXAMPLE,
+          { tailnet: EXAMPLE.tailnet, controlUrl: "https://control.odd.lazurio.io" },
+        ]),
+      Option.some(textOf([OTHER])),
       ({ auth, savedPath, changes, outcomes, handled }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
@@ -260,22 +346,15 @@ describe("NetworkDirectory.follow", () => {
           yield* handled;
           assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([OTHER])));
           assert.strictEqual(changes(), 0);
-          assert.deepStrictEqual(outcomes, ["not-read"]);
+          assert.deepStrictEqual(outcomes, [
+            {
+              kind: "not-read",
+              problem: { code: "refused", tailnets: ["lazurioexampleorganization"] },
+            },
+          ]);
         }),
     ),
   );
-
-  it("routes no network by its control server's suffix, even one listed with one Organization", () => {
-    assert.deepStrictEqual(unroutable([EXAMPLE, OTHER]), []);
-    assert.deepStrictEqual(
-      unroutable([
-        { tailnet: OTHER.tailnet, controlUrl: OTHER.controlUrl },
-        { ...EXAMPLE, domains: [] },
-        { ...EXAMPLE, tailnet: "shared", domains: ["a.lazurio.io", "b.lazurio.io"] },
-      ]),
-      ["another-org", "lazurioexampleorganization"],
-    );
-  });
 
   it.effect("says the read failed when the list cannot be saved, and starts nothing again", () =>
     withFollow(
@@ -287,7 +366,9 @@ describe("NetworkDirectory.follow", () => {
           yield* (yield* FileSystem.FileSystem).makeDirectory(savedPath);
           yield* auth.signIn;
           yield* handled;
-          assert.deepStrictEqual(outcomes, ["not-read"]);
+          assert.deepStrictEqual(outcomes, [
+            { kind: "not-read", problem: { code: "not-saved", tailnets: [] } },
+          ]);
           assert.strictEqual(changes(), 0);
         }),
     ),
@@ -330,7 +411,9 @@ describe("NetworkDirectory.follow", () => {
           yield* handled;
           assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([EXAMPLE])));
           assert.strictEqual(changes(), 0);
-          assert.deepStrictEqual(outcomes, ["not-read"]);
+          assert.deepStrictEqual(outcomes, [
+            { kind: "not-read", problem: { code: "refused", tailnets: ["outside"] } },
+          ]);
         }),
     ),
   );
@@ -352,7 +435,11 @@ describe("NetworkDirectory.follow", () => {
             yield* auth.signIn;
             yield* handled;
           }
-          assert.deepStrictEqual(outcomes, ["needs-sign-in", "not-read", "read"]);
+          assert.deepStrictEqual(kinds(outcomes), ["needs-sign-in", "not-read", "read"]);
+          assert.deepStrictEqual(outcomes[1], {
+            kind: "not-read",
+            problem: { code: "unavailable", status: 503, tailnets: [] },
+          });
           assert.strictEqual(changes(), 1);
         }),
     );

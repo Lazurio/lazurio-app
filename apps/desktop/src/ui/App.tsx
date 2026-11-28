@@ -5,6 +5,7 @@ import type { AppStatus, DeviceStatus } from "../shared/bridge.ts";
 
 import { AgentDesktopSection } from "./AgentDesktopWindow.tsx";
 import { localeOf, messages } from "./messages.ts";
+import { byControlServerSentence, notReadSentence, skippedSentence } from "./networkSignIn.ts";
 import { tailnetLabel } from "./tailnetLabel.ts";
 import { UpdatesSection } from "./UpdatesSection.tsx";
 
@@ -142,6 +143,24 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             {text.networksSignInFailed}
           </p>
         ) : null}
+        {current.networksProblem === null ? null : (
+          <p
+            className="shell__reason shell__problem"
+            data-networks-problem={current.networksProblem.code}
+          >
+            {notReadSentence(current.networksProblem, text)}
+          </p>
+        )}
+        {current.networksSkipped.length === 0 ? null : (
+          <p className="shell__reason" data-networks-skipped="">
+            {skippedSentence(current.networksSkipped, text)}
+          </p>
+        )}
+        {current.networksByControlServer.length === 0 ? null : (
+          <p className="shell__reason" data-networks-by-control-server="">
+            {byControlServerSentence(current.networksByControlServer, text)}
+          </p>
+        )}
         {current.networkMissing && current.tailnets.length === 0 ? (
           <p className="shell__reason" data-network-missing="">
             {text.networkMissing}

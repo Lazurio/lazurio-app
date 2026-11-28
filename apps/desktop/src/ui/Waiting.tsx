@@ -1,10 +1,16 @@
 import { useState } from "react";
 
-import { offersSignIn } from "../shared/networkBar.ts";
+import type { AppStatus } from "../shared/bridge.ts";
+import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import { problemOf, reasonOf, servingTailnetOf, type PageProblem } from "../shared/pageProblem.ts";
 import { waitingStepFor, type WaitingStep } from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
-import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
+import {
+  notReadSentence,
+  signInLabel,
+  skippedSentence,
+  useNetworkSignIn,
+} from "./networkSignIn.ts";
 
 // What the window shows in the remote page's place while it cannot show (MainWindow.ts): why its
 // load failed, or, waiting for the tailnet that serves the page, the step the person is at with it
@@ -35,7 +41,10 @@ export function Waiting() {
     setRetrying(true);
     void window.lazurio.firstPage().finally(() => setRetrying(false));
   };
-  const words = step === undefined ? wordsOf(problem, text) : stepWords(step, text);
+  const words =
+    step === undefined
+      ? wordsOf(problem, text, networkLead(network.status, network.step, text))
+      : stepWords(step, text);
   return (
     <main
       className="waiting"
@@ -125,9 +134,26 @@ const stepWords = (
   }
 };
 
+// The "network" page's explanation: the general one, or for a read that failed its reason, or the
+// networks left out without addresses.
+const networkLead = (
+  status: AppStatus | undefined,
+  step: NetworkBarStep | undefined,
+  text: Text,
+): string => {
+  if (step === "not-read" && status?.networksProblem != null) {
+    return `${notReadSentence(status.networksProblem, text)} ${text.networkNotReadHelp}`;
+  }
+  if (step === "skipped" && status !== undefined) {
+    return `${skippedSentence(status.networksSkipped, text)} ${text.networkSkippedHelp}`;
+  }
+  return text.networkMissing;
+};
+
 const wordsOf = (
   problem: PageProblem | undefined,
   text: Text,
+  networkMissing: string,
 ): { readonly title: string; readonly lead: string; readonly code?: string } => {
   const page = text.page;
   const withHost = (template: string, host: string) => template.replace("{host}", host);
@@ -159,7 +185,7 @@ const wordsOf = (
     case "network":
       return {
         title: page.networkTitle,
-        lead: text.networkMissing,
+        lead: networkMissing,
         code: page.code.replace("{code}", String(problem.code)),
       };
     case "crashed":

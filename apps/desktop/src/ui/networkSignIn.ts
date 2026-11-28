@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { AppStatus } from "../shared/bridge.ts";
-import { networkBarStep, type NetworkBarStep } from "../shared/networkBar.ts";
+import { networkBarStep, type NetworkBarStep, type NetworksProblem } from "../shared/networkBar.ts";
 import type { Text } from "./messages.ts";
 
 // The app's status and the sign-in with the Lazurio account for the main window's network bar and
@@ -54,3 +54,23 @@ export const signInLabel = (
     : length === "short"
       ? words.networkBarSteps.signInShort
       : words.networksSignIn;
+
+const namesOf = (names: ReadonlyArray<string>): string => names.join(", ");
+
+// Why the latest read of the person's networks was not taken, as one short sentence.
+export const notReadSentence = (problem: NetworksProblem, words: Text): string =>
+  `${words.networkBarSteps.notRead} ${words.networkBarSteps.notReadBecause[problem.code].replace(
+    "{names}",
+    namesOf(problem.tailnets),
+  )}`;
+
+// The networks the latest read left out, as one short sentence.
+export const skippedSentence = (skipped: ReadonlyArray<string>, words: Text): string =>
+  (skipped.length === 1
+    ? words.networkBarSteps.skippedOne
+    : words.networkBarSteps.skippedMany
+  ).replace("{names}", namesOf(skipped));
+
+// The networks routed by their control server's suffix, as one short sentence.
+export const byControlServerSentence = (names: ReadonlyArray<string>, words: Text): string =>
+  words.networksByControlServer.replace("{names}", namesOf(names));

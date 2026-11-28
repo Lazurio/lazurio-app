@@ -4,7 +4,13 @@ import { workingAgent } from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import { networkBarSentence, offersSignIn, type NetworkBarSentence } from "../shared/networkBar.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
-import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
+import type { AppStatus } from "../shared/bridge.ts";
+import {
+  notReadSentence,
+  signInLabel,
+  skippedSentence,
+  useNetworkSignIn,
+} from "./networkSignIn.ts";
 
 // The bar across the top of the main window while an agent holds the computer (?view=agent-bar):
 // who works, Stop, and the Agent Desktop window. Without an agent, and without the Organization's
@@ -37,6 +43,7 @@ export function AgentBar() {
         : barSentence(
             networkBarSentence(network.step, (network.status?.tailnets.length ?? 0) > 0),
             words,
+            network.status,
           );
     return (
       <div
@@ -115,14 +122,22 @@ export function AgentBar() {
   );
 }
 
-const barSentence = (sentence: NetworkBarSentence, words: Text): string => {
+const barSentence = (
+  sentence: NetworkBarSentence,
+  words: Text,
+  status: AppStatus | undefined,
+): string => {
   switch (sentence) {
     case "own-networks":
       return words.networkBarSteps.ownNetworks;
     case "reading":
       return words.networkBarSteps.reading;
     case "not-read":
-      return words.networkBarSteps.notRead;
+      return status?.networksProblem == null
+        ? words.networkBarSteps.notRead
+        : notReadSentence(status.networksProblem, words);
+    case "skipped":
+      return skippedSentence(status?.networksSkipped ?? [], words);
     case "empty":
       return words.networkBarSteps.empty;
     default:
