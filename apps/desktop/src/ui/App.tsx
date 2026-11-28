@@ -5,7 +5,7 @@ import type { AppStatus, DeviceStatus } from "../shared/bridge.ts";
 
 import { AgentDesktopSection } from "./AgentDesktopWindow.tsx";
 import { localeOf, messages } from "./messages.ts";
-import { byControlServerSentence, notReadSentence, skippedSentence } from "./networkSignIn.ts";
+import { byControlServerSentence, notReadSentence, skippedSentence } from "./networkSentences.ts";
 import { tailnetLabel } from "./tailnetLabel.ts";
 import { UpdatesSection } from "./UpdatesSection.tsx";
 

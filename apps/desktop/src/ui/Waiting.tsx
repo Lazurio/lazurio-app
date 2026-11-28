@@ -5,12 +5,8 @@ import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import { problemOf, reasonOf, servingTailnetOf, type PageProblem } from "../shared/pageProblem.ts";
 import { waitingStepFor, type WaitingStep } from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
-import {
-  notReadSentence,
-  signInLabel,
-  skippedSentence,
-  useNetworkSignIn,
-} from "./networkSignIn.ts";
+import { notReadSentence, skippedSentence } from "./networkSentences.ts";
+import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 
 // What the window shows in the remote page's place while it cannot show (MainWindow.ts): why its
 // load failed, or, waiting for the tailnet that serves the page, the step the person is at with it

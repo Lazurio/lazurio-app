@@ -33,6 +33,7 @@ import {
   type UpdatesOffReason,
 } from "../shared/bridge.ts";
 import { networkBarShown, type NetworksProblem } from "../shared/networkBar.ts";
+import { networkHelpOf } from "../ui/networkSentences.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
@@ -1131,8 +1132,7 @@ const program = Effect.gen(function* () {
       const options = {
         type: "info" as const,
         title: APP_NAME,
-        message: text.page.networkTitle,
-        detail: text.networkMissing,
+        ...networkHelpOf(status(), text),
       };
       if (Option.isSome(mainWindow) && !mainWindow.value.isDestroyed()) {
         await Electron.dialog.showMessageBox(mainWindow.value, options);

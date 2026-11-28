@@ -10,12 +10,8 @@ import {
 } from "../shared/networkBar.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
 import type { AppStatus } from "../shared/bridge.ts";
-import {
-  notReadSentence,
-  signInLabel,
-  skippedSentence,
-  useNetworkSignIn,
-} from "./networkSignIn.ts";
+import { notReadSentence, skippedSentence } from "./networkSentences.ts";
+import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 
 // The bar across the top of the main window while an agent holds the computer (?view=agent-bar):
 // who works, Stop, and the Agent Desktop window. Without an agent, and without the Organization's
