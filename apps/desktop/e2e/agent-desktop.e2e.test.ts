@@ -336,10 +336,11 @@ describe("Agent Desktop's switch", () => {
     await shell.locator('[data-device-account="signed-out"]').waitFor();
     await shell.locator(`[data-device-add="${ENVIRONMENT}"]`).waitFor();
     await shell.locator('[data-device-environments="none"]').waitFor();
-    // The window says plainly what a switch turns on: full control, the mouse and keyboard too.
+    // The window says plainly what a switch turns on: full control, the mouse and keyboard too, and
+    // that the agent works with whatever window is on top.
     assert.match(
       await shell.locator("[data-device-lead]").innerText(),
-      /full control of this computer.*mouse.*keyboard|plné ovládání tohoto počítače.*myší.*klávesnici/su,
+      /full control of this computer.*mouse.*keyboard.*whatever window is on top|plné ovládání tohoto počítače.*myší.*klávesnici.*zrovna navrchu/su,
     );
     const calls = await shell.evaluate(() => Object.keys(window.lazurio.device).toSorted());
     assert.deepStrictEqual(calls, [
