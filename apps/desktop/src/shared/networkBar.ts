@@ -52,6 +52,15 @@ export const networkBarStep = (
   }
 };
 
+// Whether the bar says something about the networks: the Organization's network is missing, or the
+// account's latest read was not taken or left networks out, even while other networks are joined.
+export const networkBarShown = (
+  status: Pick<AppStatus, "networkMissing" | "account" | "networksProblem" | "networksSkipped">,
+): boolean =>
+  status.networkMissing ||
+  (status.account === "signed-in" &&
+    (status.networksProblem !== null || status.networksSkipped.length > 0));
+
 // The bar's sentence: before the account's sign-in, "not set up" only when the app joins no network
 // at all; with the built-in Lazurio Example joined, the sign-in brings the person's own networks.
 export type NetworkBarSentence =

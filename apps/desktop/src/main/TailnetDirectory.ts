@@ -44,7 +44,10 @@ const TAILNET_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/u;
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/u;
 
 // Why an entry is refused, or undefined when the app may join its tailnet.
-export const refusalOf = (entry: DirectoryEntry): string | undefined => {
+export const refusalOf = (
+  entry: DirectoryEntry,
+  options: { readonly requireDomains: boolean } = { requireDomains: true },
+): string | undefined => {
   if (!TAILNET_NAME.test(entry.tailnet)) {
     return "its name is not lower-case letters, digits and hyphens";
   }
@@ -59,13 +62,24 @@ export const refusalOf = (entry: DirectoryEntry): string | undefined => {
   if (!belowLazurio(control.hostname)) {
     return `its control server ${control.hostname} is no name below Lazurio's domains`;
   }
-  if (entry.domains.length === 0) return "it names no DNS suffix";
+  if (entry.domains.length === 0) {
+    return options.requireDomains ? "it names no DNS suffix" : undefined;
+  }
   const outside = entry.domains.find((domain) => !belowLazurio(domain));
   if (outside !== undefined) {
     return `its DNS suffix ${JSON.stringify(outside)} is no ASCII name below Lazurio's domains`;
   }
   return undefined;
 };
+
+// Why an entry's name or addresses are refused, whether or not it names DNS suffixes: a list with
+// such an entry is never taken, even one the app would leave out (NetworkDirectory.follow).
+export const addressRefusalOf = (entry: {
+  readonly tailnet: string;
+  readonly controlUrl: string;
+  readonly domains?: ReadonlyArray<string>;
+}): string | undefined =>
+  refusalOf({ ...entry, domains: entry.domains ?? [] }, { requireDomains: false });
 
 // The one DNS suffix of a network's control server, for an Organization's network that Lazurio Auth
 // answers without its zones (Auth's docs/network-directory-read.md, The zones and Required consumer

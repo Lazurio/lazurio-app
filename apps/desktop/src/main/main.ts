@@ -32,7 +32,7 @@ import {
   type PageOutcome,
   type UpdatesOffReason,
 } from "../shared/bridge.ts";
-import type { NetworksProblem } from "../shared/networkBar.ts";
+import { networkBarShown, type NetworksProblem } from "../shared/networkBar.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
@@ -900,9 +900,16 @@ const program = Effect.gen(function* () {
   });
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
+  let barShown = false;
   const broadcastStatus = () => {
+    const current = status();
     for (const contents of Hardening.localViews()) {
-      contents.send(STATUS_CHANGED_CHANNEL, status());
+      contents.send(STATUS_CHANGED_CHANNEL, current);
+    }
+    // The bar takes height only while it says something (networkBarShown).
+    if (networkBarShown(current) !== barShown) {
+      barShown = !barShown;
+      if (Option.isSome(windowControls)) windowControls.value.relayout();
     }
   };
   yield* Effect.acquireRelease(
@@ -1249,7 +1256,7 @@ const program = Effect.gen(function* () {
         get view() {
           return agentBar();
         },
-        height: () => agentBarHeight(deviceControls.current(), joining.networkMissing),
+        height: () => agentBarHeight(deviceControls.current(), networkBarShown(status())),
       },
       // Called once the column's page has loaded: the bar's page follows it.
       showOnLoad: () => {

@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 
 import { workingAgent } from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
-import { networkBarSentence, offersSignIn, type NetworkBarSentence } from "../shared/networkBar.ts";
+import {
+  networkBarSentence,
+  networkBarShown,
+  offersSignIn,
+  type NetworkBarSentence,
+} from "../shared/networkBar.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
 import type { AppStatus } from "../shared/bridge.ts";
 import {
@@ -21,7 +26,7 @@ export function AgentBar() {
   // Fixed for the app's run; once the network appears, the app starts again (SettingWatch.ts and
   // NetworkDirectory.ts).
   const network = useNetworkSignIn();
-  const networkMissing = network.status?.networkMissing ?? false;
+  const networkShown = network.status !== undefined && networkBarShown(network.status);
   const [stopping, setStopping] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
   useEffect(() => {
@@ -32,7 +37,7 @@ export function AgentBar() {
   const words = messages[localeOf(navigator.language)];
   const text = words.device;
   const agent = workingAgent(status);
-  if (agent === null && networkMissing && network.step !== undefined) {
+  if (agent === null && networkShown && network.step !== undefined) {
     const signs = offersSignIn(network.step);
     // While the sign-in waits in the browser, the bar says so and offers only to copy its
     // address, once the attempt has one; otherwise the sentence, the sign-in and the help.

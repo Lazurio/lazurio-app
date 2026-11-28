@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { networkBarSentence, networkBarStep, offersSignIn } from "./networkBar.ts";
+import { networkBarSentence, networkBarShown, networkBarStep, offersSignIn } from "./networkBar.ts";
 
 describe("what the main window says without the Organization's network", () => {
   it("offers the account's sign-in at a first start, and again when the session lacks the scope", () => {
@@ -130,5 +130,43 @@ describe("networkBarStep for networks left out", () => {
       }),
       "not-read",
     );
+  });
+});
+
+describe("networkBarShown", () => {
+  const joined = {
+    networkMissing: false,
+    account: "signed-in" as const,
+    networksProblem: null,
+    networksSkipped: [],
+  };
+
+  it("shows the bar for a network left out while other networks are joined", () => {
+    assert.isTrue(networkBarShown({ ...joined, networksSkipped: ["zoneless"] }));
+    assert.strictEqual(
+      networkBarStep({ tailnetSource: "lazurio-auth", ...joined, networksSkipped: ["zoneless"] }),
+      "skipped",
+    );
+  });
+
+  it("shows the bar for a read not taken while the saved networks stay joined", () => {
+    const failed = {
+      ...joined,
+      networksProblem: { code: "unavailable" as const, status: 503, tailnets: [] },
+    };
+    assert.isTrue(networkBarShown(failed));
+    assert.strictEqual(networkBarStep({ tailnetSource: "lazurio-auth", ...failed }), "not-read");
+  });
+
+  it("keeps the bar away while every network is joined, and shows it when none is", () => {
+    assert.isFalse(networkBarShown(joined));
+    assert.isFalse(
+      networkBarShown({
+        ...joined,
+        account: "signed-out",
+        networksProblem: { code: "unreachable", tailnets: [] },
+      }),
+    );
+    assert.isTrue(networkBarShown({ ...joined, networkMissing: true }));
   });
 });

@@ -182,6 +182,16 @@ export const follow = Effect.fn("NetworkDirectory.follow")(function* (options: R
           });
           return yield* options.onRead(notRead("refused", { tailnets: repeated }));
         }
+        const unsafe = networks.value.flatMap((network) => {
+          const reason = TailnetDirectory.addressRefusalOf(network);
+          return reason === undefined ? [] : [{ tailnet: network.tailnet, reason }];
+        });
+        if (unsafe.length > 0) {
+          yield* Effect.logWarning("network directory refused whole", { refused: unsafe });
+          return yield* options.onRead(
+            notRead("refused", { tailnets: unsafe.map((entry) => entry.tailnet) }),
+          );
+        }
         const routes = routed(networks.value);
         if (routes.byControlServer.length > 0) {
           yield* Effect.logInfo("network directory: routed by the control server's suffix", {

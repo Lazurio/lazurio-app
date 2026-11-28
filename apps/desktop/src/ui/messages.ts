@@ -527,7 +527,7 @@ const cs: Text = {
       signInFailed: "Přihlášení se nedokončilo.",
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
       unknownEnvironment:
-        "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních Prostředí to zatím nejde.",
+        "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních to zatím nejde.",
       notPermitted: "Toto Prostředí není přiřazené vám.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
@@ -552,7 +552,7 @@ const cs: Text = {
       // Auth answers 404 both for an Environment it does not know and for one that has not moved to
       // the new sign-in to Environments yet; the app cannot tell them apart, so the text fits both.
       unknownEnvironment:
-        "Buď toto Prostředí ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
+        "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
       notPermitted:
         "Lazurio toto Prostředí vede jako přiřazené někomu jinému, a proto s ním tento počítač propojit nejde. Agent Desktop jde zapnout jen pro vaše Prostředí.",
       environmentStateConflict:
@@ -860,7 +860,7 @@ const en: Text = {
       signInFailed: "The sign-in did not finish.",
       signedOut: "Your sign-in to your Lazurio account ended.",
       unknownEnvironment:
-        "Lazurio does not know this Environment for using a computer. Personal Environments cannot do this yet.",
+        "Lazurio does not know this Environment. Personal ones cannot do this yet.",
       notPermitted: "This Environment is not assigned to you.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
@@ -883,7 +883,7 @@ const en: Text = {
       signedOut:
         "Lazurio no longer accepts this app's sign-in, for example because it expired or you signed out elsewhere. Turn the switch on again and sign in.",
       unknownEnvironment:
-        "Either this Environment has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
+        "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
         "Lazurio has this Environment assigned to someone else, so this computer cannot be connected to it. Agent Desktop can be turned on only for your own Environments.",
       environmentStateConflict:

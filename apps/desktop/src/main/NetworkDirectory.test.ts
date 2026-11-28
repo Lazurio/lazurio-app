@@ -307,6 +307,41 @@ describe("NetworkDirectory.follow", () => {
     ),
   );
 
+  it.effect("keeps the last list when an entry without zones has an address it refuses", () => {
+    // Each answer: one usable network beside an entry the app would leave out, but whose name or
+    // control server it refuses; an Organization's entry and a personal one.
+    const unsafe: Array<DirectoryNetwork> = [
+      { tailnet: "outside", controlUrl: "https://outside.example" },
+      { tailnet: "outside-personal", controlUrl: "https://outside.example", personal: true },
+      { tailnet: "Bad Name", controlUrl: "https://headscale.bad.lazurio.io" },
+      { tailnet: "plain-http", controlUrl: "http://headscale.plain.lazurio.io", personal: true },
+    ];
+    const answers = unsafe.map((entry) => Effect.succeed([EXAMPLE, entry]));
+    return withFollow(
+      () => answers.shift() ?? Effect.die("no more answers"),
+      Option.some(textOf([OTHER])),
+      ({ auth, signOut, savedPath, changes, outcomes, handled }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* fileSystem.writeFileString(savedPath, textOf([OTHER]));
+          for (let attempt = 0; attempt < unsafe.length; attempt += 1) {
+            yield* auth.signIn;
+            yield* handled;
+            yield* signOut;
+          }
+          assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([OTHER])));
+          assert.strictEqual(changes(), 0);
+          assert.deepStrictEqual(
+            outcomes,
+            unsafe.map((entry) => ({
+              kind: "not-read",
+              problem: { code: "refused", tailnets: [entry.tailnet] },
+            })),
+          );
+        }),
+    );
+  });
+
   it("routes only an Organization's network of the exact control server form by its suffix", () => {
     const routes = routed([
       EXAMPLE,
