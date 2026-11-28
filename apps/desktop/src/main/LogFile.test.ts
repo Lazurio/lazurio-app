@@ -138,6 +138,22 @@ describe("LogFile.lineWriter with a line past the limit", () => {
     });
   });
 
+  it("redacts an open quoted secret whose value holds the other quote", () => {
+    inFolder((folder) => {
+      const log = rotatingLog(folder);
+      for (const open of [`password="alpha' beta`, `token='alpha" beta`, `{"secret": "a\\" b' c`]) {
+        const lines = lineWriter(log.write);
+        lines.push(open);
+        lines.flush();
+      }
+      const text = NodeFS.readFileSync(log.file, "utf8");
+      assert.notInclude(text, "alpha");
+      assert.notInclude(text, "beta");
+      assert.notInclude(text, " c\n");
+      assert.strictEqual(text, `password="<redacted>\ntoken="<redacted>\n{"secret": "<redacted>\n`);
+    });
+  });
+
   it("redacts a quoted secret that the end of the run leaves open", () => {
     inFolder((folder) => {
       const log = rotatingLog(folder);

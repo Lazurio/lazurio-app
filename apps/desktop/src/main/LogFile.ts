@@ -30,7 +30,7 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
     '$1$2"<redacted>"',
   ],
   [
-    new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)["'](?:[^"'\\\\\\n]|\\\\.)*(?=\\n?$)`, "giu"),
+    new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)["'](?!<redacted>")[^\\n]*`, "giu"),
     '$1$2"<redacted>',
   ],
   [new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)(?!["'<])[^\\s&"',}\\]]+`, "giu"), "$1$2<redacted>"],
