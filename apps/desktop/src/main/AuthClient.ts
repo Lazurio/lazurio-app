@@ -168,7 +168,8 @@ export class NetworkDirectoryError extends Schema.TaggedError<NetworkDirectoryEr
 }
 
 // One network of the person's directory as Auth answers it: its name, its control server and,
-// when Auth knows them all, the DNS suffixes of the person's Organizations it serves.
+// when Auth knows them all, the DNS suffixes of the person's Organizations it serves, or, for a
+// personal network, of the person's own Personal Environments in it.
 export interface DirectoryNetwork {
   readonly tailnet: string;
   readonly controlUrl: string;
@@ -269,6 +270,17 @@ const NetworkDirectoryResponse = Schema.Struct({
       organizations: Schema.Array(Schema.Struct({ id: Schema.String })),
       domains: Schema.optional(Schema.Array(Schema.String)),
     }),
+  ),
+  // The personal networks where the person has a Personal Environment (task-2026-11-28-701): no
+  // Organization, and the base hosts of those Environments as their suffixes.
+  personalNetworks: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        tailnet: Schema.String,
+        controlUrl: Schema.String,
+        domains: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
   ),
 });
 const decodeNetworkDirectoryResponse = Schema.decodeUnknownOption(NetworkDirectoryResponse);
@@ -950,10 +962,14 @@ export const layer = (options: AuthClientOptions) =>
           if (response.status !== 200) return yield* refused("unexpected");
           const answer = decodeNetworkDirectoryResponse(yield* jsonOf(response));
           if (Option.isNone(answer)) return yield* refused("unexpected");
+          const personal = answer.value.personalNetworks ?? [];
           yield* Effect.logInfo("auth: network directory read", {
             networks: answer.value.networks.length,
+            personalNetworks: personal.length,
           });
-          return answer.value.networks.map(({ tailnet, controlUrl, domains }) =>
+          // Organizations' networks and personal ones make one list, under the same rules
+          // (NetworkDirectory): one that the app refuses keeps the last complete list.
+          return [...answer.value.networks, ...personal].map(({ tailnet, controlUrl, domains }) =>
             domains === undefined ? { tailnet, controlUrl } : { tailnet, controlUrl, domains },
           );
         }).pipe(Effect.withSpan("AuthClient.networks")),
