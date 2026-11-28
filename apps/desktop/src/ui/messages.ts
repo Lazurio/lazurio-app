@@ -439,7 +439,7 @@ const cs: Text = {
     title: "Agent Desktop",
     computer: "Tento počítač",
     computerLead:
-      "Zapnutý vypínač dá agentům z daného Prostředí plné ovládání tohoto počítače: vidí obrazovku, hýbou skutečnou myší a píšou na klávesnici. Platí, dokud ho nevypnete, i po restartu počítače. Dokud agent pracuje, je nahoře v okně lišta s tlačítkem Zastavit.",
+      "Zapnutý vypínač dá agentům z daného Prostředí plné ovládání tohoto počítače: vidí obrazovku, hýbou skutečnou myší a píšou na klávesnici. Platí, dokud ho nevypnete, i po restartu počítače. Agent pracuje s tím, co je na obrazovce, i s okny, která jsou zrovna navrchu. Co vidět nemá, předem zavřete. Dokud agent pracuje, je nahoře v okně lišta s tlačítkem Zastavit.",
     computerHelp:
       "Agent pracuje jako vy: hýbe kurzorem, kliká, táhne a píše do okna, které je vpředu. Když na počítači pracuje agent, sami na něm nepracujte, nebo agenta nejdřív zastavte. Zastavit ukončí jeho práci kdykoli, v liště nahoře v okně i v oznamovací oblasti; vypínač nechá zapnutý. Zapnutý vypínač platí, dokud ho tady nevypnete: aplikace se spouští po přihlášení k počítači a připojí se sama. Když se připojit nemůže, vypínač ukáže proč a přijde upozornění. Vypínače jsou jen v tomto okně. Webové Lazurio stav ukáže, ale nic nezapne.",
     offNotice:
@@ -754,7 +754,7 @@ const en: Text = {
     title: "Agent Desktop",
     computer: "This computer",
     computerLead:
-      "A switch that is on gives agents from that Environment full control of this computer: they see the screen, move the real mouse and type on the keyboard. It stays on until you turn it off, also after the computer restarts. While an agent works, a bar with Stop is at the top of the window.",
+      "A switch that is on gives agents from that Environment full control of this computer: they see the screen, move the real mouse and type on the keyboard. It stays on until you turn it off, also after the computer restarts. The agent works with what is on the screen, including whatever window is on top. Close what it should not see first. While an agent works, a bar with Stop is at the top of the window.",
     computerHelp:
       "An agent works the way you do: it moves the pointer, clicks, drags and types into the window in front. While an agent works on the computer, do not use it yourself, or stop the agent first. Stop ends its work at any time, in the bar at the top of the window and in the notification area; the switch stays on. A switch that is on stays on until you turn it off here: the app starts when you sign in to the computer and connects by itself. When it cannot connect, the switch shows why and a notice comes. The switches are only in this window. The web Lazurio shows their state but turns nothing on.",
     offNotice:
