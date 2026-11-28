@@ -1288,6 +1288,84 @@ describe("AuthClient.networks", () => {
     organizations: [{ id: "4b6a8c1e-0000-4000-8000-000000000001" }],
   };
 
+  // A personal network: no Organization, the base host of the person's Personal Environment.
+  const PERSONAL = {
+    tailnet: "personal-net",
+    controlUrl: "https://headscale.personal.lazurio.io",
+    domains: ["ada.personal.lazurio.io"],
+  };
+
+  it.effect("takes a personal network beside the Organizations' ones, or alone", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.networksBody = {
+          schema: "lazurio.network-directory.v1",
+          networks: [{ ...NETWORK, domains: ["example-org.lazurio.io"] }],
+          personalNetworks: [PERSONAL],
+        };
+        const both = yield* auth.networks;
+        assert.deepStrictEqual(both, [
+          {
+            tailnet: NETWORK.tailnet,
+            controlUrl: NETWORK.controlUrl,
+            domains: ["example-org.lazurio.io"],
+          },
+          PERSONAL,
+        ]);
+        // As TailnetDirectory takes them: both join, each routed by its own suffix.
+        const directory = yield* TailnetDirectory.fromText(textOf(both), "Desktop-1");
+        assert.deepStrictEqual(directory.refused, []);
+        assert.deepStrictEqual(
+          directory.tailnets.map(({ tailnet, domains }) => [tailnet, domains]),
+          [
+            ["example-org", ["example-org.lazurio.io"]],
+            ["personal-net", ["ada.personal.lazurio.io"]],
+          ],
+        );
+        // A person outside every Organization, with only a Personal Environment.
+        fake.settings.networksBody = {
+          schema: "lazurio.network-directory.v1",
+          networks: [],
+          personalNetworks: [PERSONAL],
+        };
+        assert.deepStrictEqual(yield* auth.networks, [PERSONAL]);
+      }),
+    ),
+  );
+
+  it.effect("never routes a personal network without suffixes or with a taken name", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        // Without domains: NetworkDirectory keeps the last complete list.
+        fake.settings.networksBody = {
+          schema: "lazurio.network-directory.v1",
+          networks: [],
+          personalNetworks: [{ tailnet: PERSONAL.tailnet, controlUrl: PERSONAL.controlUrl }],
+        };
+        assert.deepStrictEqual(unroutable(yield* auth.networks), ["personal-net"]);
+        // The name of an Organization's network: TailnetDirectory refuses the second entry, so
+        // the list is not taken (NetworkDirectory.follow).
+        fake.settings.networksBody = {
+          schema: "lazurio.network-directory.v1",
+          networks: [{ ...NETWORK, domains: ["example-org.lazurio.io"] }],
+          personalNetworks: [{ ...PERSONAL, tailnet: NETWORK.tailnet }],
+        };
+        const directory = yield* TailnetDirectory.fromText(
+          textOf(yield* auth.networks),
+          "Desktop-1",
+        );
+        assert.deepStrictEqual(
+          directory.refused.map((entry) => entry.reason),
+          ["an earlier entry has the same name"],
+        );
+      }),
+    ),
+  );
+
   it.effect("reads the person's networks with a token of exactly lazurio-network-directory", () =>
     withHarness(({ fake, opened, client }) =>
       Effect.gen(function* () {
