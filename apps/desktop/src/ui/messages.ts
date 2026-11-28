@@ -186,7 +186,8 @@ export interface DeviceText {
   // What the switch turns on, said in the window itself: full control, mouse and keyboard included.
   readonly computerLead: string;
   readonly computerHelp: string;
-  // A system notice: a switch went off by itself, or one left on waits for macOS's permissions.
+  // A system notice: a switch did not connect (its consent stays on), or one left on waits for
+  // macOS's permissions.
   readonly offNotice: string;
   readonly permissionsNotice: string;
   // A system notice: the Mac's start at sign-in could not be set (MacLoginItem.ts).
@@ -442,7 +443,7 @@ const cs: Text = {
     computerHelp:
       "Agent pracuje jako vy: hýbe kurzorem, kliká, táhne a píše do okna, které je vpředu. Když na počítači pracuje agent, sami na něm nepracujte, nebo agenta nejdřív zastavte. Zastavit ukončí jeho práci kdykoli, v liště nahoře v okně i v oznamovací oblasti; vypínač nechá zapnutý. Zapnutý vypínač platí, dokud ho tady nevypnete: aplikace se spouští po přihlášení k počítači a připojí se sama. Když se připojit nemůže, vypínač ukáže proč a přijde upozornění. Vypínače jsou jen v tomto okně. Webové Lazurio stav ukáže, ale nic nezapne.",
     offNotice:
-      "Agent Desktop se k Prostředí {name} nepřipojil a vypínač je vypnutý. Otevřete okno Agent Desktop, uvidíte proč.",
+      "Agent Desktop se k Prostředí {name} nepřipojil. Vypínač zůstává zapnutý, dokud ho nevypnete, a aplikace se připojí znovu při dalším spuštění. Otevřete okno Agent Desktop, uvidíte proč.",
     permissionsNotice:
       "Agent Desktop se k Prostředí {name} nepřipojí, dokud macOS nepovolí Zpřístupnění a Nahrávání obrazovky. Otevřete okno Agent Desktop.",
     loginItemFailed: `${APP_NAME} se po přihlášení k Macu sama nespustí, protože se to nepodařilo nastavit. Zapnuté vypínače se připojí, až ji otevřete.`,
@@ -757,7 +758,7 @@ const en: Text = {
     computerHelp:
       "An agent works the way you do: it moves the pointer, clicks, drags and types into the window in front. While an agent works on the computer, do not use it yourself, or stop the agent first. Stop ends its work at any time, in the bar at the top of the window and in the notification area; the switch stays on. A switch that is on stays on until you turn it off here: the app starts when you sign in to the computer and connects by itself. When it cannot connect, the switch shows why and a notice comes. The switches are only in this window. The web Lazurio shows their state but turns nothing on.",
     offNotice:
-      "Agent Desktop did not connect to the Environment {name}, and its switch is off. Open the Agent Desktop window to see why.",
+      "Agent Desktop did not connect to the Environment {name}. Its switch stays on until you turn it off, and the app connects again at its next start. Open the Agent Desktop window to see why.",
     permissionsNotice:
       "Agent Desktop does not connect to the Environment {name} until macOS allows Accessibility and Screen Recording. Open the Agent Desktop window.",
     loginItemFailed: `${APP_NAME} does not start by itself when you sign in to the Mac, because that could not be set. The switches that are on connect once you open it.`,

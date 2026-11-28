@@ -506,11 +506,15 @@ describe("Agent Desktop's switch", () => {
     await shell
       .locator(`[data-device-switch="${ENVIRONMENT}"] [data-switch-problem="signed-out"]`)
       .waitFor();
-    // The notice comes before the window shows the reason.
+    // The notice comes before the window shows the reason. It says the consent stays: the switch
+    // is still on and connects again at the next start, never that it is off.
+    const notice = output.join("").slice(from);
     assert.include(
-      output.join("").slice(from),
+      notice,
       "lazurio-app-e2e notice Agent Desktop did not connect to the Environment",
     );
+    assert.include(notice, "Its switch stays on until you turn it off");
+    assert.notInclude(notice, "switch is off");
     assert.notInclude(output.join("").slice(from), "system-browser");
     assert.strictEqual(await shell.locator("[data-device-add]").count(), 0);
     // Off with its problem, the switch still shows the consent, which lasts until revoked.
