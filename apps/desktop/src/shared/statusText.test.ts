@@ -72,6 +72,7 @@ describe("statusText", () => {
         "  lazurio-tailnet: ready 0.1.0-nightly.20261118.17",
         "  lazurio-device: failed",
         "Page: failed (-111)",
+        "Log file: %APPDATA%\\Lazurio App\\logs\\main.log",
         "Agent Desktop: ready; account signed-in; agent working",
         "  Environment 1: off (auth: unknown-environment); channel off",
         "",

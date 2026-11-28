@@ -53,6 +53,7 @@ import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as LocalScheme from "./LocalScheme.ts";
+import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
@@ -533,6 +534,10 @@ const program = Effect.gen(function* () {
     yield* Effect.logInfo("the app already runs; its window shows");
     return;
   }
+  // The log also in a file a person can send (LogFile.ts), once this start holds the data folder.
+  LogFile.teeProcessOutput(
+    LogFile.rotatingLog(path.join(Electron.app.getPath("userData"), LogFile.LOG_FOLDER)),
+  );
   // `--quit` with no app running has nothing to quit, and starts none.
   if (Lifecycle.secondStart(process.argv) === "quit") {
     yield* Effect.logInfo("--quit, and the app does not run");
