@@ -1612,7 +1612,12 @@ describe.skipIf(CASES_PATH === undefined)(
             }
             assert.isTrue(Result.isSuccess(outcome), read.id);
             if (!Result.isSuccess(outcome)) continue;
-            const answered = (read.expected.body as { networks: Array<ContractNetwork> }).networks;
+            // The Organizations' networks and the personal ones, as the app joins them.
+            const body = read.expected.body as {
+              networks: Array<ContractNetwork>;
+              personalNetworks?: Array<ContractNetwork>;
+            };
+            const answered = [...body.networks, ...(body.personalNetworks ?? [])];
             // A network answered without its zones keeps the last complete list
             // (NetworkDirectory.follow), so it is never routed by a guessed suffix.
             const shared = answered.filter(
