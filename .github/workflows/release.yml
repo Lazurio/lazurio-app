@@ -185,6 +185,9 @@ jobs:
               export APPLE_API_KEY="$RUNNER_TEMP/notary-key.p8"
               printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
               chmod 600 "$APPLE_API_KEY"
+              # electron-builder imports CSC_LINK into a temporary keychain of its own and finds the
+              # identity only by discovery, which then searches that keychain alone (review of #131).
+              export CSC_IDENTITY_AUTO_DISCOVERY=true
               # Squirrel.Mac installs only a signed update, so only a signed build updates itself.
               sign=(-c.mac.notarize=true -c.extraMetadata.macSelfUpdate=true)
               echo "Mac: Developer ID with hardened runtime, notarized, self-updating"
@@ -228,6 +231,7 @@ jobs:
         env:
           SIGNED_MAC: ${{ runner.os == 'macOS' && secrets.CSC_LINK != '' && secrets.APPLE_API_KEY_P8 != '' }}
           SIGNED_WINDOWS: ${{ runner.os == 'Windows' && vars.AZURE_SIGNING_ENDPOINT != '' }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           case "${{ matrix.name }}" in
@@ -236,6 +240,13 @@ jobs:
             *) app="" ;;
           esac
           if [[ "$SIGNED_MAC" == "true" ]]; then
+            # A build that skipped the Developer ID would pass codesign with its ad hoc signature:
+            # the run fails unless Lazurio's team signed it.
+            details=$(codesign --display --verbose=2 "$app" 2>&1)
+            grep -q "^Authority=Developer ID Application: " <<<"$details" ||
+              { echo "not signed with a Developer ID Application certificate"; exit 1; }
+            grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details" ||
+              { echo "signed by another team than APPLE_TEAM_ID"; exit 1; }
             codesign --verify --deep --strict --verbose=2 "$app"
             spctl --assess --type execute --verbose=4 "$app"
             xcrun stapler validate "$app"

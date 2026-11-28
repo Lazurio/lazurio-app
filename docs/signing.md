@@ -36,7 +36,7 @@ They live in the GitHub Environment **`lazurio-app-signing`** of `Lazurio/lazuri
   - The notary key exists as a file only on the runner, during the Package step.
 - **A Windows build signs** only when `AZURE_SIGNING_ENDPOINT` exists. It signs in to Azure with GitHub's OIDC token (`azure/login`) and holds no client secret.
 - **The Signature step proves a signed build:**
-  - on a Mac, `codesign --verify --deep --strict`, `spctl --assess` and `xcrun stapler validate`;
+  - on a Mac, that the authority is a Developer ID Application of the team `APPLE_TEAM_ID`, then `codesign --verify --deep --strict`, `spctl --assess` and `xcrun stapler validate`. A build that kept its ad hoc signature fails the run;
   - on Windows, `Get-AuthenticodeSignature` on the installer.
 
 ## What the Apple account holder does
