@@ -396,16 +396,8 @@ describe("bundleEngine", () => {
 });
 
 describe("pinEngine", () => {
-  const pendingLock = () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      return yield* decodeEngineLock(
-        yield* fileSystem.readFileString(
-          path.resolve(import.meta.dirname, "..", "..", "helpers", "device", "engine.lock"),
-        ),
-      );
-    });
+  // A pending lock of its own, whatever helpers/device/engine.lock pins now.
+  const pendingLock = () => decodeEngineLock(JSON.stringify(PENDING_LOCK));
 
   it.effect("refuses to pin an archive without the files the lock names", () =>
     provided(
