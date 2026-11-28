@@ -3,37 +3,55 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The same synchronous writer's paths.
 import * as NodePath from "node:path";
 
-// The main process's log also in `logs/main.log` in the app's data folder, since a start from the
-// Dock, Finder or the Start menu loses stdout and stderr. It turns over at MAX_BYTES, keeps KEPT
-// older files, and every line passes redact, so no token or sign-in return reaches the file.
+// The main process's JavaScript log also in `logs/main.log` in the app's data folder, since a start
+// from the Dock, Finder or the Start menu loses stdout and stderr. Whole lines only, each redacted
+// and at most MAX_BYTES; the file turns over at MAX_BYTES and keeps KEPT older files.
 
 export const LOG_FOLDER = "logs";
 export const LOG_FILE = "main.log";
 const MAX_BYTES = 1_000_000;
 const KEPT = 3;
+const TRUNCATED = " <truncated>\n";
 
-// What looks like a secret or a sign-in's return: a bearer token, a JWT, the code, state, token or
-// hand-over of a query or JSON field, and a value of 40 or more base64url characters.
+const KEYS =
+  "code|state|session_state|token|access_token|refresh_token|id_token|handOver|hand_over|password|secret";
+
+// What looks like a secret or a sign-in's return: a bearer token, a JWT, the code, state, token,
+// hand-over, password or secret of a query or a JSON or quoted field (its whole value), and any
+// value of 40 or more base64url characters.
 const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer <redacted>"],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/gu, "<redacted-jwt>"],
   [
-    /\b(code|state|session_state|token|access_token|refresh_token|id_token|handOver|hand_over|password|secret)(["']?\s*[=:]\s*["']?)[^\s&"',}]+/giu,
-    "$1$2<redacted>",
+    new RegExp(
+      `\\b(${KEYS})(["']?\\s*[=:]\\s*)("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')`,
+      "giu",
+    ),
+    '$1$2"<redacted>"',
   ],
+  [new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)(?!["'<])[^\\s&"',}\\]]+`, "giu"), "$1$2<redacted>"],
   [/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])/gu, "<redacted>"],
 ];
 
 export const redact = (line: string): string =>
   SECRETS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), line);
 
+// A record cut to `maxBytes`, marked as cut.
+const bounded = (record: string, maxBytes: number): string => {
+  const bytes = Buffer.from(record);
+  if (bytes.length <= maxBytes) return record;
+  const room = Math.max(0, maxBytes - Buffer.byteLength(TRUNCATED));
+  return `${bytes.subarray(0, room).toString("utf8").replace(/�+$/u, "")}${TRUNCATED}`;
+};
+
 export interface RotatingLog {
   readonly file: string;
-  readonly write: (text: string) => void;
+  // Appends one whole record, redacted and bounded.
+  readonly write: (record: string) => void;
 }
 
-// Appends to `<folder>/main.log`, turning it over to main.1.log … main.<kept>.log once it would
-// pass `maxBytes`. A file that cannot be written changes nothing for the app.
+// Appends to `<folder>/main.log`, turning it over to main.1.log … main.<kept>.log before a record
+// would pass `maxBytes`. A file that cannot be written changes nothing for the app.
 export const rotatingLog = (folder: string, maxBytes = MAX_BYTES, kept = KEPT): RotatingLog => {
   const file = NodePath.join(folder, LOG_FILE);
   const older = (index: number) => NodePath.join(folder, `main.${index}.log`);
@@ -54,8 +72,8 @@ export const rotatingLog = (folder: string, maxBytes = MAX_BYTES, kept = KEPT): 
   };
   return {
     file,
-    write: (text) => {
-      const line = redact(text);
+    write: (record) => {
+      const line = bounded(redact(record), maxBytes);
       const size = Buffer.byteLength(line);
       try {
         if (bytes > 0 && bytes + size > maxBytes) turnOver();
@@ -68,14 +86,60 @@ export const rotatingLog = (folder: string, maxBytes = MAX_BYTES, kept = KEPT): 
   };
 };
 
-// Sends everything the process writes to stdout and stderr also to the log file, each line with
-// the process's PID, so the run that starts again after a change of networks is told apart.
+// Collects one stream's writes into whole lines, so a secret split across writes is redacted as
+// one; a line longer than `maxBytes` goes out cut, and what is left is written at the end.
+export const lineWriter = (
+  emit: (line: string) => void,
+  maxBytes = MAX_BYTES,
+): { readonly push: (chunk: string) => void; readonly flush: () => void } => {
+  let pending = "";
+  return {
+    push: (chunk) => {
+      pending += chunk;
+      let end = pending.indexOf("\n");
+      while (end !== -1) {
+        emit(pending.slice(0, end + 1));
+        pending = pending.slice(end + 1);
+        end = pending.indexOf("\n");
+      }
+      if (Buffer.byteLength(pending) > maxBytes) {
+        emit(`${pending}\n`);
+        pending = "";
+      }
+    },
+    flush: () => {
+      if (pending !== "") emit(`${pending}\n`);
+      pending = "";
+    },
+  };
+};
+
+// Sends what the main process's JavaScript writes to stdout and stderr also to the log file, each
+// line with the process's PID, so the run that starts again after a change of networks is told
+// apart. Native code writing to the descriptors directly does not pass here.
 export const teeProcessOutput = (log: RotatingLog): void => {
   for (const stream of [process.stdout, process.stderr]) {
+    const lines = lineWriter((line) => log.write(`[${process.pid}] ${line}`));
     const write = stream.write.bind(stream) as (...args: Array<unknown>) => boolean;
     stream.write = ((chunk: unknown, ...rest: Array<unknown>) => {
-      log.write(`[${process.pid}] ${String(chunk)}`);
+      lines.push(typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString());
       return write(chunk, ...rest);
     }) as typeof stream.write;
+    process.once("exit", lines.flush);
   }
+};
+
+// Where the log lies, for Copy status, without the user's name: the actual file under the app's
+// data path, its start written as %APPDATA% on Windows or ~ for the home folder.
+export const displayPath = (
+  file: string,
+  places: { readonly home: string; readonly appData: string; readonly platform: string },
+): string => {
+  const under = (root: string) =>
+    root !== "" && (file === root || file.startsWith(`${root}/`) || file.startsWith(`${root}\\`));
+  if (places.platform === "win32" && under(places.appData)) {
+    return `%APPDATA%${file.slice(places.appData.length)}`;
+  }
+  if (under(places.home)) return `~${file.slice(places.home.length)}`;
+  return file;
 };

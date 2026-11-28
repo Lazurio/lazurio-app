@@ -535,9 +535,13 @@ const program = Effect.gen(function* () {
     return;
   }
   // The log also in a file a person can send (LogFile.ts), once this start holds the data folder.
-  LogFile.teeProcessOutput(
-    LogFile.rotatingLog(path.join(Electron.app.getPath("userData"), LogFile.LOG_FOLDER)),
-  );
+  const log = LogFile.rotatingLog(path.join(Electron.app.getPath("userData"), LogFile.LOG_FOLDER));
+  LogFile.teeProcessOutput(log);
+  const logFileShown = LogFile.displayPath(log.file, {
+    home: Electron.app.getPath("home"),
+    appData: Electron.app.getPath("appData"),
+    platform: yield* HostProcess.Platform,
+  });
   // `--quit` with no app running has nothing to quit, and starts none.
   if (Lifecycle.secondStart(process.argv) === "quit") {
     yield* Effect.logInfo("--quit, and the app does not run");
@@ -1121,6 +1125,7 @@ const program = Effect.gen(function* () {
       statusText({
         appName: APP_NAME,
         platform,
+        logFile: logFileShown,
         status: status(),
         device: deviceControls.current(),
         at: DateTime.formatIso(now),

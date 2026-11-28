@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { LOG_FILE, redact, rotatingLog } from "./LogFile.ts";
+import { displayPath, LOG_FILE, lineWriter, redact, rotatingLog } from "./LogFile.ts";
 
 describe("LogFile.redact", () => {
   it("removes tokens, JWTs, sign-in returns and hand-overs", () => {
@@ -30,6 +30,15 @@ describe("LogFile.redact", () => {
       assert.notInclude(clean, "Zz09_-".repeat(8), line);
       assert.include(clean, "redacted", line);
     }
+  });
+
+  it("removes the whole quoted value of a secret field", () => {
+    assert.strictEqual(
+      redact(`{"password":"alpha beta","name":"ada"}`),
+      `{"password":"<redacted>","name":"ada"}`,
+    );
+    assert.strictEqual(redact("secret: 'one two three'"), `secret: "<redacted>"`);
+    assert.strictEqual(redact(`{"token": "a\\"b c"}`), `{"token": "<redacted>"}`);
   });
 
   it("keeps the log's ordinary words, network names and codes", () => {
@@ -68,5 +77,82 @@ describe("LogFile.RotatingLog", () => {
     } finally {
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }
+  });
+});
+
+const inFolder = (test: (folder: string) => void) => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lazurio-log-"));
+  try {
+    test(folder);
+  } finally {
+    NodeFS.rmSync(folder, { recursive: true, force: true });
+  }
+};
+
+describe("LogFile.lineWriter", () => {
+  it("redacts a secret split across writes, as the file holds it", () => {
+    inFolder((folder) => {
+      const log = rotatingLog(folder);
+      const lines = lineWriter(log.write);
+      for (const chunk of ["auth: token", "=demo-", "secret and more\n", "pass", "word: hunter2"]) {
+        lines.push(chunk);
+      }
+      lines.flush();
+      const text = NodeFS.readFileSync(log.file, "utf8");
+      assert.notInclude(text, "demo-secret");
+      assert.notInclude(text, "hunter2");
+      assert.strictEqual(text, "auth: token=<redacted> and more\npassword: <redacted>\n");
+    });
+  });
+
+  it("writes a quoted secret of a JSON line whole into the file", () => {
+    inFolder((folder) => {
+      const log = rotatingLog(folder);
+      const lines = lineWriter(log.write);
+      lines.push(`{"password":"alpha `);
+      lines.push(`beta"}\n`);
+      assert.strictEqual(NodeFS.readFileSync(log.file, "utf8"), `{"password":"<redacted>"}\n`);
+    });
+  });
+});
+
+describe("LogFile bounds", () => {
+  it("cuts a record longer than the limit, also into an empty file", () => {
+    inFolder((folder) => {
+      const log = rotatingLog(folder, 100, 2);
+      log.write(`${"x ".repeat(80)}\n`);
+      const text = NodeFS.readFileSync(log.file, "utf8");
+      assert.isAtMost(Buffer.byteLength(text), 100);
+      assert.isTrue(text.endsWith("<truncated>\n"));
+    });
+  });
+});
+
+describe("LogFile.displayPath", () => {
+  it("writes the home folder as ~ and Windows' application data as %APPDATA%", () => {
+    assert.strictEqual(
+      displayPath("/home/ada/xdg/Lazurio App/logs/main.log", {
+        home: "/home/ada",
+        appData: "/home/ada/xdg",
+        platform: "linux",
+      }),
+      "~/xdg/Lazurio App/logs/main.log",
+    );
+    assert.strictEqual(
+      displayPath("/srv/data/Lazurio App/logs/main.log", {
+        home: "/home/ada",
+        appData: "/srv/data",
+        platform: "linux",
+      }),
+      "/srv/data/Lazurio App/logs/main.log",
+    );
+    assert.strictEqual(
+      displayPath("C:\\Users\\ada\\AppData\\Roaming\\Lazurio App\\logs\\main.log", {
+        home: "C:\\Users\\ada",
+        appData: "C:\\Users\\ada\\AppData\\Roaming",
+        platform: "win32",
+      }),
+      "%APPDATA%\\Lazurio App\\logs\\main.log",
+    );
   });
 });

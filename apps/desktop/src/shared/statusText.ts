@@ -7,6 +7,8 @@ import type { AppStatus, DeviceStatus } from "./bridge.ts";
 export const statusText = (options: {
   readonly appName: string;
   readonly platform: string;
+  // Where the main process's log lies, without the user's name (LogFile.displayPath).
+  readonly logFile: string;
   readonly status: AppStatus;
   readonly device: DeviceStatus;
   // When the status was copied, as an ISO 8601 time.
@@ -40,7 +42,7 @@ export const statusText = (options: {
         : `  ${helper.name}: failed`,
     ),
     `Page: ${pageLine(status.page)}`,
-    `Log file: ${logFileOf(options.platform)}`,
+    `Log file: ${options.logFile}`,
     `Agent Desktop: ${device.state}; account ${device.account}; agent ${agentLine(device.agent)}`,
     // Each Environment by its place in the list, never by its host.
     ...device.switches.map(
@@ -63,18 +65,6 @@ const networkListLine = (status: AppStatus): string => {
   const http = problem.status === undefined ? "" : `, HTTP ${problem.status}`;
   const names = problem.tailnets.length === 0 ? "" : `: ${problem.tailnets.join(", ")}`;
   return `${status.tailnetSource}; not read (${problem.code}${http}${names})`;
-};
-
-// Where the main process's log lies (main/LogFile.ts), written without the user's name.
-const logFileOf = (platform: string): string => {
-  switch (platform) {
-    case "darwin":
-      return "~/Library/Application Support/Lazurio App/logs/main.log";
-    case "win32":
-      return "%APPDATA%\\Lazurio App\\logs\\main.log";
-    default:
-      return "~/.config/Lazurio App/logs/main.log";
-  }
 };
 
 const updateLine = (state: AppStatus["updates"]["state"]): string => {
