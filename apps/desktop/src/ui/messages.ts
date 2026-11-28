@@ -526,7 +526,8 @@ const cs: Text = {
     problems: {
       signInFailed: "Přihlášení se nedokončilo.",
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
-      unknownEnvironment: "Lazurio toto Prostředí pro ovládání počítače nezná.",
+      unknownEnvironment:
+        "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních Prostředí to zatím nejde.",
       notPermitted: "Toto Prostředí není přiřazené vám.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
@@ -858,7 +859,8 @@ const en: Text = {
     problems: {
       signInFailed: "The sign-in did not finish.",
       signedOut: "Your sign-in to your Lazurio account ended.",
-      unknownEnvironment: "Lazurio does not know this Environment for using a computer.",
+      unknownEnvironment:
+        "Lazurio does not know this Environment for using a computer. Personal Environments cannot do this yet.",
       notPermitted: "This Environment is not assigned to you.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
