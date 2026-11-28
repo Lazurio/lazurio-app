@@ -55,8 +55,14 @@ impl EngineSpec {
         };
         Some(Self {
             program: helper.parent()?.join(name),
-            // Physical input: the engine moves the pointer, clicks and types.
-            args: vec!["mcp".to_owned(), "--headed".to_owned()],
+            // Physical input: the engine moves the pointer, clicks and types. Input aimed at screen
+            // coordinates must name its app, and lands only in that app's window
+            // (Lazurio/agent-desktop#10): never in another window that covers it.
+            args: vec![
+                "mcp".to_owned(),
+                "--headed".to_owned(),
+                "--require-target-for-coordinates".to_owned(),
+            ],
             env: Vec::new(),
             physical_input: true,
         })
@@ -472,7 +478,7 @@ mod tests {
                 "agent-desktop"
             }
         );
-        assert_eq!(spec.args, ["mcp", "--headed"]);
+        assert_eq!(spec.args, ["mcp", "--headed", "--require-target-for-coordinates"]);
         assert!(spec.physical_input);
         assert_eq!(spec.env, Vec::<(String, String)>::new());
     }
