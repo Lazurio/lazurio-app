@@ -29,6 +29,10 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
     ),
     '$1$2"<redacted>"',
   ],
+  [
+    new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)["'](?:[^"'\\\\\\n]|\\\\.)*(?=\\n?$)`, "giu"),
+    '$1$2"<redacted>',
+  ],
   [new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)(?!["'<])[^\\s&"',}\\]]+`, "giu"), "$1$2<redacted>"],
   [/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])/gu, "<redacted>"],
 ];
@@ -87,29 +91,41 @@ export const rotatingLog = (folder: string, maxBytes = MAX_BYTES, kept = KEPT): 
 };
 
 // Collects one stream's writes into whole lines, so a secret split across writes is redacted as
-// one; a line longer than `maxBytes` goes out cut, and what is left is written at the end.
+// one. A line that grows past `maxBytes` is left out whole, up to its newline, with a note in its
+// place, since a part of it could hold a secret cut in two. What is left at the end is written.
 export const lineWriter = (
   emit: (line: string) => void,
   maxBytes = MAX_BYTES,
 ): { readonly push: (chunk: string) => void; readonly flush: () => void } => {
   let pending = "";
+  let discarding = false;
+  const leftOut = () => emit(`<a line longer than ${maxBytes} bytes, left out>\n`);
   return {
     push: (chunk) => {
-      pending += chunk;
-      let end = pending.indexOf("\n");
+      let rest = chunk;
+      let end = rest.indexOf("\n");
       while (end !== -1) {
-        emit(pending.slice(0, end + 1));
-        pending = pending.slice(end + 1);
-        end = pending.indexOf("\n");
-      }
-      if (Buffer.byteLength(pending) > maxBytes) {
-        emit(`${pending}\n`);
+        if (discarding) {
+          discarding = false;
+        } else {
+          emit(pending + rest.slice(0, end + 1));
+        }
         pending = "";
+        rest = rest.slice(end + 1);
+        end = rest.indexOf("\n");
+      }
+      if (discarding) return;
+      pending += rest;
+      if (Buffer.byteLength(pending) > maxBytes) {
+        pending = "";
+        discarding = true;
+        leftOut();
       }
     },
     flush: () => {
-      if (pending !== "") emit(`${pending}\n`);
+      if (!discarding && pending !== "") emit(`${pending}\n`);
       pending = "";
+      discarding = false;
     },
   };
 };

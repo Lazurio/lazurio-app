@@ -116,6 +116,41 @@ describe("LogFile.lineWriter", () => {
   });
 });
 
+describe("LogFile.lineWriter with a line past the limit", () => {
+  it("leaves out the whole line, so a secret split after the limit never reaches the file", () => {
+    inFolder((folder) => {
+      const log = rotatingLog(folder);
+      const lines = lineWriter(log.write, 100);
+      lines.push(`${"x ".repeat(60)}password=`);
+      lines.push("demo-secret and the rest\n");
+      lines.push(`{"password":"abc${"y".repeat(200)}`);
+      lines.push(`def ghi"}\n`);
+      lines.push("next line\n");
+      lines.flush();
+      const text = NodeFS.readFileSync(log.file, "utf8");
+      assert.notInclude(text, "demo-secret");
+      assert.notInclude(text, "abc");
+      assert.notInclude(text, "ghi");
+      assert.strictEqual(
+        text,
+        "<a line longer than 100 bytes, left out>\n".repeat(2) + "next line\n",
+      );
+    });
+  });
+
+  it("redacts a quoted secret that the end of the run leaves open", () => {
+    inFolder((folder) => {
+      const log = rotatingLog(folder);
+      const lines = lineWriter(log.write);
+      lines.push(`auth: password="abc def`);
+      lines.flush();
+      const text = NodeFS.readFileSync(log.file, "utf8");
+      assert.notInclude(text, "abc");
+      assert.strictEqual(text, `auth: password="<redacted>\n`);
+    });
+  });
+});
+
 describe("LogFile bounds", () => {
   it("cuts a record longer than the limit, also into an empty file", () => {
     inFolder((folder) => {
