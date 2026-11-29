@@ -32,6 +32,8 @@ import {
   type PageOutcome,
   type UpdatesOffReason,
 } from "../shared/bridge.ts";
+import { networkBarShown, type NetworksProblem } from "../shared/networkBar.ts";
+import { networkHelpOf } from "../ui/networkSentences.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
@@ -51,6 +53,7 @@ import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as LocalScheme from "./LocalScheme.ts";
+import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
@@ -531,6 +534,14 @@ const program = Effect.gen(function* () {
     yield* Effect.logInfo("the app already runs; its window shows");
     return;
   }
+  // The log also in a file a person can send (LogFile.ts), once this start holds the data folder.
+  const log = LogFile.rotatingLog(path.join(Electron.app.getPath("userData"), LogFile.LOG_FOLDER));
+  LogFile.teeProcessOutput(log);
+  const logFileShown = LogFile.displayPath(log.file, {
+    home: Electron.app.getPath("home"),
+    appData: Electron.app.getPath("appData"),
+    platform: yield* HostProcess.Platform,
+  });
   // `--quit` with no app running has nothing to quit, and starts none.
   if (Lifecycle.secondStart(process.argv) === "quit") {
     yield* Effect.logInfo("--quit, and the app does not run");
@@ -877,8 +888,11 @@ const program = Effect.gen(function* () {
   let account = yield* auth.state;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
-  // Set when the latest read of the person's networks failed for another reason.
-  let networksNotRead = false;
+  // Why the latest read of the person's networks was not taken, and which networks of the latest
+  // read are routed by their control server's suffix or left out.
+  let networksProblem: NetworksProblem | null = null;
+  let networksByControlServer: ReadonlyArray<string> = [];
+  let networksSkipped: ReadonlyArray<string> = [];
   const status = (): AppStatus => ({
     appVersion: Electron.app.getVersion(),
     generation: "GEN4",
@@ -887,16 +901,25 @@ const program = Effect.gen(function* () {
     networkMissing: joining.networkMissing,
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
-    networksNotRead,
+    networksProblem,
+    networksByControlServer,
+    networksSkipped,
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
     page,
   });
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
+  let barShown = false;
   const broadcastStatus = () => {
+    const current = status();
     for (const contents of Hardening.localViews()) {
-      contents.send(STATUS_CHANGED_CHANNEL, status());
+      contents.send(STATUS_CHANGED_CHANNEL, current);
+    }
+    // The bar takes height only while it says something (networkBarShown).
+    if (networkBarShown(current) !== barShown) {
+      barShown = !barShown;
+      if (Option.isSome(windowControls)) windowControls.value.relayout();
     }
   };
   yield* Effect.acquireRelease(
@@ -914,7 +937,7 @@ const program = Effect.gen(function* () {
         signInAddress.clear();
         if (state === "signedOut") {
           needsSignIn = false;
-          networksNotRead = false;
+          networksProblem = null;
         }
         broadcastStatus();
       }),
@@ -931,8 +954,12 @@ const program = Effect.gen(function* () {
       computer: NodeOS.hostname(),
       onRead: (outcome) =>
         Effect.sync(() => {
-          if (outcome !== "not-read") needsSignIn = outcome === "needs-sign-in";
-          networksNotRead = outcome === "not-read";
+          if (outcome.kind !== "not-read") needsSignIn = outcome.kind === "needs-sign-in";
+          networksProblem = outcome.kind === "not-read" ? outcome.problem : null;
+          if (outcome.kind === "read") {
+            networksByControlServer = outcome.byControlServer;
+            networksSkipped = outcome.skipped;
+          }
           broadcastStatus();
         }),
       // A new list starts the app again once no agent works, with the run's one restart.
@@ -1098,6 +1125,7 @@ const program = Effect.gen(function* () {
       statusText({
         appName: APP_NAME,
         platform,
+        logFile: logFileShown,
         status: status(),
         device: deviceControls.current(),
         at: DateTime.formatIso(now),
@@ -1114,8 +1142,7 @@ const program = Effect.gen(function* () {
       const options = {
         type: "info" as const,
         title: APP_NAME,
-        message: text.page.networkTitle,
-        detail: text.networkMissing,
+        ...networkHelpOf(status(), text),
       };
       if (Option.isSome(mainWindow) && !mainWindow.value.isDestroyed()) {
         await Electron.dialog.showMessageBox(mainWindow.value, options);
@@ -1239,7 +1266,7 @@ const program = Effect.gen(function* () {
         get view() {
           return agentBar();
         },
-        height: () => agentBarHeight(deviceControls.current(), joining.networkMissing),
+        height: () => agentBarHeight(deviceControls.current(), networkBarShown(status())),
       },
       // Called once the column's page has loaded: the bar's page follows it.
       showOnLoad: () => {

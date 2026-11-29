@@ -41,7 +41,7 @@ import {
   type HandOver,
 } from "./AuthClient.ts";
 import { openOrOffer } from "./BrowserOpen.ts";
-import { textOf, unroutable } from "./NetworkDirectory.ts";
+import { routed, textOf, unroutable } from "./NetworkDirectory.ts";
 import type { Keystore } from "./NodeKeys.ts";
 import * as TailnetDirectory from "./TailnetDirectory.ts";
 
@@ -1312,7 +1312,8 @@ describe("AuthClient.networks", () => {
             controlUrl: NETWORK.controlUrl,
             domains: ["example-org.lazurio.io"],
           },
-          PERSONAL,
+          // Marked personal, so it is never routed by its control server's suffix.
+          { ...PERSONAL, personal: true },
         ]);
         // As TailnetDirectory takes them: both join, each routed by its own suffix.
         const directory = yield* TailnetDirectory.fromText(textOf(both), "Desktop-1");
@@ -1330,7 +1331,7 @@ describe("AuthClient.networks", () => {
           networks: [],
           personalNetworks: [PERSONAL],
         };
-        assert.deepStrictEqual(yield* auth.networks, [PERSONAL]);
+        assert.deepStrictEqual(yield* auth.networks, [{ ...PERSONAL, personal: true }]);
       }),
     ),
   );
@@ -1340,13 +1341,14 @@ describe("AuthClient.networks", () => {
       Effect.gen(function* () {
         const auth = yield* client();
         yield* signInThroughBrowser(auth, opened);
-        // Without domains: NetworkDirectory keeps the last complete list.
+        // Without domains: NetworkDirectory leaves it out (a personal network is never routed by
+        // its control server's suffix) and uses the others.
         fake.settings.networksBody = {
           schema: "lazurio.network-directory.v1",
           networks: [],
           personalNetworks: [{ tailnet: PERSONAL.tailnet, controlUrl: PERSONAL.controlUrl }],
         };
-        assert.deepStrictEqual(unroutable(yield* auth.networks), ["personal-net"]);
+        assert.deepStrictEqual(routed(yield* auth.networks).skipped, ["personal-net"]);
         // The name of an Organization's network: TailnetDirectory refuses the second entry, so
         // the list is not taken (NetworkDirectory.follow).
         fake.settings.networksBody = {
@@ -1592,7 +1594,7 @@ describe.skipIf(CASES_PATH === undefined)(
           const auth = yield* client();
           yield* signInThroughBrowser(auth, opened);
           const reads = yield* contractReads;
-          const unroutableCases: Array<string> = [];
+          const byControlServerCases: Array<string> = [];
           assert.isAbove(reads.length, 0);
           for (const read of reads) {
             fake.settings.networksStatus = read.expected.status;
@@ -1618,24 +1620,22 @@ describe.skipIf(CASES_PATH === undefined)(
               personalNetworks?: Array<ContractNetwork>;
             };
             const answered = [...body.networks, ...(body.personalNetworks ?? [])];
-            // A network answered without its zones keeps the last complete list
-            // (NetworkDirectory.follow), so it is never routed by a guessed suffix.
-            const shared = answered.filter(
-              (network) => network.domains === undefined || network.domains.length === 0,
-            );
+            // An Organization's network answered without its zones is routed by the one suffix of
+            // its control server (the contract's Required consumer proof) and keeps none out.
+            const zoneless = (network: ContractNetwork) =>
+              network.domains === undefined || network.domains.length === 0;
             assert.deepStrictEqual(
               unroutable(outcome.success),
-              shared.map((network) => network.tailnet),
+              answered.filter(zoneless).map((network) => network.tailnet),
               read.id,
             );
-            if (shared.length > 0) {
-              unroutableCases.push(read.id);
-              continue;
-            }
+            const routes = routed(outcome.success);
+            assert.deepStrictEqual(routes.skipped, [], read.id);
+            if (routes.byControlServer.length > 0) byControlServerCases.push(read.id);
             // The whole list, each network joined at its own control server and routed by the
-            // domains it answers.
+            // domains it answers, or by its control server's suffix.
             const directory = yield* TailnetDirectory.fromText(
-              textOf(outcome.success),
+              textOf(routes.networks),
               "Desktop-1",
             );
             assert.deepStrictEqual(directory.refused, [], read.id);
@@ -1647,14 +1647,18 @@ describe.skipIf(CASES_PATH === undefined)(
                 .map(({ tailnet, controlUrl, domains }) => ({
                   tailnet,
                   controlUrl,
-                  domains: domains ?? [],
+                  domains:
+                    domains === undefined || domains.length === 0
+                      ? [TailnetDirectory.controlServerSuffix(controlUrl)]
+                      : domains,
                 }))
                 .sort((a, b) => a.tailnet.localeCompare(b.tailnet)),
               read.id,
             );
           }
-          // The table's cases of a network with an Organization of unknown zone.
-          assert.deepStrictEqual(unroutableCases, [
+          // The table's cases of a network with an Organization of unknown zone: routed by its
+          // control server's suffix, beside the others.
+          assert.deepStrictEqual(byControlServerCases, [
             "a-network-with-an-organization-of-unknown-zone-answers-without-domains",
             "a-network-whose-zones-are-known-answers-them-beside-one-without",
           ]);

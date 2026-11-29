@@ -22,7 +22,9 @@ const STATUS: AppStatus = {
   networkMissing: false,
   tailnetSource: "policy",
   account: "signed-in",
-  networksNotRead: false,
+  networksProblem: null,
+  networksSkipped: [],
+  networksByControlServer: [],
   signInCopyable: false,
   updates: { channel: "latest", state: { phase: "ready", version: "0.1.1" } },
   page: { outcome: "failed", code: -111 },
@@ -52,6 +54,7 @@ describe("statusText", () => {
     const text = statusText({
       appName: "Lazurio App (Alpha)",
       platform: "win32",
+      logFile: "%APPDATA%\\Lazurio App\\logs\\main.log",
       status: STATUS,
       device: DEVICE,
       at: "2026-11-18T23:00:00.000Z",
@@ -65,10 +68,12 @@ describe("statusText", () => {
         "Networks:",
         "  example-org: running",
         "  other-org: stopped (no-keystore)",
+        "Network list: policy",
         "Helper programs:",
         "  lazurio-tailnet: ready 0.1.0-nightly.20261118.17",
         "  lazurio-device: failed",
         "Page: failed (-111)",
+        "Log file: %APPDATA%\\Lazurio App\\logs\\main.log",
         "Agent Desktop: ready; account signed-in; agent working",
         "  Environment 1: off (auth: unknown-environment); channel off",
         "",
@@ -82,10 +87,46 @@ describe("statusText", () => {
     assert.notInclude(text, "objects.githubusercontent.com");
   });
 
+  it("says why the account's network list was not read, and which networks it routes or leaves out", () => {
+    const lines = (status: AppStatus) =>
+      statusText({
+        appName: "Lazurio App",
+        platform: "darwin",
+        logFile: "~/logs/main.log",
+        status,
+        device: DEVICE,
+        at: "2026-11-28T21:40:00.000Z",
+      }).split("\n");
+    const account = { ...STATUS, tailnetSource: "lazurio-auth" as const };
+    assert.include(
+      lines({
+        ...account,
+        networksProblem: { code: "inconsistent", status: 503, tailnets: [] },
+      }),
+      "Network list: lazurio-auth; not read (inconsistent, HTTP 503)",
+    );
+    assert.include(
+      lines({
+        ...account,
+        networksProblem: { code: "refused", tailnets: ["twice-org"] },
+      }),
+      "Network list: lazurio-auth; not read (refused: twice-org)",
+    );
+    const read = lines({
+      ...account,
+      networksByControlServer: ["first-org"],
+      networksSkipped: ["second-org", "third-org"],
+    });
+    assert.include(read, "Network list: lazurio-auth");
+    assert.include(read, "  routed by the control server: first-org");
+    assert.include(read, "  left out, no addresses: second-org, third-org");
+  });
+
   it("names a failed update by its phase only, never by the updater's text", () => {
     const text = statusText({
       appName: "Lazurio App (Alpha)",
       platform: "win32",
+      logFile: "~/logs/main.log",
       status: {
         ...STATUS,
         updates: {

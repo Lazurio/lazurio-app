@@ -1,3 +1,4 @@
+import type { NetworksProblem } from "./networkBar.ts";
 import type { TabTitle } from "./tabTitle.ts";
 
 // The one contract between the app's local windows and its main process. Remote pages never see
@@ -248,9 +249,14 @@ export interface AppStatus {
   // Whether the app is signed in to Lazurio with its own client; needs-sign-in: signed in from
   // before the app asked for the person's networks, so a new sign-in grants them.
   readonly account: "signed-in" | "signed-out" | "needs-sign-in";
-  // The latest read of the person's networks failed (Auth out of reach, a refusal, or a list the
-  // app does not take whole); the last complete list stays.
-  readonly networksNotRead: boolean;
+  // Why the latest read of the person's networks was not taken; the last complete list stays.
+  readonly networksProblem: NetworksProblem | null;
+  // The networks of the latest read that Lazurio Auth answered without their zones and the app
+  // routes by their control server's suffix (Auth's docs/network-directory-read.md).
+  readonly networksByControlServer: ReadonlyArray<string>;
+  // The networks of the latest read the app left out: no zones and a control server of another
+  // form, or a personal network without its own suffixes. The others are used.
+  readonly networksSkipped: ReadonlyArray<string>;
   // The account's sign-in under way has handed its address to the browser, so it can be copied.
   readonly signInCopyable: boolean;
   readonly updates: UpdatesStatus;

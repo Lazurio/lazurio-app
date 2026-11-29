@@ -174,6 +174,9 @@ export interface DirectoryNetwork {
   readonly tailnet: string;
   readonly controlUrl: string;
   readonly domains?: ReadonlyArray<string>;
+  // A personal network (`personalNetworks`): routed only by its own domains, never by its control
+  // server's suffix.
+  readonly personal?: true;
 }
 
 // A one-time hand-over for one Environment. Only the Device helper's channel may read it.
@@ -967,11 +970,19 @@ export const layer = (options: AuthClientOptions) =>
             networks: answer.value.networks.length,
             personalNetworks: personal.length,
           });
-          // Organizations' networks and personal ones make one list, under the same rules
-          // (NetworkDirectory): one that the app refuses keeps the last complete list.
-          return [...answer.value.networks, ...personal].map(({ tailnet, controlUrl, domains }) =>
-            domains === undefined ? { tailnet, controlUrl } : { tailnet, controlUrl, domains },
-          );
+          // Organizations' networks and personal ones make one list (NetworkDirectory.follow): a
+          // network without zones is routed by its control server's suffix or left out, a name
+          // twice or an address outside Lazurio's domains keeps the last complete list.
+          return [
+            ...answer.value.networks.map(({ tailnet, controlUrl, domains }) =>
+              domains === undefined ? { tailnet, controlUrl } : { tailnet, controlUrl, domains },
+            ),
+            ...personal.map(({ tailnet, controlUrl, domains }) =>
+              domains === undefined
+                ? { tailnet, controlUrl, personal: true as const }
+                : { tailnet, controlUrl, domains, personal: true as const },
+            ),
+          ];
         }).pipe(Effect.withSpan("AuthClient.networks")),
       });
     }),

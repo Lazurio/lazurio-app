@@ -7,6 +7,8 @@ import type { AppStatus, DeviceStatus } from "./bridge.ts";
 export const statusText = (options: {
   readonly appName: string;
   readonly platform: string;
+  // Where the main process's log lies, without the user's name (LogFile.displayPath).
+  readonly logFile: string;
   readonly status: AppStatus;
   readonly device: DeviceStatus;
   // When the status was copied, as an ISO 8601 time.
@@ -26,6 +28,13 @@ export const statusText = (options: {
               tailnet.state === "stopped" ? ` (${tailnet.reason ?? "problem"})` : ""
             }`,
         )),
+    `Network list: ${networkListLine(status)}`,
+    ...(status.networksByControlServer.length === 0
+      ? []
+      : [`  routed by the control server: ${status.networksByControlServer.join(", ")}`]),
+    ...(status.networksSkipped.length === 0
+      ? []
+      : [`  left out, no addresses: ${status.networksSkipped.join(", ")}`]),
     "Helper programs:",
     ...status.helpers.map((helper) =>
       helper.state === "ready"
@@ -33,6 +42,7 @@ export const statusText = (options: {
         : `  ${helper.name}: failed`,
     ),
     `Page: ${pageLine(status.page)}`,
+    `Log file: ${options.logFile}`,
     `Agent Desktop: ${device.state}; account ${device.account}; agent ${agentLine(device.agent)}`,
     // Each Environment by its place in the list, never by its host.
     ...device.switches.map(
@@ -45,6 +55,16 @@ export const statusText = (options: {
     ),
   ];
   return `${lines.join("\n")}\n`;
+};
+
+// The latest read of the person's networks: its problem as a code, the HTTP status and the networks
+// it names, never an address.
+const networkListLine = (status: AppStatus): string => {
+  const problem = status.networksProblem;
+  if (problem === null) return status.tailnetSource;
+  const http = problem.status === undefined ? "" : `, HTTP ${problem.status}`;
+  const names = problem.tailnets.length === 0 ? "" : `: ${problem.tailnets.join(", ")}`;
+  return `${status.tailnetSource}; not read (${problem.code}${http}${names})`;
 };
 
 const updateLine = (state: AppStatus["updates"]["state"]): string => {
