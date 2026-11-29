@@ -612,10 +612,11 @@ const program = Effect.gen(function* () {
     refreshMenu();
   };
   // The Agent Desktop window (DevicePanel.ts): asked for before it can open, it opens once the
-  // main window exists, and never before a main window that is to show has shown, which would
+  // main window exists, and not before a main window that is to show first shows, which would
   // take the focus and leave the first click into the Agent Desktop window without effect.
   let devicePanel = Option.none<DevicePanel.DevicePanel>();
   let agentDesktopWanted = Lifecycle.secondStart(process.argv) === "agent-desktop";
+  let mainShown = false;
   const openAgentDesktop = () => {
     if (Option.isNone(devicePanel) || Option.isNone(mainWindow)) {
       agentDesktopWanted = true;
@@ -623,7 +624,7 @@ const program = Effect.gen(function* () {
     }
     const panel = devicePanel.value;
     const main = mainWindow.value;
-    if (showWanted && !main.isDestroyed() && !main.isVisible()) {
+    if (showWanted && !mainShown && !main.isDestroyed() && !main.isVisible()) {
       main.once("show", () => panel.open());
     } else panel.open();
   };
@@ -1278,6 +1279,9 @@ const program = Effect.gen(function* () {
       },
       created: (window) => {
         mainWindow = Option.some(window);
+        window.once("show", () => {
+          mainShown = true;
+        });
         window.on("minimize", keepWindowInView);
         window.on("hide", keepWindowInView);
         if (agentDesktopWanted) {
