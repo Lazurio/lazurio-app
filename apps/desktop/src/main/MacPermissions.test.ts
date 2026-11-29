@@ -12,6 +12,8 @@ import * as MacPermissions from "./MacPermissions.ts";
 // macOS as MacPermissions sees it: the test sets what is allowed and records what it was asked.
 const fakeMac = (allowed: { accessibility: boolean; screen: boolean }) => {
   const calls: Array<string> = [];
+  // What the guide's capture answers: whether it went through.
+  const capture = { goesThrough: true };
   const system: MacPermissions.PermissionSystem = {
     read: Effect.sync(() => {
       calls.push("read");
@@ -28,8 +30,12 @@ const fakeMac = (allowed: { accessibility: boolean; screen: boolean }) => {
     restart: Effect.sync(() => {
       calls.push("restart");
     }),
+    captureOnce: Effect.sync(() => {
+      calls.push("capture");
+      return capture.goesThrough;
+    }),
   };
-  return { allowed, calls, system };
+  return { allowed, calls, capture, system };
 };
 
 // The guide's file, in memory: what a start finds, and what the app wrote last.
@@ -73,6 +79,7 @@ describe("permissionStep", () => {
     accessibility: false,
     screen: false,
     screenAsked: "never",
+    capture: "unchecked",
     guide: "steps",
     ...over,
   });
@@ -95,8 +102,21 @@ describe("permissionStep", () => {
       permissionStep(permissions({ accessibility: true, screenAsked: "before" })),
       { action: "screen-asked", questionShown: false },
     );
+    // Both allowed in the guide: its own capture first, then done.
     assert.deepStrictEqual(
       permissionStep(permissions({ accessibility: true, screen: true, guide: "done" })),
+      { action: "capture-check", phase: "ready" },
+    );
+    assert.deepStrictEqual(
+      permissionStep(
+        permissions({ accessibility: true, screen: true, capture: "failed", guide: "done" }),
+      ),
+      { action: "capture-check", phase: "failed" },
+    );
+    assert.deepStrictEqual(
+      permissionStep(
+        permissions({ accessibility: true, screen: true, capture: "allowed", guide: "done" }),
+      ),
       { action: "done" },
     );
     assert.deepStrictEqual(permissionStep(permissions({ accessibility: true, screen: true })), {
@@ -115,6 +135,7 @@ describe("MacPermissions", () => {
         accessibility: false,
         screen: true,
         screenAsked: "never",
+        capture: "unchecked",
         guide: "offer",
       });
       // Reading asked macOS nothing.
@@ -217,12 +238,55 @@ describe("MacPermissions", () => {
         mac.allowed.screen = true;
         const reopened = yield* start(mac, { found });
         assert.isTrue(reopened.permissions.opensAtStart);
+        // The guide's own capture comes before done; macOS may ask about it.
+        assert.deepStrictEqual(permissionStep(shown(reopened.permissions)), {
+          action: "capture-check",
+          phase: "ready",
+        });
+        yield* reopened.permissions.checkCapture;
         assert.deepStrictEqual(permissionStep(shown(reopened.permissions)), { action: "done" });
         yield* reopened.permissions.answer("done");
         assert.isUndefined(reopened.permissions.current());
-        assert.deepStrictEqual(reopened.saved.record, { answer: "finished", screenAsked: true });
+        assert.deepStrictEqual(reopened.saved.record, {
+          answer: "finished",
+          screenAsked: true,
+          captureChecked: true,
+        });
         assert.isTrue(yield* reopened.permissions.allowSwitch);
       }),
+  );
+
+  it.effect("tries the capture again after it did not go through, and keeps it across starts", () =>
+    Effect.gen(function* () {
+      const mac = fakeMac({ accessibility: true, screen: true });
+      const found: MacPermissions.GuideRecord = { answer: "started", screenAsked: true };
+      const { permissions, saved } = yield* start(mac, { found });
+      mac.capture.goesThrough = false;
+      yield* permissions.checkCapture;
+      assert.deepStrictEqual(permissionStep(shown(permissions)), {
+        action: "capture-check",
+        phase: "failed",
+      });
+      assert.isUndefined(saved.record.captureChecked);
+      mac.capture.goesThrough = true;
+      yield* permissions.checkCapture;
+      assert.deepStrictEqual(permissionStep(shown(permissions)), { action: "done" });
+      assert.isTrue(saved.record.captureChecked);
+      assert.strictEqual(mac.calls.filter((call) => call === "capture").length, 2);
+      // Checked before a restart: the next start shows done at once.
+      const again = yield* start(mac, { found: saved.record });
+      assert.deepStrictEqual(permissionStep(shown(again.permissions)), { action: "done" });
+    }),
+  );
+
+  it.effect("refuses the capture outside its step", () =>
+    Effect.gen(function* () {
+      const mac = fakeMac({ accessibility: true, screen: false });
+      const { permissions } = yield* start(mac, { found: { answer: "started" } });
+      const refused = yield* Effect.flip(permissions.checkCapture);
+      assert.strictEqual(refused.problem, "not-offered");
+      assert.notInclude(mac.calls, "capture");
+    }),
   );
 
   it.effect("tells the window when a read changes something, and stops reading once hidden", () =>
@@ -273,6 +337,7 @@ describe("MacPermissions", () => {
         for (const refused of [
           permissions.openSettings("accessibility"),
           permissions.askScreen,
+          permissions.checkCapture,
           permissions.answer("start"),
           permissions.restartApp,
         ]) {

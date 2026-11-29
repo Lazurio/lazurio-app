@@ -190,6 +190,7 @@ const fakeMac = (allowed: { accessibility: boolean; screen: boolean }) => {
     }),
     enlist: () => Effect.void,
     openPane: () => Effect.void,
+    captureOnce: Effect.succeed(true),
     restart: Effect.void,
   };
   return { allowed, reads, system };
@@ -360,6 +361,7 @@ describe("DeviceSwitches", () => {
         accessibility: true,
         screen: false,
         screenAsked: "never",
+        capture: "unchecked",
         guide: "steps",
       });
       // No sign-in, no hand-over, no channel.

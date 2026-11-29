@@ -105,20 +105,54 @@ const AGENT_DESKTOP_FIXTURES: Readonly<Record<string, DeviceStatus>> = {
   ]),
   // A Mac at the first start: the guide's offer.
   "permissions-offer": named([], {
-    permissions: { accessibility: false, screen: false, screenAsked: "never", guide: "offer" },
+    permissions: {
+      accessibility: false,
+      screen: false,
+      screenAsked: "never",
+      capture: "unchecked",
+      guide: "offer",
+    },
   }),
   // A Mac where a click on the switch found the permissions missing: the switch stayed off, and
   // the first step shows.
   "permissions-missing": named([row(BOB, OFF)], {
-    permissions: { accessibility: false, screen: false, screenAsked: "never", guide: "steps" },
+    permissions: {
+      accessibility: false,
+      screen: false,
+      screenAsked: "never",
+      capture: "unchecked",
+      guide: "steps",
+    },
   }),
   // Accessibility allowed, Screen Recording just asked for: macOS's own question may be up.
   "permissions-screen-asked": named([row(BOB, OFF)], {
-    permissions: { accessibility: true, screen: false, screenAsked: "now", guide: "steps" },
+    permissions: {
+      accessibility: true,
+      screen: false,
+      screenAsked: "now",
+      capture: "unchecked",
+      guide: "steps",
+    },
   }),
-  // Both allowed after the guide.
+  // Both allowed after the guide: its own capture, which macOS asked about and did not go through.
+  "permissions-capture-failed": named([row(BOB, OFF)], {
+    permissions: {
+      accessibility: true,
+      screen: true,
+      screenAsked: "before",
+      capture: "failed",
+      guide: "done",
+    },
+  }),
+  // Both allowed and the guide's capture went through.
   "permissions-done": named([row(BOB, OFF)], {
-    permissions: { accessibility: true, screen: true, screenAsked: "before", guide: "done" },
+    permissions: {
+      accessibility: true,
+      screen: true,
+      screenAsked: "before",
+      capture: "allowed",
+      guide: "done",
+    },
   }),
   worst: named(
     [
@@ -147,6 +181,7 @@ const inert: AgentDesktopActions = {
   stop: () => Promise.resolve(),
   openPermissionSettings: () => Promise.resolve(),
   askScreenRecording: () => Promise.resolve(),
+  checkScreenCapture: () => Promise.resolve(),
   answerPermissionGuide: () => Promise.resolve(),
   restartApp: () => Promise.resolve(),
 };

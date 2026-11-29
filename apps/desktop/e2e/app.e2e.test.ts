@@ -156,6 +156,7 @@ describe("Lazurio App GEN4", () => {
         "addEnvironment",
         "answerPermissionGuide",
         "askScreenRecording",
+        "checkScreenCapture",
         "getState",
         "openPermissionSettings",
         "openWindow",

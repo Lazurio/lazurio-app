@@ -349,6 +349,7 @@ describe("Agent Desktop's switch", () => {
       "addEnvironment",
       "answerPermissionGuide",
       "askScreenRecording",
+      "checkScreenCapture",
       "getState",
       "openPermissionSettings",
       "openWindow",
@@ -802,9 +803,24 @@ describe("Agent Desktop's switch", () => {
       /^(Open System Settings|Otevřít Nastavení systému)$/u,
     );
 
-    // And with it on: done, closed with one button, and no offer at the next start.
+    // And with it on: the guide's own capture, which macOS may ask about, before done. One that did
+    // not go through (Open System Settings, or the question closed) can be tried again.
     await app.close();
     await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:granted,screen:granted" });
+    await shell.locator('[data-device-permissions="capture-check"]').waitFor();
+    await app.evaluate(() => {
+      Reflect.set(globalThis, "lazurioAppE2eCapture", false);
+    });
+    let tried = mark();
+    await permissions().locator('[data-action="device-check-capture"]').click();
+    await said(tried, "lazurio-app-e2e capture");
+    await permissions().locator('[data-permission-capture="failed"]').waitFor();
+    await app.evaluate(() => {
+      Reflect.set(globalThis, "lazurioAppE2eCapture", true);
+    });
+    tried = mark();
+    await permissions().locator('[data-action="device-check-capture"]').click();
+    await said(tried, "lazurio-app-e2e capture");
     await shell.locator('[data-device-permissions="done"]').waitFor();
     await permissions().locator('[data-action="device-guide-done"]').click();
     await permissions().waitFor({ state: "detached" });

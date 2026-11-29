@@ -225,6 +225,11 @@ const testHooks = Effect.gen(function* () {
       restart: Effect.sync(() => {
         process.stdout.write("lazurio-app-e2e restart\n");
       }),
+      // A test answers macOS's question by setting lazurioAppE2eCapture to true or false.
+      captureOnce: Effect.sync(() => {
+        process.stdout.write("lazurio-app-e2e capture\n");
+        return Reflect.get(globalThis, "lazurioAppE2eCapture") !== false;
+      }),
     });
   }
   return {
@@ -481,6 +486,7 @@ const electronPermissions: MacPermissions.PermissionSystem = {
       try: () => Electron.shell.openExternal(address),
       catch: () => new MacPermissions.MacPermissionsError({ problem: "not-opened" }),
     }),
+  captureOnce: MacPermissions.screenCaptureOnce.pipe(Effect.provide(NodeServices.layer)),
   // The same end as Quit in the tray: the helpers stop and every switch is off after the start,
   // which opens the Agent Desktop window again.
   restart: Effect.suspend(() => {
@@ -821,6 +827,7 @@ const program = Effect.gen(function* () {
     openWindow,
     openPermissionSettings: permissions.openSettings,
     askScreenRecording: permissions.askScreen,
+    checkScreenCapture: permissions.checkCapture,
     answerPermissionGuide: permissions.answer,
     restartApp: permissions.restartApp,
   };
