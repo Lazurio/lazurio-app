@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks how a Mac build is signed for hardened runtime (docs/signing.md): every Mach-O in the
-# bundle is signed with the runtime flag, the app carries only its own entitlements, and each
-# helper in Resources/helpers carries the inherited ones, Apple Events included.
+# bundle is signed with the runtime flag, the app carries its own entitlements, Apple Events
+# included since macOS holds it responsible for its engine's (#152), and each helper in
+# Resources/helpers carries the inherited ones, Apple Events included.
 #
 #   check-signature-macos.sh <path to Lazurio App.app>
 set -euo pipefail
@@ -32,7 +33,7 @@ check() {
 }
 
 check "$app" com.apple.security.cs.allow-jit true
-check "$app" com.apple.security.automation.apple-events false
+check "$app" com.apple.security.automation.apple-events true
 for helper in "$app"/Contents/Resources/helpers/*; do
   check "$helper" com.apple.security.automation.apple-events true
   echo "signed: $(basename "$helper")"
