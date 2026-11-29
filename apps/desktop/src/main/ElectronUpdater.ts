@@ -48,8 +48,11 @@ export class ElectronUpdater extends Context.Service<
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
     }) => Effect.Effect<void, ElectronUpdaterError>;
-    // Quits the app for the installer that install started.
-    readonly quitForUpdate: Effect.Effect<void, ElectronUpdaterError>;
+    // Quits the app for the installer that install started; `relaunch` starts the new version after
+    // it, which on a Mac Squirrel does (on Windows the installer's run-after, given to install).
+    readonly quitForUpdate: (options: {
+      readonly relaunch: boolean;
+    }) => Effect.Effect<void, ElectronUpdaterError>;
     // Listens for as long as the scope lives.
     readonly on: (
       event: UpdaterEvent,
@@ -111,16 +114,24 @@ const make = ElectronUpdater.of({
       Effect.mapError((cause) => new ElectronUpdaterError({ operation: "install", cause })),
     );
   }),
-  quitForUpdate: Effect.try({
-    try: () => {
-      if (autoUpdater instanceof BaseUpdater) {
-        Electron.autoUpdater.emit("before-quit-for-update");
-        Electron.app.quit();
-      } else {
-        autoUpdater.quitAndInstall(true, true);
-      }
-    },
-    catch: (cause) => new ElectronUpdaterError({ operation: "install", cause }),
+  // On a Mac quitAndInstall ignores its arguments: autoRunAppAfterInstall decides whether Squirrel
+  // installs and starts the app again, or the app only quits and Squirrel installs then
+  // (electron-updater 6.8.9, MacUpdater.handleUpdateDownloaded).
+  quitForUpdate: Effect.fn("ElectronUpdater.quitForUpdate")(function* (options: {
+    readonly relaunch: boolean;
+  }) {
+    yield* Effect.try({
+      try: () => {
+        if (autoUpdater instanceof BaseUpdater) {
+          Electron.autoUpdater.emit("before-quit-for-update");
+          Electron.app.quit();
+        } else {
+          autoUpdater.autoRunAppAfterInstall = options.relaunch;
+          autoUpdater.quitAndInstall(true, options.relaunch);
+        }
+      },
+      catch: (cause) => new ElectronUpdaterError({ operation: "install", cause }),
+    });
   }),
   on: Effect.fn("ElectronUpdater.on")(function* (
     event: UpdaterEvent,

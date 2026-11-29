@@ -67,7 +67,7 @@ Three facts shape the design:
 ### 5. When the app checks, downloads and installs
 
 - The updater runs only in a packaged app. It checks 15 seconds after start and then every hour. GitHub serves the feed, and many people behind one office address share its limits, so the app checks less often than T3 Code's four minutes.
-- It downloads in the background. The window shows that an update is ready and offers a restart; otherwise the update installs when the person quits the app.
+- It downloads in the background. The window shows that an update is ready and offers a restart, which installs it and starts the new version. Otherwise the update installs when the person quits the app, and the app stays closed: a quit means quit, from the tray's Quit, `--quit`, Cmd+Q, SIGTERM or a sign-out (2026-11-29, the coordinator of Lazurio App on its decision (a)). A person who never quits the app gets the update on a Mac at a sign-out or restart, which quits the app (read from Electron's source, not yet seen on a Mac); on Windows Electron emits no `before-quit` then, and the app's `session-end` quit cannot count on the installer finishing (Lazurio/lazurio-app#158).
 - **Before installing, the updater waits for two things:**
   - **No agent is working on the computer.** The main process gets a service for the Device's activity (LZD-0018, ADR 0006); the updater asks it before it installs and waits while an agent holds the computer. Until that service exists, the updater has a place for it that always answers "free".
   - **The helpers have stopped.** The main process stops every tailnet node and the Device helper by the PIDs it started, and waits for them to exit, before `quitAndInstall`. On Windows a running `.exe` keeps its file locked and the installer would fail. T3 Code stops its backends for the same reason.
@@ -118,7 +118,7 @@ An update replaces the app's files and nothing else. Everything the person has l
 - **In CI, on every pull request that changes the updater, the packaging or the release workflows,** and before every release:
   - Windows (NSIS) and Linux (AppImage) build the same commit twice, as `0.0.1` (N) and `0.0.2` (N+1), with the feed of N pointing at a local HTTP server on the loopback that serves N+1's metadata and packages. The versions are stable ones: point 3 offers no other shape (amended 2026-11-15, see below).
   - The test writes a marker into N's `userData` and starts N. N seals a check key with `safeStorage` at its first start (`KeystoreCheck.ts`).
-  - It waits for N's log line that the update is downloaded, verified and ready, lets N install it (on Windows a second start with `--quit`, as the tray's Quit does, since a closed window only hides the app; SIGTERM on Linux), and waits until the app runs again.
+  - It waits for N's log line that the update is downloaded, verified and ready, lets N install it (on Windows a second start with `--quit`, as the tray's Quit does, since a closed window only hides the app; SIGTERM on Linux), checks that the app stayed closed after the quit, starts N+1 itself and waits until it runs.
   - It checks that the installed app is N+1, that the marker is there and that N+1 opened the key N sealed.
 - **The packaged app reads no environment setting** (AGENTS.md). The test feed is therefore baked in at packaging (`publish` of the test build), never read at runtime.
 - **macOS joins the test once builds are signed,** because Squirrel.Mac refuses unsigned updates.

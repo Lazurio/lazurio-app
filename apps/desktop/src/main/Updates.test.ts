@@ -46,7 +46,7 @@ const fakeUpdater = (options: { readonly failInstall?: boolean } = {}) => {
             : Effect.void,
         ),
       ),
-    quitForUpdate: record("quitForUpdate"),
+    quitForUpdate: ({ relaunch }) => record(`quitForUpdate relaunch=${relaunch}`),
     on: (event, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -391,7 +391,7 @@ describe("Updates", () => {
               assert.deepStrictEqual(tail, [
                 "stop helpers",
                 "install silent=true runAfter=true",
-                "quitForUpdate",
+                "quitForUpdate relaunch=true",
               ]);
               assert.strictEqual(updates.current().state.phase, "restarting");
               assert.deepStrictEqual(heldDuringInstall, [true]);
@@ -420,7 +420,7 @@ describe("Updates", () => {
           assert.isFalse(yield* updates.install);
           assert.deepStrictEqual(steps, ["stop", "restart"]);
           assert.strictEqual(updates.current().state.phase, "failed");
-          assert.notInclude(updater.calls, "quitForUpdate");
+          assert.isFalse(updater.calls.some((call) => call.startsWith("quitForUpdate")));
         }),
     );
   });
@@ -458,9 +458,9 @@ describe("Updates", () => {
               assert.deepStrictEqual(stops, ["stop"]);
               assert.deepStrictEqual(
                 updater.calls.filter(
-                  (call) => call.startsWith("install ") || call === "quitForUpdate",
+                  (call) => call.startsWith("install ") || call.startsWith("quitForUpdate"),
                 ),
-                ["install silent=true runAfter=true", "quitForUpdate"],
+                ["install silent=true runAfter=true", "quitForUpdate relaunch=true"],
               );
             }),
         );
@@ -494,7 +494,7 @@ describe("Updates after the helpers stopped", () => {
               assert.isFalse(yield* updates.install);
               assert.deepStrictEqual(steps, ["stop", "restart"]);
               assert.isFalse(updater.calls.some((call) => call.startsWith("install ")));
-              assert.notInclude(updater.calls, "quitForUpdate");
+              assert.isFalse(updater.calls.some((call) => call.startsWith("quitForUpdate")));
               assert.strictEqual(updates.current().state.phase, "failed");
             }),
         );
@@ -538,7 +538,13 @@ describe("Updates when the Device helper cannot be reached", () => {
               state.idle = true;
               assert.isTrue(yield* updates.installOnQuit);
               assert.deepStrictEqual(steps, ["stop"]);
-              assert.include(updater.calls, "install silent=true runAfter=true");
+              // A quit installs, and the app stays closed: no run after, no relaunch.
+              assert.deepStrictEqual(
+                updater.calls.filter(
+                  (call) => call.startsWith("install ") || call.startsWith("quitForUpdate"),
+                ),
+                ["install silent=true runAfter=false", "quitForUpdate relaunch=false"],
+              );
             }),
         );
       }),

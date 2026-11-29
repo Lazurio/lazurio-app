@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The update test from build N to N+1 on Linux (docs/adr/0005, point 9), with AppImages. It starts
 # N, waits for N's log line that the update is ready, and sends SIGTERM to N's main process:
-# Electron quits the app, which installs the update first (main.ts, before-quit). It then waits
-# until the AppImage file is N+1 and N+1 has opened the key N sealed with the system's keystore
+# Electron quits the app, which installs the update first (main.ts, before-quit) and stays closed.
+# It then waits until the AppImage file is N+1, checks that nothing started it, starts N+1 and
+# waits until N+1 has opened the key N sealed with the system's keystore
 # (KeystoreCheck.ts); the marker in the data folder must survive. Run it inside a session with an
 # unlocked Secret Service. It stops only the processes it started, by PID.
 #
@@ -23,7 +24,9 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$feed" >"$work/feed
 server=$!
 Xvfb :97 -screen 0 1280x800x24 >/dev/null 2>&1 &
 display=$!
+runtime_n1=""
 cleanup() {
+  [[ -z "$runtime_n1" ]] || kill "$runtime_n1" 2>/dev/null || true
   kill "$server" "$display" 2>/dev/null || true
   cat "$work/feed.log" "$work/n.log" 2>/dev/null || true
 }
@@ -91,6 +94,16 @@ wait_until "N has exited" exited
 installed() { [[ "$(sha256sum "$app" | cut -d' ' -f1)" == "$expected" ]]; }
 wait_until "N+1 is installed" installed
 echo "The AppImage is N+1."
+# A quit means the app stays closed: nothing starts N+1 by itself.
+sleep 15
+if pgrep -f "$app" >/dev/null; then
+  echo "N+1 started by itself after a quit." >&2
+  exit 1
+fi
+echo "The app stayed closed after the quit."
+"$app" >"$work/n1.log" 2>&1 &
+runtime_n1=$!
+echo "Started N+1, AppImage runtime PID $runtime_n1"
 wait_until "N+1 has opened the key N sealed" check_is 0.0.2 opened
 echo "N+1 opened the key N sealed."
 

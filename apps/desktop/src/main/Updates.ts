@@ -77,11 +77,11 @@ export interface Updates {
   readonly setChannel: (
     channel: UpdateChannel,
   ) => Effect.Effect<void, UpdateSettingsError | UpdateChannelBusy>;
-  // Installs a downloaded update: `true` when the app quits to install it, `false` when there is
-  // none or the install failed.
+  // The window's Restart: installs a downloaded update and starts the new version, `true` when the
+  // app quits to install it, `false` when there is none or the install failed.
   readonly install: Effect.Effect<boolean>;
-  // The install of a quit: as `install`, but `false` at once while the Device helper cannot be
-  // reached, so the app quits and the update stays downloaded for a later quit.
+  // The install of a quit: as `install`, but the app stays closed after it, and `false` at once
+  // while the Device helper cannot be reached, so the update stays downloaded for a later quit.
   readonly installOnQuit: Effect.Effect<boolean>;
 }
 
@@ -223,15 +223,16 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   // install and changing the channel take turns (transitions), so neither overwrites the other.
   const transitions = Semaphore.makeUnsafe(1);
   let attempt: Option.Option<Deferred.Deferred<boolean>> = Option.none();
-  const runInstall = (version: string) =>
+  // A quit installs and the app stays closed; only the window's Restart starts the new version.
+  const runInstall = (version: string, relaunch: boolean) =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* holdComputer(activity);
         yield* options.stopHelpers;
         if (!(yield* activity.confirmStopped)) return yield* new DeviceNotStopped();
-        yield* updater.install({ isSilent: true, isForceRunAfter: true });
+        yield* updater.install({ isSilent: true, isForceRunAfter: relaunch });
         yield* setState({ phase: "restarting", version });
-        yield* updater.quitForUpdate;
+        yield* updater.quitForUpdate({ relaunch });
       }),
     ).pipe(
       Effect.as(true),
@@ -264,21 +265,24 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       );
     }),
   );
-  const install = beginInstall.pipe(
-    Effect.flatMap((step) => {
-      if (step.kind === "join") return Deferred.await(step.done);
-      if (step.kind === "none") return Effect.succeed(false);
-      return runInstall(step.version).pipe(
-        Effect.tap((installed) =>
-          Effect.suspend(() => {
-            if (!installed) attempt = Option.none();
-            return Deferred.succeed(step.done, installed);
-          }),
-        ),
-      );
-    }),
-    Effect.withSpan("Updates.install"),
-  );
+  // A call that joins an install already under way keeps that install's relaunch.
+  const installWith = (relaunch: boolean) =>
+    beginInstall.pipe(
+      Effect.flatMap((step) => {
+        if (step.kind === "join") return Deferred.await(step.done);
+        if (step.kind === "none") return Effect.succeed(false);
+        return runInstall(step.version, relaunch).pipe(
+          Effect.tap((installed) =>
+            Effect.suspend(() => {
+              if (!installed) attempt = Option.none();
+              return Deferred.succeed(step.done, installed);
+            }),
+          ),
+        );
+      }),
+      Effect.withSpan("Updates.install"),
+    );
+  const install = installWith(true);
 
   const setChannel = Effect.fn("Updates.setChannel")(function* (channel: UpdateChannel) {
     // The whole change takes its turn with starting an install (transitions).
@@ -335,7 +339,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     installOnQuit: activity.reachable.pipe(
       Effect.flatMap((reachable) =>
         reachable
-          ? install
+          ? installWith(false)
           : Effect.logWarning(
               "the app quits without installing the update: the Device helper cannot be reached",
             ).pipe(Effect.as(false)),
