@@ -1,5 +1,8 @@
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Schema from "effect/Schema";
 
 import type {
@@ -26,10 +29,12 @@ export const decodeKind = Schema.decodeUnknownEffect(Schema.Literals(["accessibi
 export const decodeAnswer = Schema.decodeUnknownEffect(Schema.Literals(["start", "later", "done"]));
 
 // What the app keeps across starts, in `<userData>/permission-guide.json`: the person's answer to
-// the guide, and whether macOS was asked for Screen Recording, which asks its question only once.
+// the guide, whether macOS was asked for Screen Recording, which asks its question only once, and
+// whether the guide's own capture went through.
 export const GuideRecord = Schema.Struct({
   answer: Schema.optional(Schema.Literals(["later", "started", "finished"])),
   screenAsked: Schema.optional(Schema.Boolean),
+  captureChecked: Schema.optional(Schema.Boolean),
 });
 export type GuideRecord = typeof GuideRecord.Type;
 
@@ -55,6 +60,31 @@ export const fileStore = (fileSystem: FileSystem.FileSystem, file: string): Guid
       ),
 });
 
+// The guide's capture on a Mac: the system's screencapture, as the engine's screenshot runs it, of a
+// 2-point square into a temporary folder that goes with the capture. macOS may first ask whether the
+// app may record the screen directly, and screencapture waits for the answer, at most three minutes.
+// Only whether it went through comes back.
+const SCREENCAPTURE = "/usr/sbin/screencapture";
+export const screenCaptureOnce = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(yield* fileSystem.makeTempDirectoryScoped(), "capture.png");
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make(SCREENCAPTURE, ["-x", "-t", "png", "-R0,0,2,2", file], {
+      stdin: "ignore",
+      stderr: "ignore",
+    }),
+  );
+  if (Number(yield* child.exitCode) !== 0) return false;
+  return Number((yield* fileSystem.stat(file)).size) > 0;
+}).pipe(
+  Effect.scoped,
+  Effect.timeoutOption("3 minutes"),
+  Effect.map(Option.getOrElse(() => false)),
+  Effect.orElseSucceed(() => false),
+);
+
 export class MacPermissionsError extends Schema.TaggedError<MacPermissionsError>()(
   "MacPermissionsError",
   {
@@ -78,6 +108,10 @@ export interface PermissionSystem {
   readonly openPane: (address: string) => Effect.Effect<void, MacPermissionsError>;
   // Starts the app again: the app quits its own way, as with Quit in the tray.
   readonly restart: Effect.Effect<void>;
+  // One small capture of the screen in a process of the app's own, as the engine's screenshot
+  // runs: macOS may ask first whether the app may record the screen directly, and the capture
+  // waits for that answer. Whether it went through; nothing of the image is kept.
+  readonly captureOnce: Effect.Effect<boolean>;
 }
 
 export interface MacPermissions {
@@ -95,6 +129,8 @@ export interface MacPermissions {
   readonly answer: (answer: PermissionGuideAnswer) => Effect.Effect<void, MacPermissionsError>;
   readonly openSettings: (kind: DevicePermissionKind) => Effect.Effect<void, MacPermissionsError>;
   readonly askScreen: Effect.Effect<void, MacPermissionsError>;
+  // The guide's last step, once both are allowed: one capture, and done once it went through.
+  readonly checkCapture: Effect.Effect<void, MacPermissionsError>;
   readonly restartApp: Effect.Effect<void, MacPermissionsError>;
 }
 
@@ -114,6 +150,8 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
   // Screen Recording was asked for in this run, so macOS's question may be on the screen.
   let screenAskedNow = false;
   let allowed = { accessibility: false, screen: false };
+  // The guide's capture in this run: waiting for it, or it did not go through.
+  let capture: "idle" | "checking" | "failed" = "idle";
   const missing = () => !allowed.accessibility || !allowed.screen;
   const offered = () => options.offer && record.answer === undefined && !asked && missing();
   const stepsShown = () => missing() && (asked || record.answer === "started");
@@ -140,6 +178,8 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
       ? {
           ...allowed,
           screenAsked: screenAskedNow ? "now" : record.screenAsked === true ? "before" : "never",
+          capture:
+            record.captureChecked === true ? "allowed" : capture === "idle" ? "unchecked" : capture,
           guide: offered() ? "offer" : doneShown() ? "done" : "steps",
         }
       : undefined;
@@ -197,6 +237,24 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
       if (!mac) return yield* notMac;
       yield* system.enlist("screen");
       yield* screenAsked;
+    }),
+    checkCapture: Effect.gen(function* () {
+      if (!mac) return yield* notMac;
+      const now = current();
+      if (
+        now === undefined ||
+        permissionStep(now).action !== "capture-check" ||
+        capture === "checking"
+      ) {
+        return yield* new MacPermissionsError({ problem: "not-offered" });
+      }
+      capture = "checking";
+      changed();
+      const went = yield* system.captureOnce;
+      yield* Effect.logInfo("the permission guide's screen capture", { wentThrough: went });
+      capture = went ? "idle" : "failed";
+      if (went) yield* keep({ ...record, captureChecked: true });
+      else changed();
     }),
     restartApp: Effect.gen(function* () {
       if (!mac) return yield* notMac;

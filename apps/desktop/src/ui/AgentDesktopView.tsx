@@ -36,6 +36,7 @@ export interface AgentDesktopActions {
   readonly stop: () => Promise<void>;
   readonly openPermissionSettings: (kind: DevicePermissionKind) => Promise<void>;
   readonly askScreenRecording: () => Promise<void>;
+  readonly checkScreenCapture: () => Promise<void>;
   readonly answerPermissionGuide: (answer: PermissionGuideAnswer) => Promise<void>;
   readonly restartApp: () => Promise<void>;
 }
@@ -255,6 +256,7 @@ function Permissions({
   onAnswer,
   onOpen,
   onAsk,
+  onCheck,
   onRestart,
 }: {
   readonly permissions: DevicePermissions;
@@ -262,6 +264,7 @@ function Permissions({
   readonly onAnswer: (answer: PermissionGuideAnswer) => void;
   readonly onOpen: (kind: DevicePermissionKind) => void;
   readonly onAsk: () => void;
+  readonly onCheck: () => void;
   readonly onRestart: () => void;
 }) {
   const step = permissionStep(permissions);
@@ -302,6 +305,33 @@ function Permissions({
                 {text.offerLater}
               </button>
             </div>
+          </>
+        );
+      case "capture-check":
+        return (
+          <>
+            <p className="ad__perm-step">{text.step.replace("{n}", "3")}</p>
+            <p className="ad__perm-title">{text.captureTitle}</p>
+            <p className="ad__perm-text">{text.captureText}</p>
+            {step.phase === "checking" ? (
+              <p className="ad__perm-text" data-permission-capture="checking">
+                {text.captureChecking}
+              </p>
+            ) : null}
+            {step.phase === "failed" ? (
+              <p className="ad__perm-text" role="alert" data-permission-capture="failed">
+                {text.captureFailed}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="ad__primary"
+              data-action="device-check-capture"
+              disabled={step.phase === "checking"}
+              onClick={onCheck}
+            >
+              {text.captureTry}
+            </button>
           </>
         );
       case "done":
@@ -380,7 +410,8 @@ function Permissions({
   const stepShown =
     step.action === "accessibility" ||
     step.action === "screen-ask" ||
-    step.action === "screen-asked";
+    step.action === "screen-asked" ||
+    step.action === "capture-check";
   return (
     <div
       className="ad__perms"
@@ -527,6 +558,7 @@ export function AgentDesktopView({
             onAnswer={(answer) => run(() => actions.answerPermissionGuide(answer))}
             onOpen={(kind) => run(() => actions.openPermissionSettings(kind))}
             onAsk={() => run(() => actions.askScreenRecording())}
+            onCheck={() => run(() => actions.checkScreenCapture())}
             onRestart={() => run(() => actions.restartApp())}
           />
         )}

@@ -4,6 +4,7 @@ import {
   DEVICE_ADD_ENVIRONMENT_CHANNEL,
   DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL,
   DEVICE_ASK_SCREEN_RECORDING_CHANNEL,
+  DEVICE_CHECK_SCREEN_CAPTURE_CHANNEL,
   DEVICE_OPEN_PERMISSION_SETTINGS_CHANNEL,
   DEVICE_OPEN_WINDOW_CHANNEL,
   DEVICE_REMOVE_ENVIRONMENT_CHANNEL,
@@ -116,6 +117,9 @@ const bridge: LazurioBridge = {
     },
     askScreenRecording: async () => {
       await Electron.ipcRenderer.invoke(DEVICE_ASK_SCREEN_RECORDING_CHANNEL);
+    },
+    checkScreenCapture: async () => {
+      await Electron.ipcRenderer.invoke(DEVICE_CHECK_SCREEN_CAPTURE_CHANNEL);
     },
     answerPermissionGuide: async (answer) => {
       await Electron.ipcRenderer.invoke(DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL, answer);

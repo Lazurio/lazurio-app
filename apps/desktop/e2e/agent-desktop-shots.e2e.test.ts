@@ -29,6 +29,7 @@ const STATES = [
   "permissions-offer",
   "permissions-missing",
   "permissions-screen-asked",
+  "permissions-capture-failed",
   "permissions-done",
   "worst",
 ] as const;
@@ -186,7 +187,7 @@ describe("Agent Desktop's panel in its sample states", () => {
       assert.strictEqual(await block.getAttribute("data-device-permissions"), "accessibility");
       assert.strictEqual(
         await block.locator(".ad__perm-step").innerText(),
-        cs ? "Krok 1 ze 2" : "Step 1 of 2",
+        cs ? "Krok 1 ze 3" : "Step 1 of 3",
       );
       // macOS's own names: the pane, and the app as its list names it.
       assert.match(
@@ -231,6 +232,31 @@ describe("Agent Desktop's panel in its sample states", () => {
         cs ? "Otevřít Nastavení systému" : "Open System Settings",
         cs ? "Znovu otevřít Lazurio App (Alpha)" : "Reopen Lazurio App (Alpha)",
       ]);
+      await fits();
+
+      await show("permissions-capture-failed", lang, "light");
+      assert.strictEqual(await block.getAttribute("data-device-permissions"), "capture-check");
+      assert.strictEqual(
+        await block.locator(".ad__perm-step").innerText(),
+        cs ? "Krok 3 ze 3" : "Step 3 of 3",
+      );
+      // What the Mac asks and which of its buttons to choose, said before the question shows.
+      assert.match(
+        await block.locator(".ad__perm-text").first().innerText(),
+        cs
+          ? /obejít výběr soukromého okna.*zvuku.*zvolte v jeho okně Povolit/su
+          : /bypass the private window picker.*audio.*choose Allow/su,
+      );
+      assert.strictEqual(
+        await block.locator(".ad__primary").innerText(),
+        cs ? "Vyzkoušet" : "Try it",
+      );
+      assert.match(
+        await block.locator('[data-permission-capture="failed"]').innerText(),
+        cs
+          ? /Otevřít Nastavení systému.*vraťte se sem.*Vyzkoušet/su
+          : /Open System Settings.*come back here.*Try it again/su,
+      );
       await fits();
 
       await show("permissions-done", lang, "dark");

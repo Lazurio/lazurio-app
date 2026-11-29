@@ -25,6 +25,7 @@ export const DEVICE_SIGN_OUT_CHANNEL = "lazurio:device-sign-out";
 // once Screen Recording was asked for.
 export const DEVICE_OPEN_PERMISSION_SETTINGS_CHANNEL = "lazurio:device-open-permission-settings";
 export const DEVICE_ASK_SCREEN_RECORDING_CHANNEL = "lazurio:device-ask-screen-recording";
+export const DEVICE_CHECK_SCREEN_CAPTURE_CHANNEL = "lazurio:device-check-screen-capture";
 export const DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL = "lazurio:device-answer-permission-guide";
 export const DEVICE_RESTART_APP_CHANNEL = "lazurio:device-restart-app";
 export const STATUS_PANEL_CHANNEL = "lazurio:status-panel";
@@ -217,12 +218,17 @@ type ScreenRecordingAsked = "never" | "now" | "before";
 // allowed once the guide ran.
 type PermissionGuide = "offer" | "steps" | "done";
 
+// The guide's last step: a capture of the app's own, so macOS asks about direct screen access
+// (its private window picker question) before an agent's first screenshot would wait for it.
+type ScreenCaptureCheck = "unchecked" | "checking" | "failed" | "allowed";
+
 // Whether each is allowed now, as macOS says without asking. macOS applies a newly allowed Screen
 // Recording only to a new process, so "not allowed" may mean "allowed, waits for a restart".
 export interface DevicePermissions {
   readonly accessibility: boolean;
   readonly screen: boolean;
   readonly screenAsked: ScreenRecordingAsked;
+  readonly capture: ScreenCaptureCheck;
   readonly guide: PermissionGuide;
 }
 
@@ -365,6 +371,8 @@ interface DeviceBridge {
   readonly openPermissionSettings: (kind: DevicePermissionKind) => Promise<void>;
   // macOS only: asks macOS for Screen Recording, which shows its own question the first time.
   readonly askScreenRecording: () => Promise<void>;
+  // macOS only, with both allowed in the guide: one small capture, which macOS may ask about.
+  readonly checkScreenCapture: () => Promise<void>;
   // macOS only: the person's answer to the guide.
   readonly answerPermissionGuide: (answer: PermissionGuideAnswer) => Promise<void>;
   // macOS only, once Screen Recording was asked for and is still missing: starts the app again.

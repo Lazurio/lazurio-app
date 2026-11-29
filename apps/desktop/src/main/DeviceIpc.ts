@@ -7,6 +7,7 @@ import {
   DEVICE_ADD_ENVIRONMENT_CHANNEL,
   DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL,
   DEVICE_ASK_SCREEN_RECORDING_CHANNEL,
+  DEVICE_CHECK_SCREEN_CAPTURE_CHANNEL,
   DEVICE_OPEN_PERMISSION_SETTINGS_CHANNEL,
   DEVICE_OPEN_WINDOW_CHANNEL,
   DEVICE_REMOVE_ENVIRONMENT_CHANNEL,
@@ -44,6 +45,7 @@ export interface DeviceControls {
     kind: DevicePermissionKind,
   ) => Effect.Effect<void, MacPermissionsError>;
   readonly askScreenRecording: Effect.Effect<void, MacPermissionsError>;
+  readonly checkScreenCapture: Effect.Effect<void, MacPermissionsError>;
   readonly answerPermissionGuide: (
     answer: PermissionGuideAnswer,
   ) => Effect.Effect<void, MacPermissionsError>;
@@ -110,6 +112,9 @@ export const serve = Effect.fn("DeviceIpc.serve")(function* (device: DeviceContr
   );
   yield* handle(DEVICE_ASK_SCREEN_RECORDING_CHANNEL, (argument) =>
     decodeNoArgument(argument).pipe(Effect.andThen(device.askScreenRecording)),
+  );
+  yield* handle(DEVICE_CHECK_SCREEN_CAPTURE_CHANNEL, (argument) =>
+    decodeNoArgument(argument).pipe(Effect.andThen(device.checkScreenCapture)),
   );
   // Only one of the three answers.
   yield* handle(DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL, (argument) =>

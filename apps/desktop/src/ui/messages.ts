@@ -286,6 +286,12 @@ export interface DeviceText {
     readonly screenQuestion: string;
     // After it: the switch in System Settings, then macOS's Quit & Reopen.
     readonly screenAskedText: string;
+    // The last step: one capture of the app's own, and macOS's question about direct access.
+    readonly captureTitle: string;
+    readonly captureText: string;
+    readonly captureTry: string;
+    readonly captureChecking: string;
+    readonly captureFailed: string;
     readonly open: string;
     // The window's own ways when macOS's question did not show or the person chose Later.
     readonly noQuestion: string;
@@ -604,10 +610,10 @@ const cs: Text = {
       label: "Povolení macOS",
       offerTitle: "Chcete, aby agent mohl pracovat na tomto Macu?",
       offerText:
-        "Mac k tomu potřebuje dvě povolení, nastavíte je za pár minut. Pracovat bude agent smět, až když ho pustíte vypínačem u Prostředí.",
+        "Mac k tomu potřebuje vaše povolení, nastavíte je za pár minut. Pracovat bude agent smět, až když ho pustíte vypínačem u Prostředí.",
       offerStart: "Nastavit",
       offerLater: "Teď ne",
-      step: "Krok {n} ze 2",
+      step: "Krok {n} ze 3",
       accessibilityTitle: "Ovládání počítače",
       accessibilityText:
         "Klikněte na Otevřít Nastavení systému. V části Zpřístupnění zapněte Lazurio App a vraťte se sem.",
@@ -618,13 +624,20 @@ const cs: Text = {
       screenQuestion: "V okně Macu zvolte Otevřít Nastavení systému.",
       screenAskedText:
         "V části Záznam obrazovky a systémového zvuku zapněte Lazurio App. Mac pak nabídne Ukončit a znovu spustit: zvolte to a aplikace se otevře znovu.",
+      captureTitle: "Ověření",
+      captureText:
+        "Klikněte na Vyzkoušet. Mac se může zeptat, jestli „Lazurio App“ smí obejít výběr soukromého okna a získat přímý přístup k obrazovce a zvuku. Pokud se zeptá, zvolte v jeho okně Povolit.",
+      captureTry: "Vyzkoušet",
+      captureChecking: "Čeká se na vaši odpověď v okně Macu, nejvýš tři minuty.",
+      captureFailed:
+        "Nepovedlo se. Pokud jste zvolili Otevřít Nastavení systému nebo okno Macu zavřeli, vraťte se sem, klikněte znovu na Vyzkoušet a zvolte Povolit.",
       open: "Otevřít Nastavení systému",
       noQuestion: "Okno Macu se neukázalo?",
       choseLater: "Zvolili jste Později?",
       restart: `Znovu otevřít ${APP_NAME}`,
       doneTitle: "Hotovo",
       doneText:
-        "Agent teď na tomto Macu může pracovat, až ho pustíte vypínačem u Prostředí. Kdykoli ho zastavíte tlačítkem Zastavit.",
+        "Agent teď na tomto Macu může pracovat, až ho pustíte vypínačem u Prostředí, které sem přidáte z jeho Lazuria otevřeného v hlavním okně. Kdykoli ho zastavíte tlačítkem Zastavit.",
       done: "Hotovo",
       help: "Nejde to?",
       missingRow:
@@ -955,10 +968,10 @@ const en: Text = {
       label: "macOS permissions",
       offerTitle: "Do you want an agent to be able to work on this Mac?",
       offerText:
-        "Your Mac needs two permissions for it, which take a few minutes to set up. The agent may work only once you let it with the switch next to an Environment.",
+        "Your Mac needs your permission for it, which takes a few minutes to set up. The agent may work only once you let it with the switch next to an Environment.",
       offerStart: "Set up",
       offerLater: "Not now",
-      step: "Step {n} of 2",
+      step: "Step {n} of 3",
       accessibilityTitle: "Control of the computer",
       accessibilityText:
         "Click Open System Settings. Under Accessibility, switch on Lazurio App and come back here.",
@@ -969,13 +982,20 @@ const en: Text = {
       screenQuestion: "In your Mac's window, choose Open System Settings.",
       screenAskedText:
         "Under Screen & System Audio Recording, switch on Lazurio App. Your Mac then offers Quit & Reopen: choose it, and the app opens again.",
+      captureTitle: "Check",
+      captureText:
+        "Click Try it. Your Mac may ask whether “Lazurio App” may bypass the private window picker and access the screen and audio directly. If it asks, choose Allow in its window.",
+      captureTry: "Try it",
+      captureChecking: "Waiting for your answer in your Mac's window, for at most three minutes.",
+      captureFailed:
+        "That did not work. If you chose Open System Settings or closed your Mac's window, come back here, click Try it again, and choose Allow.",
       open: "Open System Settings",
       noQuestion: "Your Mac's window did not show?",
       choseLater: "Chose Later?",
       restart: `Reopen ${APP_NAME}`,
       doneTitle: "Done",
       doneText:
-        "An agent can now work on this Mac once you let it with the switch next to an Environment. Stop it any time with Stop.",
+        "An agent can now work on this Mac once you let it with the switch next to an Environment, which you add here from its Lazurio open in the main window. Stop it any time with Stop.",
       done: "Done",
       help: "Not working?",
       missingRow:
