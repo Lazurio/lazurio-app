@@ -1,29 +1,29 @@
 {
   "status": "pinned",
   "repository": "Lazurio/agent-desktop",
-  "tag": "v1.3.1-lazurio.1",
-  "commit": "a357bf56b36605857ee3537f6ee23ee3ddad94df",
+  "tag": "v1.3.1-lazurio.2",
+  "commit": "11e27cd27bcaaab7cd0308c9f4fbf3f788873094",
   "signerWorkflow": "Lazurio/agent-desktop/.github/workflows/lazurio-release.yml",
   "targets": {
     "aarch64-apple-darwin": {
-      "archive": "agent-desktop-v1.3.1-lazurio.1-aarch64-apple-darwin.tar.gz",
-      "sha256": "ed20b0168afe80c14f9ee532df4a731e92e70088653c6c7688b7cd6b19fbb2b6",
+      "archive": "agent-desktop-v1.3.1-lazurio.2-aarch64-apple-darwin.tar.gz",
+      "sha256": "b695273fe80366f087f25c0d4e04ac6062b9b837e26be69b0db064cb64b9f37e",
       "files": [
         "agent-desktop",
         "agent-desktop-macos-helper"
       ]
     },
     "x86_64-apple-darwin": {
-      "archive": "agent-desktop-v1.3.1-lazurio.1-x86_64-apple-darwin.tar.gz",
-      "sha256": "200de9d141db632d89a6c5e3010756cc75e941eac7b16fd4526b1364fca26119",
+      "archive": "agent-desktop-v1.3.1-lazurio.2-x86_64-apple-darwin.tar.gz",
+      "sha256": "60aa9757faaaa851e228450641fa8cf6f67e4448543f52d276c1465b73e21fe7",
       "files": [
         "agent-desktop",
         "agent-desktop-macos-helper"
       ]
     },
     "x86_64-pc-windows-msvc": {
-      "archive": "agent-desktop-v1.3.1-lazurio.1-x86_64-pc-windows-msvc.tar.gz",
-      "sha256": "be1cddbdd7f564ae135c307dd09b273c9587648b0a24acfb7c911be495f77ad7",
+      "archive": "agent-desktop-v1.3.1-lazurio.2-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "b4a0f130c5f31a6d5ae0f96b38dcb8d58a8675a784f5f981105cc344e6fffdc6",
       "files": [
         "agent-desktop.exe"
       ]

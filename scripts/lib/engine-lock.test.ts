@@ -71,7 +71,7 @@ describe("decodeEngineLock", () => {
         path.resolve(import.meta.dirname, "..", "..", "helpers", "device", "engine.lock"),
       );
       const lock = yield* decodeEngineLock(text);
-      assert.strictEqual(lock.tag, TAG);
+      assert.strictEqual(lock.repository, "Lazurio/agent-desktop");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

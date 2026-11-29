@@ -6,7 +6,8 @@
 //! - a tool call, which the channel lets through only while it holds the device lock, and whose
 //!   answer ends the call on the lock and in the history;
 //! - the engine's answer to `initialize`, which gains the app's announcement of the device lock
-//!   under `_meta["io.lazurio/app"]`, next to whatever `_meta` the engine sent;
+//!   under `_meta["io.lazurio/app"]`, next to whatever `_meta` the engine sent, and a sentence
+//!   at the end of its `instructions` about apps with several windows;
 //! - the agent's `notifications/cancelled` for an open tool call, which the engine never
 //!   answers: the channel ends the engine with its process tree and starts a new one;
 //! - an engine started again after Stop or a cancellation, which gets the Environment's
@@ -23,6 +24,15 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use crate::mcp_stub::{APP_META_KEY, DEVICE_LOCK_VERSION};
+
+/// Appended to the engine's `instructions`: what the coordinate check covers and what it does not,
+/// and that focusing an app with several windows by its name alone is ambiguous.
+pub const SEVERAL_WINDOWS: &str = "On this computer, coordinate input must name its app, \
+     and the engine sends nothing when another app's window is at a delivery point (a click's \
+     point, a drag's two ends) at the moment it checks. It does not watch a drag's path, and a \
+     window that moves after the check can still get the input, so bring the app to the front \
+     first. To do that for an app with several windows, desktop_focus_window needs its title or \
+     window_id (from desktop_list_windows); the app name alone answers AMBIGUOUS_TARGET.";
 
 /// The answer to a tool call that Stop ended, in Czech and English.
 pub const STOPPED: &str = "Vlastník počítače práci agenta zastavil. \
@@ -231,6 +241,13 @@ impl Tap {
                         json!({"version": helper_version, "deviceLock": DEVICE_LOCK_VERSION}),
                     );
                 }
+                let instructions = match result.get("instructions") {
+                    Some(Value::String(text)) if !text.is_empty() => {
+                        format!("{text}\n\n{SEVERAL_WINDOWS}")
+                    }
+                    _ => SEVERAL_WINDOWS.to_owned(),
+                };
+                result.insert("instructions".to_owned(), Value::String(instructions));
                 return FromEngine::Forward(Value::Object(object).to_string());
             }
             return FromEngine::Forward(line.to_owned());
@@ -520,6 +537,31 @@ mod tests {
                 .is_some_and(|id| id.starts_with("lazurio-device:")),
             "the replayed initialize uses a reserved id: {}",
             replay[0]
+        );
+    }
+
+    #[test]
+    fn the_engines_instructions_gain_the_sentence_about_several_windows() {
+        let mut tap = Tap::default();
+        tap.sort_environment(r#"{"id": "a", "method": "initialize"}"#);
+        let FromEngine::Forward(line) = tap.sort_engine(
+            r#"{"id": "a", "result": {"instructions": "Engine text."}}"#,
+            "1.2.3",
+        ) else {
+            panic!("forwarded");
+        };
+        assert_eq!(
+            parse(&line)["result"]["instructions"],
+            json!(format!("Engine text.\n\n{SEVERAL_WINDOWS}"))
+        );
+        tap.sort_environment(r#"{"id": "b", "method": "initialize"}"#);
+        let FromEngine::Forward(line) = tap.sort_engine(r#"{"id": "b", "result": {}}"#, "1.2.3")
+        else {
+            panic!("forwarded");
+        };
+        assert_eq!(
+            parse(&line)["result"]["instructions"],
+            json!(SEVERAL_WINDOWS)
         );
     }
 
