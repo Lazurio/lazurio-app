@@ -154,6 +154,8 @@ describe("Lazurio App GEN4", () => {
     assert.deepStrictEqual(bridge, {
       calls: [
         "addEnvironment",
+        "answerPermissionGuide",
+        "askScreenRecording",
         "getState",
         "openPermissionSettings",
         "openWindow",

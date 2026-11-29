@@ -1,16 +1,24 @@
-import type { DevicePermissionKind, DevicePermissions } from "./bridge.ts";
+import type { DevicePermissions } from "./bridge.ts";
 
-// What the Agent Desktop window offers for macOS's permissions (docs/adr/0006, point 6): the pane of
-// the first one missing, or, once Screen Recording's pane was opened and only it is missing, the
-// app's restart, since macOS applies it only to a new process. The main process allows a restart
-// only when this offers one.
+// The one thing the Agent Desktop window asks for macOS's permissions (docs/adr/0006, point 6): the
+// offer, Accessibility (no question from macOS), Screen Recording before and after macOS's own
+// question, which it shows once ("questionShown": the window's ways are then a fallback), and done.
+// The main process allows a restart only in "screen-asked".
 export type PermissionStep =
-  | { readonly action: "open"; readonly kind: DevicePermissionKind }
-  | { readonly action: "restart" }
+  | { readonly action: "offer" }
+  | { readonly action: "accessibility" }
+  | { readonly action: "screen-ask" }
+  | { readonly action: "screen-asked"; readonly questionShown: boolean }
+  | { readonly action: "done" }
   | { readonly action: "none" };
 
 export const permissionStep = (permissions: DevicePermissions): PermissionStep => {
-  if (!permissions.accessibility) return { action: "open", kind: "accessibility" };
-  if (permissions.screen) return { action: "none" };
-  return permissions.screenPaneOpened ? { action: "restart" } : { action: "open", kind: "screen" };
+  if (permissions.guide === "offer") return { action: "offer" };
+  if (!permissions.accessibility) return { action: "accessibility" };
+  if (!permissions.screen) {
+    return permissions.screenAsked === "never"
+      ? { action: "screen-ask" }
+      : { action: "screen-asked", questionShown: permissions.screenAsked === "now" };
+  }
+  return permissions.guide === "done" ? { action: "done" } : { action: "none" };
 };

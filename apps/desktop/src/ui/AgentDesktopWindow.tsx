@@ -12,6 +12,8 @@ const bridgeActions: AgentDesktopActions = {
   signOut: () => window.lazurio.device.signOut(),
   stop: () => window.lazurio.device.stop(),
   openPermissionSettings: (kind) => window.lazurio.device.openPermissionSettings(kind),
+  askScreenRecording: () => window.lazurio.device.askScreenRecording(),
+  answerPermissionGuide: (answer) => window.lazurio.device.answerPermissionGuide(answer),
   restartApp: () => window.lazurio.device.restartApp(),
 };
 

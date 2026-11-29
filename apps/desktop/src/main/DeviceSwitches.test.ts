@@ -172,6 +172,15 @@ const answerChannels = (helper: FakeHelper) =>
   });
 
 // macOS as the switches see it: the test sets what is allowed and counts the reads.
+// MacPermissions as before the guide: no offer at the start, and no file.
+const withoutGuide = (platform: string, system: MacPermissions.PermissionSystem) =>
+  MacPermissions.make({
+    platform,
+    system,
+    store: { read: Effect.succeed({}), write: () => Effect.void },
+    offer: false,
+  });
+
 const fakeMac = (allowed: { accessibility: boolean; screen: boolean }) => {
   const reads = { count: 0 };
   const system: MacPermissions.PermissionSystem = {
@@ -235,10 +244,7 @@ const setUp = (options: {
       readNames: names.readNames,
       permissions:
         options.permissions ??
-        MacPermissions.make({
-          platform: "linux",
-          system: fakeMac({ accessibility: false, screen: false }).system,
-        }),
+        (yield* withoutGuide("linux", fakeMac({ accessibility: false, screen: false }).system)),
       offByItself: (origin, problem) =>
         Queue.offer(notices, { origin, problem }).pipe(Effect.asVoid),
     });
@@ -343,7 +349,7 @@ describe("DeviceSwitches", () => {
   it.effect("keeps the switch off on a Mac without its permissions, and asks nothing", () =>
     Effect.gen(function* () {
       const mac = fakeMac({ accessibility: true, screen: false });
-      const permissions = MacPermissions.make({ platform: "darwin", system: mac.system });
+      const permissions = yield* withoutGuide("darwin", mac.system);
       const { helper, auth, switches } = yield* setUp({ account: "signedOut", permissions });
       // Nothing shows before a click on a switch.
       assert.isUndefined(switches.current().permissions);
@@ -353,7 +359,8 @@ describe("DeviceSwitches", () => {
       assert.deepStrictEqual(status.permissions, {
         accessibility: true,
         screen: false,
-        screenPaneOpened: false,
+        screenAsked: "never",
+        guide: "steps",
       });
       // No sign-in, no hand-over, no channel.
       assert.strictEqual(auth.calls.signIn, 0);
@@ -378,7 +385,7 @@ describe("DeviceSwitches", () => {
   it.effect("turns the switch on on a Mac with both permissions", () =>
     Effect.gen(function* () {
       const mac = fakeMac({ accessibility: true, screen: true });
-      const permissions = MacPermissions.make({ platform: "darwin", system: mac.system });
+      const permissions = yield* withoutGuide("darwin", mac.system);
       const { helper, switches } = yield* setUp({ account: "signedIn", permissions });
       yield* switches.setSwitch(ORIGIN, true);
       yield* stateWhere(switches, phaseIs("channel"));
@@ -392,7 +399,7 @@ describe("DeviceSwitches", () => {
     Effect.gen(function* () {
       const mac = fakeMac({ accessibility: false, screen: false });
       for (const platform of ["win32", "linux"]) {
-        const permissions = MacPermissions.make({ platform, system: mac.system });
+        const permissions = yield* withoutGuide(platform, mac.system);
         const { helper, switches } = yield* setUp({ account: "signedIn", permissions });
         yield* switches.setSwitch(ORIGIN, true);
         yield* stateWhere(switches, phaseIs("channel"));
@@ -827,7 +834,7 @@ describe("DeviceSwitches", () => {
       const { helper, switches, notices } = yield* setUp({
         account: "signedIn",
         environments,
-        permissions: MacPermissions.make({ platform: "darwin", system: mac.system }),
+        permissions: yield* withoutGuide("darwin", mac.system),
       });
       assert.deepStrictEqual(yield* Queue.take(notices), {
         origin: ORIGIN,

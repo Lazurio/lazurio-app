@@ -26,8 +26,10 @@ const STATES = [
   "error-unknown-environment",
   "error-not-yours",
   "error-device-not-approved",
+  "permissions-offer",
   "permissions-missing",
-  "permissions-restart",
+  "permissions-screen-asked",
+  "permissions-done",
   "worst",
 ] as const;
 
@@ -152,59 +154,92 @@ describe("Agent Desktop's panel in its sample states", () => {
     );
   });
 
-  it("shows macOS's permissions as two rows and one button, within the window", async () => {
+  it("shows macOS's permissions one step and one main button at a time, within the window", async () => {
     const page = await localPage(app, "view=agent-desktop");
-    for (const lang of ["cs", "en"] as const) {
-      await show("permissions-missing", lang, "light");
-      const block = page.locator("[data-device-permissions]");
-      assert.strictEqual(await block.getAttribute("data-device-permissions"), "open");
-      assert.deepStrictEqual(
-        await block.locator(".ad__perm-name").allInnerTexts(),
-        lang === "cs"
-          ? ["Zpřístupnění", "Nahrávání obrazovky"]
-          : ["Accessibility", "Screen Recording"],
-      );
-      assert.deepStrictEqual(
-        await block.locator(".ad__perm .ad__state").allInnerTexts(),
-        lang === "cs" ? ["Nepovoleno", "Nepovoleno"] : ["Not allowed", "Not allowed"],
-      );
-      assert.strictEqual(await block.locator("button").count(), 1);
-      assert.strictEqual(
-        await block.locator("button").innerText(),
-        lang === "cs" ? "Otevřít Nastavení" : "Open System Settings",
-      );
-      await show("permissions-restart", lang, "dark");
-      assert.strictEqual(await block.getAttribute("data-device-permissions"), "restart");
-      assert.deepStrictEqual(
-        await block.locator(".ad__perm .ad__state").allInnerTexts(),
-        lang === "cs" ? ["Povoleno", "Nepovoleno"] : ["Allowed", "Not allowed"],
-      );
-      assert.strictEqual(
-        await block.locator("button").innerText(),
-        lang === "cs" ? "Restartovat Lazurio App (Alpha)" : "Restart Lazurio App (Alpha)",
-      );
-      assert.strictEqual(
-        await block.locator(".ad__perm-note:not([data-permission-note])").innerText(),
-        lang === "cs"
-          ? "Nahrávání obrazovky platí až po restartu aplikace."
-          : "Screen Recording takes effect after the app restarts.",
-      );
-      // What to do when a restart did not help: the row may belong to another build.
-      assert.match(
-        await block.locator('[data-permission-note="other-build"]').innerText(),
-        lang === "cs"
-          ? /i po restartu aplikace.*tlačítkem −.*tlačítkem \+/su
-          : /even after the app restarted.*with −.*with \+/su,
-      );
-      // Nothing runs out of the window sideways, and the button keeps its text on one line.
+    const block = page.locator("[data-device-permissions]");
+    // Nothing runs out of the window sideways, and the buttons keep their text on one line.
+    const fits = async () => {
       assert.isTrue(
         await page.evaluate(
           () =>
             (document.scrollingElement?.scrollWidth ?? 0) <= document.documentElement.clientWidth,
         ),
       );
-      const button = await block.locator("button").boundingBox();
-      assert.isBelow(button?.height ?? 0, 40);
+      for (const box of await block
+        .locator("button")
+        .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height))) {
+        assert.isBelow(box, 40);
+      }
+    };
+    for (const lang of ["cs", "en"] as const) {
+      const cs = lang === "cs";
+      await show("permissions-offer", lang, "light");
+      assert.strictEqual(await block.getAttribute("data-device-permissions"), "offer");
+      assert.deepStrictEqual(await block.locator("button").allInnerTexts(), [
+        cs ? "Nastavit" : "Set up",
+        cs ? "Teď ne" : "Not now",
+      ]);
+      assert.strictEqual(await block.locator(".ad__primary").count(), 1);
+      await fits();
+
+      await show("permissions-missing", lang, "dark");
+      assert.strictEqual(await block.getAttribute("data-device-permissions"), "accessibility");
+      assert.strictEqual(
+        await block.locator(".ad__perm-step").innerText(),
+        cs ? "Krok 1 ze 2" : "Step 1 of 2",
+      );
+      // macOS's own names: the pane, and the app as its list names it.
+      assert.match(
+        await block.locator(".ad__perm-text").innerText(),
+        cs
+          ? /V části Zpřístupnění zapněte Lazurio App/u
+          : /Under Accessibility, switch on Lazurio App/u,
+      );
+      assert.strictEqual(
+        await block.locator(".ad__primary").innerText(),
+        cs ? "Otevřít Nastavení systému" : "Open System Settings",
+      );
+      // The help is folded: a missing row, and one kept for another build.
+      assert.isFalse(
+        await block
+          .locator("[data-permission-help]")
+          .evaluate((d) => (d as HTMLDetailsElement).open),
+      );
+      assert.match(
+        (await block.locator('[data-permission-note="other-build"]').textContent()) ?? "",
+        cs ? /tlačítkem −.*tlačítkem \+/su : /with −.*with \+/su,
+      );
+      await fits();
+
+      await show("permissions-screen-asked", lang, "light");
+      assert.strictEqual(await block.getAttribute("data-device-permissions"), "screen-asked");
+      assert.strictEqual(
+        await block.locator("[data-permission-question]").innerText(),
+        cs
+          ? "V okně Macu zvolte Otevřít Nastavení systému."
+          : "In your Mac's window, choose Open System Settings.",
+      );
+      assert.match(
+        await block.locator(".ad__perm-text:not([data-permission-question])").innerText(),
+        cs
+          ? /Záznam obrazovky a systémového zvuku.*Ukončit a znovu spustit/su
+          : /Screen & System Audio Recording.*Quit & Reopen/su,
+      );
+      // macOS's question may be up: the window has no main button, only its fallbacks.
+      assert.strictEqual(await block.locator(".ad__primary").count(), 0);
+      assert.deepStrictEqual(await block.locator(".ad__quiet").allInnerTexts(), [
+        cs ? "Otevřít Nastavení systému" : "Open System Settings",
+        cs ? "Znovu otevřít Lazurio App (Alpha)" : "Reopen Lazurio App (Alpha)",
+      ]);
+      await fits();
+
+      await show("permissions-done", lang, "dark");
+      assert.strictEqual(await block.getAttribute("data-device-permissions"), "done");
+      assert.deepStrictEqual(await block.locator("button").allInnerTexts(), [
+        cs ? "Hotovo" : "Done",
+      ]);
+      assert.strictEqual(await block.locator("[data-permission-help]").count(), 0);
+      await fits();
     }
   });
 

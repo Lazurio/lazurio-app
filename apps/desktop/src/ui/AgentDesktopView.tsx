@@ -9,6 +9,7 @@ import type {
   DevicePermissions,
   DeviceStatus,
   DeviceSwitchStatus,
+  PermissionGuideAnswer,
 } from "../shared/bridge.ts";
 import { environmentName, namedEnvironment } from "../shared/environmentName.ts";
 import { permissionStep } from "../shared/macPermissions.ts";
@@ -34,6 +35,8 @@ export interface AgentDesktopActions {
   readonly signOut: () => Promise<void>;
   readonly stop: () => Promise<void>;
   readonly openPermissionSettings: (kind: DevicePermissionKind) => Promise<void>;
+  readonly askScreenRecording: () => Promise<void>;
+  readonly answerPermissionGuide: (answer: PermissionGuideAnswer) => Promise<void>;
   readonly restartApp: () => Promise<void>;
 }
 
@@ -243,31 +246,141 @@ function EnvironmentRow({
   );
 }
 
-// macOS's permissions after a switch stayed off for them (docs/adr/0006, point 6): two rows with
-// their state and one button, for the pane of the first one missing or, once Screen Recording's pane
-// was opened, the app's restart.
+// macOS's permissions (docs/adr/0006, point 6): the first start's offer, then one step at a time
+// with at most one main button, and the help for a missing row or one kept for another build folded
+// away. While macOS's own question may be on the screen, the window's ways are only a fallback.
 function Permissions({
   permissions,
   text,
+  onAnswer,
   onOpen,
+  onAsk,
   onRestart,
 }: {
   readonly permissions: DevicePermissions;
   readonly text: DeviceText["permissions"];
+  readonly onAnswer: (answer: PermissionGuideAnswer) => void;
   readonly onOpen: (kind: DevicePermissionKind) => void;
+  readonly onAsk: () => void;
   readonly onRestart: () => void;
 }) {
   const step = permissionStep(permissions);
   if (step.action === "none") return null;
-  const row = (kind: DevicePermissionKind, name: string, allowed: boolean) => (
-    <li className="ad__perm" data-permission={kind} data-allowed={allowed}>
-      <span className="ad__perm-name">{name}</span>
-      <span className="ad__state">
-        <span className="ad__dot" data-state={allowed ? "allowed" : "denied"} aria-hidden="true" />
-        {allowed ? text.allowed : text.notAllowed}
-      </span>
-    </li>
+  const open = (kind: DevicePermissionKind, className: string) => (
+    <button
+      type="button"
+      className={className}
+      data-action="device-open-settings"
+      data-permission={kind}
+      onClick={() => onOpen(kind)}
+    >
+      {text.open}
+    </button>
   );
+  const body = (() => {
+    switch (step.action) {
+      case "offer":
+        return (
+          <>
+            <p className="ad__perm-title">{text.offerTitle}</p>
+            <p className="ad__perm-text">{text.offerText}</p>
+            <div className="ad__perm-actions">
+              <button
+                type="button"
+                className="ad__primary"
+                data-action="device-guide-start"
+                onClick={() => onAnswer("start")}
+              >
+                {text.offerStart}
+              </button>
+              <button
+                type="button"
+                className="ad__quiet"
+                data-action="device-guide-later"
+                onClick={() => onAnswer("later")}
+              >
+                {text.offerLater}
+              </button>
+            </div>
+          </>
+        );
+      case "done":
+        return (
+          <>
+            <p className="ad__perm-title">{text.doneTitle}</p>
+            <p className="ad__perm-text">{text.doneText}</p>
+            <button
+              type="button"
+              className="ad__primary"
+              data-action="device-guide-done"
+              onClick={() => onAnswer("done")}
+            >
+              {text.done}
+            </button>
+          </>
+        );
+      case "accessibility":
+        return (
+          <>
+            <p className="ad__perm-step">{text.step.replace("{n}", "1")}</p>
+            <p className="ad__perm-title">{text.accessibilityTitle}</p>
+            <p className="ad__perm-text">{text.accessibilityText}</p>
+            {open("accessibility", "ad__primary")}
+          </>
+        );
+      case "screen-ask":
+        return (
+          <>
+            <p className="ad__perm-step">{text.step.replace("{n}", "2")}</p>
+            <p className="ad__perm-title">{text.screenTitle}</p>
+            <p className="ad__perm-text">{text.screenAskText}</p>
+            <button
+              type="button"
+              className="ad__primary"
+              data-action="device-ask-screen"
+              onClick={onAsk}
+            >
+              {text.continue}
+            </button>
+          </>
+        );
+      case "screen-asked":
+        return (
+          <>
+            <p className="ad__perm-step">{text.step.replace("{n}", "2")}</p>
+            <p className="ad__perm-title">{text.screenTitle}</p>
+            {step.questionShown ? (
+              <p className="ad__perm-text" data-permission-question="">
+                {text.screenQuestion}
+              </p>
+            ) : null}
+            <p className="ad__perm-text">{text.screenAskedText}</p>
+            {step.questionShown ? (
+              <p className="ad__perm-fallback" data-permission-fallback="no-question">
+                {text.noQuestion} {open("screen", "ad__quiet")}
+              </p>
+            ) : (
+              open("screen", "ad__primary")
+            )}
+            <p className="ad__perm-fallback" data-permission-fallback="later">
+              {text.choseLater}{" "}
+              <button
+                type="button"
+                className="ad__quiet"
+                data-action="device-restart"
+                onClick={onRestart}
+              >
+                {text.restart}
+              </button>
+            </p>
+          </>
+        );
+    }
+  })();
+  const stepShown =
+    step.action === "accessibility" ||
+    step.action === "screen-ask" ||
+    step.action === "screen-asked";
   return (
     <div
       className="ad__perms"
@@ -275,34 +388,14 @@ function Permissions({
       aria-label={text.label}
       data-device-permissions={step.action}
     >
-      <ul className="ad__perm-rows">
-        {row("accessibility", text.accessibility, permissions.accessibility)}
-        {row("screen", text.screen, permissions.screen)}
-      </ul>
-      {permissions.screen ? null : <p className="ad__perm-note">{text.screenAfterRestart}</p>}
-      <p className="ad__perm-note" data-permission-note="other-build">
-        {text.otherBuild}
-      </p>
-      {step.action === "restart" ? (
-        <button
-          type="button"
-          className="ad__quiet"
-          data-action="device-restart"
-          onClick={onRestart}
-        >
-          {text.restart}
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="ad__quiet"
-          data-action="device-open-settings"
-          data-permission={step.kind}
-          onClick={() => onOpen(step.kind)}
-        >
-          {text.open}
-        </button>
-      )}
+      {body}
+      {stepShown ? (
+        <details className="ad__technical" data-permission-help="">
+          <summary>{text.help}</summary>
+          <p>{text.missingRow}</p>
+          <p data-permission-note="other-build">{text.otherBuild}</p>
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -431,7 +524,9 @@ export function AgentDesktopView({
           <Permissions
             permissions={status.permissions}
             text={text.permissions}
+            onAnswer={(answer) => run(() => actions.answerPermissionGuide(answer))}
             onOpen={(kind) => run(() => actions.openPermissionSettings(kind))}
+            onAsk={() => run(() => actions.askScreenRecording())}
             onRestart={() => run(() => actions.restartApp())}
           />
         )}
