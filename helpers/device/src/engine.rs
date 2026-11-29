@@ -56,8 +56,10 @@ impl EngineSpec {
         Some(Self {
             program: helper.parent()?.join(name),
             // Physical input: the engine moves the pointer, clicks and types. Input aimed at screen
-            // coordinates must name its app, and lands only in that app's window
-            // (Lazurio/agent-desktop#10): never in another window that covers it.
+            // coordinates must name its app; the engine checks the window at each delivery
+            // point (a drag's two ends) right before the first event and sends nothing when
+            // another app's window is there (Lazurio/agent-desktop#10). On macOS and Windows
+            // a window that moves after that check can still receive the input.
             args: vec![
                 "mcp".to_owned(),
                 "--headed".to_owned(),

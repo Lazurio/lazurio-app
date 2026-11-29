@@ -25,12 +25,14 @@ use serde_json::{Map, Value, json};
 
 use crate::mcp_stub::{APP_META_KEY, DEVICE_LOCK_VERSION};
 
-/// Appended to the engine's `instructions`: coordinate input needs its app's window in front, and
-/// focusing an app with several windows by its name alone is ambiguous.
-pub const SEVERAL_WINDOWS: &str = "On this computer coordinate input is refused unless the named \
-     app's window is at every point. To bring an app with several windows to the front, \
-     desktop_focus_window needs its title or window_id (from desktop_list_windows); the app \
-     name alone answers AMBIGUOUS_TARGET.";
+/// Appended to the engine's `instructions`: what the coordinate check covers and what it does not,
+/// and that focusing an app with several windows by its name alone is ambiguous.
+pub const SEVERAL_WINDOWS: &str = "On this computer, coordinate input must name its app, \
+     and the engine sends nothing when another app's window is at a delivery point (a click's \
+     point, a drag's two ends) at the moment it checks. It does not watch a drag's path, and a \
+     window that moves after the check can still get the input, so bring the app to the front \
+     first. To do that for an app with several windows, desktop_focus_window needs its title or \
+     window_id (from desktop_list_windows); the app name alone answers AMBIGUOUS_TARGET.";
 
 /// The answer to a tool call that Stop ended, in Czech and English.
 pub const STOPPED: &str = "Vlastník počítače práci agenta zastavil. \
