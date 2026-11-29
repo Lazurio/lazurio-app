@@ -244,8 +244,8 @@ describe("Agent Desktop's panel in its sample states", () => {
       assert.match(
         await block.locator(".ad__perm-text").first().innerText(),
         cs
-          ? /obejít výběr soukromého okna.*zvolte Povolit/su
-          : /bypass the private window picker.*Choose Allow/su,
+          ? /obejít výběr soukromého okna.*zvuku.*zvolte v jeho okně Povolit/su
+          : /bypass the private window picker.*audio.*choose Allow/su,
       );
       assert.strictEqual(
         await block.locator(".ad__primary").innerText(),
@@ -254,8 +254,8 @@ describe("Agent Desktop's panel in its sample states", () => {
       assert.match(
         await block.locator('[data-permission-capture="failed"]').innerText(),
         cs
-          ? /Otevřít Nastavení systému.*Vyzkoušet znovu/su
-          : /Open System Settings.*Try it again/su,
+          ? /Otevřít Nastavení systému.*vraťte se sem.*Vyzkoušet/su
+          : /Open System Settings.*come back here.*Try it again/su,
       );
       await fits();
 
