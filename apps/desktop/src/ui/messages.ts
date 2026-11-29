@@ -469,7 +469,7 @@ const cs: Text = {
     idle: "Novější verze zatím není.",
     checking: "Hledá novou verzi…",
     downloading: "Stahuje verzi {version}…",
-    ready: `Verze {version} je připravená. Nainstaluje se, až ${APP_NAME} zavřete, nebo hned tlačítkem.`,
+    ready: `Verze {version} je připravená. Nainstaluje se, až ${APP_NAME} ukončíte, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
     install: "Restartovat a aktualizovat",
     installing:
       "Instaluje verzi {version}. Pokud na počítači zrovna pracuje agent, počká, až skončí.",
@@ -822,7 +822,7 @@ const en: Text = {
     idle: "No newer version yet.",
     checking: "Looking for a new version…",
     downloading: "Downloading version {version}…",
-    ready: `Version {version} is ready. It installs when you quit ${APP_NAME}, or now with the button.`,
+    ready: `Version {version} is ready. It installs when you quit ${APP_NAME}, or now with the button. Closing the window does not quit the app.`,
     install: "Restart and update",
     installing:
       "Installing version {version}. If an agent is working on the computer, it waits until the agent is done.",
