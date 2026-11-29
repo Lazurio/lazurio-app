@@ -7,7 +7,11 @@
 //!   answer ends the call on the lock and in the history;
 //! - the engine's answer to `initialize`, which gains the app's announcement of the device lock
 //!   under `_meta["io.lazurio/app"]`, next to whatever `_meta` the engine sent, and a sentence
-//!   at the end of its `instructions` about apps with several windows;
+//!   at the end of its `instructions` about apps with several windows, and on a Mac one about
+//!   the notification tools;
+//! - on a Mac, the engine's notification tools, which the tap leaves out of `tools/list` and
+//!   refuses in `tools/call`: macOS does not let the engine ask for Automation of Notification
+//!   Center yet, so they would fail without a word (#152);
 //! - the agent's `notifications/cancelled` for an open tool call, which the engine never
 //!   answers: the channel ends the engine with its process tree and starts a new one;
 //! - an engine started again after Stop or a cancellation, which gets the Environment's
@@ -33,6 +37,24 @@ pub const SEVERAL_WINDOWS: &str = "On this computer, coordinate input must name 
      window that moves after the check can still get the input, so bring the app to the front \
      first. To do that for an app with several windows, desktop_focus_window needs its title or \
      window_id (from desktop_list_windows); the app name alone answers AMBIGUOUS_TARGET.";
+
+/// The engine's notification tools, which need Automation of Notification Center on a Mac.
+pub const NOTIFICATION_TOOLS: [&str; 4] = [
+    "desktop_list_notifications",
+    "desktop_dismiss_notification",
+    "desktop_dismiss_all_notifications",
+    "desktop_notification_action",
+];
+
+/// Appended to the engine's `instructions` on a Mac, where the tap withholds
+/// [`NOTIFICATION_TOOLS`].
+pub const NO_NOTIFICATIONS: &str = "On this Mac, the notification tools (listing, dismissing and \
+     acting on notifications) are not available yet; do not try to reach Notification Center in \
+     another way.";
+
+/// The answer to a call of a withheld tool, in Czech and English.
+pub const WITHHELD: &str = "Na tomto Macu tento nástroj zatím není k dispozici. \
+     (This tool is not available on this Mac yet.)";
 
 /// The answer to a tool call that Stop ended, in Czech and English.
 pub const STOPPED: &str = "Vlastník počítače práci agenta zastavil. \
@@ -95,9 +117,31 @@ pub struct OpenCall {
     pub tool: String,
 }
 
+/// The tools the tap withholds from the agent on this platform.
+#[derive(Debug)]
+struct Withheld(&'static [&'static str]);
+
+impl Default for Withheld {
+    fn default() -> Self {
+        Self(if cfg!(target_os = "macos") {
+            &NOTIFICATION_TOOLS
+        } else {
+            &[]
+        })
+    }
+}
+
+impl Withheld {
+    fn has(&self, tool: &str) -> bool {
+        self.0.contains(&tool)
+    }
+}
+
 /// What the tap knows about one session.
 #[derive(Debug, Default)]
 pub struct Tap {
+    /// The engine's tools this platform does not offer.
+    withheld: Withheld,
     /// The Environment's `initialize` request, kept for an engine started again.
     initialize: Option<Map<String, Value>>,
     /// The id of the Environment's `initialize` while the engine has not answered it.
@@ -177,6 +221,9 @@ impl Tap {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                if self.withheld.has(&tool) {
+                    return FromEnvironment::Answer(tool_error(id, WITHHELD));
+                }
                 FromEnvironment::ToolCall {
                     id: id.clone(),
                     tool,
@@ -223,6 +270,9 @@ impl Tap {
             return FromEngine::Swallow;
         }
         if let Some(method) = self.forwarded.remove(&id) {
+            if method == "tools/list" {
+                return FromEngine::Forward(self.without_withheld(object, line));
+            }
             // The answer to a request that is no tool call ends none.
             if method != "initialize" || self.initialize_pending.as_deref() != Some(id.as_str()) {
                 return FromEngine::Forward(line.to_owned());
@@ -241,11 +291,14 @@ impl Tap {
                         json!({"version": helper_version, "deviceLock": DEVICE_LOCK_VERSION}),
                     );
                 }
+                let ours = if self.withheld.0.is_empty() {
+                    SEVERAL_WINDOWS.to_owned()
+                } else {
+                    format!("{SEVERAL_WINDOWS}\n\n{NO_NOTIFICATIONS}")
+                };
                 let instructions = match result.get("instructions") {
-                    Some(Value::String(text)) if !text.is_empty() => {
-                        format!("{text}\n\n{SEVERAL_WINDOWS}")
-                    }
-                    _ => SEVERAL_WINDOWS.to_owned(),
+                    Some(Value::String(text)) if !text.is_empty() => format!("{text}\n\n{ours}"),
+                    _ => ours,
                 };
                 result.insert("instructions".to_owned(), Value::String(instructions));
                 return FromEngine::Forward(Value::Object(object).to_string());
@@ -259,6 +312,26 @@ impl Tap {
             },
             None => FromEngine::Forward(line.to_owned()),
         }
+    }
+
+    /// The engine's answer to `tools/list` without the withheld tools; any other shape unchanged.
+    fn without_withheld(&self, mut object: Map<String, Value>, line: &str) -> String {
+        if self.withheld.0.is_empty() {
+            return line.to_owned();
+        }
+        let Some(Value::Array(tools)) = object
+            .get_mut("result")
+            .and_then(|result| result.get_mut("tools"))
+        else {
+            return line.to_owned();
+        };
+        tools.retain(|tool| {
+            !tool
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| self.withheld.has(name))
+        });
+        Value::Object(object).to_string()
     }
 
     /// Whether a tool call waits for the engine.
@@ -542,7 +615,10 @@ mod tests {
 
     #[test]
     fn the_engines_instructions_gain_the_sentence_about_several_windows() {
-        let mut tap = Tap::default();
+        let mut tap = Tap {
+            withheld: Withheld(&[]),
+            ..Tap::default()
+        };
         tap.sort_environment(r#"{"id": "a", "method": "initialize"}"#);
         let FromEngine::Forward(line) = tap.sort_engine(
             r#"{"id": "a", "result": {"instructions": "Engine text."}}"#,
@@ -563,6 +639,89 @@ mod tests {
             parse(&line)["result"]["instructions"],
             json!(SEVERAL_WINDOWS)
         );
+    }
+
+    fn on_a_mac() -> Tap {
+        Tap {
+            withheld: Withheld(&NOTIFICATION_TOOLS),
+            ..Tap::default()
+        }
+    }
+
+    #[test]
+    fn only_a_mac_withholds_the_notification_tools() {
+        assert_eq!(
+            Tap::default().withheld.0.len(),
+            if cfg!(target_os = "macos") { 4 } else { 0 }
+        );
+    }
+
+    #[test]
+    fn a_mac_leaves_the_notification_tools_out_of_the_list_and_says_so() {
+        let mut tap = on_a_mac();
+        tap.sort_environment(r#"{"id": "a", "method": "initialize"}"#);
+        let FromEngine::Forward(line) = tap.sort_engine(
+            r#"{"id": "a", "result": {"instructions": "Engine text."}}"#,
+            "1.2.3",
+        ) else {
+            panic!("forwarded");
+        };
+        assert_eq!(
+            parse(&line)["result"]["instructions"],
+            json!(format!(
+                "Engine text.\n\n{SEVERAL_WINDOWS}\n\n{NO_NOTIFICATIONS}"
+            ))
+        );
+        tap.sort_environment(r#"{"id": 2, "method": "tools/list"}"#);
+        let listed = json!({"id": 2, "result": {"tools": [
+            {"name": "desktop_click"},
+            {"name": "desktop_list_notifications"},
+            {"name": "desktop_dismiss_notification"},
+            {"name": "desktop_dismiss_all_notifications"},
+            {"name": "desktop_notification_action"},
+            {"name": "desktop_snapshot"},
+        ], "ttlMs": 1}});
+        let FromEngine::Forward(line) = tap.sort_engine(&listed.to_string(), "1.2.3") else {
+            panic!("forwarded");
+        };
+        assert_eq!(
+            parse(&line),
+            json!({"id": 2, "result": {"tools": [
+                {"name": "desktop_click"},
+                {"name": "desktop_snapshot"},
+            ], "ttlMs": 1}})
+        );
+        // Off a Mac the list passes unchanged.
+        let mut other = Tap {
+            withheld: Withheld(&[]),
+            ..Tap::default()
+        };
+        other.sort_environment(r#"{"id": 2, "method": "tools/list"}"#);
+        assert_eq!(
+            other.sort_engine(&listed.to_string(), "1.2.3"),
+            FromEngine::Forward(listed.to_string())
+        );
+    }
+
+    #[test]
+    fn a_mac_refuses_a_notification_tool_without_the_lock_or_the_engine() {
+        let mut tap = on_a_mac();
+        for tool in NOTIFICATION_TOOLS {
+            let frame = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": {"name": tool}});
+            assert_eq!(
+                tap.sort_environment(&frame.to_string()),
+                FromEnvironment::Answer(tool_error(&json!(7), WITHHELD)),
+                "{tool}"
+            );
+        }
+        assert!(!tap.calls_open());
+        assert!(matches!(
+            tap.sort_environment(
+                r#"{"id": 8, "method": "tools/call", "params": {"name": "desktop_click"}}"#
+            ),
+            FromEnvironment::ToolCall { .. }
+        ));
     }
 
     #[test]

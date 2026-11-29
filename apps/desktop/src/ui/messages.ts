@@ -265,19 +265,38 @@ export interface DeviceText {
   // Why a switch went off by itself: one short sentence, and the details behind it.
   readonly problems: SwitchProblemText;
   readonly problemDetails: SwitchProblemText;
-  // macOS's permissions (docs/adr/0006, point 6): two rows with their state and one button.
+  // macOS's permissions (docs/adr/0006, point 6): the guide, one step and one button at a time
+  // (shared/macPermissions.ts). The names of System Settings are macOS's own (macOS 26.6.2's
+  // tables, 2026-11-29); its list names the app by its file, Lazurio App.
   readonly permissions: {
     readonly label: string;
-    readonly accessibility: string;
-    readonly screen: string;
-    readonly allowed: string;
-    readonly notAllowed: string;
+    readonly offerTitle: string;
+    readonly offerText: string;
+    readonly offerStart: string;
+    readonly offerLater: string;
+    // "{n}" is 1 or 2.
+    readonly step: string;
+    readonly accessibilityTitle: string;
+    readonly accessibilityText: string;
+    readonly screenTitle: string;
+    // Before macOS's own question, which comes once.
+    readonly screenAskText: string;
+    readonly continue: string;
+    // While macOS's question may be on the screen: which of its buttons to choose.
+    readonly screenQuestion: string;
+    // After it: the switch in System Settings, then macOS's Quit & Reopen.
+    readonly screenAskedText: string;
     readonly open: string;
+    // The window's own ways when macOS's question did not show or the person chose Later.
+    readonly noQuestion: string;
+    readonly choseLater: string;
     readonly restart: string;
-    // Under the rows while Screen Recording is missing.
-    readonly screenAfterRestart: string;
-    // After a restart that did not help: an ad hoc signed build does not count a row switched on
-    // for another build of the app.
+    readonly doneTitle: string;
+    readonly doneText: string;
+    readonly done: string;
+    // Folded: a missing row, and a row switched on for another build of the app.
+    readonly help: string;
+    readonly missingRow: string;
     readonly otherBuild: string;
   };
 }
@@ -582,16 +601,36 @@ const cs: Text = {
         "Prostředí odmítlo připojení s kódem uvedeným níže. Když se to opakuje, pošlete kód Adminovi své Organizace.",
     },
     permissions: {
-      label: "Oprávnění macOS",
-      accessibility: "Zpřístupnění",
-      screen: "Nahrávání obrazovky",
-      allowed: "Povoleno",
-      notAllowed: "Nepovoleno",
-      open: "Otevřít Nastavení",
-      restart: `Restartovat ${APP_NAME}`,
-      screenAfterRestart: "Nahrávání obrazovky platí až po restartu aplikace.",
+      label: "Povolení macOS",
+      offerTitle: "Chcete, aby agent mohl pracovat na tomto Macu?",
+      offerText:
+        "Mac k tomu potřebuje dvě povolení, nastavíte je za pár minut. Pracovat bude agent smět, až když ho pustíte vypínačem u Prostředí.",
+      offerStart: "Nastavit",
+      offerLater: "Teď ne",
+      step: "Krok {n} ze 2",
+      accessibilityTitle: "Ovládání počítače",
+      accessibilityText:
+        "Klikněte na Otevřít Nastavení systému. V části Zpřístupnění zapněte Lazurio App a vraťte se sem.",
+      screenTitle: "Záznam obrazovky",
+      screenAskText:
+        "Klikněte na Pokračovat. Mac se zeptá: v jeho okně zvolte Otevřít Nastavení systému.",
+      continue: "Pokračovat",
+      screenQuestion: "V okně Macu zvolte Otevřít Nastavení systému.",
+      screenAskedText:
+        "V části Záznam obrazovky a systémového zvuku zapněte Lazurio App. Mac pak nabídne Ukončit a znovu spustit: zvolte to a aplikace se otevře znovu.",
+      open: "Otevřít Nastavení systému",
+      noQuestion: "Okno Macu se neukázalo?",
+      choseLater: "Zvolili jste Později?",
+      restart: `Znovu otevřít ${APP_NAME}`,
+      doneTitle: "Hotovo",
+      doneText:
+        "Agent teď na tomto Macu může pracovat, až ho pustíte vypínačem u Prostředí. Kdykoli ho zastavíte tlačítkem Zastavit.",
+      done: "Hotovo",
+      help: "Nejde to?",
+      missingRow:
+        "Lazurio App v seznamu chybí? Klikněte pod seznamem na + a vyberte Lazurio App ve složce Aplikace.",
       otherBuild:
-        "Svítí Lazurio App v Nastavení systému zapnutá i po restartu aplikace, a tady pořád Nepovoleno? Pak macOS oprávnění nejspíš drží pro jinou verzi aplikace, třeba tu před aktualizací, a vypnutí a zapnutí nepomůže. Vyberte Lazurio App v seznamu, odeberte ji tlačítkem − a přidejte znovu tlačítkem +. Potom aplikaci restartujte znovu.",
+        "Lazurio App je v seznamu zapnutá, a přesto to nejde? Mac nejspíš drží povolení pro starší verzi aplikace. Vyberte Lazurio App, odeberte ji tlačítkem − a přidejte znovu tlačítkem +.",
     },
   },
   tray: {
@@ -914,15 +953,35 @@ const en: Text = {
     },
     permissions: {
       label: "macOS permissions",
-      accessibility: "Accessibility",
-      screen: "Screen Recording",
-      allowed: "Allowed",
-      notAllowed: "Not allowed",
+      offerTitle: "Do you want an agent to be able to work on this Mac?",
+      offerText:
+        "Your Mac needs two permissions for it, which take a few minutes to set up. The agent may work only once you let it with the switch next to an Environment.",
+      offerStart: "Set up",
+      offerLater: "Not now",
+      step: "Step {n} of 2",
+      accessibilityTitle: "Control of the computer",
+      accessibilityText:
+        "Click Open System Settings. Under Accessibility, switch on Lazurio App and come back here.",
+      screenTitle: "Screen recording",
+      screenAskText:
+        "Click Continue. Your Mac asks you: choose Open System Settings in its window.",
+      continue: "Continue",
+      screenQuestion: "In your Mac's window, choose Open System Settings.",
+      screenAskedText:
+        "Under Screen & System Audio Recording, switch on Lazurio App. Your Mac then offers Quit & Reopen: choose it, and the app opens again.",
       open: "Open System Settings",
-      restart: `Restart ${APP_NAME}`,
-      screenAfterRestart: "Screen Recording takes effect after the app restarts.",
+      noQuestion: "Your Mac's window did not show?",
+      choseLater: "Chose Later?",
+      restart: `Reopen ${APP_NAME}`,
+      doneTitle: "Done",
+      doneText:
+        "An agent can now work on this Mac once you let it with the switch next to an Environment. Stop it any time with Stop.",
+      done: "Done",
+      help: "Not working?",
+      missingRow:
+        "Lazurio App is not in the list? Click + below the list and choose Lazurio App in the Applications folder.",
       otherBuild:
-        "Is Lazurio App switched on in System Settings even after the app restarted, and still Not allowed here? Then macOS most likely keeps the permission for another version of the app, such as the one before an update, and switching it off and on does not help. Select Lazurio App in the list, remove it with −, and add it again with +. Then restart the app again.",
+        "Lazurio App is switched on in the list, and it still does not work? Your Mac most likely keeps the permission for an earlier version of the app. Select Lazurio App, remove it with −, and add it again with +.",
     },
   },
   tray: {

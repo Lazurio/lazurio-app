@@ -103,13 +103,22 @@ const AGENT_DESKTOP_FIXTURES: Readonly<Record<string, DeviceStatus>> = {
   "error-device-not-approved": named([
     row(BOB, failed({ from: "helper", reason: "not_permitted", httpStatus: 403 })),
   ]),
-  // A Mac where a click on the switch found the permissions missing: the switch stayed off.
-  "permissions-missing": named([row(BOB, OFF)], {
-    permissions: { accessibility: false, screen: false, screenPaneOpened: false },
+  // A Mac at the first start: the guide's offer.
+  "permissions-offer": named([], {
+    permissions: { accessibility: false, screen: false, screenAsked: "never", guide: "offer" },
   }),
-  // Accessibility allowed, Screen Recording's pane opened: it applies after a restart.
-  "permissions-restart": named([row(BOB, OFF)], {
-    permissions: { accessibility: true, screen: false, screenPaneOpened: true },
+  // A Mac where a click on the switch found the permissions missing: the switch stayed off, and
+  // the first step shows.
+  "permissions-missing": named([row(BOB, OFF)], {
+    permissions: { accessibility: false, screen: false, screenAsked: "never", guide: "steps" },
+  }),
+  // Accessibility allowed, Screen Recording just asked for: macOS's own question may be up.
+  "permissions-screen-asked": named([row(BOB, OFF)], {
+    permissions: { accessibility: true, screen: false, screenAsked: "now", guide: "steps" },
+  }),
+  // Both allowed after the guide.
+  "permissions-done": named([row(BOB, OFF)], {
+    permissions: { accessibility: true, screen: true, screenAsked: "before", guide: "done" },
   }),
   worst: named(
     [
@@ -137,6 +146,8 @@ const inert: AgentDesktopActions = {
   signOut: () => Promise.resolve(),
   stop: () => Promise.resolve(),
   openPermissionSettings: () => Promise.resolve(),
+  askScreenRecording: () => Promise.resolve(),
+  answerPermissionGuide: () => Promise.resolve(),
   restartApp: () => Promise.resolve(),
 };
 

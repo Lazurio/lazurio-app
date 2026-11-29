@@ -628,48 +628,45 @@ body {
   background: var(--problem);
 }
 
-/* macOS's permissions: two quiet rows with their state, at most one short sentence, one button. */
+/* macOS's permissions: the guide's offer or one step, with its sentence and at most one main
+   button; the fallbacks are quiet, the help folded. */
 .ad__perms {
   display: grid;
+  justify-items: start;
   gap: 8px;
-  padding: 6px 12px 12px;
+  padding: 12px;
   border-radius: 10px;
   background: var(--ad-card);
 }
 
-.ad__perm-rows {
-  display: grid;
+.ad__perms p {
   margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
-.ad__perm {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-}
-
-.ad__perm:first-child {
-  border-top: 0;
-}
-
-.ad__perm-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ad__perm-note {
-  margin: 0;
+.ad__perm-step {
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.4;
+}
+
+.ad__perm-title {
+  font-weight: 600;
+}
+
+.ad__perm-text {
+  line-height: 1.45;
+}
+
+.ad__perm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ad__perm-fallback {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 /* On the block's own background the quiet button's hover needs a darker one. */

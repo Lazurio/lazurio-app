@@ -6,6 +6,8 @@
 // helper (src/main/fake-device-helper.ts, "v3") and a local HTTPS server for the Environment's
 // Lazurio play the rest; --host-resolver-rules and --ignore-certificate-errors are this test's, not
 // the app's. Nothing reaches the network.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The test removes the permission guide's file.
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Plain HTTP and HTTPS servers play Lazurio Auth and the Environment.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTPS server plays the Environment's Lazurio.
@@ -345,6 +347,8 @@ describe("Agent Desktop's switch", () => {
     const calls = await shell.evaluate(() => Object.keys(window.lazurio.device).toSorted());
     assert.deepStrictEqual(calls, [
       "addEnvironment",
+      "answerPermissionGuide",
+      "askScreenRecording",
       "getState",
       "openPermissionSettings",
       "openWindow",
@@ -668,49 +672,38 @@ describe("Agent Desktop's switch", () => {
     }, kind);
   const permissions = () => shell.locator("[data-device-permissions]");
 
+  const PANE = "x-apple.systempreferences:com.apple.preference.security";
+
   // It restarts the app as on a Mac without Accessibility and Screen Recording (docs/adr/0006,
-  // point 6): the switch stays off and the window shows both, with one button.
-  it("keeps the switch off on a Mac without its permissions, and shows them with one button", async () => {
+  // point 6): the first start offers the guide, and after Not now the switch stays off and the
+  // window leads through both, one step and one main button at a time.
+  it("keeps the switch off on a Mac without its permissions, and leads through them one at a time", async () => {
     await app.close();
     await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:denied,screen:denied" });
+    // The first start on a Mac offers the guide; Not now puts it away, for later starts too.
+    await shell.locator('[data-device-permissions="offer"]').waitFor();
+    await permissions().locator('[data-action="device-guide-later"]').click();
+    await permissions().waitFor({ state: "detached" });
     await shell.locator('[data-action="device-add"]').click();
     await inPhase("off", "off");
-    // Nothing shows before a click on the switch.
-    assert.strictEqual(await permissions().count(), 0);
     const signInsBefore = signIns;
     const handOversBefore = handOverOrigins.length;
     const from = mark();
     await environmentRow().locator('[data-action="device-switch"]').click();
-    await shell.locator('[data-device-permissions="open"]').waitFor();
+    await shell.locator('[data-device-permissions="accessibility"]').waitFor();
     // The switch stayed off: no sign-in, no hand-over, nothing for the system's browser.
     await inPhase("off", "off");
     assert.isFalse(await environmentRow().locator('[data-action="device-switch"]').isChecked());
     assert.strictEqual(signIns, signInsBefore);
     assert.strictEqual(handOverOrigins.length, handOversBefore);
     assert.notInclude(output.join("").slice(from), "system-browser");
-    // Two rows with their state, the sentences about the restart and about a row switched on
-    // for another build of the app, one button.
-    assert.deepStrictEqual(
-      await permissions()
-        .locator("[data-permission][data-allowed]")
-        .evaluateAll((rows) =>
-          rows.map((row) => [
-            row.getAttribute("data-permission"),
-            row.getAttribute("data-allowed"),
-          ]),
-        ),
-      [
-        ["accessibility", "false"],
-        ["screen", "false"],
-      ],
-    );
-    assert.strictEqual(await permissions().locator("button").count(), 1);
-    assert.strictEqual(await permissions().locator("p").count(), 2);
+    // One main button; the help for a row kept for another build is folded away.
+    assert.strictEqual(await permissions().locator(".ad__primary").count(), 1);
     assert.match(
-      await permissions().locator('[data-permission-note="other-build"]').innerText(),
+      (await permissions().locator('[data-permission-note="other-build"]').textContent()) ?? "",
       /remove it with −, and add it again with \+|odeberte ji tlačítkem − a přidejte znovu tlačítkem \+/u,
     );
-    // The window sends only a kind; the main process refuses any other.
+    // The window sends only a kind; the main process refuses any other, and any other answer.
     const refused = await shell.evaluate(async () => {
       const results: Array<string> = [];
       for (const kind of ["camera", "x-apple.systempreferences:evil", ""]) {
@@ -722,10 +715,17 @@ describe("Agent Desktop's switch", () => {
           results.push("refused");
         }
       }
+      try {
+        // @ts-expect-error -- An answer the bridge does not know.
+        await window.lazurio.device.answerPermissionGuide("finished");
+        results.push("answered");
+      } catch {
+        results.push("refused");
+      }
       return results;
     });
-    assert.deepStrictEqual(refused, ["refused", "refused", "refused"]);
-    // No restart is offered yet.
+    assert.deepStrictEqual(refused, ["refused", "refused", "refused", "refused"]);
+    // No restart before Screen Recording was asked for.
     const restartRefused = await shell.evaluate(() =>
       window.lazurio.device.restartApp().then(
         () => "restarted",
@@ -736,40 +736,32 @@ describe("Agent Desktop's switch", () => {
     assert.notInclude(output.join("").slice(from), "system-browser");
     assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart");
 
-    // The button opens the first missing pane, after macOS lists the app.
+    // Accessibility: the button lists the app with no question and opens its pane.
     let opened = mark();
     await permissions().locator('[data-action="device-open-settings"]').click();
-    await said(
-      opened,
-      "lazurio-app-e2e system-browser x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-    );
+    await said(opened, `lazurio-app-e2e system-browser ${PANE}?Privacy_Accessibility`);
     assert.include(output.join("").slice(opened), "lazurio-app-e2e enlist accessibility\n");
-    // Allowed in System Settings: the window reads it again by itself.
+    // Allowed in System Settings: the window reads it again by itself and goes on.
     await allow("accessibility");
-    await permissions().locator('[data-permission="accessibility"][data-allowed="true"]').waitFor();
+    await shell.locator('[data-device-permissions="screen-ask"]').waitFor();
+    // Screen Recording: Continue asks macOS, whose own question leads to the pane; the window opens
+    // nothing itself.
     opened = mark();
-    await permissions().locator('[data-action="device-open-settings"]').click();
-    await said(
-      opened,
-      "lazurio-app-e2e system-browser x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-    );
-    // Screen Recording's pane was opened: it applies after a restart, which the one button does.
-    await shell.locator('[data-device-permissions="restart"]').waitFor();
-    assert.strictEqual(await permissions().locator("button").count(), 1);
-    // A first grant needs only the restart; another build is named only for a restart that did
-    // not help.
-    assert.match(
-      await permissions().locator("p").first().innerText(),
-      /takes effect after the app restarts|platí až po restartu aplikace/u,
-    );
-    assert.match(
-      await permissions().locator('[data-permission-note="other-build"]').innerText(),
-      /^(Is Lazurio App switched on in System Settings even after the app restarted|Svítí Lazurio App v Nastavení systému zapnutá i po restartu aplikace)/u,
-    );
+    await permissions().locator('[data-action="device-ask-screen"]').click();
+    await said(opened, "lazurio-app-e2e enlist screen");
+    await shell.locator('[data-device-permissions="screen-asked"]').waitFor();
+    assert.notInclude(output.join("").slice(opened), "system-browser");
+    assert.strictEqual(await permissions().locator(".ad__primary").count(), 0);
+    // The fallbacks: the pane when macOS's question did not show, and the restart after Later.
+    opened = mark();
+    await permissions()
+      .locator('[data-permission-fallback="no-question"] [data-action="device-open-settings"]')
+      .click();
+    await said(opened, `lazurio-app-e2e system-browser ${PANE}?Privacy_ScreenCapture`);
     const restarted = mark();
     await permissions().locator('[data-action="device-restart"]').click();
     await said(restarted, "lazurio-app-e2e restart");
-    // Both allowed: the block goes, and the switch stays off until the person turns it on.
+    // Both allowed: the steps go, and the switch stays off until the person turns it on.
     await allow("screen");
     await permissions().waitFor({ state: "detached" });
     await inPhase("off", "off");
@@ -780,6 +772,46 @@ describe("Agent Desktop's switch", () => {
     await environmentRow().locator('[data-action="device-more"]').click();
     await environmentRow().locator('[data-action="device-remove"]').click();
     await shell.locator('[data-device-environments="none"]').waitFor();
+  });
+
+  // A first start on a Mac whose person sets the permissions up, with the restarts macOS asks for.
+  it("guides a first start on a Mac through both permissions and goes on after each restart", async () => {
+    await app.close();
+    NodeFS.rmSync(NodePath.join(userData, "permission-guide.json"), { force: true });
+    await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:denied,screen:denied" });
+    await shell.locator('[data-device-permissions="offer"]').waitFor();
+    // The offer asks macOS nothing.
+    assert.notInclude(output.join(""), "lazurio-app-e2e enlist");
+    assert.notInclude(output.join(""), "system-browser");
+    await permissions().locator('[data-action="device-guide-start"]').click();
+    await shell.locator('[data-device-permissions="accessibility"]').waitFor();
+    await allow("accessibility");
+    await shell.locator('[data-device-permissions="screen-ask"]').waitFor();
+    const asked = mark();
+    await permissions().locator('[data-action="device-ask-screen"]').click();
+    await said(asked, "lazurio-app-e2e enlist screen");
+    await shell.locator('[data-device-permissions="screen-asked"]').waitFor();
+
+    // As after macOS's Quit & Reopen without the switch on: the guide goes on, and since macOS
+    // asks only once, the window's own button to the pane leads now.
+    await app.close();
+    await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:granted,screen:denied" });
+    await shell.locator('[data-device-permissions="screen-asked"]').waitFor();
+    assert.match(
+      await permissions().locator(".ad__primary").innerText(),
+      /^(Open System Settings|Otevřít Nastavení systému)$/u,
+    );
+
+    // And with it on: done, closed with one button, and no offer at the next start.
+    await app.close();
+    await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:granted,screen:granted" });
+    await shell.locator('[data-device-permissions="done"]').waitFor();
+    await permissions().locator('[data-action="device-guide-done"]').click();
+    await permissions().waitFor({ state: "detached" });
+    await app.close();
+    await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:denied,screen:denied" });
+    await section().waitFor();
+    assert.strictEqual(await permissions().count(), 0);
   });
 
   // Last: it restarts the app with a Device helper that never answers StopChannel.

@@ -440,6 +440,10 @@ const restartOnce = (args: ReadonlyArray<string>) =>
   });
 const argsWithoutHidden = () => process.argv.slice(1).filter((arg) => arg !== "--hidden");
 
+// Whether the first start on a Mac offers the guide through macOS's permissions; with false the
+// window shows the steps only after a click on a switch, as before 0.1.9.
+const PERMISSION_GUIDE_AT_FIRST_START = true;
+
 // macOS's answers about Agent Desktop's permissions (MacPermissions.ts); only a Mac asks them.
 const electronPermissions: MacPermissions.PermissionSystem = {
   // Reading prompts for nothing: isTrustedAccessibilityClient(false), and Screen Recording's status
@@ -451,9 +455,10 @@ const electronPermissions: MacPermissions.PermissionSystem = {
   })),
   enlist: (kind) =>
     kind === "accessibility"
-      ? // macOS's own prompt, which also lists the app under Accessibility.
+      ? // Reading without a prompt lists the app under Accessibility (lazurio-dev, macOS 26.6.2,
+        // 2026-11-29), so the window's own button leads to the pane with no question in between.
         Effect.sync(() => {
-          Electron.systemPreferences.isTrustedAccessibilityClient(true);
+          Electron.systemPreferences.isTrustedAccessibilityClient(false);
         })
       : // Only while Screen Recording is not allowed: getSources then asks macOS first
         // (CGRequestScreenCaptureAccess), which lists the app and prompts, and fails before any
@@ -745,13 +750,19 @@ const program = Effect.gen(function* () {
           }),
         )
       : Option.none<DeviceService.DeviceService>();
-  // macOS's permissions for its engine: on a Mac a switch goes on only with both (MacPermissions).
-  const permissions = MacPermissions.make(
-    Option.match(hooks.macPermissions, {
+  // macOS's permissions for its engine: on a Mac a switch goes on only with both, and the window
+  // leads through them, offered at the first start (MacPermissions).
+  const permissions = yield* MacPermissions.make({
+    ...Option.match(hooks.macPermissions, {
       onNone: () => ({ platform, system: electronPermissions }),
       onSome: (system) => ({ platform: "darwin", system }),
     }),
-  );
+    store: MacPermissions.fileStore(
+      fileSystem,
+      path.join(Electron.app.getPath("userData"), "permission-guide.json"),
+    ),
+    offer: PERMISSION_GUIDE_AT_FIRST_START,
+  });
   // Its switches (contract v3): the Environments the person added, the app's own sign-in with
   // Lazurio Auth and a hand-over for each channel. A switch the person left on goes on again at the
   // start (docs/adr/0006, consent until revoked).
@@ -800,8 +811,13 @@ const program = Effect.gen(function* () {
     ...switches,
     openWindow,
     openPermissionSettings: permissions.openSettings,
+    askScreenRecording: permissions.askScreen,
+    answerPermissionGuide: permissions.answer,
     restartApp: permissions.restartApp,
   };
+  // The guide's window at the first start, and after macOS quit and reopened the app for Screen
+  // Recording; not at a start at sign-in, which stays hidden.
+  if (permissions.opensAtStart && !Lifecycle.startsHidden(process.argv)) openAgentDesktop();
   const panelServices = yield* Effect.context<never>();
   devicePanel = Option.some(
     yield* DevicePanel.make({

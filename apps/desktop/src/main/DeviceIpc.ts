@@ -5,6 +5,8 @@ import * as Electron from "electron";
 
 import {
   DEVICE_ADD_ENVIRONMENT_CHANNEL,
+  DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL,
+  DEVICE_ASK_SCREEN_RECORDING_CHANNEL,
   DEVICE_OPEN_PERMISSION_SETTINGS_CHANNEL,
   DEVICE_OPEN_WINDOW_CHANNEL,
   DEVICE_REMOVE_ENVIRONMENT_CHANNEL,
@@ -16,15 +18,16 @@ import {
   DEVICE_STOP_CHANNEL,
   type DevicePermissionKind,
   type DeviceStatus,
+  type PermissionGuideAnswer,
 } from "../shared/bridge.ts";
 import type { DeviceRequestError } from "./DeviceService.ts";
 import type { DeviceSwitchError } from "./DeviceSwitches.ts";
 import { localViews } from "./Hardening.ts";
-import { decodeKind, type MacPermissionsError } from "./MacPermissions.ts";
+import { decodeAnswer, decodeKind, type MacPermissionsError } from "./MacPermissions.ts";
 import { destinationOf } from "./Navigation.ts";
 
 // Agent Desktop's requests from the app's local windows (docs/adr/0006, points 5 and 6): its state,
-// switches and Environments, and on a Mac a permission's pane and the restart. Only a local view may
+// switches and Environments, and on a Mac the permissions' guide, panes and the restart. Only a local view may
 // ask, so only a native window turns a switch on; a remote page has no preload and is refused here
 // too. Every argument goes through Schema.
 
@@ -39,6 +42,10 @@ export interface DeviceControls {
   readonly openWindow: Effect.Effect<void>;
   readonly openPermissionSettings: (
     kind: DevicePermissionKind,
+  ) => Effect.Effect<void, MacPermissionsError>;
+  readonly askScreenRecording: Effect.Effect<void, MacPermissionsError>;
+  readonly answerPermissionGuide: (
+    answer: PermissionGuideAnswer,
   ) => Effect.Effect<void, MacPermissionsError>;
   readonly restartApp: Effect.Effect<void, MacPermissionsError>;
 }
@@ -100,6 +107,13 @@ export const serve = Effect.fn("DeviceIpc.serve")(function* (device: DeviceContr
   // Only a kind: the main process picks the pane's address (MacPermissions.SETTINGS_PANES).
   yield* handle(DEVICE_OPEN_PERMISSION_SETTINGS_CHANNEL, (argument) =>
     decodeKind(argument).pipe(Effect.flatMap(device.openPermissionSettings)),
+  );
+  yield* handle(DEVICE_ASK_SCREEN_RECORDING_CHANNEL, (argument) =>
+    decodeNoArgument(argument).pipe(Effect.andThen(device.askScreenRecording)),
+  );
+  // Only one of the three answers.
+  yield* handle(DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL, (argument) =>
+    decodeAnswer(argument).pipe(Effect.flatMap(device.answerPermissionGuide)),
   );
   yield* handle(DEVICE_RESTART_APP_CHANNEL, (argument) =>
     decodeNoArgument(argument).pipe(Effect.andThen(device.restartApp)),

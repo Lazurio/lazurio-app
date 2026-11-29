@@ -21,8 +21,11 @@ export const DEVICE_ADD_ENVIRONMENT_CHANNEL = "lazurio:device-add-environment";
 export const DEVICE_REMOVE_ENVIRONMENT_CHANNEL = "lazurio:device-remove-environment";
 export const DEVICE_SIGN_OUT_CHANNEL = "lazurio:device-sign-out";
 // macOS's permissions for Agent Desktop (docs/adr/0006, point 6): the pane of System Settings for
-// one kind, and the app's restart once Screen Recording's pane was opened.
+// one kind, macOS's question for Screen Recording, the answer to the guide, and the app's restart
+// once Screen Recording was asked for.
 export const DEVICE_OPEN_PERMISSION_SETTINGS_CHANNEL = "lazurio:device-open-permission-settings";
+export const DEVICE_ASK_SCREEN_RECORDING_CHANNEL = "lazurio:device-ask-screen-recording";
+export const DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL = "lazurio:device-answer-permission-guide";
 export const DEVICE_RESTART_APP_CHANNEL = "lazurio:device-restart-app";
 export const STATUS_PANEL_CHANNEL = "lazurio:status-panel";
 export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
@@ -204,14 +207,28 @@ export interface DeviceSwitchStatus {
 // The two permissions of macOS that Agent Desktop's engine needs (docs/adr/0006, point 6).
 export type DevicePermissionKind = "accessibility" | "screen";
 
+// Whether Screen Recording was asked for: never, in this run of the app, or in an earlier run.
+// macOS shows its own question at the first request of an app only, so "now" means it may be on
+// the screen, and "before" that it will not come again.
+type ScreenRecordingAsked = "never" | "now" | "before";
+
+// The guide through both permissions (docs/adr/0006, point 6): "offer" asks at the first start on
+// a Mac whether to set them up, "steps" leads through the missing ones, and "done" shows both
+// allowed once the guide ran.
+type PermissionGuide = "offer" | "steps" | "done";
+
 // Whether each is allowed now, as macOS says without asking. macOS applies a newly allowed Screen
 // Recording only to a new process, so "not allowed" may mean "allowed, waits for a restart".
 export interface DevicePermissions {
   readonly accessibility: boolean;
   readonly screen: boolean;
-  // The person opened Screen Recording's pane in this run of the app.
-  readonly screenPaneOpened: boolean;
+  readonly screenAsked: ScreenRecordingAsked;
+  readonly guide: PermissionGuide;
 }
+
+// The person's answer to the guide: set the permissions up now, later, or close the guide once
+// both are allowed.
+export type PermissionGuideAnswer = "start" | "later" | "done";
 
 // Agent Desktop on this computer (docs/adr/0006). "absent": this build runs no Device helper;
 // "failed": the helper did not start or refused its configuration; "lost": the app lost its
@@ -230,8 +247,9 @@ export interface DeviceStatus {
   readonly switches: ReadonlyArray<DeviceSwitchStatus>;
   // The origin of the Environment the main window shows, when it is not in the list yet.
   readonly addable: string | null;
-  // Only on a Mac, after a click on a switch in this run found a permission missing, and until
-  // both are allowed: the switch stayed off.
+  // Only on a Mac: the guide at the first start, after a click on a switch in this run found a
+  // permission missing (the switch stayed off), or from a guide started earlier, until both are
+  // allowed and, for the guide, closed.
   readonly permissions?: DevicePermissions;
 }
 
@@ -343,8 +361,12 @@ interface DeviceBridge {
   readonly signOut: () => Promise<void>;
   // Opens the Agent Desktop window, or brings it to the front.
   readonly openWindow: () => Promise<void>;
-  // macOS only: opens the pane of System Settings for that permission.
+  // macOS only: lists the app for that permission and opens its pane of System Settings.
   readonly openPermissionSettings: (kind: DevicePermissionKind) => Promise<void>;
-  // macOS only, once Screen Recording's pane was opened: starts the app again.
+  // macOS only: asks macOS for Screen Recording, which shows its own question the first time.
+  readonly askScreenRecording: () => Promise<void>;
+  // macOS only: the person's answer to the guide.
+  readonly answerPermissionGuide: (answer: PermissionGuideAnswer) => Promise<void>;
+  // macOS only, once Screen Recording was asked for and is still missing: starts the app again.
   readonly restartApp: () => Promise<void>;
 }

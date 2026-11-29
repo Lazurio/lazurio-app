@@ -344,6 +344,10 @@ jobs:
             grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details" ||
               { echo "signed by another team than APPLE_TEAM_ID"; exit 1; }
             codesign --verify --deep --strict --verbose=2 "$app"
+            # macOS holds the app responsible for its engine's Apple Events (#152).
+            codesign --display --entitlements - --xml "$app" 2>/dev/null |
+              grep -q "com.apple.security.automation.apple-events" ||
+              { echo "the app lacks the Apple Events entitlement"; exit 1; }
             spctl --assess --type execute --verbose=4 "$app"
             xcrun stapler validate "$app"
           elif [[ "$SIGNED_WINDOWS" == "true" ]]; then
