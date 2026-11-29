@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
-import { columnPage } from "./local-page.ts";
+import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 let server: NodeHttp.Server;
@@ -133,5 +133,35 @@ describe("Lazurio App GEN4's window shown after a start with --hidden", () => {
     assert.isFalse(hidden);
     await openFromShortcut();
     assert.deepStrictEqual(await shownViews(), SHOWN);
+  });
+
+  // The Agent Desktop window waits only for the main window's first show. After the system hid a
+  // window that had shown, nothing shows it again, so waiting would never open it.
+  it("opens the Agent Desktop window from a second start after the shown window was hidden", async () => {
+    const hidden = await app.evaluate(({ BaseWindow }) => {
+      const window = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+      if (window === undefined) throw new Error("no main window");
+      const done = new Promise<boolean>((resolve) => {
+        window.once("hide", () => resolve(window.isVisible()));
+      });
+      window.hide();
+      return done;
+    });
+    assert.isFalse(hidden);
+    await app.evaluate(({ app: electronApp }) => {
+      electronApp.emit(
+        "second-instance",
+        {},
+        [process.execPath, "--show-agent-desktop"],
+        process.cwd(),
+        {},
+      );
+    });
+    await localPage(app, "view=agent-desktop");
+    const panels = await app.evaluate(
+      ({ BaseWindow }) =>
+        BaseWindow.getAllWindows().filter((each) => each.getParentWindow() !== null).length,
+    );
+    assert.strictEqual(panels, 1);
   });
 });

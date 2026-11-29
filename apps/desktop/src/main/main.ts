@@ -611,13 +611,22 @@ const program = Effect.gen(function* () {
     if (Option.isSome(windowControls)) windowControls.value.relayout();
     refreshMenu();
   };
-  // The Agent Desktop window (DevicePanel.ts) once it can open; asked for before that, by
-  // --show-agent-desktop or a second start, it opens as soon as the main window exists.
+  // The Agent Desktop window (DevicePanel.ts): asked for before it can open, it opens once the
+  // main window exists, and not before a main window that is to show first shows, which would
+  // take the focus and leave the first click into the Agent Desktop window without effect.
   let devicePanel = Option.none<DevicePanel.DevicePanel>();
   let agentDesktopWanted = Lifecycle.secondStart(process.argv) === "agent-desktop";
+  let mainShown = false;
   const openAgentDesktop = () => {
-    if (Option.isSome(devicePanel) && Option.isSome(mainWindow)) devicePanel.value.open();
-    else agentDesktopWanted = true;
+    if (Option.isNone(devicePanel) || Option.isNone(mainWindow)) {
+      agentDesktopWanted = true;
+      return;
+    }
+    const panel = devicePanel.value;
+    const main = mainWindow.value;
+    if (showWanted && !mainShown && !main.isDestroyed() && !main.isVisible()) {
+      main.once("show", () => panel.open());
+    } else panel.open();
   };
   yield* Effect.acquireRelease(
     Effect.sync(() => {
@@ -1270,6 +1279,9 @@ const program = Effect.gen(function* () {
       },
       created: (window) => {
         mainWindow = Option.some(window);
+        window.once("show", () => {
+          mainShown = true;
+        });
         window.on("minimize", keepWindowInView);
         window.on("hide", keepWindowInView);
         if (agentDesktopWanted) {
