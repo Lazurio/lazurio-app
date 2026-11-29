@@ -478,7 +478,10 @@ mod tests {
                 "agent-desktop"
             }
         );
-        assert_eq!(spec.args, ["mcp", "--headed", "--require-target-for-coordinates"]);
+        assert_eq!(
+            spec.args,
+            ["mcp", "--headed", "--require-target-for-coordinates"]
+        );
         assert!(spec.physical_input);
         assert_eq!(spec.env, Vec::<(String, String)>::new());
     }
