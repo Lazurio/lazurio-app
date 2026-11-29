@@ -218,13 +218,10 @@ describe("networkMissing", () => {
 });
 
 describe("builtInAllowed", () => {
-  it("keeps a stable Windows build out of the built-in network, and nothing else", () => {
-    assert.isTrue(builtInAllowed("0.1.1-nightly.20261119.20", "win32"));
-    assert.isFalse(builtInAllowed("0.1.0", "win32"));
-    assert.isFalse(builtInAllowed("0.1.1", "win32"));
-    // A Mac (and Linux) has no other source of networks yet, so its stable build keeps it.
-    assert.isTrue(builtInAllowed("0.1.1", "darwin"));
-    assert.isTrue(builtInAllowed("0.1.1", "linux"));
-    assert.isTrue(builtInAllowed("0.1.1-nightly.20261119.20", "darwin"));
+  it("lets only a nightly join the built-in network, on a Mac too", () => {
+    assert.isTrue(builtInAllowed("0.1.9-nightly.20261130.1"));
+    assert.isFalse(builtInAllowed("0.1.0"));
+    assert.isFalse(builtInAllowed("0.1.8"));
+    assert.isFalse(builtInAllowed("0.1.9"));
   });
 });

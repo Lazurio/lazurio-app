@@ -1,4 +1,4 @@
-// End-to-end: a build with only the built-in list whose network runs (Lazurio Example on a Mac or a
+// End-to-end: a build with only the built-in list whose network runs (Lazurio Example in a
 // nightly). Neither the bar nor the status column says that the network is not set up or offers
 // to sign in "again": both offer the sign-in that brings the person's own networks, and the column
 // lists the running network. The fake tailnet helper (e2e/fake-tailnet-helper.ts) runs it.
@@ -37,7 +37,7 @@ beforeAll(async () => {
       LAZURIO_APP_E2E: "true",
       LAZURIO_APP_E2E_USER_DATA: userData,
       LAZURIO_APP_E2E_REMOTE_URL: `${origin}/`,
-      // Only the built-in list: the source a Mac or a nightly has before the account's sign-in.
+      // Only the built-in list: the source a nightly has before the account's sign-in.
       LAZURIO_APP_E2E_NETWORK_MISSING: "true",
       LAZURIO_APP_E2E_NODE: process.execPath,
       LAZURIO_APP_E2E_TAILNET_HELPER: NodePath.resolve(
