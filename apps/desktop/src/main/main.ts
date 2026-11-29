@@ -256,8 +256,8 @@ const savedDirectoryPath = () =>
 type TailnetSource = AppStatus["tailnetSource"];
 
 // The person's saved directory from Lazurio Auth, else the directory built into the app where
-// TailnetDirectory.builtInAllowed lets it (not a stable Windows build).
-const personalDirectory = Effect.fn("main.personalDirectory")(function* (platform: string) {
+// TailnetDirectory.builtInAllowed lets it (a nightly only).
+const personalDirectory = Effect.fn("main.personalDirectory")(function* () {
   const path = yield* Path.Path;
   const saved = yield* NetworkDirectory.readSaved(yield* savedDirectoryPath());
   if (Option.isSome(saved)) {
@@ -278,7 +278,7 @@ const personalDirectory = Effect.fn("main.personalDirectory")(function* (platfor
     }
   }
   const builtInFile = path.join(process.resourcesPath, "tailnets", "directory.json");
-  const directory = TailnetDirectory.builtInAllowed(Electron.app.getVersion(), platform)
+  const directory = TailnetDirectory.builtInAllowed(Electron.app.getVersion())
     ? yield* TailnetDirectory.fromFile(builtInFile, NodeOS.hostname())
     : TailnetDirectory.NO_TAILNETS;
   return {
@@ -294,7 +294,7 @@ const personalDirectory = Effect.fn("main.personalDirectory")(function* (platfor
 // built-in directory. Development may set them as JSON in LAZURIO_APP_DEV_TAILNETS.
 const packagedDirectory = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  const personal = personalDirectory(platform);
+  const personal = personalDirectory();
   // On a Mac, the managed preference and the person's defaults (TailnetPolicy.readMac).
   if (platform === "darwin") {
     const chosen = yield* TailnetPolicy.directoryOr(readMacSetting, personal, NodeOS.hostname());

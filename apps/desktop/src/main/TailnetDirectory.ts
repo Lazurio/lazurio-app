@@ -150,16 +150,14 @@ export const fromFile = Effect.fn("TailnetDirectory.fromFile")(function* (
 });
 
 // Whether a packaged build may join the directory built into the app (Lazurio Example, Lazurio's
-// own test network): a nightly may, for Lazurio's testers, and so may any build off Windows, which
-// has no other source yet. A stable Windows build may not: a person at a customer whose network
-// is not set yet is never sent to sign in to one that is not theirs (v0.1.0, 2026-11-19).
-export const builtInAllowed = (appVersion: string, platform: string): boolean =>
-  platform !== "win32" || /-nightly\./u.test(appVersion);
+// own test network): a nightly only. A stable build on any platform never sends a person whose
+// network is not set yet to sign in to one that is not theirs.
+export const builtInAllowed = (appVersion: string): boolean => /-nightly\./u.test(appVersion);
 
 // Whether a packaged build tells the person that their Organization's network is not set up, with
 // the sign-in that brings it: neither IT's policy, the person's own setting nor a list from their
-// Lazurio account, or that list names no network. The built-in Lazurio Example a Mac or a nightly
-// still joins (builtInAllowed) is never a customer's own network, so a nightly says it too.
+// Lazurio account, or that list names no network. The built-in Lazurio Example a nightly still joins
+// (builtInAllowed) is never a customer's own network, so a nightly says it too.
 export const networkMissing = (source: string, tailnetCount: number): boolean =>
   source === "built-in" || (source === "lazurio-auth" && tailnetCount === 0);
 
