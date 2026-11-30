@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 
 import type { TabsView } from "../shared/bridge.ts";
 import type { TabTitle } from "../shared/tabTitle.ts";
+import { downloadSentence } from "./downloadSentence.ts";
 import { localeOf, messages, type TabsText } from "./messages.ts";
 
 // The strip of the main window's tabs (?view=tabs; #82, variant A, after the window's prototype
@@ -57,9 +58,7 @@ function DownloadNote({
   text: TabsText;
   show: () => void;
 }) {
-  const sentence = text.download[note.phase]
-    .replace("{folder}", note.folder)
-    .replace("{name}", note.name);
+  const sentence = downloadSentence(text.download[note.phase], note);
   return (
     <div className="tabs__note" role="status" data-download={note.phase}>
       {note.phase === "saved" ? (
