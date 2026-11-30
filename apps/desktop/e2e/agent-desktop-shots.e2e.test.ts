@@ -210,6 +210,11 @@ describe("Agent Desktop's panel in its sample states", () => {
         (await block.locator('[data-permission-note="other-build"]').textContent()) ?? "",
         cs ? /tlačítkem −.*tlačítkem \+/su : /with −.*with \+/su,
       );
+      // A standard account: macOS asks for an administrator, whom the person may have to ask.
+      assert.match(
+        (await block.locator('[data-permission-note="administrator"]').textContent()) ?? "",
+        cs ? /jméno a heslo správce.*spravuje/su : /administrator's name and password.*manages/su,
+      );
       await fits();
 
       await show("permissions-screen-asked", lang, "light");
