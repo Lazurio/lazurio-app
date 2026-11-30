@@ -423,6 +423,9 @@ function Permissions({
       {stepShown ? (
         <details className="ad__technical" data-permission-help="">
           <summary>{text.help}</summary>
+          {step.action === "capture-check" ? null : (
+            <p data-permission-note="administrator">{text.administrator}</p>
+          )}
           <p>{text.missingRow}</p>
           <p data-permission-note="other-build">{text.otherBuild}</p>
         </details>

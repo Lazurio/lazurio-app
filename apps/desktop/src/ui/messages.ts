@@ -300,8 +300,11 @@ export interface DeviceText {
     readonly doneTitle: string;
     readonly doneText: string;
     readonly done: string;
-    // Folded: a missing row, and a row switched on for another build of the app.
+    // Folded: an administrator's name and password that the person does not have (steps 1 and 2,
+    // where a switch goes on in System Settings), a missing row, and a row switched on for another
+    // build of the app.
     readonly help: string;
+    readonly administrator: string;
     readonly missingRow: string;
     readonly otherBuild: string;
   };
@@ -640,6 +643,8 @@ const cs: Text = {
         "Agent teď na tomto Macu může pracovat, až ho pustíte vypínačem u Prostředí, které sem přidáte z jeho Lazuria otevřeného v hlavním okně. Kdykoli ho zastavíte tlačítkem Zastavit.",
       done: "Hotovo",
       help: "Nejde to?",
+      administrator:
+        "Mac chce jméno a heslo správce, a vy je nemáte? Požádejte toho, kdo váš Mac spravuje: zapne Lazurio App v Nastavení systému za vás.",
       missingRow:
         "Lazurio App v seznamu chybí? Klikněte pod seznamem na + a vyberte Lazurio App ve složce Aplikace.",
       otherBuild:
@@ -998,6 +1003,8 @@ const en: Text = {
         "An agent can now work on this Mac once you let it with the switch next to an Environment, which you add here from its Lazurio open in the main window. Stop it any time with Stop.",
       done: "Done",
       help: "Not working?",
+      administrator:
+        "Your Mac asks for an administrator's name and password, and you do not have them? Ask whoever manages your Mac: they can switch on Lazurio App in System Settings for you.",
       missingRow:
         "Lazurio App is not in the list? Click + below the list and choose Lazurio App in the Applications folder.",
       otherBuild:
