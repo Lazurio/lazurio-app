@@ -458,7 +458,9 @@ describe("Agent Desktop's switch", () => {
   it("stops the channel when the switch goes off", async () => {
     await environmentRow().locator('[data-action="device-switch"]').click();
     await inPhase("off", "off");
-    assert.isFalse(await environmentRow().locator('[data-action="device-switch"]').isChecked());
+    // The channel stops before the consent is revoked, so the row may show off a moment before it
+    // shows unchecked.
+    await environmentRow().locator('[data-action="device-switch"][aria-checked="false"]').waitFor();
   });
 
   it("asks for a new hand-over after NeedsHandOver, and goes off with the reason after Refused", async () => {
