@@ -119,12 +119,16 @@ const testHooks = Effect.gen(function* () {
       startGate: Effect.void,
       quitHeld: () => {},
       macPermissions: Option.none<MacPermissions.PermissionSystem>(),
+      downloads: Option.none<string>(),
+      revealFile: undefined,
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
   const userData = yield* Config.option(Config.String("LAZURIO_APP_E2E_USER_DATA"));
   if (Option.isSome(userData)) Electron.app.setPath("userData", userData.value);
   const remoteUrl = yield* Config.option(Config.String("LAZURIO_APP_E2E_REMOTE_URL"));
+  // A folder a download goes into without the Save dialog, which a test cannot click.
+  const downloads = yield* Config.option(Config.String("LAZURIO_APP_E2E_DOWNLOADS"));
   // A tailnet helper of the tests (e2e/fake-tailnet-helper.ts), run by the given Node.
   const fakeHelper = yield* Config.option(Config.String("LAZURIO_APP_E2E_TAILNET_HELPER"));
   const fakeNode = yield* Config.option(Config.String("LAZURIO_APP_E2E_NODE"));
@@ -173,6 +177,9 @@ const testHooks = Effect.gen(function* () {
     });
   const secondInstance = () => {
     process.stdout.write("lazurio-app-e2e second-instance\n");
+  };
+  const revealFile = (file: string) => {
+    process.stdout.write(`lazurio-app-e2e reveal ${file.split(/[\\/]/u).at(-1) ?? ""}\n`);
   };
   const trayMenu = (menu: Electron.Menu) => {
     Reflect.set(globalThis, "lazurioAppE2eTrayMenu", menu);
@@ -234,6 +241,8 @@ const testHooks = Effect.gen(function* () {
   }
   return {
     macPermissions,
+    downloads,
+    revealFile,
     notice,
     secondInstance,
     trayMenu,
@@ -1265,11 +1274,16 @@ const program = Effect.gen(function* () {
     path.join(Electron.app.getPath("userData"), "tray.json"),
     hooks.notice(text.tray.hiddenNotice),
   );
+  const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({
       preloadPath: path.join(appPath, "dist-electron", "preload.cjs"),
       status,
       remoteUrl: yield* remoteUrlOf(hooks.remoteUrl),
+      ...(downloadsFolder === undefined
+        ? {}
+        : { downloadPath: (name: string) => path.join(downloadsFolder, name) }),
+      ...(hooks.revealFile === undefined ? {} : { revealFile: hooks.revealFile }),
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {

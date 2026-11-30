@@ -4,6 +4,8 @@
 // (`<module>.<organization>.lazurio.app`), as the Launchpad opens them (`target="_blank"`, or an
 // empty `window.open` that it then navigates). A local HTTPS server plays the sites; the launch's
 // switches --host-resolver-rules and --ignore-certificate-errors are this test's, not the app's.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The test reads the files the app downloaded.
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The server's request and response types.
 import type * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTPS server plays the sites.
@@ -11,7 +13,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { _electron, type ElectronApplication } from "playwright-core";
@@ -34,9 +36,13 @@ const HOSTS = [
   "constructor.env.example.lazurio.io",
 ];
 const COOKIE = "__Secure-lazurio-workspace=e2e";
+// A file name longer than the strip has room for.
+const LONG = `${"quarterly-report-of-the-environment-".repeat(3)}final.md`;
 
 let server: NodeHttps.Server;
 let userData: string;
+// Where the app puts a download in this test, without the Save dialog (LAZURIO_APP_E2E_DOWNLOADS).
+let downloads: string;
 let app: ElectronApplication;
 const output: Array<string> = [];
 // Every request the sites served, as "host/path cookie".
@@ -52,6 +58,16 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
     return;
   }
   requests.push(`${host}${path} ${request.headers.cookie ?? "-"}`);
+  // A file of the Launchpad's Files, which it answers as a download.
+  if (host.startsWith("launchpad.") && path.startsWith("/files/")) {
+    const name = path.slice("/files/".length);
+    response.writeHead(200, {
+      "content-type": "text/markdown; charset=utf-8",
+      "content-disposition": `attachment; filename="${name}"`,
+    });
+    response.end(`# ${name}\n`);
+    return;
+  }
   if (host.startsWith("launchpad.")) {
     // The Environment's session, for every name of the Environment, as its gateway sets it.
     response.writeHead(200, {
@@ -62,6 +78,9 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
 <a id="prod" target="_blank" rel="noopener noreferrer" href="${PROD}">PROD</a>
 <a id="staging" target="_blank" rel="noopener noreferrer" href="${STAGING}">STAGING</a>
 <a id="foreign" target="_blank" rel="noopener noreferrer" href="https://example.com/">foreign</a>
+<a id="file" target="_blank" rel="noopener noreferrer" href="${LAUNCHPAD}files/notes.md">notes.md</a>
+<a id="same" href="${LAUNCHPAD}files/same.md">same.md</a>
+<a id="long" target="_blank" rel="noopener noreferrer" href="${LAUNCHPAD}files/${LONG}">long</a>
 <script>
   // The Launchpad's start of an app: a tab opened at the click, navigated once the app started.
   window.startThenOpen = (address) => {
@@ -89,6 +108,8 @@ beforeAll(async () => {
     "MAP * ~NOTFOUND",
   ];
   userData = temporaryUserData();
+  downloads = NodePath.join(userData, "downloads");
+  NodeFS.mkdirSync(downloads, { recursive: true });
   app = await _electron.launch({
     args: [
       NodePath.resolve(import.meta.dirname, ".."),
@@ -101,6 +122,7 @@ beforeAll(async () => {
       LAZURIO_APP_E2E: "true",
       LAZURIO_APP_E2E_USER_DATA: userData,
       LAZURIO_APP_E2E_REMOTE_URL: LAUNCHPAD,
+      LAZURIO_APP_E2E_DOWNLOADS: downloads,
     },
   });
   app.process().stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
@@ -232,6 +254,58 @@ const withCommandKey = (body: (command: "control" | "meta") => Promise<void>) =>
   Effect.flatMap(HostProcess.Platform, (platform) =>
     Effect.promise(() => body(platform === "darwin" ? "meta" : "control")),
   );
+
+// Clicks the link in the Launchpad in front, with a user's gesture as a click gives, and resolves
+// with how the download the click starts ended (Electron's DownloadItem state).
+const downloadFrom = (id: string) =>
+  app.evaluate(async ({ BaseWindow, session }, linkId) => {
+    const front = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+      .filter((child): child is Electron.WebContentsView => "webContents" in child)
+      .find(
+        (view) => view.getVisible() && view.webContents.getURL().startsWith("https://launchpad."),
+      );
+    if (front === undefined) throw new Error("no Launchpad in front");
+    const ended = new Promise<string>((resolve) => {
+      session.fromPartition("persist:lazurio-remote").once("will-download", (_event, item) => {
+        item.once("done", (_done, state) => resolve(state));
+      });
+    });
+    await front.webContents.executeJavaScript(
+      `document.getElementById(${JSON.stringify(linkId)}).click()`,
+      true,
+    );
+    return ended;
+  }, id);
+
+// The file a download left in the test's folder.
+const downloadedText = (name: string) =>
+  NodeFS.readFileSync(NodePath.join(downloads, name), "utf8");
+
+// The strip's sentence about a download, once it says the given phase.
+const stripNote = (phase: string) =>
+  app.evaluate(async ({ BaseWindow }, wanted) => {
+    const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+      .filter((child): child is Electron.WebContentsView => "webContents" in child)
+      .find((view) => view.webContents.getURL().includes("view=tabs"));
+    if (strip === undefined) throw new Error("no strip of tabs");
+    return (await strip.webContents.executeJavaScript(`new Promise((resolve) => {
+      const read = () => {
+        const note = document.querySelector(".tabs__note");
+        return note !== null && note.dataset.download === ${JSON.stringify(wanted)}
+          ? note.textContent
+          : null;
+      };
+      const now = read();
+      if (now !== null) return resolve(now);
+      new MutationObserver((_records, observer) => {
+        const text = read();
+        if (text !== null) {
+          observer.disconnect();
+          resolve(text);
+        }
+      }).observe(document.body, { childList: true, subtree: true, attributes: true });
+    })`)) as string;
+  }, phase);
 
 describe("Lazurio App GEN4's tabs", () => {
   it("starts with one tab, the window's first page, which cannot close", async () => {
@@ -524,5 +598,70 @@ describe("Lazurio App GEN4's tabs", () => {
       pages: [{ url: LAUNCHPAD, visible: true }],
       strip: { titles: ["Apps · env"], active: 0, canClose: false },
     });
+  });
+  it.effect("closes the empty tab a link opened for a download, and says where the file went", () =>
+    withCommandKey(async (command) => {
+      await press("1", [command]);
+      const before = (await shown()).strip.titles.length;
+      assert.strictEqual(await downloadFrom("file"), "completed");
+      assert.strictEqual(downloadedText("notes.md"), "# notes.md\n");
+      await stripHas(before);
+      const { pages } = await shown();
+      assert.deepStrictEqual(
+        pages.filter((page) => page.visible).map((page) => page.url),
+        [LAUNCHPAD],
+      );
+      assert.match(await stripNote("saved"), /downloads.*notes\.md/u);
+      assert.include(requests, `launchpad.env.example.lazurio.io/files/notes.md ${COOKIE}`);
+      assert.isTrue(output.some((line) => line.includes("emptyTab: true")));
+      assert.isFalse(output.some((line) => line.includes("notes.md")));
+    }),
+  );
+
+  it("keeps the tab a link in the same tab downloaded from", async () => {
+    const before = (await shown()).strip.titles.length;
+    assert.strictEqual(await downloadFrom("same"), "completed");
+    assert.strictEqual(downloadedText("same.md"), "# same.md\n");
+    await stripNote("saved");
+    const { pages, strip } = await shown();
+    assert.strictEqual(strip.titles.length, before);
+    assert.deepStrictEqual(
+      pages.filter((page) => page.visible).map((page) => page.url),
+      [LAUNCHPAD],
+    );
+  });
+  it("keeps the folder in view for a long name in a narrow window, and shows the file in its folder", async () => {
+    const size = await app.evaluate(({ BaseWindow }) => {
+      const window = BaseWindow.getAllWindows()[0];
+      if (window === undefined) throw new Error("no window");
+      const [width, height] = window.getSize();
+      window.setSize(720, height ?? 800);
+      return { width: width ?? 1280, height: height ?? 800 };
+    });
+    assert.strictEqual(await downloadFrom("long"), "completed");
+    assert.strictEqual(downloadedText(LONG), `# ${LONG}\n`);
+    const note = await app.evaluate(async ({ BaseWindow }) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      return (await strip.webContents.executeJavaScript(`(() => {
+        const text = document.querySelector(".tabs__note-text");
+        const cut = text.scrollWidth > text.clientWidth;
+        const sentence = text.textContent;
+        text.click();
+        return { text: sentence, cut };
+      })()`)) as { text: string; cut: boolean };
+    });
+    await app.evaluate(({ BaseWindow }, { width, height }) => {
+      BaseWindow.getAllWindows()[0]?.setSize(width, height);
+    }, size);
+    assert.isTrue(note.cut, "the sentence is longer than the strip has room for");
+    // Its button shows the file in its folder, where the whole name is.
+    await expect
+      .poll(() => output.some((line) => line.includes(`lazurio-app-e2e reveal ${LONG}`)))
+      .toBe(true);
+    assert.match(note.text, /^\S+ to downloads: |^Sta\S+ do složky downloads: /u);
+    assert.isTrue(note.text.endsWith(LONG));
   });
 });

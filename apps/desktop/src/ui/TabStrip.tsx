@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 
 import type { TabsView } from "../shared/bridge.ts";
 import type { TabTitle } from "../shared/tabTitle.ts";
+import { downloadSentence } from "./downloadSentence.ts";
 import { localeOf, messages, type TabsText } from "./messages.ts";
 
 // The strip of the main window's tabs (?view=tabs; #82, variant A, after the window's prototype
@@ -43,6 +44,36 @@ function Icon({ name, size = 16 }: { name: keyof typeof icons; size?: number }) 
         strokeLinejoin="round"
       />
     </svg>
+  );
+}
+
+// The sentence about a download, cut to one line with the folder first. Once the file is there,
+// the sentence shows it in its folder, where its whole name is.
+function DownloadNote({
+  note,
+  text,
+  show,
+}: {
+  note: NonNullable<TabsView["download"]>;
+  text: TabsText;
+  show: () => void;
+}) {
+  const sentence = downloadSentence(text.download[note.phase], note);
+  return (
+    <div className="tabs__note" role="status" data-download={note.phase}>
+      {note.phase === "saved" ? (
+        <button
+          type="button"
+          className="tabs__note-text"
+          aria-label={`${sentence}. ${text.download.show}`}
+          onClick={show}
+        >
+          {sentence}
+        </button>
+      ) : (
+        <span className="tabs__note-text">{sentence}</span>
+      )}
+    </div>
   );
 }
 
@@ -153,6 +184,13 @@ export function TabStrip() {
           );
         })}
       </div>
+      {view.download === undefined ? null : (
+        <DownloadNote
+          note={view.download}
+          text={text}
+          show={() => void command({ _tag: "ShowDownload" })}
+        />
+      )}
       <button
         type="button"
         className="tabs__icon tabs__new"

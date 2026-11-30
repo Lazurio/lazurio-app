@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -15,6 +16,7 @@ import {
   TABS_CHANGED_CHANNEL,
   TABS_CHANNEL,
   type AppStatus,
+  type DownloadNote,
   type PageOutcome,
   type TabCommand,
   type TabsView,
@@ -28,6 +30,14 @@ import {
   registerView,
   type TabRequest,
 } from "./Hardening.ts";
+import {
+  closesTab,
+  nextShown,
+  NOTE_AFTER_END_MS,
+  type DownloadEvent,
+  type DownloadShown,
+  type DownloadState,
+} from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { destinationOf, isOrganizationHost } from "./Navigation.ts";
@@ -93,6 +103,10 @@ export interface MainWindowOptions {
   readonly topBar?: { readonly view: Electron.WebContentsView; readonly height: () => number };
   // The window's controls once its views exist: lay them out again, reload the page.
   readonly controls: (controls: MainWindowControls) => void;
+  // End-to-end tests only: where a download goes, by its file's name, without the Save dialog.
+  readonly downloadPath?: (name: string) => string;
+  // Shows a file in the system's file manager (Finder, File Explorer); a test records it instead.
+  readonly revealFile?: (path: string) => void;
 }
 
 export interface MainWindowControls {
@@ -405,6 +419,7 @@ const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Back", {}),
   Schema.TaggedStruct("Forward", {}),
   Schema.TaggedStruct("Reload", {}),
+  Schema.TaggedStruct("ShowDownload", {}),
 ]);
 const decodeTabCommand = Schema.decodeUnknownEffect(TabCommandSchema);
 
@@ -418,6 +433,9 @@ interface Tab {
   cover: string | undefined;
   // How the tab's last navigation ended, for Copy status once the tab comes to the front.
   outcome: PageOutcome;
+  // Whether a page of Lazurio opened the tab, and whether it has shown a page since (Downloads.ts).
+  readonly fromPage: boolean;
+  shown: boolean;
 }
 
 export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowOptions) {
@@ -473,6 +491,11 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let coverLoading: string | undefined;
   const firstAddress = Option.getOrUndefined(options.remoteUrl);
 
+  // The sentence beside the tabs about the last download a page started, and when it goes.
+  let download: DownloadNote | undefined;
+  let downloadShown: DownloadShown | undefined;
+  let downloadClears: Fiber.Fiber<void> | undefined;
+  let nextDownload = 1;
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
@@ -489,6 +512,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       canClose: list !== undefined && canClose(list),
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
+      ...(download === undefined ? {} : { download }),
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -641,10 +665,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       watch: undefined,
       cover: undefined,
       outcome: { outcome: "none" },
+      fromPage,
+      shown: false,
     };
     tabs.set(id, tab);
     const isFront = () => list?.active === id;
-    contents.on("did-navigate", () => {
+    contents.on("did-navigate", (_event, _address, responseCode) => {
+      if (responseCode > 0) tab.shown = true;
       if (isFront()) frontChanged();
       else publish();
     });
@@ -767,6 +794,69 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     strip.setBackgroundColor(WINDOW_BACKGROUND);
     registerView(strip.webContents, "Local");
     window.contentView.addChildView(strip);
+    // A download a page starts (Downloads.ts): Electron's Save dialog stays; a tab a page opened
+    // for it and that shows nothing closes once the person chose, and the strip says where the
+    // file goes. The log names the host and how it ended, never the file or its path.
+    const downloadEvent = (event: DownloadEvent) => {
+      const next = nextShown(downloadShown, event);
+      if (next === downloadShown) return;
+      downloadShown = next;
+      if (downloadClears !== undefined) runFork(Fiber.interrupt(downloadClears));
+      downloadClears = undefined;
+      download = next?.note;
+      publish();
+      if (next === undefined || !next.ended || next.note === undefined) return;
+      downloadClears = runFork(
+        Effect.sleep(Duration.millis(NOTE_AFTER_END_MS)).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              downloadClears = undefined;
+              downloadShown = undefined;
+              download = undefined;
+              publish();
+            }),
+          ),
+        ),
+      );
+    };
+    const onDownload = (
+      _event: Electron.Event,
+      item: Electron.DownloadItem,
+      contents: Electron.WebContents,
+    ) => {
+      const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
+      const closes = closesTab(tab);
+      const host = hostOf(item.getURL());
+      const id = nextDownload++;
+      if (options.downloadPath !== undefined) {
+        item.setSavePath(options.downloadPath(item.getFilename()));
+      }
+      runFork(Effect.logInfo("download started", { host, emptyTab: closes }));
+      let chosen = false;
+      const chose = () => {
+        if (chosen) return;
+        chosen = true;
+        if (closes && tab !== undefined && tabs.get(tab.id) === tab) closeTab(tab.id);
+        downloadEvent({ _tag: "Chosen", id, savePath: item.getSavePath() });
+      };
+      item.on("updated", chose);
+      item.once("done", (_done, state: Exclude<DownloadState, "progressing">) => {
+        chose();
+        runFork(Effect.logInfo("download ended", { host, state }));
+        downloadEvent({ _tag: "Ended", id, state, savePath: item.getSavePath() });
+      });
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const session = Electron.session.fromPartition(REMOTE_PARTITION);
+        session.on("will-download", onDownload);
+        return session;
+      }),
+      (session) =>
+        Effect.sync(() => {
+          session.off("will-download", onDownload);
+        }),
+    );
     yield* serveTabs({
       view: tabsView,
       command: (command) => {
@@ -784,6 +874,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             return goForward();
           case "Reload":
             return reloadPage();
+          case "ShowDownload":
+            if (downloadShown?.note?.phase !== "saved") return;
+            return (options.revealFile ?? Electron.shell.showItemInFolder)(downloadShown.savePath);
         }
       },
     });
