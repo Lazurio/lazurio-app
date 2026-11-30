@@ -149,6 +149,9 @@ export interface TabsText {
   // {title} is the tab's whole name.
   readonly close: string;
   readonly apps: Readonly<Record<Exclude<TabApp, "module">, string>>;
+  // A download a page started (main/Downloads.ts): {name} is the file's name, {folder} the name
+  // of the folder the person chose.
+  readonly download: { readonly saving: string; readonly saved: string; readonly failed: string };
 }
 
 export interface MenuText {
@@ -680,6 +683,11 @@ const cs: Text = {
     reload: "Obnovit",
     newTab: "Nová záložka",
     close: "Zavřít záložku {title}",
+    download: {
+      saving: "Stahuje se {name} do složky {folder}.",
+      saved: "Staženo: {name} je ve složce {folder}.",
+      failed: "{name} se nepodařilo stáhnout.",
+    },
     apps: {
       apps: "Aplikace",
       settings: "Nastavení",
@@ -1041,6 +1049,11 @@ const en: Text = {
     reload: "Reload",
     newTab: "New tab",
     close: "Close tab {title}",
+    download: {
+      saving: "Downloading {name} to {folder}.",
+      saved: "Downloaded: {name} is in {folder}.",
+      failed: "{name} could not be downloaded.",
+    },
     apps: {
       apps: "Apps",
       settings: "Settings",

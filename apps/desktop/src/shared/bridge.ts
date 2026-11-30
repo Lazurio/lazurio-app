@@ -301,6 +301,16 @@ export interface TabsView {
   // Where the tab in front can go in its history.
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
+  // A download a page started, said in one sentence beside the tabs (main/Downloads.ts).
+  readonly download?: DownloadNote;
+}
+
+// A download as the strip says it: its file's name and the name of the folder it goes to, never a
+// path. A cancelled download says nothing: the person chose it.
+export interface DownloadNote {
+  readonly phase: "saving" | "saved" | "failed";
+  readonly name: string;
+  readonly folder: string;
 }
 
 // What the strip asks for; the main process decodes it (TabCommandSchema in MainWindow).

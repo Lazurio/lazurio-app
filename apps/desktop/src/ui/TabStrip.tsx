@@ -153,6 +153,13 @@ export function TabStrip() {
           );
         })}
       </div>
+      {view.download === undefined ? null : (
+        <p className="tabs__note" role="status" data-download={view.download.phase}>
+          {text.download[view.download.phase]
+            .replace("{name}", view.download.name)
+            .replace("{folder}", view.download.folder)}
+        </p>
+      )}
       <button
         type="button"
         className="tabs__icon tabs__new"

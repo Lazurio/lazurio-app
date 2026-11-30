@@ -1036,6 +1036,19 @@ body {
   cursor: default;
 }
 
+/* One sentence about a download a page started (main/Downloads.ts), between the tabs and +. */
+.tabs__note {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 360px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tabs__strip {
   display: flex;
   flex: 1;
