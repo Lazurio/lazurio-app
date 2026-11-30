@@ -786,6 +786,50 @@ describe("DeviceSwitches", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // The helpers stop as for an install: the helper says its channel is off, its output ends, and
+  // the service counts it as gone (DeviceService, endOnce), so no request reaches it any more.
+  const helperStops = (helper: FakeHelper) =>
+    Effect.gen(function* () {
+      for (const start of startsOf(helper)) {
+        yield* helper.send({
+          case: "channelState",
+          value: { environmentId: start.environmentId, state: { case: "off", value: {} } },
+        });
+      }
+      yield* helper.die;
+    });
+
+  it.effect("says the switch went off when its helper ends while the app runs", () =>
+    Effect.gen(function* () {
+      const environments = memoryEnvironments([ORIGIN]);
+      const { helper, switches, notices } = yield* setUp({ account: "signedIn", environments });
+      yield* switches.setSwitch(ORIGIN, true);
+      yield* stateWhere(switches, phaseIs("channel"));
+      yield* helperStops(helper);
+      yield* TestClock.adjust(Duration.minutes(1));
+      assert.deepStrictEqual(yield* Queue.take(notices), {
+        origin: ORIGIN,
+        problem: { from: "app", reason: "helper-unavailable" },
+      });
+      assert.isTrue(environments.leftOn(ORIGIN));
+    }),
+  );
+
+  it.effect("stops every switch quietly when the app ends, and keeps the consent", () =>
+    Effect.gen(function* () {
+      const environments = memoryEnvironments([ORIGIN]);
+      const { helper, switches, notices } = yield* setUp({ account: "signedIn", environments });
+      yield* switches.setSwitch(ORIGIN, true);
+      yield* stateWhere(switches, phaseIs("channel"));
+      // A quit or an install: the switches end first, then the helpers stop.
+      yield* switches.appEnds;
+      yield* helperStops(helper);
+      yield* TestClock.adjust(Duration.minutes(1));
+      assert.strictEqual(yield* Queue.size(notices), 0);
+      assert.isTrue(environments.leftOn(ORIGIN), "on again at the next start");
+    }),
+  );
+
   it.effect("ends the consent when the person turns the switch off", () =>
     Effect.gen(function* () {
       const environments = memoryEnvironments([ORIGIN]);

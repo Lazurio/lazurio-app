@@ -902,7 +902,8 @@ const program = Effect.gen(function* () {
     packaged: Electron.app.isPackaged,
     unsupported: yield* selfUpdateUnsupported,
     settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
-    stopHelpers: Scope.close(helpersScope, Exit.void),
+    // The switches stop first, quietly: a helper that ends for an install is no switch going off.
+    stopHelpers: switches.appEnds.pipe(Effect.andThen(Scope.close(helpersScope, Exit.void))),
     // The tailnet nodes hang on their helper's connection, so a failed install brings everything
     // back by starting the app again, unless the person is quitting it.
     restartHelpers: Effect.sync(() => {
@@ -1322,7 +1323,9 @@ const program = Effect.gen(function* () {
     Deferred.await(quitRequested),
   );
   // A downloaded update installs when the app ends, or the install a quit started finishes first.
+  // The switches stop before anything else ends, with no notice.
   quitting = true;
+  yield* switches.appEnds;
   yield* updates.installOnQuit;
 });
 

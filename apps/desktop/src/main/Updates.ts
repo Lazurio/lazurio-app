@@ -81,7 +81,8 @@ export interface Updates {
   // app quits to install it, `false` when there is none or the install failed.
   readonly install: Effect.Effect<boolean>;
   // The install of a quit: as `install`, but the app stays closed after it, and `false` at once
-  // while the Device helper cannot be reached, so the update stays downloaded for a later quit.
+  // while the Device helper cannot be reached, so the update stays downloaded for a later quit. A
+  // quit during an install joins that install.
   readonly installOnQuit: Effect.Effect<boolean>;
 }
 
@@ -336,14 +337,19 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     check,
     setChannel,
     install,
-    installOnQuit: activity.reachable.pipe(
-      Effect.flatMap((reachable) =>
-        reachable
-          ? installWith(false)
-          : Effect.logWarning(
-              "the app quits without installing the update: the Device helper cannot be reached",
-            ).pipe(Effect.as(false)),
-      ),
+    // An install already under way stopped the helpers itself, so the quit joins it.
+    installOnQuit: Effect.suspend(() =>
+      Option.isSome(attempt)
+        ? installWith(false)
+        : activity.reachable.pipe(
+            Effect.flatMap((reachable) =>
+              reachable
+                ? installWith(false)
+                : Effect.logWarning(
+                    "the app quits without installing the update: the Device helper cannot be reached",
+                  ).pipe(Effect.as(false)),
+            ),
+          ),
     ),
   };
   return updates;

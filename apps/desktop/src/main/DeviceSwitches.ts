@@ -158,6 +158,10 @@ export interface DeviceSwitches {
   readonly signOut: Effect.Effect<void, DeviceSwitchError>;
   // The address the main window's page shows now.
   readonly pageShown: (address: string) => void;
+  // The app ends, for a quit or to install an update: every switch's work stops before the helpers
+  // do, with no notice and its consent kept, so the switches the person left on go on again at the
+  // next start. Stopping the helpers then ends the channels.
+  readonly appEnds: Effect.Effect<void>;
 }
 
 const hostOf = (origin: string): string => URL.parse(origin)?.hostname ?? origin;
@@ -171,6 +175,8 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
   const changed = () => {
     for (const listener of listeners) listener();
   };
+  // Set once the app ends: from then on no switch goes off "by itself".
+  let appEnding = false;
 
   const entries = new Map<string, Entry>();
   const entryOf = Effect.fn("DeviceSwitches.entryOf")(function* (origin: string) {
@@ -331,6 +337,10 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
     problem: DeviceSwitchProblem,
   ) {
     entry.accepting = false;
+    if (appEnding) {
+      entry.fiber = Option.none();
+      return yield* Effect.logInfo("Agent Desktop's switch stops as the app ends", { origin });
+    }
     yield* Effect.logWarning("Agent Desktop's switch went off", { origin, problem });
     const outcome = yield* stopConfirmed(origin, entry);
     entry.fiber = Option.none();
@@ -663,6 +673,17 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
       }
       changed();
     },
+    appEnds: Effect.gen(function* () {
+      appEnding = true;
+      for (const [origin, entry] of entries) {
+        const fiber = entry.fiber;
+        if (Option.isNone(fiber)) continue;
+        entry.fiber = Option.none();
+        entry.accepting = false;
+        yield* Fiber.interrupt(fiber.value);
+        yield* Effect.logInfo("Agent Desktop's switch stops as the app ends", { origin });
+      }
+    }).pipe(Effect.withSpan("DeviceSwitches.appEnds")),
   };
   return switches;
 });
@@ -726,6 +747,8 @@ export const withoutDevice = Effect.fn("DeviceSwitches.withoutDevice")(function*
       };
     },
     stop: Effect.void,
+    // No switch works without the helper, so the app's end has nothing to stop.
+    appEnds: Effect.void,
     // On needs the helper; off revokes the consent, which needs nothing else.
     setSwitch: (origin, on) =>
       on

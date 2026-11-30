@@ -550,6 +550,39 @@ describe("Updates when the Device helper cannot be reached", () => {
       }),
   );
 
+  it.effect("joins the install its quit started, though the helpers it stopped are gone", () =>
+    Effect.gen(function* () {
+      const updater = fakeUpdater();
+      const { activity, state } = yield* fakeActivity;
+      return yield* withUpdates(
+        {
+          updater,
+          activity,
+          options: {
+            // As DeviceService: once its helper is stopped, it counts as lost.
+            stopHelpers: Effect.sync(() => {
+              state.reachable = false;
+            }),
+          },
+        },
+        (updates) =>
+          Effect.gen(function* () {
+            yield* updater.emit("update-available", { version: "0.1.1" });
+            yield* updater.emit("update-downloaded", { version: "0.1.1" });
+            yield* waitFor(updates, "ready");
+            assert.isTrue(yield* updates.installOnQuit);
+            // The program's end asks once more: it joins the install, which says nothing of a
+            // helper that cannot be reached, and installs nothing twice.
+            assert.isTrue(yield* updates.installOnQuit);
+            assert.lengthOf(
+              updater.calls.filter((call) => call.startsWith("quitForUpdate")),
+              1,
+            );
+          }),
+      );
+    }),
+  );
+
   it("quits instead of joining an install that waits for an unreachable helper", () => {
     assert.strictEqual(quitDecision("installing", false), "quit");
     assert.strictEqual(quitDecision("installing", true), "wait");
