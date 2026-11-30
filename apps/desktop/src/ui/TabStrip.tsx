@@ -46,6 +46,38 @@ function Icon({ name, size = 16 }: { name: keyof typeof icons; size?: number }) 
   );
 }
 
+// The sentence about a download, cut to one line with the folder first. Once the file is there,
+// the sentence shows it in its folder, where its whole name is.
+function DownloadNote({
+  note,
+  text,
+  show,
+}: {
+  note: NonNullable<TabsView["download"]>;
+  text: TabsText;
+  show: () => void;
+}) {
+  const sentence = text.download[note.phase]
+    .replace("{folder}", note.folder)
+    .replace("{name}", note.name);
+  return (
+    <div className="tabs__note" role="status" data-download={note.phase}>
+      {note.phase === "saved" ? (
+        <button
+          type="button"
+          className="tabs__note-text"
+          aria-label={`${sentence}. ${text.download.show}`}
+          onClick={show}
+        >
+          {sentence}
+        </button>
+      ) : (
+        <span className="tabs__note-text">{sentence}</span>
+      )}
+    </div>
+  );
+}
+
 export function TabStrip() {
   const [view, setView] = useState<TabsView | null>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -154,11 +186,11 @@ export function TabStrip() {
         })}
       </div>
       {view.download === undefined ? null : (
-        <p className="tabs__note" role="status" data-download={view.download.phase}>
-          {text.download[view.download.phase]
-            .replace("{name}", view.download.name)
-            .replace("{folder}", view.download.folder)}
-        </p>
+        <DownloadNote
+          note={view.download}
+          text={text}
+          show={() => void command({ _tag: "ShowDownload" })}
+        />
       )}
       <button
         type="button"

@@ -120,6 +120,7 @@ const testHooks = Effect.gen(function* () {
       quitHeld: () => {},
       macPermissions: Option.none<MacPermissions.PermissionSystem>(),
       downloads: Option.none<string>(),
+      revealFile: undefined,
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -176,6 +177,9 @@ const testHooks = Effect.gen(function* () {
     });
   const secondInstance = () => {
     process.stdout.write("lazurio-app-e2e second-instance\n");
+  };
+  const revealFile = (file: string) => {
+    process.stdout.write(`lazurio-app-e2e reveal ${file.split(/[\\/]/u).at(-1) ?? ""}\n`);
   };
   const trayMenu = (menu: Electron.Menu) => {
     Reflect.set(globalThis, "lazurioAppE2eTrayMenu", menu);
@@ -238,6 +242,7 @@ const testHooks = Effect.gen(function* () {
   return {
     macPermissions,
     downloads,
+    revealFile,
     notice,
     secondInstance,
     trayMenu,
@@ -1278,6 +1283,7 @@ const program = Effect.gen(function* () {
       ...(downloadsFolder === undefined
         ? {}
         : { downloadPath: (name: string) => path.join(downloadsFolder, name) }),
+      ...(hooks.revealFile === undefined ? {} : { revealFile: hooks.revealFile }),
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {

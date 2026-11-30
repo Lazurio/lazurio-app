@@ -13,7 +13,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { _electron, type ElectronApplication } from "playwright-core";
@@ -36,6 +36,8 @@ const HOSTS = [
   "constructor.env.example.lazurio.io",
 ];
 const COOKIE = "__Secure-lazurio-workspace=e2e";
+// A file name longer than the strip has room for.
+const LONG = `${"quarterly-report-of-the-environment-".repeat(3)}final.md`;
 
 let server: NodeHttps.Server;
 let userData: string;
@@ -78,6 +80,7 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
 <a id="foreign" target="_blank" rel="noopener noreferrer" href="https://example.com/">foreign</a>
 <a id="file" target="_blank" rel="noopener noreferrer" href="${LAUNCHPAD}files/notes.md">notes.md</a>
 <a id="same" href="${LAUNCHPAD}files/same.md">same.md</a>
+<a id="long" target="_blank" rel="noopener noreferrer" href="${LAUNCHPAD}files/${LONG}">long</a>
 <script>
   // The Launchpad's start of an app: a tab opened at the click, navigated once the app started.
   window.startThenOpen = (address) => {
@@ -608,7 +611,7 @@ describe("Lazurio App GEN4's tabs", () => {
         pages.filter((page) => page.visible).map((page) => page.url),
         [LAUNCHPAD],
       );
-      assert.match(await stripNote("saved"), /notes\.md.*downloads/u);
+      assert.match(await stripNote("saved"), /downloads.*notes\.md/u);
       assert.include(requests, `launchpad.env.example.lazurio.io/files/notes.md ${COOKIE}`);
       assert.isTrue(output.some((line) => line.includes("emptyTab: true")));
       assert.isFalse(output.some((line) => line.includes("notes.md")));
@@ -626,5 +629,39 @@ describe("Lazurio App GEN4's tabs", () => {
       pages.filter((page) => page.visible).map((page) => page.url),
       [LAUNCHPAD],
     );
+  });
+  it("keeps the folder in view for a long name in a narrow window, and shows the file in its folder", async () => {
+    const size = await app.evaluate(({ BaseWindow }) => {
+      const window = BaseWindow.getAllWindows()[0];
+      if (window === undefined) throw new Error("no window");
+      const [width, height] = window.getSize();
+      window.setSize(720, height ?? 800);
+      return { width: width ?? 1280, height: height ?? 800 };
+    });
+    assert.strictEqual(await downloadFrom("long"), "completed");
+    assert.strictEqual(downloadedText(LONG), `# ${LONG}\n`);
+    const note = await app.evaluate(async ({ BaseWindow }) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      return (await strip.webContents.executeJavaScript(`(() => {
+        const text = document.querySelector(".tabs__note-text");
+        const cut = text.scrollWidth > text.clientWidth;
+        const sentence = text.textContent;
+        text.click();
+        return { text: sentence, cut };
+      })()`)) as { text: string; cut: boolean };
+    });
+    await app.evaluate(({ BaseWindow }, { width, height }) => {
+      BaseWindow.getAllWindows()[0]?.setSize(width, height);
+    }, size);
+    assert.isTrue(note.cut, "the sentence is longer than the strip has room for");
+    // Its button shows the file in its folder, where the whole name is.
+    await expect
+      .poll(() => output.some((line) => line.includes(`lazurio-app-e2e reveal ${LONG}`)))
+      .toBe(true);
+    assert.match(note.text, /^\S+ to downloads: |^Sta\S+ do složky downloads: /u);
+    assert.isTrue(note.text.endsWith(LONG));
   });
 });

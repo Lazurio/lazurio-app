@@ -19,21 +19,56 @@ export type DownloadState = "progressing" | "completed" | "cancelled" | "interru
 // How long the sentence stays once the download ended.
 export const NOTE_AFTER_END_MS = 8_000;
 
-// The folder's own name of a path the Save dialog gave, on either system's separators.
-const folderOf = (savePath: string): string => {
+// The file's and the folder's own names of the path the person chose, on either system's separators:
+// the Save dialog may rename the file, so its suggested name says nothing.
+const namesOf = (savePath: string): { readonly name: string; readonly folder: string } => {
   const parts = savePath.split(/[\\/]+/u).filter((part) => part !== "");
-  return parts.length < 2 ? "" : (parts[parts.length - 2] ?? "");
+  return { name: parts.at(-1) ?? "", folder: parts.length < 2 ? "" : (parts.at(-2) ?? "") };
 };
 
 // The sentence for a download's state; none before a folder was chosen and none after a cancel.
-export const noteOf = (
-  state: DownloadState,
-  name: string,
-  savePath: string,
-): DownloadNote | undefined => {
+export const noteOf = (state: DownloadState, savePath: string): DownloadNote | undefined => {
   if (state === "cancelled" || savePath === "") return undefined;
-  const folder = folderOf(savePath);
+  const { name, folder } = namesOf(savePath);
   if (state === "progressing") return { phase: "saving", name, folder };
   if (state === "completed") return { phase: "saved", name, folder };
   return { phase: "failed", name, folder };
+};
+
+// The strip's sentence belongs to the download that last got its folder. An older one that ends or
+// is cancelled meanwhile leaves it alone; the owner's own end or cancel changes or clears it.
+export interface DownloadShown {
+  readonly owner: number;
+  readonly note: DownloadNote | undefined;
+  readonly ended: boolean;
+  // Kept in the main process for Show in folder; the strip never gets it.
+  readonly savePath: string;
+}
+
+export type DownloadEvent =
+  | { readonly _tag: "Chosen"; readonly id: number; readonly savePath: string }
+  | {
+      readonly _tag: "Ended";
+      readonly id: number;
+      readonly state: Exclude<DownloadState, "progressing">;
+      readonly savePath: string;
+    };
+
+export const nextShown = (
+  shown: DownloadShown | undefined,
+  event: DownloadEvent,
+): DownloadShown | undefined => {
+  if (event._tag === "Chosen") {
+    const note = noteOf("progressing", event.savePath);
+    return note === undefined
+      ? shown
+      : { owner: event.id, note, ended: false, savePath: event.savePath };
+  }
+  if (shown === undefined || shown.owner !== event.id) return shown;
+  return {
+    owner: event.id,
+    note: noteOf(event.state, event.savePath),
+    ended: true,
+    savePath: event.savePath,
+  };
 };

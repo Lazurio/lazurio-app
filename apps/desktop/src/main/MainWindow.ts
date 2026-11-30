@@ -30,7 +30,14 @@ import {
   registerView,
   type TabRequest,
 } from "./Hardening.ts";
-import { closesTab, noteOf, NOTE_AFTER_END_MS, type DownloadState } from "./Downloads.ts";
+import {
+  closesTab,
+  nextShown,
+  NOTE_AFTER_END_MS,
+  type DownloadEvent,
+  type DownloadShown,
+  type DownloadState,
+} from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { destinationOf, isOrganizationHost } from "./Navigation.ts";
@@ -98,6 +105,8 @@ export interface MainWindowOptions {
   readonly controls: (controls: MainWindowControls) => void;
   // End-to-end tests only: where a download goes, by its file's name, without the Save dialog.
   readonly downloadPath?: (name: string) => string;
+  // Shows a file in the system's file manager (Finder, File Explorer); a test records it instead.
+  readonly revealFile?: (path: string) => void;
 }
 
 export interface MainWindowControls {
@@ -410,6 +419,7 @@ const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Back", {}),
   Schema.TaggedStruct("Forward", {}),
   Schema.TaggedStruct("Reload", {}),
+  Schema.TaggedStruct("ShowDownload", {}),
 ]);
 const decodeTabCommand = Schema.decodeUnknownEffect(TabCommandSchema);
 
@@ -483,7 +493,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
 
   // The sentence beside the tabs about the last download a page started, and when it goes.
   let download: DownloadNote | undefined;
+  let downloadShown: DownloadShown | undefined;
   let downloadClears: Fiber.Fiber<void> | undefined;
+  let nextDownload = 1;
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
@@ -785,17 +797,21 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     // A download a page starts (Downloads.ts): Electron's Save dialog stays; a tab a page opened
     // for it and that shows nothing closes once the person chose, and the strip says where the
     // file goes. The log names the host and how it ended, never the file or its path.
-    const showDownload = (next: DownloadNote | undefined, ended: boolean) => {
+    const downloadEvent = (event: DownloadEvent) => {
+      const next = nextShown(downloadShown, event);
+      if (next === downloadShown) return;
+      downloadShown = next;
       if (downloadClears !== undefined) runFork(Fiber.interrupt(downloadClears));
       downloadClears = undefined;
-      download = next;
+      download = next?.note;
       publish();
-      if (!ended || next === undefined) return;
+      if (next === undefined || !next.ended || next.note === undefined) return;
       downloadClears = runFork(
         Effect.sleep(Duration.millis(NOTE_AFTER_END_MS)).pipe(
           Effect.andThen(
             Effect.sync(() => {
               downloadClears = undefined;
+              downloadShown = undefined;
               download = undefined;
               publish();
             }),
@@ -811,6 +827,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
       const closes = closesTab(tab);
       const host = hostOf(item.getURL());
+      const id = nextDownload++;
       if (options.downloadPath !== undefined) {
         item.setSavePath(options.downloadPath(item.getFilename()));
       }
@@ -820,14 +837,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         if (chosen) return;
         chosen = true;
         if (closes && tab !== undefined && tabs.get(tab.id) === tab) closeTab(tab.id);
-        const note = noteOf("progressing", item.getFilename(), item.getSavePath());
-        if (note !== undefined) showDownload(note, false);
+        downloadEvent({ _tag: "Chosen", id, savePath: item.getSavePath() });
       };
       item.on("updated", chose);
-      item.once("done", (_done, state: DownloadState) => {
+      item.once("done", (_done, state: Exclude<DownloadState, "progressing">) => {
         chose();
         runFork(Effect.logInfo("download ended", { host, state }));
-        showDownload(noteOf(state, item.getFilename(), item.getSavePath()), true);
+        downloadEvent({ _tag: "Ended", id, state, savePath: item.getSavePath() });
       });
     };
     yield* Effect.acquireRelease(
@@ -858,6 +874,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             return goForward();
           case "Reload":
             return reloadPage();
+          case "ShowDownload":
+            if (downloadShown?.note?.phase !== "saved") return;
+            return (options.revealFile ?? Electron.shell.showItemInFolder)(downloadShown.savePath);
         }
       },
     });

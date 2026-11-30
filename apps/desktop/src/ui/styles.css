@@ -1038,15 +1038,34 @@ body {
 
 /* One sentence about a download a page started (main/Downloads.ts), between the tabs and +. */
 .tabs__note {
+  display: flex;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 360px;
-  margin: 0;
+}
+
+.tabs__note-text {
+  min-width: 0;
+  padding: 0;
   overflow: hidden;
+  border: 0;
+  background: transparent;
   color: var(--muted);
+  font: inherit;
   font-size: 12px;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+button.tabs__note-text {
+  cursor: pointer;
+}
+
+button.tabs__note-text:hover,
+button.tabs__note-text:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .tabs__strip {

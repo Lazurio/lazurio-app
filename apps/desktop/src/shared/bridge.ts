@@ -320,6 +320,8 @@ export type TabCommand =
   | { readonly _tag: "New" }
   | { readonly _tag: "Back" }
   | { readonly _tag: "Forward" }
+  // Shows the file of the download the strip speaks of in the system's file manager.
+  | { readonly _tag: "ShowDownload" }
   | { readonly _tag: "Reload" };
 
 export interface LazurioBridge {

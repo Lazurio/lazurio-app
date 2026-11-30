@@ -150,8 +150,14 @@ export interface TabsText {
   readonly close: string;
   readonly apps: Readonly<Record<Exclude<TabApp, "module">, string>>;
   // A download a page started (main/Downloads.ts): {name} is the file's name, {folder} the name
-  // of the folder the person chose.
-  readonly download: { readonly saving: string; readonly saved: string; readonly failed: string };
+  // of the folder the person chose. The folder comes first, so a long name never hides it.
+  readonly download: {
+    readonly saving: string;
+    readonly saved: string;
+    readonly failed: string;
+    // The saved file's sentence is a button that shows the file in its folder.
+    readonly show: string;
+  };
 }
 
 export interface MenuText {
@@ -684,9 +690,10 @@ const cs: Text = {
     newTab: "Nová záložka",
     close: "Zavřít záložku {title}",
     download: {
-      saving: "Stahuje se {name} do složky {folder}.",
-      saved: "Staženo: {name} je ve složce {folder}.",
-      failed: "{name} se nepodařilo stáhnout.",
+      saving: "Stahuje se do složky {folder}: {name}",
+      saved: "Staženo do složky {folder}: {name}",
+      failed: "Nepodařilo se stáhnout: {name}",
+      show: "Zobrazit ve složce",
     },
     apps: {
       apps: "Aplikace",
@@ -1050,9 +1057,10 @@ const en: Text = {
     newTab: "New tab",
     close: "Close tab {title}",
     download: {
-      saving: "Downloading {name} to {folder}.",
-      saved: "Downloaded: {name} is in {folder}.",
-      failed: "{name} could not be downloaded.",
+      saving: "Downloading to {folder}: {name}",
+      saved: "Downloaded to {folder}: {name}",
+      failed: "Could not download: {name}",
+      show: "Show in folder",
     },
     apps: {
       apps: "Apps",
