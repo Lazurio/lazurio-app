@@ -796,3 +796,37 @@ describe("Updates after a quit could not install", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
+
+describe("Updates while an update is ready", () => {
+  it.effect("keeps looking and replaces the ready update only with a newer one", () => {
+    const updater = fakeUpdater();
+    return withUpdates({ updater }, (updates) =>
+      Effect.gen(function* () {
+        yield* updater.emit("update-available", { version: "0.1.1" });
+        yield* updater.emit("update-downloaded", { version: "0.1.1" });
+        yield* waitFor(updates, "ready");
+        const checks = () => updater.calls.filter((call) => call === "check").length;
+        const downloads = () => updater.calls.filter((call) => call === "download").length;
+        // The hourly check runs while ready, and the ready update stays while it looks.
+        const before = checks();
+        yield* updates.check;
+        assert.strictEqual(checks(), before + 1);
+        assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.1" });
+        // Nothing newer, the same version again, or a failed look: it stays ready, unchanged.
+        yield* updater.emit("update-not-available");
+        yield* updater.emit("update-available", { version: "0.1.1" });
+        yield* updater.emit("error", new Error("net::ERR_INTERNET_DISCONNECTED"));
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.1" });
+        assert.strictEqual(downloads(), 1);
+        // A newer release replaces it: one quit then reaches the latest.
+        yield* updater.emit("update-available", { version: "0.1.2" });
+        yield* waitFor(updates, "downloading");
+        assert.strictEqual(downloads(), 2);
+        yield* updater.emit("update-downloaded", { version: "0.1.2" });
+        yield* waitFor(updates, "ready");
+        assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.2" });
+      }),
+    );
+  });
+});
