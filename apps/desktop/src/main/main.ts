@@ -911,6 +911,7 @@ const program = Effect.gen(function* () {
     packaged: Electron.app.isPackaged,
     unsupported: yield* selfUpdateUnsupported,
     settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
+    notInstalledPath: path.join(Electron.app.getPath("userData"), "update-not-installed.json"),
     // The switches stop first, quietly: a helper that ends for an install is no switch going off.
     stopHelpers: switches.appEnds.pipe(Effect.andThen(Scope.close(helpersScope, Exit.void))),
     // The tailnet nodes hang on their helper's connection, so a failed install brings everything
@@ -927,6 +928,17 @@ const program = Effect.gen(function* () {
     Effect.provide(ElectronUpdater.layer),
     Effect.provideService(DeviceActivity, deviceActivity),
   );
+  // The start after a quit that could not install the update says so, once.
+  const notInstalled = yield* updates.takeNotice;
+  if (Option.isSome(notInstalled)) {
+    const words = messages[localeOf(Electron.app.getLocale())].updates;
+    yield* hooks.notice(
+      (notInstalled.value.reason === "administrator"
+        ? words.noticeAdministrator
+        : words.noticeFailed
+      ).replace("{version}", notInstalled.value.version),
+    );
+  }
   let account = yield* auth.state;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
@@ -1062,6 +1074,7 @@ const program = Effect.gen(function* () {
           Updates.quitDecision(
             updates.current().state.phase,
             Effect.runSyncWith(services)(deviceActivity.reachable),
+            updates.leftForPerson(),
           ),
         );
         if (step === "end-program") {

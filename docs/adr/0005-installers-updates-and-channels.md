@@ -72,6 +72,11 @@ Three facts shape the design:
   - **No agent is working on the computer.** The main process gets a service for the Device's activity (LZD-0018, ADR 0006); the updater asks it before it installs and waits while an agent holds the computer. Until that service exists, the updater has a place for it that always answers "free".
   - **The helpers have stopped.** The main process stops every tailnet node and the Device helper by the PIDs it started, and waits for them to exit, before `quitAndInstall`. On Windows a running `.exe` keeps its file locked and the installer would fail. T3 Code stops its backends for the same reason.
 - An install that did not apply (the next start still runs the old version) is logged with both versions and shown once in the window.
+- **An install that cannot run does not hold the quit** (Lazurio/lazurio-app#177, 2026-12-01).
+  - When the install fails, or a Mac's prompt for an administrator is cancelled or refused, the app still ends. Squirrel.Mac needs that prompt when the person cannot write the app's folder, such as `/Applications` on a standard account.
+  - The app notes the version (`update-not-installed.json` in `userData`) and says so once at the next start.
+  - Its quits then leave that version alone until the person chooses Restart and update or a newer version is ready.
+  - The stopped helpers come back only when the person did not quit.
 
 ### 6. What an update keeps
 

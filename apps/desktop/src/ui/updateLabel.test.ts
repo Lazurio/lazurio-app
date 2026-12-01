@@ -35,6 +35,33 @@ describe("updateLabel", () => {
     }
   });
 
+  it("says a ready version a quit could not install waits for an administrator or a retry", () => {
+    const state = { phase: "ready", version: "0.2.0" } as const;
+    const needsAdministrator = updateLabel(
+      { ...status(state), notInstalled: { version: "0.2.0", reason: "administrator" } },
+      "0.1.0",
+      text,
+    );
+    assert.strictEqual(
+      needsAdministrator.text,
+      text.readyNeedsAdministrator.replace("{version}", "0.2.0"),
+    );
+    assert.isTrue(needsAdministrator.canInstall);
+    const failed = updateLabel(
+      { ...status(state), notInstalled: { version: "0.2.0", reason: "failed" } },
+      "0.1.0",
+      text,
+    );
+    assert.strictEqual(failed.text, text.readyNotInstalled.replace("{version}", "0.2.0"));
+    // A newer version than the one that did not install is an ordinary ready update.
+    const newer = updateLabel(
+      { ...status(state), notInstalled: { version: "0.1.5", reason: "administrator" } },
+      "0.1.0",
+      text,
+    );
+    assert.strictEqual(newer.text, text.ready.replace("{version}", "0.2.0"));
+  });
+
   it("never shows the updater's own problem, only the catalog's text", () => {
     const label = updateLabel(status({ phase: "failed", problem: "ECONNRESET" }), "0.1.0", text);
     assert.strictEqual(label.text, text.failed);
