@@ -7,8 +7,8 @@
 //!   answer ends the call on the lock and in the history;
 //! - the engine's answer to `initialize`, which gains the app's announcement of the device lock
 //!   under `_meta["io.lazurio/app"]`, next to whatever `_meta` the engine sent, and a sentence
-//!   at the end of its `instructions` about apps with several windows, and on a Mac one about
-//!   the notification tools;
+//!   at the end of its `instructions` about apps with several windows, the sentences on how to
+//!   work on a person's computer, and on a Mac one about the notification tools;
 //! - on a Mac, the engine's notification tools, which the tap leaves out of `tools/list` and
 //!   refuses in `tools/call`: macOS does not let the engine ask for Automation of Notification
 //!   Center yet, so they would fail without a word (#152);
@@ -37,6 +37,15 @@ pub const SEVERAL_WINDOWS: &str = "On this computer, coordinate input must name 
      window that moves after the check can still get the input, so bring the app to the front \
      first. To do that for an app with several windows, desktop_focus_window needs its title or \
      window_id (from desktop_list_windows); the app name alone answers AMBIGUOUS_TARGET.";
+
+/// Appended to the engine's `instructions`: how to work on a person's computer, beyond what the
+/// engine says about refs and coordinates.
+pub const HOW_TO_WORK: &str = "Work in one window at a time: take its window_id from \
+     desktop_list_windows and pass it to desktop_snapshot and desktop_screenshot. Take a fresh \
+     snapshot of that window before each action, not only after an error. Capture only that \
+     window, never the whole screen, which shows the person's other apps. Send one input at a \
+     time and check its effect in the window before the next one. Act on refs first; use the \
+     pointer or keys at coordinates only when no ref can do it.";
 
 /// The engine's notification tools, which need Automation of Notification Center on a Mac.
 pub const NOTIFICATION_TOOLS: [&str; 4] = [
@@ -292,9 +301,9 @@ impl Tap {
                     );
                 }
                 let ours = if self.withheld.0.is_empty() {
-                    SEVERAL_WINDOWS.to_owned()
+                    format!("{SEVERAL_WINDOWS}\n\n{HOW_TO_WORK}")
                 } else {
-                    format!("{SEVERAL_WINDOWS}\n\n{NO_NOTIFICATIONS}")
+                    format!("{SEVERAL_WINDOWS}\n\n{HOW_TO_WORK}\n\n{NO_NOTIFICATIONS}")
                 };
                 let instructions = match result.get("instructions") {
                     Some(Value::String(text)) if !text.is_empty() => format!("{text}\n\n{ours}"),
@@ -614,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn the_engines_instructions_gain_the_sentence_about_several_windows() {
+    fn the_engines_instructions_gain_the_sentences_about_windows_and_work() {
         let mut tap = Tap {
             withheld: Withheld(&[]),
             ..Tap::default()
@@ -628,7 +637,9 @@ mod tests {
         };
         assert_eq!(
             parse(&line)["result"]["instructions"],
-            json!(format!("Engine text.\n\n{SEVERAL_WINDOWS}"))
+            json!(format!(
+                "Engine text.\n\n{SEVERAL_WINDOWS}\n\n{HOW_TO_WORK}"
+            ))
         );
         tap.sort_environment(r#"{"id": "b", "method": "initialize"}"#);
         let FromEngine::Forward(line) = tap.sort_engine(r#"{"id": "b", "result": {}}"#, "1.2.3")
@@ -637,7 +648,7 @@ mod tests {
         };
         assert_eq!(
             parse(&line)["result"]["instructions"],
-            json!(SEVERAL_WINDOWS)
+            json!(format!("{SEVERAL_WINDOWS}\n\n{HOW_TO_WORK}"))
         );
     }
 
@@ -669,7 +680,7 @@ mod tests {
         assert_eq!(
             parse(&line)["result"]["instructions"],
             json!(format!(
-                "Engine text.\n\n{SEVERAL_WINDOWS}\n\n{NO_NOTIFICATIONS}"
+                "Engine text.\n\n{SEVERAL_WINDOWS}\n\n{HOW_TO_WORK}\n\n{NO_NOTIFICATIONS}"
             ))
         );
         tap.sort_environment(r#"{"id": 2, "method": "tools/list"}"#);
