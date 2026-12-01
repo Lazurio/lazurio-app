@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { startAll } from "./Helpers.ts";
+import { forwardOutput, startAll } from "./Helpers.ts";
 
 // A helper's last messages after Shutdown reach the app before the app learns that the helper
 // stopped (docs/adr/0006, point 7): the updater installs only on a DeviceStopped it has read.
@@ -144,3 +144,23 @@ const isAlive = (pid: number): boolean => {
     return false;
   }
 };
+
+describe("a helper's own output", () => {
+  it.effect("reaches the main process's stderr as whole lines named after the helper", () =>
+    Effect.gen(function* () {
+      const written: Array<string> = [];
+      const encode = (text: string) => new TextEncoder().encode(text);
+      // A line split across chunks, a multi-byte character split too, and a last line without its end.
+      const bytes = encode("node: up\nnode: cert ✓\nlast");
+      const chunks = [bytes.slice(0, 5), bytes.slice(5, 21), bytes.slice(21)];
+      yield* forwardOutput("lazurio-tailnet", Stream.fromIterable(chunks), (line) => {
+        written.push(line);
+      });
+      assert.deepStrictEqual(written, [
+        "[lazurio-tailnet] node: up\n",
+        "[lazurio-tailnet] node: cert ✓\n",
+        "[lazurio-tailnet] last\n",
+      ]);
+    }),
+  );
+});
