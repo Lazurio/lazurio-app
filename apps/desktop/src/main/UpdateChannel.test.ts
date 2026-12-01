@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 
-import { channelOfVersion, encodeSettings, isOffered, settingsFrom } from "./UpdateChannel.ts";
+import {
+  channelOfVersion,
+  encodeSettings,
+  isOffered,
+  runsAtLeast,
+  settingsFrom,
+} from "./UpdateChannel.ts";
 
 describe("channelOfVersion", () => {
   it("reads a nightly from its version and anything else as stable", () => {
@@ -70,5 +76,15 @@ describe("settingsFrom", () => {
     for (const text of ["", "{", "[]", '{"channel":"beta"}', '{"channel":1}']) {
       assert.deepStrictEqual(settingsFrom(Option.some(text), "0.1.0"), { channel: "latest" });
     }
+  });
+});
+
+describe("runsAtLeast", () => {
+  it("compares the running build with a version of either channel", () => {
+    assert.isTrue(runsAtLeast("0.1.1", "0.1.1"));
+    assert.isTrue(runsAtLeast("0.1.2-nightly.20261202.1", "0.1.1"));
+    assert.isFalse(runsAtLeast("0.1.1-nightly.20261202.1", "0.1.1"));
+    assert.isFalse(runsAtLeast("0.1.0", "0.1.1"));
+    assert.isFalse(runsAtLeast("development", "0.1.1"));
   });
 });

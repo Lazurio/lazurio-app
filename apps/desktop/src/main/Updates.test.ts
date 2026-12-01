@@ -773,7 +773,23 @@ describe("Updates after a quit could not install", () => {
       const second = yield* start("0.1.0");
       assert.isDefined(second.current().notInstalled);
       assert.isTrue(Option.isNone(yield* second.takeNotice));
-      // A start that runs that version forgets it.
+      // Another channel does not forget it: the old build still runs without that version.
+      yield* fileSystem.writeFileString(
+        path.join(directory, "updates.json"),
+        JSON.stringify({ channel: "nightly" }),
+      );
+      const onNightly = yield* start("0.1.0");
+      assert.isDefined(onNightly.current().notInstalled);
+      yield* fileSystem.writeFileString(
+        path.join(directory, "updates.json"),
+        JSON.stringify({ channel: "latest" }),
+      );
+      const backOnStable = yield* start("0.1.0");
+      assert.deepStrictEqual(backOnStable.current().notInstalled, {
+        version: "0.1.1",
+        reason: "administrator",
+      });
+      // A start that runs that version, or a newer nightly of it, forgets it.
       const updated = yield* start("0.1.1");
       assert.isUndefined(updated.current().notInstalled);
       assert.isFalse(yield* fileSystem.exists(notInstalledPath));

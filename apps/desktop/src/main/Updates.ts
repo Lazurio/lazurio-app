@@ -17,7 +17,13 @@ import type {
 } from "../shared/bridge.ts";
 import { DeviceActivity, type DeviceActivityShape } from "./DeviceActivity.ts";
 import { ElectronUpdater } from "./ElectronUpdater.ts";
-import { encodeSettings, isOffered, settingsFrom, type UpdateChannel } from "./UpdateChannel.ts";
+import {
+  encodeSettings,
+  isOffered,
+  runsAtLeast,
+  settingsFrom,
+  type UpdateChannel,
+} from "./UpdateChannel.ts";
 
 // The app's updater (docs/adr/0005, points 4 and 5), after the fork's DesktopUpdates
 // (Lazurio/t3code, apps/desktop/src/updates). It runs only in a packaged app, checks 15 seconds
@@ -181,11 +187,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   if (
     notInstalledPath !== undefined &&
     Option.isSome(memory) &&
-    !isOffered({
-      running: options.appVersion,
-      offered: memory.value.version,
-      channel: settings.channel,
-    })
+    runsAtLeast(options.appVersion, memory.value.version)
   ) {
     memory = Option.none();
     yield* fileSystem.remove(notInstalledPath, { force: true }).pipe(Effect.ignore);

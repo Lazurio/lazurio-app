@@ -73,6 +73,14 @@ export const isOffered = (options: {
   return Option.isNone(running) || compare(offered.value, running.value) > 0;
 };
 
+// Whether the running build is at least `version`, whatever the channel: false when either is of
+// another shape, so nothing is taken as installed that was not.
+export const runsAtLeast = (running: string, version: string): boolean => {
+  const left = parse(running);
+  const right = parse(version);
+  return Option.isSome(left) && Option.isSome(right) && compare(left.value, right.value) >= 0;
+};
+
 // The person's choice, kept in `<userData>/updates.json`.
 const UpdateSettings = Schema.Struct({ channel: UpdateChannel });
 export type UpdateSettings = typeof UpdateSettings.Type;
