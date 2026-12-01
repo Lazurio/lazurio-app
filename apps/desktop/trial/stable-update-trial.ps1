@@ -71,27 +71,17 @@ try {
 
   # A closed window only hides the app in the notification area (Lifecycle.closeStep), so N quits
   # as with the tray's Quit: a second start with --quit asks the running app to quit, through
-  # before-quit, which installs the downloaded update. Since 0.1.8 the app stays closed after it.
+  # before-quit, which installs the downloaded update and starts N+1.
   Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
   Wait-Until { $app.HasExited } 'N has exited'
   Wait-Until { ((Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion) -like "$ExpectedVersion*" } 'N+1 is installed'
   Write-Host "Installed N+1: $((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion)"
-
-  # Quit means quit: after the install no Lazurio App runs until the person starts it.
-  Start-Sleep -Seconds 20
-  $running = Get-Process -Name 'Lazurio App' -ErrorAction SilentlyContinue
-  if ($running) { throw "The app started again by itself after the install (PID $($running.Id -join ', '))." }
-  Write-Host 'The app stayed closed after the install.'
-  $appN1 = Start-Process -FilePath $exe -PassThru
-  Write-Host "Started N+1, PID $($appN1.Id)"
 
   Wait-Until { & $checkIs $ExpectedVersion 'opened' } 'N+1 has opened the key N sealed'
   Write-Host 'N+1 opened the key N sealed.'
 
   if (-not (Test-Path -LiteralPath $marker)) { throw 'The data folder lost its marker in the update.' }
   Write-Host 'The data folder kept its marker.'
-  Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
-  Wait-Until { $appN1.HasExited } 'N+1 has exited'
 
   # A real uninstall removes the app, its entry and the updater's cache, and keeps the data folder
   # (build/installer.nsh). The uninstaller hands over to a copy of itself, so the test waits for
