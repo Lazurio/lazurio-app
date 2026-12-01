@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { updateBarShown, workingAgent } from "../shared/agentBar.ts";
+import { updateBarAction, updateBarShown, workingAgent } from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import {
   networkBarSentence,
@@ -107,13 +107,23 @@ export function AgentBar() {
         role="status"
       >
         <p className="agent-bar__text">{template.replace("{version}", waits?.version ?? "")}</p>
-        <button
-          type="button"
-          data-action="update-install"
-          onClick={() => void window.lazurio.installUpdate()}
-        >
-          {words.updates.install}
-        </button>
+        {updateBarAction(network.status) === "install" ? (
+          <button
+            type="button"
+            data-action="update-install"
+            onClick={() => void window.lazurio.installUpdate()}
+          >
+            {words.updates.install}
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-action="update-show-status"
+            onClick={() => void window.lazurio.setStatusPanel(true)}
+          >
+            {words.waiting.showStatus}
+          </button>
+        )}
         <button
           type="button"
           className="agent-bar__secondary"

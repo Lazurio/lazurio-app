@@ -8,7 +8,7 @@ import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its data on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { localPage } from "./local-page.ts";
@@ -68,7 +68,16 @@ describe("Lazurio App GEN4's bar after an update that could not install", () => 
       await update.innerText(),
       /Version 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Verze 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
     );
-    assert.isTrue(await update.locator('[data-action="update-install"]').isVisible());
+    // An unpackaged app never has an update ready: the bar offers the app's status, where the
+    // Updates section says why, and opening it works.
+    assert.strictEqual(await update.locator('[data-action="update-install"]').count(), 0);
+    const columnVisible = () =>
+      app?.evaluate(({ BaseWindow }) =>
+        BaseWindow.getAllWindows()[0]?.contentView.children[0]?.getVisible(),
+      );
+    assert.isFalse(await columnVisible());
+    await update.locator('[data-action="update-show-status"]').click();
+    await expect.poll(columnVisible).toBe(true);
     await update.locator('[data-action="update-bar-close"]').click();
     await bar.locator('[data-agent-bar="none"]').waitFor({ state: "attached" });
     // The status keeps the note for the Updates section.

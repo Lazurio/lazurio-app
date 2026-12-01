@@ -17,3 +17,8 @@ export const agentBarHeight = (status: DeviceStatus | null, networkMissing = fal
 // it, until the person closes it; a Mac's notice may never show (notifications off).
 export const updateBarShown = (status: Pick<AppStatus, "updateWaits">): boolean =>
   status.updateWaits !== null;
+
+// What the update bar offers: the install once an update is ready, and until then the app's status,
+// where the Updates section says whether it is still being checked, downloaded, or failed.
+export const updateBarAction = (status: Pick<AppStatus, "updates">): "install" | "status" =>
+  status.updates.state.phase === "ready" ? "install" : "status";

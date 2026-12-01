@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import type { DeviceStatus } from "./bridge.ts";
-import { AGENT_BAR_HEIGHT, agentBarHeight, workingAgent } from "./agentBar.ts";
+import {
+  AGENT_BAR_HEIGHT,
+  agentBarHeight,
+  updateBarAction,
+  updateBarShown,
+  workingAgent,
+} from "./agentBar.ts";
 
 const status = (agent: DeviceStatus["agent"], state: DeviceStatus["state"] = "ready") =>
   ({
@@ -36,5 +42,24 @@ describe("the agent's bar", () => {
     assert.strictEqual(agentBarHeight(status(null), true), AGENT_BAR_HEIGHT);
     assert.strictEqual(agentBarHeight(null, true), AGENT_BAR_HEIGHT);
     assert.strictEqual(agentBarHeight(status("unknown", "lost"), true), AGENT_BAR_HEIGHT);
+  });
+});
+
+describe("the bar after an update that could not install", () => {
+  it("shows while the note of this start lasts", () => {
+    assert.isTrue(updateBarShown({ updateWaits: { version: "0.1.11", reason: "administrator" } }));
+    assert.isFalse(updateBarShown({ updateWaits: null }));
+  });
+
+  it("offers the install only once the update is ready, and the app's status before", () => {
+    const at = (state: Parameters<typeof updateBarAction>[0]["updates"]["state"]) =>
+      updateBarAction({ updates: { channel: "latest", state } });
+    // The start checks after a while: until then, and while it downloads or after a failed check,
+    // a click on install would do nothing.
+    assert.strictEqual(at({ phase: "idle" }), "status");
+    assert.strictEqual(at({ phase: "checking" }), "status");
+    assert.strictEqual(at({ phase: "downloading", version: "0.1.11" }), "status");
+    assert.strictEqual(at({ phase: "failed", problem: "feed failed" }), "status");
+    assert.strictEqual(at({ phase: "ready", version: "0.1.11" }), "install");
   });
 });
