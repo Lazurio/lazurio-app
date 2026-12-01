@@ -262,6 +262,27 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
 
   const check = Effect.suspend(() => {
     const phase = latest.state.phase;
+    // A ready update stays ready while the app looks for a newer one, which replaces it; a failed
+    // look leaves it as it is.
+    // It takes its turn with starting an install (transitions), so no install starts under it, and
+    // a look that waited for its turn behind an install no longer runs.
+    if (phase === "ready") {
+      return Semaphore.withPermit(
+        transitions,
+        Effect.suspend(() =>
+          latest.state.phase !== "ready"
+            ? Effect.void
+            : updater.checkForUpdates.pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "no newer update than the ready one could be found",
+                    error.message,
+                  ),
+                ),
+              ),
+        ),
+      );
+    }
     if (phase !== "idle" && phase !== "failed" && phase !== "no-release") return Effect.void;
     return setState({ phase: "checking" }).pipe(
       Effect.andThen(updater.checkForUpdates),
@@ -272,6 +293,21 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   const onAvailable = (info: unknown) =>
     Effect.suspend(() => {
       const version = decodeVersion(info);
+      const ready = latest.state;
+      // A late answer of a look while ready never touches an install under way.
+      if (ready.phase === "installing" || ready.phase === "restarting") return Effect.void;
+      // While an update is ready, only a newer one of the channel replaces it.
+      if (
+        ready.phase === "ready" &&
+        (Option.isNone(version) ||
+          !isOffered({
+            running: ready.version,
+            offered: version.value.version,
+            channel: latest.channel,
+          }))
+      ) {
+        return Effect.void;
+      }
       if (Option.isNone(version) || !offered(version.value.version)) {
         return Effect.logInfo(
           "ignoring an update outside the channel or below the running build",
@@ -331,6 +367,10 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   const onError = (error: unknown) =>
     Effect.suspend(() => {
       const state = latest.state;
+      // An updater's error while an update is ready (a look for a newer one) leaves it ready.
+      if (state.phase === "ready" || state.phase === "installing") {
+        return Effect.logWarning("the updater failed while an update is ready", describe(error));
+      }
       if (state.phase !== "restarting") return failed(describe(error));
       attempt = Option.none();
       return remember(state.version, error).pipe(
@@ -417,7 +457,15 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     yield* updater.setAutoInstallOnAppQuit(false);
     yield* applyChannel(latest.channel);
     yield* updater.on("update-available", (info) => run(onAvailable(info)));
-    yield* updater.on("update-not-available", () => run(setState({ phase: "idle" })));
+    // A look for a newer update than the ready one finds none: the ready one stays.
+    yield* updater.on("update-not-available", () => {
+      const phase = latest.state.phase;
+      run(
+        phase === "ready" || phase === "installing" || phase === "restarting"
+          ? Effect.void
+          : setState({ phase: "idle" }),
+      );
+    });
     yield* updater.on("update-downloaded", (info) => run(onDownloaded(info)));
     yield* updater.on("error", (error) => run(onError(error)));
     yield* Effect.sleep(FIRST_CHECK).pipe(

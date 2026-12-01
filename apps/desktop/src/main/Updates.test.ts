@@ -22,7 +22,9 @@ import {
 } from "./Updates.ts";
 
 // A fake electron-updater that records every call in order and lets a test emit its events.
-const fakeUpdater = (options: { readonly failInstall?: boolean } = {}) => {
+const fakeUpdater = (
+  options: { readonly failInstall?: boolean; readonly checkGate?: Deferred.Deferred<void> } = {},
+) => {
   const calls: Array<string> = [];
   const listeners = new Map<UpdaterEvent, (value: unknown) => void>();
   const record = (call: string) =>
@@ -36,7 +38,11 @@ const fakeUpdater = (options: { readonly failInstall?: boolean } = {}) => {
     setFullChangelog: (value) => record(`fullChangelog ${value}`),
     setAutoDownload: (value) => record(`autoDownload ${value}`),
     setAutoInstallOnAppQuit: (value) => record(`autoInstallOnAppQuit ${value}`),
-    checkForUpdates: record("check"),
+    checkForUpdates: record("check").pipe(
+      Effect.andThen(
+        options.checkGate === undefined ? Effect.void : Deferred.await(options.checkGate),
+      ),
+    ),
     downloadUpdate: record("download"),
     install: ({ isSilent, isForceRunAfter }) =>
       record(`install silent=${isSilent} runAfter=${isForceRunAfter}`).pipe(
@@ -794,5 +800,108 @@ describe("Updates after a quit could not install", () => {
       assert.isUndefined(updated.current().notInstalled);
       assert.isFalse(yield* fileSystem.exists(notInstalledPath));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("Updates while an update is ready", () => {
+  it.effect("keeps looking and replaces the ready update only with a newer one", () => {
+    const updater = fakeUpdater();
+    return withUpdates({ updater }, (updates) =>
+      Effect.gen(function* () {
+        yield* updater.emit("update-available", { version: "0.1.1" });
+        yield* updater.emit("update-downloaded", { version: "0.1.1" });
+        yield* waitFor(updates, "ready");
+        const checks = () => updater.calls.filter((call) => call === "check").length;
+        const downloads = () => updater.calls.filter((call) => call === "download").length;
+        // The hourly check runs while ready, and the ready update stays while it looks.
+        const before = checks();
+        yield* updates.check;
+        assert.strictEqual(checks(), before + 1);
+        assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.1" });
+        // Nothing newer, the same version again, or a failed look: it stays ready, unchanged.
+        yield* updater.emit("update-not-available");
+        yield* updater.emit("update-available", { version: "0.1.1" });
+        yield* updater.emit("error", new Error("net::ERR_INTERNET_DISCONNECTED"));
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.1" });
+        assert.strictEqual(downloads(), 1);
+        // A newer release replaces it: one quit then reaches the latest.
+        yield* updater.emit("update-available", { version: "0.1.2" });
+        yield* waitFor(updates, "downloading");
+        assert.strictEqual(downloads(), 2);
+        yield* updater.emit("update-downloaded", { version: "0.1.2" });
+        yield* waitFor(updates, "ready");
+        assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.2" });
+      }),
+    );
+  });
+});
+
+describe("Updates when a look while ready answers during an install", () => {
+  it.effect("keeps the install and its quit's wait, whatever the late answer", () =>
+    Effect.gen(function* () {
+      const updater = fakeUpdater();
+      const { activity, setIdle } = yield* fakeActivity;
+      return yield* withUpdates({ updater, activity }, (updates) =>
+        Effect.gen(function* () {
+          yield* updater.emit("update-available", { version: "0.1.1" });
+          yield* updater.emit("update-downloaded", { version: "0.1.1" });
+          yield* waitFor(updates, "ready");
+          yield* updates.check;
+          // An agent works, so the install waits; the look's answers come in meanwhile.
+          yield* setIdle(false);
+          const install = yield* Effect.forkChild(updates.install);
+          yield* waitFor(updates, "installing");
+          yield* updater.emit("update-not-available");
+          yield* updater.emit("error", new Error("net::ERR_INTERNET_DISCONNECTED"));
+          yield* updater.emit("update-available", { version: "0.1.2" });
+          yield* Effect.yieldNow;
+          assert.deepStrictEqual(updates.current().state, {
+            phase: "installing",
+            version: "0.1.1",
+          });
+          assert.strictEqual(quitDecision(updates.current().state.phase), "wait");
+          assert.strictEqual(updater.calls.filter((call) => call === "download").length, 1);
+          yield* setIdle(true);
+          assert.isTrue(yield* Fiber.join(install));
+        }),
+      );
+    }),
+  );
+});
+
+describe("Updates when looks while ready queue behind an install", () => {
+  it.effect("runs no look once the install has started, so no late error ends it", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const updater = fakeUpdater({ checkGate: gate });
+      return yield* withUpdates({ updater }, (updates) =>
+        Effect.gen(function* () {
+          yield* updater.emit("update-available", { version: "0.1.1" });
+          yield* updater.emit("update-downloaded", { version: "0.1.1" });
+          yield* waitFor(updates, "ready");
+          const checks = () => updater.calls.filter((call) => call === "check").length;
+          const before = checks();
+          // A look holds the turn; an install and a second look queue behind it.
+          const first = yield* Effect.forkChild(updates.check);
+          yield* Effect.yieldNow;
+          const install = yield* Effect.forkChild(updates.install);
+          yield* Effect.yieldNow;
+          const second = yield* Effect.forkChild(updates.check);
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(first);
+          assert.isTrue(yield* Fiber.join(install));
+          yield* Fiber.join(second);
+          // Only the first look ran; the install went on to restart and nothing turned it failed.
+          assert.strictEqual(checks(), before + 1);
+          assert.deepStrictEqual(updates.current().state, {
+            phase: "restarting",
+            version: "0.1.1",
+          });
+          assert.isUndefined(updates.current().notInstalled);
+        }),
+      );
+    }),
   );
 });
