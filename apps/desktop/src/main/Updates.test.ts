@@ -830,3 +830,36 @@ describe("Updates while an update is ready", () => {
     );
   });
 });
+
+describe("Updates when a look while ready answers during an install", () => {
+  it.effect("keeps the install and its quit's wait, whatever the late answer", () =>
+    Effect.gen(function* () {
+      const updater = fakeUpdater();
+      const { activity, setIdle } = yield* fakeActivity;
+      return yield* withUpdates({ updater, activity }, (updates) =>
+        Effect.gen(function* () {
+          yield* updater.emit("update-available", { version: "0.1.1" });
+          yield* updater.emit("update-downloaded", { version: "0.1.1" });
+          yield* waitFor(updates, "ready");
+          yield* updates.check;
+          // An agent works, so the install waits; the look's answers come in meanwhile.
+          yield* setIdle(false);
+          const install = yield* Effect.forkChild(updates.install);
+          yield* waitFor(updates, "installing");
+          yield* updater.emit("update-not-available");
+          yield* updater.emit("error", new Error("net::ERR_INTERNET_DISCONNECTED"));
+          yield* updater.emit("update-available", { version: "0.1.2" });
+          yield* Effect.yieldNow;
+          assert.deepStrictEqual(updates.current().state, {
+            phase: "installing",
+            version: "0.1.1",
+          });
+          assert.strictEqual(quitDecision(updates.current().state.phase), "wait");
+          assert.strictEqual(updater.calls.filter((call) => call === "download").length, 1);
+          yield* setIdle(true);
+          assert.isTrue(yield* Fiber.join(install));
+        }),
+      );
+    }),
+  );
+});

@@ -264,10 +264,14 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     const phase = latest.state.phase;
     // A ready update stays ready while the app looks for a newer one, which replaces it; a failed
     // look leaves it as it is.
+    // It takes its turn with starting an install (transitions), so no install starts under it.
     if (phase === "ready") {
-      return updater.checkForUpdates.pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("no newer update than the ready one could be found", error.message),
+      return Semaphore.withPermit(
+        transitions,
+        updater.checkForUpdates.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("no newer update than the ready one could be found", error.message),
+          ),
         ),
       );
     }
@@ -282,6 +286,8 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     Effect.suspend(() => {
       const version = decodeVersion(info);
       const ready = latest.state;
+      // A late answer of a look while ready never touches an install under way.
+      if (ready.phase === "installing" || ready.phase === "restarting") return Effect.void;
       // While an update is ready, only a newer one of the channel replaces it.
       if (
         ready.phase === "ready" &&
@@ -354,7 +360,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     Effect.suspend(() => {
       const state = latest.state;
       // An updater's error while an update is ready (a look for a newer one) leaves it ready.
-      if (state.phase === "ready") {
+      if (state.phase === "ready" || state.phase === "installing") {
         return Effect.logWarning("the updater failed while an update is ready", describe(error));
       }
       if (state.phase !== "restarting") return failed(describe(error));
@@ -444,9 +450,14 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     yield* applyChannel(latest.channel);
     yield* updater.on("update-available", (info) => run(onAvailable(info)));
     // A look for a newer update than the ready one finds none: the ready one stays.
-    yield* updater.on("update-not-available", () =>
-      run(latest.state.phase === "ready" ? Effect.void : setState({ phase: "idle" })),
-    );
+    yield* updater.on("update-not-available", () => {
+      const phase = latest.state.phase;
+      run(
+        phase === "ready" || phase === "installing" || phase === "restarting"
+          ? Effect.void
+          : setState({ phase: "idle" }),
+      );
+    });
     yield* updater.on("update-downloaded", (info) => run(onDownloaded(info)));
     yield* updater.on("error", (error) => run(onError(error)));
     yield* Effect.sleep(FIRST_CHECK).pipe(
