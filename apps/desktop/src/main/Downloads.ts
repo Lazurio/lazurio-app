@@ -35,6 +35,10 @@ export const noteOf = (state: DownloadState, savePath: string): DownloadNote | u
   return { phase: "failed", name, folder };
 };
 
+// Electron reports progress while its Save dialog is still open, with no path yet: the person chose
+// once a path is set, or when the download ended (a cancel leaves none).
+export const choiceMade = (savePath: string, ended: boolean): boolean => ended || savePath !== "";
+
 // The strip's sentence belongs to the download that last got its folder. An older one that ends or
 // is cancelled meanwhile leaves it alone; the owner's own end or cancel changes or clears it.
 export interface DownloadShown {
