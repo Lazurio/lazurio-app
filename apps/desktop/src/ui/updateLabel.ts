@@ -41,8 +41,17 @@ export const updateLabel = (
       return { text: text[state.phase], canInstall: false, floor };
     case "no-release":
       return { text: text.noRelease, canInstall: false, floor };
-    case "ready":
-      return { text: withVersion(text.ready, state.version), canInstall: true, floor };
+    case "ready": {
+      // A quit could not install it before: the window's Restart is the person's try again.
+      const before = updates.notInstalled?.version === state.version ? updates.notInstalled : null;
+      const template =
+        before === null
+          ? text.ready
+          : before.reason === "administrator"
+            ? text.readyNeedsAdministrator
+            : text.readyNotInstalled;
+      return { text: withVersion(template, state.version), canInstall: true, floor };
+    }
     case "downloading":
     case "installing":
     case "restarting":

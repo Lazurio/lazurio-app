@@ -9,7 +9,12 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { UpdateState, UpdatesOffReason, UpdatesStatus } from "../shared/bridge.ts";
+import type {
+  UpdateNotInstalled,
+  UpdateState,
+  UpdatesOffReason,
+  UpdatesStatus,
+} from "../shared/bridge.ts";
 import { DeviceActivity, type DeviceActivityShape } from "./DeviceActivity.ts";
 import { ElectronUpdater } from "./ElectronUpdater.ts";
 import { encodeSettings, isOffered, settingsFrom, type UpdateChannel } from "./UpdateChannel.ts";
@@ -60,6 +65,8 @@ export interface UpdatesOptions {
   readonly unsupported: Option.Option<UpdatesOffReason>;
   // `<userData>/updates.json`.
   readonly settingsPath: string;
+  // `<userData>/update-not-installed.json`: the ready update a quit could not install.
+  readonly notInstalledPath?: string;
   // Stops every helper and waits for it to exit. On Windows a running helper keeps its .exe locked,
   // and the installer would fail.
   readonly stopHelpers: Effect.Effect<void>;
@@ -82,8 +89,13 @@ export interface Updates {
   readonly install: Effect.Effect<boolean>;
   // The install of a quit: as `install`, but the app stays closed after it, and `false` at once
   // while the Device helper cannot be reached, so the update stays downloaded for a later quit. A
-  // quit during an install joins that install.
+  // quit during an install joins that install. It leaves alone an update that could not install
+  // before (notInstalled) until the person asks again or a newer version is ready.
   readonly installOnQuit: Effect.Effect<boolean>;
+  // Whether a quit leaves the ready update alone (quitDecision).
+  readonly leftForPerson: () => boolean;
+  // The update that could not install, once per failure: the next start says so.
+  readonly takeNotice: Effect.Effect<Option.Option<UpdateNotInstalled>>;
 }
 
 // What quitting the app does to an update (main.ts, before-quit): a ready update installs first,
@@ -92,14 +104,28 @@ export interface Updates {
 export const quitDecision = (
   phase: UpdateState["phase"],
   deviceReachable = true,
+  leftForPerson = false,
 ): "install" | "wait" | "quit" =>
   !deviceReachable
     ? "quit"
     : phase === "ready"
-      ? "install"
+      ? leftForPerson
+        ? "quit"
+        : "install"
       : phase === "installing"
         ? "wait"
         : "quit";
+
+// macOS's Authorization Services errors (-60005 denied, -60006 cancelled…): the install needed an
+// administrator, which on a Mac means an app in a folder the person cannot write.
+const AUTHORIZATION = /OSStatus error -600\d\d/u;
+
+const NotInstalledFile = Schema.Struct({
+  version: Schema.String,
+  reason: Schema.Literals(["administrator", "failed"]),
+  noticed: Schema.Boolean,
+});
+const decodeNotInstalled = Schema.decodeUnknownOption(Schema.fromJsonString(NotInstalledFile));
 
 // electron-updater's UpdateInfo, of which the updater reads only the version.
 const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }));
@@ -142,11 +168,37 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   const off: Option.Option<UpdatesOffReason> = options.packaged
     ? options.unsupported
     : Option.some("unpackaged");
+  // The update a quit could not install. A start that already runs it, or a newer build, forgets it.
+  const notInstalledPath = options.notInstalledPath;
+  let memory =
+    notInstalledPath === undefined
+      ? Option.none<typeof NotInstalledFile.Type>()
+      : decodeNotInstalled(
+          Option.getOrUndefined(
+            yield* fileSystem.readFileString(notInstalledPath).pipe(Effect.option),
+          ),
+        );
+  if (
+    notInstalledPath !== undefined &&
+    Option.isSome(memory) &&
+    !isOffered({
+      running: options.appVersion,
+      offered: memory.value.version,
+      channel: settings.channel,
+    })
+  ) {
+    memory = Option.none();
+    yield* fileSystem.remove(notInstalledPath, { force: true }).pipe(Effect.ignore);
+  }
   let latest: UpdatesStatus = {
     channel: settings.channel,
     state: Option.match(off, {
       onNone: (): UpdateState => ({ phase: "idle" }),
       onSome: (reason): UpdateState => ({ phase: "off", reason }),
+    }),
+    ...Option.match(memory, {
+      onNone: () => ({}),
+      onSome: ({ version, reason }) => ({ notInstalled: { version, reason } }),
     }),
   };
   const status = yield* SubscriptionRef.make(latest);
@@ -156,6 +208,30 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       return SubscriptionRef.set(status, next);
     });
   const setState = (state: UpdateState) => setStatus({ ...latest, state });
+
+  const saveMemory = (file: typeof NotInstalledFile.Type) =>
+    notInstalledPath === undefined
+      ? Effect.void
+      : fileSystem
+          .writeFileString(notInstalledPath, JSON.stringify(file))
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("the update that did not install could not be noted", error),
+            ),
+          );
+  // A quit or a Restart could not install `version`: the next quits leave it alone.
+  const remember = (version: string, error: unknown) =>
+    Effect.suspend(() => {
+      const reason = AUTHORIZATION.test(describe(error)) ? "administrator" : "failed";
+      const file = { version, reason, noticed: false } as const;
+      memory = Option.some(file);
+      latest = { ...latest, notInstalled: { version, reason } };
+      return saveMemory(file).pipe(
+        Effect.andThen(Effect.logWarning("update not installed", { version, reason })),
+      );
+    });
+  const leftForPerson = () =>
+    latest.state.phase === "ready" && latest.notInstalled?.version === latest.state.version;
 
   const offered = (version: string) =>
     isOffered({ running: options.appVersion, offered: version, channel: latest.channel });
@@ -237,14 +313,31 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       }),
     ).pipe(
       Effect.as(true),
-      // After a failed install, the helpers come back.
+      // After a failed install, the helpers come back (on a quit, the app just ends).
       Effect.catch((error) =>
-        setState({ phase: "failed", problem: error.message }).pipe(
+        (error._tag === "DeviceNotStopped" ? Effect.void : remember(version, error)).pipe(
+          Effect.andThen(
+            Effect.suspend(() => setState({ phase: "failed", problem: error.message })),
+          ),
           Effect.andThen(options.restartHelpers),
           Effect.as(false),
         ),
       ),
     );
+  // Squirrel.Mac prepares a Mac's install only after quitForUpdate, and may ask for an
+  // administrator first; an error then is the install failing, with the helpers already stopped.
+  const onError = (error: unknown) =>
+    Effect.suspend(() => {
+      const state = latest.state;
+      if (state.phase !== "restarting") return failed(describe(error));
+      attempt = Option.none();
+      return remember(state.version, error).pipe(
+        Effect.andThen(
+          Effect.suspend(() => setState({ phase: "failed", problem: describe(error) })),
+        ),
+        Effect.andThen(options.restartHelpers),
+      );
+    });
   type InstallStep =
     | { readonly kind: "join"; readonly done: Deferred.Deferred<boolean> }
     | { readonly kind: "none" }
@@ -303,7 +396,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
             ),
           );
         const state: UpdateState = latest.state.phase === "off" ? latest.state : { phase: "idle" };
-        yield* setStatus({ channel, state });
+        yield* setStatus({ ...latest, channel, state });
         if (state.phase === "off") return false;
         yield* applyChannel(channel);
         return true;
@@ -324,7 +417,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     yield* updater.on("update-available", (info) => run(onAvailable(info)));
     yield* updater.on("update-not-available", () => run(setState({ phase: "idle" })));
     yield* updater.on("update-downloaded", (info) => run(onDownloaded(info)));
-    yield* updater.on("error", (error) => run(failed(describe(error))));
+    yield* updater.on("error", (error) => run(onError(error)));
     yield* Effect.sleep(FIRST_CHECK).pipe(
       Effect.andThen(check.pipe(Effect.repeat(Schedule.spaced(CHECK_EVERY)))),
       Effect.forkScoped,
@@ -337,19 +430,31 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     check,
     setChannel,
     install,
+    leftForPerson,
+    takeNotice: Effect.suspend(() => {
+      if (Option.isNone(memory) || memory.value.noticed) return Effect.succeedNone;
+      const { version, reason } = memory.value;
+      const file = { version, reason, noticed: true } as const;
+      memory = Option.some(file);
+      return saveMemory(file).pipe(Effect.as(Option.some({ version, reason })));
+    }),
     // An install already under way stopped the helpers itself, so the quit joins it.
     installOnQuit: Effect.suspend(() =>
       Option.isSome(attempt)
         ? installWith(false)
-        : activity.reachable.pipe(
-            Effect.flatMap((reachable) =>
-              reachable
-                ? installWith(false)
-                : Effect.logWarning(
-                    "the app quits without installing the update: the Device helper cannot be reached",
-                  ).pipe(Effect.as(false)),
+        : leftForPerson()
+          ? Effect.logInfo("the app quits without the update that did not install before").pipe(
+              Effect.as(false),
+            )
+          : activity.reachable.pipe(
+              Effect.flatMap((reachable) =>
+                reachable
+                  ? installWith(false)
+                  : Effect.logWarning(
+                      "the app quits without installing the update: the Device helper cannot be reached",
+                    ).pipe(Effect.as(false)),
+              ),
             ),
-          ),
     ),
   };
   return updates;

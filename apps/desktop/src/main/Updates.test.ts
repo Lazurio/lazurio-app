@@ -120,6 +120,7 @@ const withUpdates = <A, E>(
       packaged: true,
       unsupported: Option.none(),
       settingsPath,
+      notInstalledPath: (yield* Path.Path).join(directory, "update-not-installed.json"),
       stopHelpers: Effect.void,
       restartHelpers: Effect.void,
       ...setup.options,
@@ -677,4 +678,105 @@ describe("quitDecision", () => {
       assert.strictEqual(quitDecision(phase), "quit");
     }
   });
+});
+
+describe("Updates after a quit could not install", () => {
+  it("lets a quit leave alone the update the person has to allow", () => {
+    assert.strictEqual(quitDecision("ready", true, true), "quit");
+    assert.strictEqual(quitDecision("ready", true, false), "install");
+  });
+
+  it.effect(
+    "takes Squirrel's error after the quit as a failed install, and leaves that version alone",
+    () => {
+      const updater = fakeUpdater();
+      const steps: Array<string> = [];
+      return withUpdates(
+        {
+          updater,
+          options: {
+            stopHelpers: Effect.sync(() => steps.push("stop")),
+            restartHelpers: Effect.sync(() => steps.push("restart")),
+          },
+        },
+        (updates) =>
+          Effect.gen(function* () {
+            yield* updater.emit("update-available", { version: "0.1.1" });
+            yield* updater.emit("update-downloaded", { version: "0.1.1" });
+            yield* waitFor(updates, "ready");
+            assert.isTrue(yield* updates.installOnQuit);
+            assert.strictEqual(updates.current().state.phase, "restarting");
+            // macOS asked for an administrator and the person cancelled.
+            yield* updater.emit(
+              "error",
+              new Error("The operation couldn’t be completed. (OSStatus error -60006.)"),
+            );
+            yield* waitFor(updates, "failed");
+            // The helpers come back right after the failed state (on a quit the app just ends).
+            yield* Effect.yieldNow;
+            assert.deepStrictEqual(steps, ["stop", "restart"]);
+            assert.deepStrictEqual(updates.current().notInstalled, {
+              version: "0.1.1",
+              reason: "administrator",
+            });
+            // The hourly check brings the same version back: quits leave it alone.
+            yield* updater.emit("update-available", { version: "0.1.1" });
+            yield* updater.emit("update-downloaded", { version: "0.1.1" });
+            yield* waitFor(updates, "ready");
+            assert.isTrue(updates.leftForPerson());
+            assert.isFalse(yield* updates.installOnQuit);
+            assert.deepStrictEqual(steps, ["stop", "restart"]);
+            // A newer version is the person's update again.
+            yield* updater.emit("update-available", { version: "0.1.2" });
+            yield* updater.emit("update-downloaded", { version: "0.1.2" });
+            yield* waitFor(updates, "ready");
+            assert.isFalse(updates.leftForPerson());
+          }),
+      );
+    },
+  );
+
+  it.effect("says the update that did not install once, and forgets it once it runs", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const notInstalledPath = path.join(directory, "update-not-installed.json");
+      yield* fileSystem.writeFileString(
+        notInstalledPath,
+        JSON.stringify({ version: "0.1.1", reason: "administrator", noticed: false }),
+      );
+      const start = (appVersion: string) =>
+        make({
+          appVersion,
+          packaged: true,
+          unsupported: Option.none(),
+          settingsPath: path.join(directory, "updates.json"),
+          notInstalledPath,
+          stopHelpers: Effect.void,
+          restartHelpers: Effect.void,
+        }).pipe(Effect.provideService(ElectronUpdater, fakeUpdater().service), Effect.scoped);
+      const first = yield* start("0.1.0");
+      assert.deepStrictEqual(first.current().notInstalled, {
+        version: "0.1.1",
+        reason: "administrator",
+      });
+      assert.deepStrictEqual(
+        yield* first.takeNotice,
+        Option.some({
+          version: "0.1.1",
+          reason: "administrator",
+        }),
+      );
+      assert.isTrue(Option.isNone(yield* first.takeNotice));
+      // The next start of the same build keeps it, without a second notice.
+      const second = yield* start("0.1.0");
+      assert.isDefined(second.current().notInstalled);
+      assert.isTrue(Option.isNone(yield* second.takeNotice));
+      // A start that runs that version forgets it.
+      const updated = yield* start("0.1.1");
+      assert.isUndefined(updated.current().notInstalled);
+      assert.isFalse(yield* fileSystem.exists(notInstalledPath));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

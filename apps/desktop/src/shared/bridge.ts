@@ -119,9 +119,18 @@ export type UpdateState =
   // ERR_UPDATER_LATEST_VERSION_NOT_FOUND or ERR_UPDATER_NO_PUBLISHED_VERSIONS): nothing failed.
   | { readonly phase: "no-release" };
 
+// A ready update that a quit or the window's Restart could not install: a Mac asked for an
+// administrator and nobody allowed it, or the install failed. A quit then leaves it alone until the
+// person asks again or a newer version is ready.
+export interface UpdateNotInstalled {
+  readonly version: string;
+  readonly reason: "administrator" | "failed";
+}
+
 export interface UpdatesStatus {
   readonly channel: UpdateChannelName;
   readonly state: UpdateState;
+  readonly notInstalled?: UpdateNotInstalled;
 }
 
 // The channel of one Environment's agents to this computer, as the Device helper reports it.

@@ -362,6 +362,13 @@ export interface UpdatesText {
   readonly installingWaitsForDevice: string;
   readonly restarting: string;
   readonly failed: string;
+  // A quit or Restart could not install the ready version: a Mac that needs an
+  // administrator, or another failure. The window's Restart tries again.
+  readonly readyNeedsAdministrator: string;
+  readonly readyNotInstalled: string;
+  // Said once, at the next start.
+  readonly noticeAdministrator: string;
+  readonly noticeFailed: string;
   // The chosen channel has no release yet (docs/adr/0005, point 4: the person's choice stays).
   readonly noRelease: string;
   readonly channelNotSaved: string;
@@ -495,6 +502,10 @@ const cs: Text = {
     installingWaitsForDevice: `Instalace verze {version} čeká na Agent Desktop, se kterým se přerušilo spojení. Ukončete ${APP_NAME} a spusťte ji znovu; aktualizace se nainstaluje později.`,
     restarting: "Restartuje se do verze {version}…",
     failed: `Aktualizace se nepovedla. ${APP_NAME} to zkusí znovu za hodinu.`,
+    readyNeedsAdministrator: `Verze {version} čeká na instalaci. Na tomto Macu ji musí povolit správce: požádejte toho, kdo váš Mac spravuje, a pak zvolte Restartovat a aktualizovat. Do té doby ji ${APP_NAME} při ukončení nezkouší.`,
+    readyNotInstalled: `Verze {version} se při ukončení nenainstalovala. Zkuste Restartovat a aktualizovat; do té doby ji ${APP_NAME} při ukončení nezkouší.`,
+    noticeAdministrator: `Aktualizace na verzi {version} čeká: na tomto Macu ji musí povolit správce. Najdete ji ve stavu aplikace.`,
+    noticeFailed: `Aktualizace na verzi {version} se nenainstalovala. Zkusit ji znovu můžete ve stavu aplikace.`,
     noRelease: `Vybraný kanál zatím nemá žádné vydání, takže se ${APP_NAME} nemá na co aktualizovat. Přepněte na druhý kanál, nebo počkejte na jeho první vydání.`,
     channelNotSaved: `Kanál se nepodařilo změnit. Zkontrolujte, že do složky dat ${APP_NAME} jde zapisovat, a zkuste to znovu.`,
   },
@@ -863,6 +874,10 @@ const en: Text = {
     installingWaitsForDevice: `Installing version {version} waits for Agent Desktop, whose connection was lost. Quit ${APP_NAME} and start it again; the update installs later.`,
     restarting: "Restarting into version {version}…",
     failed: `The update did not work. ${APP_NAME} tries again in an hour.`,
+    readyNeedsAdministrator: `Version {version} is waiting to install. On this Mac an administrator has to allow it: ask whoever manages your Mac, then choose Restart and update. Until then ${APP_NAME} does not try it when you quit.`,
+    readyNotInstalled: `Version {version} did not install when you quit. Try Restart and update; until then ${APP_NAME} does not try it when you quit.`,
+    noticeAdministrator: `The update to version {version} is waiting: on this Mac an administrator has to allow it. You find it in the app's status.`,
+    noticeFailed: `The update to version {version} did not install. You can try it again in the app's status.`,
     noRelease: `The chosen channel has no release yet, so ${APP_NAME} has nothing to update to. Switch to the other channel, or wait for its first release.`,
     channelNotSaved: `The channel could not be changed. Check that the data folder of ${APP_NAME} can be written, and try again.`,
   },
