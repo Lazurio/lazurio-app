@@ -378,9 +378,8 @@ jobs:
           # The same installer under a name without its version, for a download address that never
           # goes stale: releases/latest/download/Lazurio-App-Setup.exe, the latest stable, and
           # Lazurio-App-arm64.dmg and Lazurio-App-x64.dmg for a Mac. Each is a byte-for-byte copy of
-          # the versioned file the build made, with the same digest; "Signature" checks the app
-          # inside a disk image, not the disk image. Updates read latest.yml and latest-mac.yml,
-          # which name the versioned files only.
+          # the versioned file the build made, with the same digest. Updates read latest.yml and
+          # latest-mac.yml, which name the versioned files only.
           case "${{ matrix.name }}" in
             win-x64) cp "Lazurio-App-Setup-$VERSION.exe" ../release-files/Lazurio-App-Setup.exe ;;
             mac-arm64 | mac-x64)
