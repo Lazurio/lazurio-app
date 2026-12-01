@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { workingAgent } from "../shared/agentBar.ts";
+import { updateBarAction, updateBarShown, workingAgent } from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import {
   networkBarSentence,
@@ -91,6 +91,47 @@ export function AgentBar() {
             </button>
           </>
         )}
+      </div>
+    );
+  }
+  // After a quit that could not install the update, once, until the person closes it.
+  if (agent === null && network.status !== undefined && updateBarShown(network.status)) {
+    const waits = network.status.updateWaits;
+    const template =
+      waits?.reason === "administrator" ? words.updates.barAdministrator : words.updates.barFailed;
+    return (
+      <div
+        className="agent-bar"
+        data-agent-bar="update"
+        data-update-reason={waits?.reason}
+        role="status"
+      >
+        <p className="agent-bar__text">{template.replace("{version}", waits?.version ?? "")}</p>
+        {updateBarAction(network.status) === "install" ? (
+          <button
+            type="button"
+            data-action="update-install"
+            onClick={() => void window.lazurio.installUpdate()}
+          >
+            {words.updates.install}
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-action="update-show-status"
+            onClick={() => void window.lazurio.setStatusPanel(true)}
+          >
+            {words.waiting.showStatus}
+          </button>
+        )}
+        <button
+          type="button"
+          className="agent-bar__secondary"
+          data-action="update-bar-close"
+          onClick={() => void window.lazurio.dismissUpdateWaits()}
+        >
+          {words.updates.barClose}
+        </button>
       </div>
     );
   }

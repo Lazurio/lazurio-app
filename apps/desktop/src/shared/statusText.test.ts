@@ -27,6 +27,7 @@ const STATUS: AppStatus = {
   networksByControlServer: [],
   signInCopyable: false,
   updates: { channel: "latest", state: { phase: "ready", version: "0.1.1" } },
+  updateWaits: null,
   page: { outcome: "failed", code: -111 },
 };
 

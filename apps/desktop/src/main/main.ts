@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 
 import * as Electron from "electron";
 
-import { agentBarHeight, workingAgent } from "../shared/agentBar.ts";
+import { agentBarHeight, updateBarShown, workingAgent } from "../shared/agentBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import { namedEnvironment } from "../shared/environmentName.ts";
 import {
@@ -928,8 +928,10 @@ const program = Effect.gen(function* () {
     Effect.provide(ElectronUpdater.layer),
     Effect.provideService(DeviceActivity, deviceActivity),
   );
-  // The start after a quit that could not install the update says so, once.
+  // The start after a quit that could not install the update says so, once: in the window's bar,
+  // which needs no permission, and as a notice, which a Mac may not show.
   const notInstalled = yield* updates.takeNotice;
+  let updateWaits = Option.getOrNull(notInstalled);
   if (Option.isSome(notInstalled)) {
     const words = messages[localeOf(Electron.app.getLocale())].updates;
     yield* hooks.notice(
@@ -960,6 +962,7 @@ const program = Effect.gen(function* () {
     networksSkipped,
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
+    updateWaits,
     page,
   });
   // Every change of status goes to every local window, from before the first window exists. A
@@ -970,8 +973,8 @@ const program = Effect.gen(function* () {
     for (const contents of Hardening.localViews()) {
       contents.send(STATUS_CHANGED_CHANNEL, current);
     }
-    // The bar takes height only while it says something (networkBarShown).
-    if (networkBarShown(current) !== barShown) {
+    // The bar takes height only while it says something (networkBarShown, updateBarShown).
+    if ((networkBarShown(current) || updateBarShown(current)) !== barShown) {
       barShown = !barShown;
       if (Option.isSome(windowControls)) windowControls.value.relayout();
     }
@@ -1193,6 +1196,10 @@ const program = Effect.gen(function* () {
         const address = tailnets.signInAddress(tailnet);
         if (Option.isSome(address)) hooks.observer.openExternally(address.value);
       }),
+    dismissUpdateWaits: Effect.sync(() => {
+      updateWaits = null;
+      broadcastStatus();
+    }),
     networkHelp: Effect.promise(async () => {
       const options = {
         type: "info" as const,
@@ -1329,7 +1336,11 @@ const program = Effect.gen(function* () {
         get view() {
           return agentBar();
         },
-        height: () => agentBarHeight(deviceControls.current(), networkBarShown(status())),
+        height: () =>
+          agentBarHeight(
+            deviceControls.current(),
+            networkBarShown(status()) || updateBarShown(status()),
+          ),
       },
       // Called once the column's page has loaded: the bar's page follows it.
       showOnLoad: () => {

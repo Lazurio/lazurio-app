@@ -314,6 +314,7 @@ describe("Lazurio App GEN4", () => {
       networksByControlServer: [],
       signInCopyable: false,
       updates: { channel: "latest", state: { phase: "off", reason: "unpackaged" } },
+      updateWaits: null,
       page: { outcome: "none" },
     };
     await app.evaluate(

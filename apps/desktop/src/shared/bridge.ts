@@ -32,6 +32,8 @@ export const STATUS_PANEL_CHANNEL = "lazurio:status-panel";
 export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
 // What a person without the Organization's network does, in a dialog of the system.
 export const NETWORK_HELP_CHANNEL = "lazurio:network-help";
+// Closes, for this run, the bar that says an update waits (UpdateNotInstalled).
+export const DISMISS_UPDATE_WAITS_CHANNEL = "lazurio:dismiss-update-waits";
 // Copies the sign-in address of a tailnet that waits for sign-in; the address stays in the main
 // process.
 export const COPY_TAILNET_SIGN_IN_CHANNEL = "lazurio:copy-tailnet-sign-in";
@@ -293,6 +295,9 @@ export interface AppStatus {
   // The account's sign-in under way has handed its address to the browser, so it can be copied.
   readonly signInCopyable: boolean;
   readonly updates: UpdatesStatus;
+  // The update a quit could not install, said once in the bar at the start after it, until the
+  // person closes the bar.
+  readonly updateWaits: UpdateNotInstalled | null;
   readonly page: PageOutcome;
 }
 
@@ -346,6 +351,7 @@ export interface LazurioBridge {
   readonly copyStatus: () => Promise<void>;
   // Says in a dialog of the system why the Organization's network is missing and what to do.
   readonly showNetworkHelp: () => Promise<void>;
+  readonly dismissUpdateWaits: () => Promise<void>;
   // Copies the sign-in address of a tailnet that waits for sign-in to the clipboard; fails when
   // the app holds none.
   readonly copyTailnetSignIn: (tailnet: string) => Promise<void>;
