@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import type { HelperStatus } from "../shared/bridge.ts";
+import { lineWriter } from "./LogFile.ts";
 
 // Starts a helper process and holds the conversation of proto/lazurio/app/helper/v1 with it: the
 // helper's Hello, a Ping answered by its Pong, requests that each wait for the reply with their id,
@@ -72,11 +73,38 @@ export interface HelperConnection {
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length && left.every((byte, index) => byte === right[index]);
 
+// Writes a helper's stderr to the main process's stderr as whole lines, each with the helper's name.
+export const forwardOutput = (
+  name: string,
+  output: Stream.Stream<Uint8Array, unknown>,
+  write: (line: string) => void = (line) => {
+    process.stderr.write(line);
+  },
+): Effect.Effect<void> => {
+  const lines = lineWriter((line) => write(`[${name}] ${line}`));
+  const decoder = new TextDecoder();
+  return output.pipe(
+    Stream.runForEach((chunk) =>
+      Effect.sync(() => lines.push(decoder.decode(chunk, { stream: true }))),
+    ),
+    Effect.ignore,
+    Effect.ensuring(
+      Effect.sync(() => {
+        lines.push(decoder.decode());
+        lines.flush();
+      }),
+    ),
+  );
+};
+
 const connect = Effect.fn("Helpers.connect")(function* (binary: HelperBinary) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
-    ChildProcess.make(binary.path, [...(binary.args ?? [])], { stdin: "pipe", stderr: "inherit" }),
+    ChildProcess.make(binary.path, [...(binary.args ?? [])], { stdin: "pipe", stderr: "pipe" }),
   );
+  // The helper's own lines go out through the main process's stderr, which the log file copies
+  // (LogFile.teeProcessOutput): an app started from the Dock or the Start menu has no terminal.
+  yield* forwardOutput(binary.name, child.stderr).pipe(Effect.forkScoped);
   const failure = (problem: string) => new HelperProtocolError({ helper: binary.name, problem });
 
   const outbox = yield* Queue.unbounded<Uint8Array, Cause.Done>();
