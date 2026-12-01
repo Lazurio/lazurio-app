@@ -86,6 +86,57 @@ const TREE_GONE_WITHIN: Duration = Duration::from_secs(1);
 /// The number the next engine gets, unique for the helper's life.
 static NEXT_ENGINE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// What of one line of the engine's log may reach the app's log. The engine's messages can hold
+/// paths in the person's home, window titles, app names and error texts, and the app's log goes
+/// into Copy status and to support. Only these pass:
+/// - a log line's level, the module that wrote it and its `code=` field, never its message;
+/// - a panic's place in the engine's source, never its message.
+///
+/// Anything else is left out.
+#[must_use]
+pub fn log_line(line: &str) -> Option<String> {
+    if let Some(at) = line.find("panicked at ") {
+        let place: String = line[at + "panicked at ".len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':'))
+            .collect();
+        let place = place.trim_end_matches(':');
+        return place.contains(".rs:").then(|| format!("panic at {place}"));
+    }
+    let mut words = line.split_whitespace();
+    let level =
+        words.find(|word| matches!(*word, "ERROR" | "WARN" | "INFO" | "DEBUG" | "TRACE"))?;
+    let module = words
+        .next()
+        .and_then(|word| word.strip_suffix(':'))
+        .filter(|word| {
+            word.contains("::")
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | ':'))
+        });
+    let code = line.split_whitespace().find_map(|word| {
+        word.strip_prefix("code=")
+            .map(|code| code.trim_matches('"'))
+            .filter(|code| {
+                !code.is_empty()
+                    && code
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            })
+    });
+    let mut kept = level.to_owned();
+    if let Some(module) = module {
+        kept.push(' ');
+        kept.push_str(module);
+    }
+    if let Some(code) = code {
+        kept.push_str(" code=");
+        kept.push_str(code);
+    }
+    Some(kept)
+}
+
 /// A running engine. Dropping it ends its process tree.
 pub struct Engine {
     /// Unique for the helper's life: which engine began the last tool call ([`crate::lock`]).
@@ -114,7 +165,7 @@ impl Engine {
             .envs(spec.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -146,6 +197,7 @@ impl Engine {
         let missing = || io::Error::other("the engine's pipes are missing");
         let stdin = engine.child.stdin.take().ok_or_else(missing)?;
         let stdout = engine.child.stdout.take().ok_or_else(missing)?;
+        let stderr = engine.child.stderr.take().ok_or_else(missing)?;
         let (input, inbox) = mpsc::channel();
         // Its own writer, so an engine that reads slowly never stalls the session.
         thread::Builder::new()
@@ -154,6 +206,17 @@ impl Engine {
         thread::Builder::new()
             .name("lazurio-engine-out".to_owned())
             .spawn(move || read_lines(stdout, &outbox))?;
+        // The engine's log goes to the helper's stderr, which the app's log keeps, without
+        // anything of the person's (`log_line`).
+        thread::Builder::new()
+            .name("lazurio-engine-log".to_owned())
+            .spawn(move || {
+                for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if let Some(kept) = log_line(&line) {
+                        eprintln!("agent-desktop: {kept}");
+                    }
+                }
+            })?;
         engine.input = Some(input);
         Ok(engine)
     }
@@ -363,6 +426,57 @@ mod tests {
     use std::net::TcpStream;
 
     use serde_json::{Value, json};
+
+    use super::log_line;
+
+    #[test]
+    fn the_engines_log_keeps_its_level_module_and_code_never_its_message() {
+        // A message with a path in the person's home: only the level and the module pass.
+        assert_eq!(
+            log_line(
+                "2026-12-01T10:00:00.000000Z  WARN agent_desktop_core::session: ignoring unreadable \
+                 session manifest /Users/jana/.agent-desktop/s.json: denied"
+            )
+            .as_deref(),
+            Some("WARN agent_desktop_core::session")
+        );
+        assert_eq!(
+            log_line(
+                "2026-12-01T10:00:00.000000Z  WARN agent_desktop_core::cursor_overlay::submit: agent \
+                 cursor instruction was skipped code=POLICY_DENIED"
+            )
+            .as_deref(),
+            Some("WARN agent_desktop_core::cursor_overlay::submit code=POLICY_DENIED")
+        );
+        // A code that is not one of the engine's codes, such as a title, is left out.
+        assert_eq!(
+            log_line(
+                "2026-12-01T10:00:00Z ERROR agent_desktop_core::trace: x code=\"Jana's report\""
+            )
+            .as_deref(),
+            Some("ERROR agent_desktop_core::trace")
+        );
+        // A target that is not a module path is left out too.
+        assert_eq!(
+            log_line("2026-12-01T10:00:00Z  WARN /Users/jana/Documents: x").as_deref(),
+            Some("WARN")
+        );
+    }
+
+    #[test]
+    fn the_engines_panic_keeps_its_place_in_the_source_never_its_message() {
+        assert_eq!(
+            log_line("thread 'main' panicked at crates/macos/src/system/screenshot.rs:183:9:")
+                .as_deref(),
+            Some("panic at crates/macos/src/system/screenshot.rs:183:9")
+        );
+        // The panic's message comes on its own line, which is no log line: it is left out.
+        assert_eq!(
+            log_line("called `Option::unwrap()` on a `None` value at /Users/jana"),
+            None
+        );
+        assert_eq!(log_line("Saving /Users/jana/Documents/Smlouva.docx"), None);
+    }
 
     use super::*;
     use crate::testkit::{FAKE_ENGINE_CONTROL, FAKE_TOOL};
