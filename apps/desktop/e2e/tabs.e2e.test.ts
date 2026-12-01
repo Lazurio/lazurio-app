@@ -568,7 +568,7 @@ describe("Lazurio App GEN4's tabs", () => {
           type: "mouseMove",
           x,
           y: first.y,
-          modifiers: ["leftButtonDown"],
+          modifiers: ["leftbuttondown"],
         });
       }
       contents.sendInputEvent({
