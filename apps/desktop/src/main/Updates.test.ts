@@ -22,7 +22,9 @@ import {
 } from "./Updates.ts";
 
 // A fake electron-updater that records every call in order and lets a test emit its events.
-const fakeUpdater = (options: { readonly failInstall?: boolean } = {}) => {
+const fakeUpdater = (
+  options: { readonly failInstall?: boolean; readonly checkGate?: Deferred.Deferred<void> } = {},
+) => {
   const calls: Array<string> = [];
   const listeners = new Map<UpdaterEvent, (value: unknown) => void>();
   const record = (call: string) =>
@@ -36,7 +38,11 @@ const fakeUpdater = (options: { readonly failInstall?: boolean } = {}) => {
     setFullChangelog: (value) => record(`fullChangelog ${value}`),
     setAutoDownload: (value) => record(`autoDownload ${value}`),
     setAutoInstallOnAppQuit: (value) => record(`autoInstallOnAppQuit ${value}`),
-    checkForUpdates: record("check"),
+    checkForUpdates: record("check").pipe(
+      Effect.andThen(
+        options.checkGate === undefined ? Effect.void : Deferred.await(options.checkGate),
+      ),
+    ),
     downloadUpdate: record("download"),
     install: ({ isSilent, isForceRunAfter }) =>
       record(`install silent=${isSilent} runAfter=${isForceRunAfter}`).pipe(
@@ -858,6 +864,42 @@ describe("Updates when a look while ready answers during an install", () => {
           assert.strictEqual(updater.calls.filter((call) => call === "download").length, 1);
           yield* setIdle(true);
           assert.isTrue(yield* Fiber.join(install));
+        }),
+      );
+    }),
+  );
+});
+
+describe("Updates when looks while ready queue behind an install", () => {
+  it.effect("runs no look once the install has started, so no late error ends it", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const updater = fakeUpdater({ checkGate: gate });
+      return yield* withUpdates({ updater }, (updates) =>
+        Effect.gen(function* () {
+          yield* updater.emit("update-available", { version: "0.1.1" });
+          yield* updater.emit("update-downloaded", { version: "0.1.1" });
+          yield* waitFor(updates, "ready");
+          const checks = () => updater.calls.filter((call) => call === "check").length;
+          const before = checks();
+          // A look holds the turn; an install and a second look queue behind it.
+          const first = yield* Effect.forkChild(updates.check);
+          yield* Effect.yieldNow;
+          const install = yield* Effect.forkChild(updates.install);
+          yield* Effect.yieldNow;
+          const second = yield* Effect.forkChild(updates.check);
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(first);
+          assert.isTrue(yield* Fiber.join(install));
+          yield* Fiber.join(second);
+          // Only the first look ran; the install went on to restart and nothing turned it failed.
+          assert.strictEqual(checks(), before + 1);
+          assert.deepStrictEqual(updates.current().state, {
+            phase: "restarting",
+            version: "0.1.1",
+          });
+          assert.isUndefined(updates.current().notInstalled);
         }),
       );
     }),

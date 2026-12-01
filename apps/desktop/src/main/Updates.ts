@@ -264,14 +264,22 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     const phase = latest.state.phase;
     // A ready update stays ready while the app looks for a newer one, which replaces it; a failed
     // look leaves it as it is.
-    // It takes its turn with starting an install (transitions), so no install starts under it.
+    // It takes its turn with starting an install (transitions), so no install starts under it, and
+    // a look that waited for its turn behind an install no longer runs.
     if (phase === "ready") {
       return Semaphore.withPermit(
         transitions,
-        updater.checkForUpdates.pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("no newer update than the ready one could be found", error.message),
-          ),
+        Effect.suspend(() =>
+          latest.state.phase !== "ready"
+            ? Effect.void
+            : updater.checkForUpdates.pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "no newer update than the ready one could be found",
+                    error.message,
+                  ),
+                ),
+              ),
         ),
       );
     }
