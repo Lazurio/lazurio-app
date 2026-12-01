@@ -320,7 +320,9 @@ jobs:
           esac
           node scripts/check-helper-versions.ts "$helpers" "$VERSION"
       # A signed build proves it to the system: the signature of the bundle and everything inside it,
-      # Gatekeeper's verdict and the notarization ticket stapled to the app.
+      # Gatekeeper's verdict and the notarization ticket stapled to the app. On a Mac it checks the
+      # unpacked app and the app inside the disk image a person downloads, and that both are the
+      # same signed code (#182).
       - name: Signature
         shell: bash
         working-directory: apps/desktop
@@ -331,25 +333,45 @@ jobs:
         run: |
           set -euo pipefail
           case "${{ matrix.name }}" in
-            mac-arm64) app="release/mac-arm64/Lazurio App.app" ;;
-            mac-x64) app="release/mac/Lazurio App.app" ;;
-            *) app="" ;;
+            mac-arm64) app="release/mac-arm64/Lazurio App.app"; dmg="release/Lazurio-App-$VERSION-arm64.dmg" ;;
+            mac-x64) app="release/mac/Lazurio App.app"; dmg="release/Lazurio-App-$VERSION-x64.dmg" ;;
+            *) app=""; dmg="" ;;
           esac
-          if [[ "$SIGNED_MAC" == "true" ]]; then
+          check_app() {
+            local app="$1" details
             # A build that skipped the Developer ID would pass codesign with its ad hoc signature:
             # the run fails unless Lazurio's team signed it.
             details=$(codesign --display --verbose=2 "$app" 2>&1)
             grep -q "^Authority=Developer ID Application: " <<<"$details" ||
-              { echo "not signed with a Developer ID Application certificate"; exit 1; }
+              { echo "not signed with a Developer ID Application certificate: $app"; return 1; }
             grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details" ||
-              { echo "signed by another team than APPLE_TEAM_ID"; exit 1; }
+              { echo "signed by another team than APPLE_TEAM_ID: $app"; return 1; }
             codesign --verify --deep --strict --verbose=2 "$app"
             # macOS holds the app responsible for its engine's Apple Events (#152).
             codesign --display --entitlements - --xml "$app" 2>/dev/null |
               grep -q "com.apple.security.automation.apple-events" ||
-              { echo "the app lacks the Apple Events entitlement"; exit 1; }
+              { echo "the app lacks the Apple Events entitlement: $app"; return 1; }
             spctl --assess --type execute --verbose=4 "$app"
             xcrun stapler validate "$app"
+          }
+          cdhash() { codesign --display --verbose=4 "$1" 2>&1 | grep "^CDHash="; }
+          if [[ "$SIGNED_MAC" == "true" ]]; then
+            check_app "$app"
+            # The disk image itself is not signed; the app in it is what a person runs. Mounted
+            # read-only and without Finder, it gets the same checks, and its code must be the one
+            # checked above.
+            mount="$(mktemp -d)"
+            hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
+            trap 'hdiutil detach "$mount" -force >/dev/null 2>&1 || true' EXIT
+            check_app "$mount/Lazurio App.app"
+            checked="$(cdhash "$app")" || { echo "codesign shows no CDHash for $app"; exit 1; }
+            shipped="$(cdhash "$mount/Lazurio App.app")" ||
+              { echo "codesign shows no CDHash for the app in $dmg"; exit 1; }
+            [[ -n "$checked" && "$shipped" == "$checked" ]] ||
+              { echo "the app in $dmg is not the checked app"; exit 1; }
+            hdiutil detach "$mount"
+            trap - EXIT
+            echo "The app in $dmg is the checked app: $checked"
           elif [[ "$SIGNED_WINDOWS" == "true" ]]; then
             powershell -NoProfile -Command '
               $s = Get-AuthenticodeSignature "release/Lazurio-App-Setup-$env:VERSION.exe"
