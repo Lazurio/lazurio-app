@@ -17,6 +17,9 @@ export interface AppMenuActions {
   readonly closeTab: () => void;
   readonly nextTab: () => void;
   readonly previousTab: () => void;
+  // The tab in front one place left or right in the strip.
+  readonly moveTabLeft: () => void;
+  readonly moveTabRight: () => void;
   readonly about: () => void;
 }
 
@@ -130,6 +133,18 @@ export const menuTemplate = (options: {
                 accelerator: "Ctrl+Shift+Tab",
                 registerAccelerator: false,
                 click: actions.previousTab,
+              },
+              {
+                label: text.moveTabLeft,
+                accelerator: "Ctrl+Shift+PageUp",
+                registerAccelerator: false,
+                click: actions.moveTabLeft,
+              },
+              {
+                label: text.moveTabRight,
+                accelerator: "Ctrl+Shift+PageDown",
+                registerAccelerator: false,
+                click: actions.moveTabRight,
               },
             ]
           : []),

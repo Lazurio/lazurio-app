@@ -1161,6 +1161,8 @@ const program = Effect.gen(function* () {
             closeTab: () => tabKey({ _tag: "Close" }),
             nextTab: () => tabKey({ _tag: "Step", by: 1 }),
             previousTab: () => tabKey({ _tag: "Step", by: -1 }),
+            moveTabLeft: () => tabKey({ _tag: "Move", by: -1 }),
+            moveTabRight: () => tabKey({ _tag: "Move", by: 1 }),
             about: () => {
               void Electron.dialog.showMessageBox({
                 type: "info",

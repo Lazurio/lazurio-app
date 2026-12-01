@@ -1,14 +1,22 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import type { TabsView } from "../shared/bridge.ts";
 import type { TabTitle } from "../shared/tabTitle.ts";
 import { downloadSentence } from "./downloadSentence.ts";
 import { localeOf, messages, type TabsText } from "./messages.ts";
+import { clampedOffset, dropIndex, reordered, stepAside, type Slot } from "./tabDrag.ts";
 
 // The strip of the main window's tabs (?view=tabs; #82, variant A, after the window's prototype
 // #/lab/okno-gen4): Back, Forward and Reload of the tab in front, the tabs, and a new tab. The
-// main process gives each tab's name from its address, never its page's title. Nothing in it
-// moves: people switch tabs all day.
+// main process names each tab from its address, never its page's title. Only a drag moves a tab
+// (people switch tabs all day): the others make room, and the dropped tab comes to the front.
 
 const nameParts = (
   title: TabTitle,
@@ -77,9 +85,28 @@ function DownloadNote({
   );
 }
 
+// A press on a tab becomes a drag once the pointer has gone this far sideways, so a click with a
+// shaky hand stays a click.
+const DRAG_THRESHOLD = 4;
+
+interface Drag {
+  readonly id: number;
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly from: number;
+  readonly elements: ReadonlyArray<HTMLElement>;
+  readonly slots: ReadonlyArray<Slot>;
+  readonly step: number;
+  started: boolean;
+  to: number;
+}
+
 export function TabStrip() {
   const [view, setView] = useState<TabsView | null>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
+  // The click that ends a drag does not also act on the tab's button.
+  const swallowClick = useRef(false);
   useEffect(() => {
     const stop = window.lazurio.tabs.subscribe(setView);
     void window.lazurio.tabs.getState().then(setView);
@@ -101,6 +128,83 @@ export function TabStrip() {
   const text = messages[localeOf(navigator.language)].tabs;
   const command = window.lazurio.tabs.command;
   if (view === null) return <div className="tabs" />;
+  // Each tab back in its place, the strip as before the drag.
+  const endDrag = () => {
+    const current = drag.current;
+    drag.current = null;
+    if (current === null) return;
+    for (const element of current.elements) {
+      element.style.transform = "";
+      element.classList.remove("is-dragged");
+    }
+    if (strip.current !== null) delete strip.current.dataset["dragging"];
+  };
+  const startDrag = (id: number) => (event: ReactPointerEvent<HTMLElement>) => {
+    swallowClick.current = false;
+    if (event.button !== 0 || drag.current !== null || strip.current === null) return;
+    if (event.target instanceof Element && event.target.closest(".tabs__close") !== null) return;
+    const elements = [...strip.current.querySelectorAll<HTMLElement>("[data-tab]")];
+    const from = elements.findIndex((element) => element.dataset["tab"] === String(id));
+    if (from === -1) return;
+    const slots = elements.map((element) => {
+      const { left, width } = element.getBoundingClientRect();
+      return { left, width };
+    });
+    const gap = Number.parseFloat(getComputedStyle(strip.current).columnGap) || 0;
+    drag.current = {
+      id,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      from,
+      elements,
+      slots,
+      step: (slots[from]?.width ?? 0) + gap,
+      started: false,
+      to: from,
+    };
+  };
+  const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const current = drag.current;
+    if (current === null || event.pointerId !== current.pointerId) return;
+    const raw = event.clientX - current.startX;
+    if (!current.started) {
+      if (Math.abs(raw) < DRAG_THRESHOLD || current.slots.length < 2) return;
+      current.started = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      current.elements[current.from]?.classList.add("is-dragged");
+      if (strip.current !== null) strip.current.dataset["dragging"] = "";
+    }
+    const offset = clampedOffset(current.slots, current.from, raw);
+    current.to = dropIndex(current.slots, current.from, offset);
+    current.elements.forEach((element, index) => {
+      const x =
+        index === current.from ? offset : stepAside(index, current.from, current.to, current.step);
+      element.style.transform = x === 0 ? "" : `translateX(${x}px)`;
+    });
+  };
+  const dropDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const current = drag.current;
+    if (current === null || event.pointerId !== current.pointerId) return;
+    if (!current.started) {
+      drag.current = null;
+      return;
+    }
+    swallowClick.current = true;
+    const { id, from, to } = current;
+    // The new order shows at once, in the same frame the tabs leave their offsets, before the
+    // main process confirms it.
+    if (to !== from) setView({ ...view, tabs: reordered(view.tabs, from, to) });
+    endDrag();
+    if (to !== from) void command({ _tag: "Move", id, to });
+    void command({ _tag: "Activate", id });
+  };
+  // Escape puts the dragged tab back.
+  const cancelOnEscape = (event: ReactKeyboardEvent) => {
+    if (event.key !== "Escape" || drag.current?.started !== true) return;
+    event.preventDefault();
+    swallowClick.current = true;
+    endDrag();
+  };
   // A middle click closes a tab, as in a browser.
   const closeOnMiddle = (id: number) => (event: ReactMouseEvent) => {
     if (event.button !== 1 || !view.canClose) return;
@@ -140,7 +244,13 @@ export function TabStrip() {
           <Icon name="reload" />
         </button>
       </div>
-      <div className="tabs__strip" role="tablist" aria-label={text.strip} ref={strip}>
+      <div
+        className="tabs__strip"
+        role="tablist"
+        aria-label={text.strip}
+        ref={strip}
+        onKeyDown={cancelOnEscape}
+      >
         {view.tabs.map((tab) => {
           const { app, place } = nameParts(tab.title, text);
           const name = fullName(tab.title, text);
@@ -154,6 +264,19 @@ export function TabStrip() {
               onMouseDown={(event) => {
                 // No autoscroll on a middle click.
                 if (event.button === 1) event.preventDefault();
+              }}
+              onPointerDown={startDrag(tab.id)}
+              onPointerMove={moveDrag}
+              onPointerUp={dropDrag}
+              onPointerCancel={endDrag}
+              onLostPointerCapture={(event) => {
+                if (drag.current?.pointerId === event.pointerId) endDrag();
+              }}
+              onClickCapture={(event) => {
+                if (!swallowClick.current) return;
+                swallowClick.current = false;
+                event.stopPropagation();
+                event.preventDefault();
               }}
             >
               <button

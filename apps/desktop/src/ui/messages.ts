@@ -178,6 +178,8 @@ export interface MenuText {
   readonly closeTab: string;
   readonly nextTab: string;
   readonly previousTab: string;
+  readonly moveTabLeft: string;
+  readonly moveTabRight: string;
   readonly help: string;
   readonly about: string;
   readonly aboutDetail: string;
@@ -742,6 +744,8 @@ const cs: Text = {
     closeTab: "Zavřít záložku",
     nextTab: "Další záložka",
     previousTab: "Předchozí záložka",
+    moveTabLeft: "Přesunout záložku doleva",
+    moveTabRight: "Přesunout záložku doprava",
     help: "Nápověda",
     about: `O aplikaci ${APP_NAME}`,
     aboutDetail: "Verze {version}. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
@@ -1117,6 +1121,8 @@ const en: Text = {
     closeTab: "Close tab",
     nextTab: "Next tab",
     previousTab: "Previous tab",
+    moveTabLeft: "Move tab left",
+    moveTabRight: "Move tab right",
     help: "Help",
     about: `About ${APP_NAME}`,
     aboutDetail: "Version {version}. View → App status (Ctrl+Shift+D) shows the app's status.",

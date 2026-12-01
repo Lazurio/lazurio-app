@@ -216,6 +216,34 @@ const stripHas = (count: number) =>
     })`);
   }, count);
 
+// Waits for the strip to draw the tabs' names in this order, with the tab at `active` in front.
+const stripShows = (titles: ReadonlyArray<string>, active: number) =>
+  app.evaluate(
+    async ({ BaseWindow }, [wantedTitles, wantedActive]) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      await strip.webContents.executeJavaScript(`new Promise((resolve) => {
+        const wanted = ${JSON.stringify(JSON.stringify([wantedTitles, wantedActive]))};
+        const now = () => {
+          const tabs = [...document.querySelectorAll("[data-tab]")];
+          return JSON.stringify([
+            tabs.map((tab) => tab.querySelector(".tabs__title").textContent),
+            tabs.findIndex((tab) => tab.classList.contains("is-active")),
+          ]);
+        };
+        if (now() === wanted) return resolve(true);
+        new MutationObserver((_records, observer) => {
+          if (now() !== wanted) return;
+          observer.disconnect();
+          resolve(true);
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+      })`);
+    },
+    [titles, active] as const,
+  );
+
 // Sends a key to the front page, as a person types it there; the views catch the tabs' keys.
 const press = (keyCode: string, modifiers: ReadonlyArray<"control" | "shift" | "meta">) =>
   app.evaluate(
@@ -507,6 +535,62 @@ describe("Lazurio App GEN4's tabs", () => {
       "notes · env",
       "Apps · env",
     ]);
+  });
+
+  it("moves a tab by dragging it along the strip, and the tab in front from the keyboard", async () => {
+    const before = (await shown()).strip.titles;
+    assert.strictEqual(before.length, 3);
+    // A person's drag of the first tab past the last one, as real mouse input to the strip.
+    await app.evaluate(async ({ BaseWindow }) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      const rects = (await strip.webContents.executeJavaScript(
+        `[...document.querySelectorAll("[data-tab]")].map((tab) => {
+          const { left, top, width, height } = tab.getBoundingClientRect();
+          return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
+        })`,
+      )) as ReadonlyArray<{ readonly x: number; readonly y: number }>;
+      const first = rects[0];
+      const last = rects.at(-1);
+      if (first === undefined || last === undefined) throw new Error("no tabs in the strip");
+      const contents = strip.webContents;
+      contents.sendInputEvent({
+        type: "mouseDown",
+        x: first.x,
+        y: first.y,
+        button: "left",
+        clickCount: 1,
+      });
+      for (let x = first.x; x <= last.x + 40; x += 20) {
+        contents.sendInputEvent({
+          type: "mouseMove",
+          x,
+          y: first.y,
+          modifiers: ["leftButtonDown"],
+        });
+      }
+      contents.sendInputEvent({
+        type: "mouseUp",
+        x: last.x + 40,
+        y: first.y,
+        button: "left",
+        clickCount: 1,
+      });
+    });
+    const dragged = [...before.slice(1), before[0] ?? ""];
+    await stripShows(dragged, 2);
+    // The dragged tab came to the front, as in a browser; Ctrl+Shift+PageUp moves it back.
+    await press("PageUp", ["control", "shift"]);
+    await press("PageUp", ["control", "shift"]);
+    await stripShows(before, 0);
+    // At the left end it stays.
+    await press("PageUp", ["control", "shift"]);
+    await press("PageDown", ["control", "shift"]);
+    await stripShows([before[1] ?? "", before[0] ?? "", before[2] ?? ""], 1);
+    await press("PageUp", ["control", "shift"]);
+    await stripShows(before, 0);
   });
 
   it.effect("names a module called constructor in the strip", () =>

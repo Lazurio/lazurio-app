@@ -35,6 +35,19 @@ export const closed = (list: TabList, id: number): TabList => {
 export const activated = (list: TabList, id: number): TabList =>
   list.order.includes(id) ? { ...list, active: id } : list;
 
+// The tab at a place in the order, from 0 at the left, as a drag along the strip drops it; the tab
+// in front stays in front.
+export const moved = (list: TabList, id: number, to: number): TabList => {
+  if (!list.order.includes(id) || !Number.isInteger(to)) return list;
+  const order = list.order.filter((other) => other !== id);
+  const at = Math.max(0, Math.min(to, order.length));
+  return { order: [...order.slice(0, at), id, ...order.slice(at)], active: list.active };
+};
+
+// The tab in front one place left or right, stopping at the ends as a browser does.
+export const shifted = (list: TabList, by: 1 | -1): TabList =>
+  moved(list, list.active, list.order.indexOf(list.active) + by);
+
 // The next or previous tab, around the ends.
 export const stepped = (list: TabList, by: 1 | -1): TabList => {
   const index = list.order.indexOf(list.active);
@@ -53,6 +66,8 @@ export type TabKey =
   | { readonly _tag: "New" }
   | { readonly _tag: "Close" }
   | { readonly _tag: "Step"; readonly by: 1 | -1 }
+  // The tab in front one place left or right (shifted).
+  | { readonly _tag: "Move"; readonly by: 1 | -1 }
   | { readonly _tag: "Position"; readonly position: number };
 
 export interface KeyInput {
@@ -65,7 +80,7 @@ export interface KeyInput {
 }
 
 // Ctrl+T and Ctrl+W (Cmd on a Mac), Ctrl+Tab and Ctrl+Shift+Tab, Ctrl+PageDown and Ctrl+PageUp,
-// and Ctrl+1…9 (Cmd on a Mac). The menu shows them; the views catch them, because a page has the
+// Ctrl+Shift+PageDown and Ctrl+Shift+PageUp, and Ctrl+1…9 (Cmd on a Mac). The menu shows them; the views catch them, because a page has the
 // focus and a menu item has one accelerator.
 export const tabKeyOf = (input: KeyInput, mac: boolean): TabKey | undefined => {
   if (input.type !== "keyDown" || input.alt) return undefined;
@@ -73,6 +88,9 @@ export const tabKeyOf = (input: KeyInput, mac: boolean): TabKey | undefined => {
     if (input.key === "Tab") return { _tag: "Step", by: input.shift ? -1 : 1 };
     if (!input.shift && input.key === "PageDown") return { _tag: "Step", by: 1 };
     if (!input.shift && input.key === "PageUp") return { _tag: "Step", by: -1 };
+    // Moves the tab in front, as in Firefox and Chrome.
+    if (input.shift && input.key === "PageDown") return { _tag: "Move", by: 1 };
+    if (input.shift && input.key === "PageUp") return { _tag: "Move", by: -1 };
   }
   const command = mac ? input.meta && !input.control : input.control && !input.meta;
   if (!command || input.shift) return undefined;

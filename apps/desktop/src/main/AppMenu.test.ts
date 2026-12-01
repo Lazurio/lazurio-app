@@ -13,6 +13,8 @@ const actions = (calls: Array<string>) => ({
   closeTab: () => calls.push("close-tab"),
   nextTab: () => calls.push("next-tab"),
   previousTab: () => calls.push("previous-tab"),
+  moveTabLeft: () => calls.push("move-tab-left"),
+  moveTabRight: () => calls.push("move-tab-right"),
   about: () => calls.push("about"),
 });
 
@@ -94,7 +96,7 @@ describe("AppMenu.menuTemplate", () => {
       tabsOpen: true,
       actions: actions(calls),
     });
-    const tabs = (menu[1]?.submenu ?? []).slice(-4);
+    const tabs = (menu[1]?.submenu ?? []).slice(-6);
     assert.deepStrictEqual(
       tabs.map((item) => [item.label, item.accelerator, item.registerAccelerator]),
       [
@@ -102,9 +104,18 @@ describe("AppMenu.menuTemplate", () => {
         ["Zavřít záložku", "CmdOrCtrl+W", false],
         ["Další záložka", "Ctrl+Tab", false],
         ["Předchozí záložka", "Ctrl+Shift+Tab", false],
+        ["Přesunout záložku doleva", "Ctrl+Shift+PageUp", false],
+        ["Přesunout záložku doprava", "Ctrl+Shift+PageDown", false],
       ],
     );
     for (const item of tabs) item.click?.();
-    assert.deepStrictEqual(calls, ["new-tab", "close-tab", "next-tab", "previous-tab"]);
+    assert.deepStrictEqual(calls, [
+      "new-tab",
+      "close-tab",
+      "next-tab",
+      "previous-tab",
+      "move-tab-left",
+      "move-tab-right",
+    ]);
   });
 });
