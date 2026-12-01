@@ -983,10 +983,32 @@ const program = Effect.gen(function* () {
     Effect.sync(() => tailnets.subscribe(broadcastStatus)),
     (stop) => Effect.sync(stop),
   );
+  // The menus offer the ready update by its version (AppMenu.readyVersion): they follow its changes.
+  const updateListeners = new Set<() => void>();
+  let menuReadyVersion: string | null = null;
   yield* updates.changes.pipe(
-    Stream.runForEach(() => Effect.sync(broadcastStatus)),
+    Stream.runForEach(() =>
+      Effect.sync(() => {
+        broadcastStatus();
+        if (AppMenu.readyVersion(updates.current().state) !== menuReadyVersion) refreshMenu();
+        for (const listener of updateListeners) listener();
+      }),
+    ),
     Effect.forkScoped,
   );
+  // Check for updates in the menus: installs the ready update as the window's Restart does,
+  // otherwise looks for one now and shows the app's status, where Updates says what it found.
+  const checkUpdates = () => {
+    const ready = AppMenu.readyVersion(updates.current().state);
+    if (ready === null) setStatusShown(true);
+    Effect.runForkWith(services)(
+      ready === null
+        ? Effect.logInfo("updates: check chosen in the menu").pipe(Effect.andThen(updates.check))
+        : Effect.logInfo("updates: restart chosen in the menu", { version: ready }).pipe(
+            Effect.andThen(updates.install),
+          ),
+    );
+  };
   yield* auth.changes.pipe(
     Stream.runForEach((state) =>
       Effect.sync(() => {
@@ -1116,11 +1138,20 @@ const program = Effect.gen(function* () {
       text: text.tray,
       show: showWindow,
       showStatus: () => setStatusShown(true),
+      checkUpdates,
       agentDesktop: openAgentDesktop,
       stopAgent: () => Effect.runForkWith(services)(Effect.ignore(deviceControls.stop)),
       quit: () => Electron.app.quit(),
       agentWorking: () => workingAgent(deviceControls.current()) !== null,
-      changes: deviceControls.subscribe,
+      readyVersion: () => AppMenu.readyVersion(updates.current().state),
+      changes: (listener) => {
+        const stopDevice = deviceControls.subscribe(listener);
+        updateListeners.add(listener);
+        return () => {
+          stopDevice();
+          updateListeners.delete(listener);
+        };
+      },
       menuBuilt: hooks.trayMenu,
       // Packaged under resources/icons (electron-builder.yml), in development from build/.
       iconPath: Electron.app.isPackaged
@@ -1134,6 +1165,7 @@ const program = Effect.gen(function* () {
   };
   // The window's menu in the app's language instead of Electron's English default (AppMenu.ts).
   refreshMenu = () => {
+    menuReadyVersion = AppMenu.readyVersion(updates.current().state);
     Electron.Menu.setApplicationMenu(
       Electron.Menu.buildFromTemplate(
         AppMenu.menuTemplate({
@@ -1145,6 +1177,7 @@ const program = Effect.gen(function* () {
             ? windowControls.value.history()
             : { canGoBack: false, canGoForward: false }),
           tabsOpen: Option.isSome(windowControls) && windowControls.value.tabs().open,
+          readyVersion: menuReadyVersion,
           actions: {
             toggleStatus: () => setStatusShown(!statusShown),
             openAgentDesktop,
@@ -1166,9 +1199,10 @@ const program = Effect.gen(function* () {
                 type: "info",
                 title: text.menu.about,
                 message: APP_NAME,
-                detail: text.menu.aboutDetail.replace("{version}", Electron.app.getVersion()),
+                detail: AppMenu.aboutDetail(text.menu, Electron.app.getVersion()),
               });
             },
+            checkUpdates,
           },
         }) as unknown as Array<Electron.MenuItemConstructorOptions>,
       ),
