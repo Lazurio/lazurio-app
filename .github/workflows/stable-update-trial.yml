@@ -1,0 +1,33 @@
+# Trial only, not for merge: Lazurio App 0.1.9 as released updates itself to 0.1.10 from the
+# stable channel on Windows, the way a person's installation does.
+name: Stable update trial
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/stable-update-trial.yml
+      - apps/desktop/trial/stable-update-trial.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The released installer of 0.1.9
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.9 --repo $env:GITHUB_REPOSITORY --pattern 'Lazurio-App-Setup-0.1.9.exe' --dir $env:RUNNER_TEMP
+          Get-FileHash (Join-Path $env:RUNNER_TEMP 'Lazurio-App-Setup-0.1.9.exe') -Algorithm SHA512 | Format-List
+      - name: 0.1.9 updates itself to 0.1.10 from the stable channel
+        shell: pwsh
+        working-directory: apps/desktop/trial
+        run: |
+          ./stable-update-trial.ps1 `
+            -InstallerN (Join-Path $env:RUNNER_TEMP 'Lazurio-App-Setup-0.1.9.exe') `
+            -VersionN 0.1.9 `
+            -ExpectedVersion 0.1.10
