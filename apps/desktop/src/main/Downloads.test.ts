@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { closesTab, nextShown, noteOf, type DownloadShown } from "./Downloads.ts";
+import { choiceMade, closesTab, nextShown, noteOf, type DownloadShown } from "./Downloads.ts";
 
 describe("Downloads", () => {
   it("closes only a tab a page opened that never showed a page", () => {
@@ -32,6 +32,14 @@ describe("Downloads", () => {
   it("says nothing after a cancel or before a folder was chosen", () => {
     assert.isUndefined(noteOf("cancelled", "/Users/a/Downloads/notes.md"));
     assert.isUndefined(noteOf("progressing", ""));
+  });
+
+  it("waits for the Save dialog: progress with no path yet is no choice, its end is", () => {
+    // Electron reports progress while its dialog is open, before the person chose anything.
+    assert.isFalse(choiceMade("", false));
+    assert.isTrue(choiceMade("/Users/a/Downloads/notes.md", false));
+    // A cancel ends with no path; the empty tab still closes then.
+    assert.isTrue(choiceMade("", true));
   });
 
   it("keeps the sentence with the download that last got its folder", () => {

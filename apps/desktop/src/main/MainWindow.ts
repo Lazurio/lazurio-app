@@ -31,6 +31,7 @@ import {
   type TabRequest,
 } from "./Hardening.ts";
 import {
+  choiceMade,
   closesTab,
   nextShown,
   NOTE_AFTER_END_MS,
@@ -833,16 +834,17 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       }
       runFork(Effect.logInfo("download started", { host, emptyTab: closes }));
       let chosen = false;
-      const chose = () => {
-        if (chosen) return;
+      const chose = (ended: boolean) => {
+        if (chosen || !choiceMade(item.getSavePath(), ended)) return;
         chosen = true;
         if (closes && tab !== undefined && tabs.get(tab.id) === tab) closeTab(tab.id);
         downloadEvent({ _tag: "Chosen", id, savePath: item.getSavePath() });
       };
-      item.on("updated", chose);
+      item.on("updated", () => chose(false));
       item.once("done", (_done, state: Exclude<DownloadState, "progressing">) => {
-        chose();
-        runFork(Effect.logInfo("download ended", { host, state }));
+        chose(true);
+        // Not "state": the log hides every value under that name (LogFile.ts).
+        runFork(Effect.logInfo("download ended", { host, outcome: state }));
         downloadEvent({ _tag: "Ended", id, state, savePath: item.getSavePath() });
       });
     };
