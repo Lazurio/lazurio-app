@@ -25,6 +25,7 @@ import { agentBarHeight, updateBarShown, workingAgent } from "../shared/agentBar
 import { APP_NAME } from "../shared/appName.ts";
 import { namedEnvironment } from "../shared/environmentName.ts";
 import {
+  SHOW_UPDATES_CHANNEL,
   STATUS_CHANGED_CHANNEL,
   type AppStatus,
   type DeviceSwitchProblem,
@@ -1000,7 +1001,11 @@ const program = Effect.gen(function* () {
   // otherwise looks for one now and shows the app's status, where Updates says what it found.
   const checkUpdates = () => {
     const ready = AppMenu.readyVersion(updates.current().state);
-    if (ready === null) setStatusShown(true);
+    if (ready === null) {
+      setStatusShown(true);
+      // Below the networks and Agent Desktop, Updates may lie out of view in a low window.
+      for (const contents of Hardening.localViews()) contents.send(SHOW_UPDATES_CHANNEL);
+    }
     Effect.runForkWith(services)(
       ready === null
         ? Effect.logInfo("updates: check chosen in the menu").pipe(Effect.andThen(updates.check))

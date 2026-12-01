@@ -95,4 +95,38 @@ describe("Lazurio App GEN4's status column", () => {
     await shell.evaluate(() => window.lazurio.status());
     assert.deepStrictEqual(await views(), { columnVisible: false, columnWidth: 0, pageX: 0 });
   });
+
+  it("brings Updates into view with the focus from Check for updates, in a low window", async () => {
+    await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setSize(1000, 360));
+    const shell = app.windows().find((window) => !window.url().endsWith("#waiting"));
+    if (shell === undefined) throw new Error("no local page");
+    const sectionTop = () =>
+      shell.evaluate(() => {
+        const section = document.querySelector(".shell__updates");
+        if (section === null) throw new Error("no Updates section");
+        const { top, bottom } = section.getBoundingClientRect();
+        return { top, bottom, height: window.innerHeight };
+      });
+    // Opened from View at its top, the column cuts Updates off at its lower edge.
+    await clickStatusItem();
+    await shell.evaluate(() => window.scrollTo(0, 0));
+    const before = await sectionTop();
+    assert.isAbove(before.bottom, before.height);
+    const label = await app.evaluate(({ Menu }) => {
+      const items = Menu.getApplicationMenu()?.items.flatMap((item) => item.submenu?.items ?? []);
+      const item = items?.find((candidate) =>
+        /^(Check for updates…|Zkontrolovat aktualizace…)$/u.test(candidate.label),
+      );
+      if (item === undefined) throw new Error("no Check for updates in the window's menu");
+      item.click();
+      return item.label;
+    });
+    assert.match(label, /updates|aktualizace/u);
+    assert.isTrue((await views()).columnVisible);
+    await shell.waitForFunction(() => document.activeElement?.classList.contains("shell__updates"));
+    const place = await sectionTop();
+    // The column scrolled to its top.
+    assert.isAtLeast(place.top, 0);
+    assert.isBelow(place.top, before.top);
+  });
 });

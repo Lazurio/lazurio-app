@@ -23,6 +23,17 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
     });
     return stop;
   }, []);
+  // Check for updates in a menu: the Updates section comes into view with the focus, so a screen
+  // reader reads what the check found.
+  useEffect(
+    () =>
+      window.lazurio.onShowUpdates(() => {
+        const section = document.querySelector<HTMLElement>(".shell__updates");
+        section?.scrollIntoView({ block: "start" });
+        section?.focus({ preventScroll: true });
+      }),
+    [],
+  );
   // Agent Desktop's state, for its section and for the updates' section: every later change comes
   // from the main process, and reading it once more after subscribing covers a change between.
   const [device, setDevice] = useState<DeviceStatus | null>(null);

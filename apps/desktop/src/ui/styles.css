@@ -145,6 +145,11 @@ body {
   user-select: all;
 }
 
+/* Focused only to come into view after Check for updates; it is no control. */
+.shell__updates:focus {
+  outline: none;
+}
+
 .shell__updates button,
 .shell__sign-in button,
 .shell__agent button {
