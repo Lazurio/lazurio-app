@@ -10,6 +10,7 @@ import {
   OPEN_TAILNET_SIGN_IN_CHANNEL,
   FIRST_PAGE_CHANNEL,
   NETWORK_HELP_CHANNEL,
+  DISMISS_UPDATE_WAITS_CHANNEL,
   RETRY_PAGE_CHANNEL,
   STATUS_PANEL_CHANNEL,
 } from "../shared/bridge.ts";
@@ -54,6 +55,8 @@ export interface WindowControls {
   readonly firstPage: Effect.Effect<void>;
   // Says in a dialog of the system what a person without the Organization's network does.
   readonly networkHelp: Effect.Effect<void>;
+  // Closes the bar that says an update waits, for this run.
+  readonly dismissUpdateWaits: Effect.Effect<void>;
 }
 
 export const serve = Effect.fn("WindowIpc.serve")(function* (controls: WindowControls) {
@@ -94,4 +97,5 @@ export const serve = Effect.fn("WindowIpc.serve")(function* (controls: WindowCon
   yield* handle(RETRY_PAGE_CHANNEL, () => controls.retryPage);
   yield* handle(FIRST_PAGE_CHANNEL, () => controls.firstPage);
   yield* handle(NETWORK_HELP_CHANNEL, () => controls.networkHelp);
+  yield* handle(DISMISS_UPDATE_WAITS_CHANNEL, () => controls.dismissUpdateWaits);
 });

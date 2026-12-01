@@ -219,6 +219,7 @@ describe("Lazurio App GEN4 with a remote page", () => {
       networksByControlServer: [],
       signInCopyable: false,
       updates: { channel: "nightly", state: { phase: "off", reason: "unpackaged" } },
+      updateWaits: null,
       page: { outcome: "none" },
     };
     await app.evaluate(

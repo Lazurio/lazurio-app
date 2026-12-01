@@ -369,6 +369,10 @@ export interface UpdatesText {
   // Said once, at the next start.
   readonly noticeAdministrator: string;
   readonly noticeFailed: string;
+  // The bar at the top of the window, at the same start; it closes for this run.
+  readonly barAdministrator: string;
+  readonly barFailed: string;
+  readonly barClose: string;
   // The chosen channel has no release yet (docs/adr/0005, point 4: the person's choice stays).
   readonly noRelease: string;
   readonly channelNotSaved: string;
@@ -506,6 +510,9 @@ const cs: Text = {
     readyNotInstalled: `Verze {version} se při ukončení nenainstalovala. Zkuste Restartovat a aktualizovat; do té doby ji ${APP_NAME} při ukončení nezkouší.`,
     noticeAdministrator: `Aktualizace na verzi {version} čeká: na tomto Macu ji musí povolit správce. Najdete ji ve stavu aplikace.`,
     noticeFailed: `Aktualizace na verzi {version} se nenainstalovala. Zkusit ji znovu můžete ve stavu aplikace.`,
+    barAdministrator: "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
+    barFailed: "Verze {version} se při ukončení nenainstalovala.",
+    barClose: "Zavřít",
     noRelease: `Vybraný kanál zatím nemá žádné vydání, takže se ${APP_NAME} nemá na co aktualizovat. Přepněte na druhý kanál, nebo počkejte na jeho první vydání.`,
     channelNotSaved: `Kanál se nepodařilo změnit. Zkontrolujte, že do složky dat ${APP_NAME} jde zapisovat, a zkuste to znovu.`,
   },
@@ -878,6 +885,10 @@ const en: Text = {
     readyNotInstalled: `Version {version} did not install when you quit. Try Restart and update; until then ${APP_NAME} does not try it when you quit.`,
     noticeAdministrator: `The update to version {version} is waiting: on this Mac an administrator has to allow it. You find it in the app's status.`,
     noticeFailed: `The update to version {version} did not install. You can try it again in the app's status.`,
+    barAdministrator:
+      "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
+    barFailed: "Version {version} did not install when you quit.",
+    barClose: "Close",
     noRelease: `The chosen channel has no release yet, so ${APP_NAME} has nothing to update to. Switch to the other channel, or wait for its first release.`,
     channelNotSaved: `The channel could not be changed. Check that the data folder of ${APP_NAME} can be written, and try again.`,
   },
