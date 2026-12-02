@@ -334,6 +334,8 @@ export interface DownloadNote {
 export type TabCommand =
   | { readonly _tag: "Activate"; readonly id: number }
   | { readonly _tag: "Close"; readonly id: number }
+  // A tab dropped at a place in the order, from 0 at the left.
+  | { readonly _tag: "Move"; readonly id: number; readonly to: number }
   | { readonly _tag: "New" }
   | { readonly _tag: "Back" }
   | { readonly _tag: "Forward" }

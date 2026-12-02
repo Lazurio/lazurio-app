@@ -216,6 +216,132 @@ const stripHas = (count: number) =>
     })`);
   }, count);
 
+// Waits for the strip to draw the tabs' names in this order, with the tab at `active` in front.
+const stripShows = (titles: ReadonlyArray<string>, active: number) =>
+  app.evaluate(
+    async ({ BaseWindow }, [wantedTitles, wantedActive]) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      await strip.webContents.executeJavaScript(`new Promise((resolve) => {
+        const wanted = ${JSON.stringify(JSON.stringify([wantedTitles, wantedActive]))};
+        const now = () => {
+          const tabs = [...document.querySelectorAll("[data-tab]")];
+          return JSON.stringify([
+            tabs.map((tab) => tab.querySelector(".tabs__title").textContent),
+            tabs.findIndex((tab) => tab.classList.contains("is-active")),
+          ]);
+        };
+        if (now() === wanted) return resolve(true);
+        new MutationObserver((_records, observer) => {
+          if (now() !== wanted) return;
+          observer.disconnect();
+          resolve(true);
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+      })`);
+    },
+    [titles, active] as const,
+  );
+
+// The ids of the strip's tabs from left to right, with the middle of each in the strip's view and
+// whether the strip has more tabs than fit.
+const stripTabs = () =>
+  app.evaluate(async ({ BaseWindow }) => {
+    const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+      .filter((child): child is Electron.WebContentsView => "webContents" in child)
+      .find((view) => view.webContents.getURL().includes("view=tabs"));
+    if (strip === undefined) throw new Error("no strip of tabs");
+    return (await strip.webContents.executeJavaScript(`(() => {
+      const element = document.querySelector(".tabs__strip");
+      const box = element.getBoundingClientRect();
+      return {
+        tabs: [...document.querySelectorAll("[data-tab]")].map((tab) => {
+          const { left, top, width, height } = tab.getBoundingClientRect();
+          return { id: Number(tab.dataset.tab), x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
+        }),
+        left: Math.round(box.left),
+        right: Math.round(box.right),
+        overflows: element.scrollWidth > element.clientWidth,
+        dragging: element.dataset.dragging !== undefined,
+      };
+    })()`)) as {
+      readonly tabs: ReadonlyArray<{ readonly id: number; readonly x: number; readonly y: number }>;
+      readonly left: number;
+      readonly right: number;
+      readonly overflows: boolean;
+      readonly dragging: boolean;
+    };
+  });
+
+// Real mouse input to the strip, as a person gives it: a press, moves and a release.
+type MouseStep = readonly ["mouseDown" | "mouseMove" | "mouseUp", number, number];
+const mouseInStrip = (steps: ReadonlyArray<MouseStep>) =>
+  app.evaluate(async ({ BaseWindow }, list) => {
+    const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+      .filter((child): child is Electron.WebContentsView => "webContents" in child)
+      .find((view) => view.webContents.getURL().includes("view=tabs"));
+    if (strip === undefined) throw new Error("no strip of tabs");
+    let pressed = false;
+    for (const [type, x, y] of list) {
+      if (type === "mouseMove") {
+        strip.webContents.sendInputEvent({
+          type,
+          x,
+          y,
+          modifiers: pressed ? ["leftbuttondown"] : [],
+        });
+      } else {
+        strip.webContents.sendInputEvent({ type, x, y, button: "left", clickCount: 1 });
+        pressed = type === "mouseDown";
+      }
+    }
+  }, steps);
+
+// Waits for the strip to have scrolled to its end ("end") or back to its start ("start").
+const stripScrolled = (to: "start" | "end") =>
+  app.evaluate(async ({ BaseWindow }, end) => {
+    const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+      .filter((child): child is Electron.WebContentsView => "webContents" in child)
+      .find((view) => view.webContents.getURL().includes("view=tabs"));
+    if (strip === undefined) throw new Error("no strip of tabs");
+    await strip.webContents.executeJavaScript(`new Promise((resolve) => {
+      const element = document.querySelector(".tabs__strip");
+      const there = () =>
+        ${JSON.stringify(end)} === "start"
+          ? element.scrollLeft <= 0
+          : element.scrollLeft >= element.scrollWidth - element.clientWidth - 1;
+      const check = () => (there() ? resolve(true) : requestAnimationFrame(check));
+      check();
+    })`);
+  }, to);
+
+// Waits for the strip to show the tabs in this order of ids, and the one with `front` in front.
+const stripOrder = (ids: ReadonlyArray<number>, front?: number) =>
+  app.evaluate(
+    async ({ BaseWindow }, [wanted, active]) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      await strip.webContents.executeJavaScript(`new Promise((resolve) => {
+        const there = () => {
+          const tabs = [...document.querySelectorAll("[data-tab]")];
+          if (tabs.map((tab) => tab.dataset.tab).join() !== ${JSON.stringify(wanted.join())}) return false;
+          const front = ${JSON.stringify(active ?? null)};
+          return front === null || document.querySelector(".tabs__tab.is-active")?.dataset.tab === String(front);
+        };
+        if (there()) return resolve(true);
+        new MutationObserver((_records, observer) => {
+          if (!there()) return;
+          observer.disconnect();
+          resolve(true);
+        }).observe(document.body, { childList: true, subtree: true, attributes: true });
+      })`);
+    },
+    [ids, front] as const,
+  );
+
 // Sends a key to the front page, as a person types it there; the views catch the tabs' keys.
 const press = (keyCode: string, modifiers: ReadonlyArray<"control" | "shift" | "meta">) =>
   app.evaluate(
@@ -508,6 +634,153 @@ describe("Lazurio App GEN4's tabs", () => {
       "Apps · env",
     ]);
   });
+
+  it("moves a tab by dragging it along the strip, and the tab in front from the keyboard", async () => {
+    const before = (await shown()).strip.titles;
+    assert.strictEqual(before.length, 3);
+    // A person's drag of the first tab past the last one, as real mouse input to the strip.
+    await app.evaluate(async ({ BaseWindow }) => {
+      const strip = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().includes("view=tabs"));
+      if (strip === undefined) throw new Error("no strip of tabs");
+      const rects = (await strip.webContents.executeJavaScript(
+        `[...document.querySelectorAll("[data-tab]")].map((tab) => {
+          const { left, top, width, height } = tab.getBoundingClientRect();
+          return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
+        })`,
+      )) as ReadonlyArray<{ readonly x: number; readonly y: number }>;
+      const first = rects[0];
+      const last = rects.at(-1);
+      if (first === undefined || last === undefined) throw new Error("no tabs in the strip");
+      const contents = strip.webContents;
+      contents.sendInputEvent({
+        type: "mouseDown",
+        x: first.x,
+        y: first.y,
+        button: "left",
+        clickCount: 1,
+      });
+      for (let x = first.x; x <= last.x + 40; x += 20) {
+        contents.sendInputEvent({
+          type: "mouseMove",
+          x,
+          y: first.y,
+          modifiers: ["leftbuttondown"],
+        });
+      }
+      contents.sendInputEvent({
+        type: "mouseUp",
+        x: last.x + 40,
+        y: first.y,
+        button: "left",
+        clickCount: 1,
+      });
+    });
+    const dragged = [...before.slice(1), before[0] ?? ""];
+    await stripShows(dragged, 2);
+    // The dragged tab came to the front, as in a browser; Ctrl+Shift+PageUp moves it back.
+    await press("PageUp", ["control", "shift"]);
+    await press("PageUp", ["control", "shift"]);
+    await stripShows(before, 0);
+    // At the left end it stays.
+    await press("PageUp", ["control", "shift"]);
+    await press("PageDown", ["control", "shift"]);
+    await stripShows([before[1] ?? "", before[0] ?? "", before[2] ?? ""], 1);
+    await press("PageUp", ["control", "shift"]);
+    await stripShows(before, 0);
+  });
+
+  it("ends a press let go off the tab before it became a drag, so the next drag moves its own tab", async () => {
+    const { tabs } = await stripTabs();
+    const [first, second, third] = tabs;
+    if (first === undefined || second === undefined || third === undefined) {
+      throw new Error("three tabs wanted");
+    }
+    // A press on the first tab that leaves it straight down, out of the strip, and is let go there.
+    await mouseInStrip([
+      ["mouseDown", first.x, first.y],
+      ["mouseMove", first.x, first.y + 30],
+      ["mouseMove", first.x + 1, first.y + 120],
+      ["mouseUp", first.x + 1, first.y + 120],
+    ]);
+    // Then the second tab dragged past the third.
+    const moves: Array<MouseStep> = [];
+    for (let x = second.x; x <= third.x + 40; x += 20) moves.push(["mouseMove", x, second.y]);
+    await mouseInStrip([
+      ["mouseDown", second.x, second.y],
+      ...moves,
+      ["mouseUp", third.x + 40, second.y],
+    ]);
+    await stripOrder([first.id, third.id, second.id]);
+    // And back, from the keyboard.
+    await press("PageUp", ["control", "shift"]);
+    await stripOrder([first.id, second.id, third.id]);
+  });
+
+  it.effect("scrolls a strip with more tabs than fit while a tab is dragged past its edge", () =>
+    withCommandKey(async (command) => {
+      const size = await app.evaluate(({ BaseWindow }) => {
+        const window = BaseWindow.getAllWindows()[0];
+        if (window === undefined) throw new Error("no main window");
+        const [width, height] = window.getSize();
+        window.setSize(480, height ?? 800);
+        return { width: width ?? 1280, height: height ?? 800 };
+      });
+      const before = (await stripTabs()).tabs.map((tab) => tab.id);
+      for (const count of [4, 5, 6]) {
+        await press("t", [command]);
+        await stripHas(count);
+      }
+      const strip = await stripTabs();
+      assert.isTrue(strip.overflows, "the strip has more tabs than fit");
+      const all = strip.tabs.map((tab) => tab.id);
+      // The tab at the left end in front, so the strip shows it, dragged to the right edge and
+      // held there while the strip scrolls.
+      await press("1", [command]);
+      await stripOrder(all, all[0]);
+      const visible = await stripTabs();
+      const start = visible.tabs[0];
+      if (start === undefined) throw new Error("no tabs");
+      const right: Array<MouseStep> = [["mouseDown", start.x, start.y]];
+      for (let x = start.x; x <= visible.right - 4; x += 20) right.push(["mouseMove", x, start.y]);
+      right.push(["mouseMove", visible.right - 2, start.y]);
+      await mouseInStrip(right);
+      await stripScrolled("end");
+      await mouseInStrip([["mouseUp", visible.right - 2, start.y]]);
+      await stripOrder([...all.slice(1), all[0] ?? 0]);
+      // The same tab, now at the right end and in front, dragged back past the left edge.
+      await stripOrder([...all.slice(1), all[0] ?? 0], all[0]);
+      const moved = await stripTabs();
+      const end = moved.tabs.at(-1);
+      if (end === undefined) throw new Error("no tabs");
+      const left: Array<MouseStep> = [["mouseDown", end.x, end.y]];
+      for (let x = end.x; x >= moved.left + 4; x -= 20) left.push(["mouseMove", x, end.y]);
+      left.push(["mouseMove", moved.left - 20, end.y]);
+      await mouseInStrip(left);
+      await stripScrolled("start");
+      await mouseInStrip([["mouseUp", moved.left - 20, end.y]]);
+      await stripOrder(all);
+      assert.isFalse((await stripTabs()).dragging);
+      // The window as before: without the three new tabs, at its size.
+      for (const id of all.filter((tab) => !before.includes(tab))) {
+        await app.evaluate(async ({ BaseWindow }, closing) => {
+          const view = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+            .filter((child): child is Electron.WebContentsView => "webContents" in child)
+            .find((candidate) => candidate.webContents.getURL().includes("view=tabs"));
+          await view?.webContents.executeJavaScript(
+            `document.querySelector('[data-tab="${closing}"] .tabs__close').click()`,
+            true,
+          );
+        }, id);
+      }
+      await stripHas(3);
+      await stripOrder(before);
+      await app.evaluate(({ BaseWindow }, { width, height }) => {
+        BaseWindow.getAllWindows()[0]?.setSize(width, height);
+      }, size);
+    }),
+  );
 
   it.effect("names a module called constructor in the strip", () =>
     withCommandKey(async (command) => {

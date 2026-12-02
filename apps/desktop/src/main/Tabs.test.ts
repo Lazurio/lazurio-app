@@ -5,7 +5,9 @@ import {
   atPosition,
   canClose,
   closed,
+  moved,
   opened,
+  shifted,
   single,
   stepped,
   tabKeyOf,
@@ -41,6 +43,24 @@ describe("the main window's tabs", () => {
     assert.deepStrictEqual(activated(list([1, 2], 1), 9), list([1, 2], 1));
     assert.deepStrictEqual(stepped(list([1, 2, 3], 3), 1), list([1, 2, 3], 1));
     assert.deepStrictEqual(stepped(list([1, 2, 3], 1), -1), list([1, 2, 3], 3));
+  });
+
+  it("moves a tab to a place in the order and keeps the tab in front, the first tab too", () => {
+    assert.deepStrictEqual(moved(list([1, 2, 3], 2), 1, 2), list([2, 3, 1], 2));
+    assert.deepStrictEqual(moved(list([1, 2, 3], 2), 3, 0), list([3, 1, 2], 2));
+    assert.deepStrictEqual(moved(list([1, 2, 3], 2), 2, 9), list([1, 3, 2], 2));
+    assert.deepStrictEqual(moved(list([1, 2, 3], 2), 2, -4), list([2, 1, 3], 2));
+    // An unknown tab or a place that is not a whole number leaves the order as it is.
+    assert.deepStrictEqual(moved(list([1, 2], 1), 7, 0), list([1, 2], 1));
+    assert.deepStrictEqual(moved(list([1, 2], 1), 2, 0.5), list([1, 2], 1));
+    assert.deepStrictEqual(moved(list([1, 2], 1), 2, Number.NaN), list([1, 2], 1));
+  });
+
+  it("moves the tab in front one place, stopping at the ends", () => {
+    assert.deepStrictEqual(shifted(list([1, 2, 3], 2), 1), list([1, 3, 2], 2));
+    assert.deepStrictEqual(shifted(list([1, 2, 3], 2), -1), list([2, 1, 3], 2));
+    assert.deepStrictEqual(shifted(list([1, 2, 3], 3), 1), list([1, 2, 3], 3));
+    assert.deepStrictEqual(shifted(list([1, 2, 3], 1), -1), list([1, 2, 3], 1));
   });
 
   it("switches by position, 9 to the last", () => {
@@ -87,6 +107,22 @@ describe("the tabs' keys", () => {
         _tag: "Step",
         by: -1,
       });
+    }
+  });
+
+  it("moves the tab in front with Ctrl+Shift+PageUp and Ctrl+Shift+PageDown on every system", () => {
+    for (const mac of [false, true]) {
+      assert.deepStrictEqual(tabKeyOf(key({ key: "PageDown", control: true, shift: true }), mac), {
+        _tag: "Move",
+        by: 1,
+      });
+      assert.deepStrictEqual(tabKeyOf(key({ key: "PageUp", control: true, shift: true }), mac), {
+        _tag: "Move",
+        by: -1,
+      });
+      assert.isUndefined(
+        tabKeyOf(key({ key: "PageUp", control: true, shift: true, alt: true }), mac),
+      );
     }
   });
 

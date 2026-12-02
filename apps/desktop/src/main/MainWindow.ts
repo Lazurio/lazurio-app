@@ -49,6 +49,8 @@ import {
   closed,
   opened,
   single,
+  moved,
+  shifted,
   stepped,
   tabKeyOf,
   type TabKey,
@@ -416,6 +418,7 @@ const STRIP_HEIGHT = 40;
 const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Activate", { id: Schema.Number }),
   Schema.TaggedStruct("Close", { id: Schema.Number }),
+  Schema.TaggedStruct("Move", { id: Schema.Number, to: Schema.Number }),
   Schema.TaggedStruct("New", {}),
   Schema.TaggedStruct("Back", {}),
   Schema.TaggedStruct("Forward", {}),
@@ -608,6 +611,11 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     } else publish();
   };
 
+  // A new order of the same tabs, the same one in front: only the strip changes.
+  const reorder = (next: TabList) => {
+    list = next;
+    publish();
+  };
   const tabKey = (key: TabKey) => {
     if (list === undefined) return;
     switch (key._tag) {
@@ -617,6 +625,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         return closeTab(list.active);
       case "Step":
         return activate(stepped(list, key.by));
+      case "Move":
+        return reorder(shifted(list, key.by));
       case "Position":
         return activate(atPosition(list, key.position));
     }
@@ -868,6 +878,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             return activate(activated(list, command.id));
           case "Close":
             return closeTab(command.id);
+          case "Move":
+            return reorder(moved(list, command.id, command.to));
           case "New":
             return newTab();
           case "Back":
