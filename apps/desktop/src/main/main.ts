@@ -1206,7 +1206,7 @@ const program = Effect.gen(function* () {
                 type: "info",
                 title: text.menu.about,
                 message: APP_NAME,
-                detail: AppMenu.aboutDetail(text.menu, Electron.app.getVersion()),
+                detail: AppMenu.aboutDetail(text.menu, Electron.app.getVersion(), platform),
               });
             },
             checkUpdates,

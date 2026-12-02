@@ -49,8 +49,10 @@ export const readyVersion = (state: UpdateState): string | null =>
   state.phase === "ready" ? state.version : null;
 
 // The About box's text: the whole version, and for a nightly the word that it is one.
-export const aboutDetail = (text: MenuText, version: string): string => {
-  const detail = text.aboutDetail.replace("{version}", version);
+export const aboutDetail = (text: MenuText, version: string, platform: string): string => {
+  // STATUS_ACCELERATOR as the person presses it: Cmd on a Mac, Ctrl elsewhere.
+  const statusKey = platform === "darwin" ? "Cmd+Shift+D" : "Ctrl+Shift+D";
+  const detail = text.aboutDetail.replace("{version}", version).replace("{statusKey}", statusKey);
   if (channelOfVersion(version) !== "nightly") return detail;
   const end = detail.indexOf(". ") + 1;
   return end === 0
