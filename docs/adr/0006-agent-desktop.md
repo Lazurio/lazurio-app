@@ -100,6 +100,8 @@ The Apple Developer ID and the Windows signing are still being set up (LZD-0017)
 
 On 2026-11-15 Matěj decided how this applies ([his answer](https://github.com/Lazurio/lazurio-app/pull/15#issuecomment-6900363040)): a pilot on Windows may start with an unsigned build; on macOS only as a trial with the people of the pilot, who know they grant the permissions again after each version and install new versions by hand, and lasting use on a Mac waits for the Developer ID and notarization. Signed builds are a condition of anything wider.
 
+On 2026-12-02 at 17:52:59Z Matěj decided, word for word: „Agent Desktop si zákazníci smějí zapnout i bez mého dohledu.“ (customers may turn Agent Desktop on without his supervision; HumanAndMachine-ai/Machines#1704, issuecomment-7353804529). Turning it on is therefore no longer limited to the people of a named pilot. As released: the macOS builds are signed with a Developer ID and notarized since 0.1.8; the Windows installer is not signed (the released 0.1.12 installer carries no Authenticode signature). This decision is about supervision: it neither lifts nor meets the condition of signed builds above, which stays open on Windows.
+
 ## Steps
 
 Each step is one small pull request with targeted tests and a review on its exact head:
