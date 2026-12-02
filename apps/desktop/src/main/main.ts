@@ -53,6 +53,7 @@ import * as KeystoreCheck from "./KeystoreCheck.ts";
 import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
+import * as QuietInstall from "./QuietInstall.ts";
 import * as LocalScheme from "./LocalScheme.ts";
 import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
@@ -589,10 +590,24 @@ const program = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   // Windows: the same AppUserModelID as the Start menu shortcut, so the hidden-window toast shows.
   if (platform === "win32") Electron.app.setAppUserModelId(Lifecycle.APP_USER_MODEL_ID);
+  // A start right after a quiet install (QuietInstall.ts) stays hidden as the app was, though the
+  // installer opens it with `--updated`, and says whether the install applied.
+  const quietMarkerPath = path.join(Electron.app.getPath("userData"), QuietInstall.MARKER_FILE);
+  const quietRestart = yield* QuietInstall.takeMarker(quietMarkerPath);
+  const startsHidden = Lifecycle.startsHidden(process.argv) || Option.isSome(quietRestart);
+  if (Option.isSome(quietRestart)) {
+    const running = Electron.app.getVersion();
+    yield* QuietInstall.applied(quietRestart.value, running)
+      ? Effect.logInfo("updates: installed quietly", { ...quietRestart.value })
+      : Effect.logWarning("updates: a quiet install did not apply", {
+          ...quietRestart.value,
+          running,
+        });
+  }
   // The window, once it exists, and whether it should show: a start at the sign-in to Windows is
   // hidden until the person opens the app.
   let mainWindow = Option.none<Electron.BaseWindow>();
-  let showWanted = !Lifecycle.startsHidden(process.argv);
+  let showWanted = !startsHidden;
   const showWindow = () => {
     showWanted = true;
     if (Option.isNone(mainWindow) || mainWindow.value.isDestroyed()) return;
@@ -843,7 +858,7 @@ const program = Effect.gen(function* () {
   };
   // The guide's window at the first start, and after macOS quit and reopened the app for Screen
   // Recording; not at a start at sign-in, which stays hidden.
-  if (permissions.opensAtStart && !Lifecycle.startsHidden(process.argv)) openAgentDesktop();
+  if (permissions.opensAtStart && !startsHidden) openAgentDesktop();
   const panelServices = yield* Effect.context<never>();
   devicePanel = Option.some(
     yield* DevicePanel.make({
@@ -913,6 +928,11 @@ const program = Effect.gen(function* () {
     unsupported: yield* selfUpdateUnsupported,
     settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
     notInstalledPath: path.join(Electron.app.getPath("userData"), "update-not-installed.json"),
+    quietMarkerPath,
+    ...(Option.isSome(quietRestart) &&
+    !QuietInstall.applied(quietRestart.value, Electron.app.getVersion())
+      ? { quietNotApplied: quietRestart.value.to }
+      : {}),
     // The switches stop first, quietly: a helper that ends for an install is no switch going off.
     stopHelpers: switches.appEnds.pipe(Effect.andThen(Scope.close(helpersScope, Exit.void))),
     // The tailnet nodes hang on their helper's connection, so a failed install brings everything
@@ -929,6 +949,60 @@ const program = Effect.gen(function* () {
     Effect.provide(ElectronUpdater.layer),
     Effect.provideService(DeviceActivity, deviceActivity),
   );
+  // Windows: the ready update installs by itself while nobody uses the app (QuietInstall.ts). One
+  // quiet install per version in a run; one that did not apply is remembered by the updater
+  // (quietNotApplied) and left to the person in later starts too.
+  if (platform === "win32" && Electron.app.isPackaged) {
+    const threshold = QuietInstall.idleThreshold(
+      Electron.app.getVersion(),
+      Option.getOrUndefined(yield* Config.option(Config.String(QuietInstall.TRIAL_IDLE_VARIABLE))),
+    );
+    const tried = new Set<string>();
+    // The windows and the computer's input now, for the first look and again before the install.
+    const calmNow = () => ({
+      windowsHidden:
+        (Option.isNone(mainWindow) ||
+          mainWindow.value.isDestroyed() ||
+          !mainWindow.value.isVisible()) &&
+        !(Option.isSome(devicePanel) && devicePanel.value.visible()),
+      idleState: Electron.powerMonitor.getSystemIdleState(threshold),
+      idleSeconds: Electron.powerMonitor.getSystemIdleTime(),
+      threshold,
+    });
+    const quietTick = Effect.suspend(() => {
+      const state = updates.current().state;
+      const ready = state.phase === "ready" ? Option.some(state.version) : Option.none<string>();
+      const calm = calmNow();
+      const conditions: QuietInstall.QuietConditions = {
+        platform,
+        ready,
+        leftForPerson: updates.leftForPerson(),
+        tried: Option.isSome(ready) && tried.has(ready.value),
+        ...calm,
+      };
+      if (!QuietInstall.mayInstallQuietly(conditions) || Option.isNone(ready)) return Effect.void;
+      const version = ready.value;
+      const { idleSeconds } = calm;
+      return Effect.logInfo("updates: a quiet install starts", { version, idleSeconds }).pipe(
+        Effect.andThen(
+          updates.installQuietly(Effect.sync(() => QuietInstall.stillCalm(calmNow()))),
+        ),
+        // An agent at work or the app in use again leaves the update ready for a later calm; any
+        // other end counts as tried.
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (updates.current().state.phase !== "ready") tried.add(version);
+          }),
+        ),
+      );
+    });
+    yield* quietTick.pipe(
+      Effect.delay(QuietInstall.QUIET_CHECK_EVERY),
+      Effect.repeat(Schedule.spaced(QuietInstall.QUIET_CHECK_EVERY)),
+      Effect.forkScoped,
+    );
+    yield* Effect.logInfo("updates: quiet install on", { idleSeconds: threshold });
+  }
   // The start after a quit that could not install the update says so, once: in the window's bar,
   // which needs no permission, and as a notice, which a Mac may not show.
   const notInstalled = yield* updates.takeNotice;
