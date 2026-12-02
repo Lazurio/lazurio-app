@@ -125,8 +125,8 @@ describe("Lazurio App GEN4's status column", () => {
     assert.isTrue((await views()).columnVisible);
     await shell.waitForFunction(() => document.activeElement?.classList.contains("shell__updates"));
     const place = await sectionTop();
-    // The column scrolled to its top.
-    assert.isAtLeast(place.top, 0);
+    // The column scrolled to its top, give or take the part of a pixel a scaled display rounds.
+    assert.isAbove(place.top, -1);
     assert.isBelow(place.top, before.top);
   });
 });
