@@ -183,6 +183,11 @@ export interface MenuText {
   readonly help: string;
   readonly about: string;
   readonly aboutDetail: string;
+  // Follows the version's sentence in aboutDetail for a nightly build.
+  readonly aboutNightly: string;
+  readonly checkUpdates: string;
+  // "{version}" is the ready update's version.
+  readonly restartToUpdate: string;
   readonly quit: string;
 }
 
@@ -191,6 +196,9 @@ export interface TrayText {
   readonly open: string;
   // Opens the window with the app's status column.
   readonly status: string;
+  readonly checkUpdates: string;
+  // "{version}" is the ready update's version.
+  readonly restartToUpdate: string;
   readonly agentDesktop: string;
   readonly stopAgent: string;
   // The icon's tooltip while an agent works.
@@ -683,6 +691,8 @@ const cs: Text = {
   tray: {
     open: `Otevřít ${APP_NAME}`,
     status: "Stav aplikace",
+    checkUpdates: "Zkontrolovat aktualizace…",
+    restartToUpdate: "Restartovat a aktualizovat na {version}",
     agentDesktop: "Agent Desktop…",
     stopAgent: "Zastavit agenta",
     workingTooltip: `${APP_NAME}: agent pracuje na tomto počítači`,
@@ -749,6 +759,9 @@ const cs: Text = {
     help: "Nápověda",
     about: `O aplikaci ${APP_NAME}`,
     aboutDetail: "Verze {version}. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
+    aboutNightly: "Noční (zkušební) verze.",
+    checkUpdates: "Zkontrolovat aktualizace…",
+    restartToUpdate: "Restartovat a aktualizovat na {version}",
     quit: `Ukončit ${APP_NAME}`,
   },
 };
@@ -1059,6 +1072,8 @@ const en: Text = {
   tray: {
     open: `Open ${APP_NAME}`,
     status: "App status",
+    checkUpdates: "Check for updates…",
+    restartToUpdate: "Restart and update to {version}",
     agentDesktop: "Agent Desktop…",
     stopAgent: "Stop the agent",
     workingTooltip: `${APP_NAME}: an agent is working on this computer`,
@@ -1126,6 +1141,9 @@ const en: Text = {
     help: "Help",
     about: `About ${APP_NAME}`,
     aboutDetail: "Version {version}. View → App status (Ctrl+Shift+D) shows the app's status.",
+    aboutNightly: "Nightly (preview) build.",
+    checkUpdates: "Check for updates…",
+    restartToUpdate: "Restart and update to {version}",
     quit: `Quit ${APP_NAME}`,
   },
 };

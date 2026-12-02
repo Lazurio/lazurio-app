@@ -90,6 +90,8 @@ export const loginItem = (options: {
 interface TrayActions {
   readonly show: () => void;
   readonly showStatus: () => void;
+  // As the window's menu: looks for an update, or installs the ready one (AppMenu.ts).
+  readonly checkUpdates: () => void;
   readonly agentDesktop: () => void;
   readonly stopAgent: () => void;
   readonly quit: () => void;
@@ -100,9 +102,17 @@ export const trayMenu = (
   text: TrayText,
   actions: TrayActions,
   agentWorking: boolean,
+  readyVersion: string | null = null,
 ): ReadonlyArray<{ readonly label: string; readonly click: () => void }> => [
   { label: text.open, click: actions.show },
   { label: text.status, click: actions.showStatus },
+  {
+    label:
+      readyVersion === null
+        ? text.checkUpdates
+        : text.restartToUpdate.replace("{version}", readyVersion),
+    click: actions.checkUpdates,
+  },
   { label: text.agentDesktop, click: actions.agentDesktop },
   ...(agentWorking ? [{ label: text.stopAgent, click: actions.stopAgent }] : []),
   { label: text.quit, click: actions.quit },

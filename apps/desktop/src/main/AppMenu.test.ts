@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import { messages } from "../ui/messages.ts";
-import { menuTemplate, type MenuItem } from "./AppMenu.ts";
+import { aboutDetail, menuTemplate, readyVersion, type MenuItem } from "./AppMenu.ts";
 
 const actions = (calls: Array<string>) => ({
   toggleStatus: () => calls.push("status"),
@@ -16,6 +16,7 @@ const actions = (calls: Array<string>) => ({
   moveTabLeft: () => calls.push("move-tab-left"),
   moveTabRight: () => calls.push("move-tab-right"),
   about: () => calls.push("about"),
+  checkUpdates: () => calls.push("check-updates"),
 });
 
 const labels = (items: ReadonlyArray<MenuItem>) => items.map((item) => item.label);
@@ -31,6 +32,7 @@ describe("AppMenu.menuTemplate", () => {
       canGoBack: true,
       canGoForward: false,
       tabsOpen: false,
+      readyVersion: null,
       actions: actions(calls),
     });
     assert.deepStrictEqual(labels(menu), ["Úpravy", "Zobrazit", "Nápověda"]);
@@ -41,7 +43,11 @@ describe("AppMenu.menuTemplate", () => {
       ["Stav aplikace", "checkbox", false, "CmdOrCtrl+Shift+D"],
     );
     for (const item of view) item.click?.();
-    menu[2]?.submenu?.[0]?.click?.();
+    for (const item of menu[2]?.submenu ?? []) item.click?.();
+    assert.deepStrictEqual(labels(menu[2]?.submenu ?? []), [
+      "O aplikaci Lazurio App (Alpha)",
+      "Zkontrolovat aktualizace…",
+    ]);
     assert.deepStrictEqual(calls, [
       "status",
       "agent-desktop",
@@ -49,6 +55,7 @@ describe("AppMenu.menuTemplate", () => {
       "forward",
       "reload",
       "about",
+      "check-updates",
     ]);
     // Back and Forward with their keys, enabled only where the page's history goes.
     assert.deepStrictEqual(
@@ -69,6 +76,7 @@ describe("AppMenu.menuTemplate", () => {
       canGoBack: false,
       canGoForward: false,
       tabsOpen: false,
+      readyVersion: null,
       actions: actions([]),
     });
     assert.deepStrictEqual(labels(menu), ["Lazurio App (Alpha)", "Edit", "View"]);
@@ -94,6 +102,7 @@ describe("AppMenu.menuTemplate", () => {
       canGoBack: false,
       canGoForward: false,
       tabsOpen: true,
+      readyVersion: null,
       actions: actions(calls),
     });
     const tabs = (menu[1]?.submenu ?? []).slice(-6);
@@ -117,5 +126,62 @@ describe("AppMenu.menuTemplate", () => {
       "move-tab-left",
       "move-tab-right",
     ]);
+  });
+
+  it("offers Check for updates after About, and the ready version's restart instead", () => {
+    const options = {
+      appName: "Lazurio App (Alpha)",
+      statusShown: false,
+      canGoBack: false,
+      canGoForward: false,
+      tabsOpen: false,
+      actions: actions([]),
+    };
+    const mac = menuTemplate({
+      ...options,
+      text: messages.en.menu,
+      platform: "darwin",
+      readyVersion: null,
+    });
+    assert.deepStrictEqual(labels(mac[0]?.submenu ?? []).slice(0, 2), [
+      "About Lazurio App (Alpha)",
+      "Check for updates…",
+    ]);
+    const ready = menuTemplate({
+      ...options,
+      text: messages.cs.menu,
+      platform: "win32",
+      readyVersion: "0.1.12",
+    });
+    assert.deepStrictEqual(labels(ready[2]?.submenu ?? []), [
+      "O aplikaci Lazurio App (Alpha)",
+      "Restartovat a aktualizovat na 0.1.12",
+    ]);
+  });
+});
+
+describe("AppMenu.readyVersion", () => {
+  it("names the version only while an update is ready", () => {
+    assert.strictEqual(readyVersion({ phase: "ready", version: "0.1.12" }), "0.1.12");
+    assert.isNull(readyVersion({ phase: "downloading", version: "0.1.12" }));
+    assert.isNull(readyVersion({ phase: "installing", version: "0.1.12" }));
+    assert.isNull(readyVersion({ phase: "idle" }));
+  });
+});
+
+describe("AppMenu.aboutDetail", () => {
+  it("shows the whole version, and says in words that a nightly is one", () => {
+    assert.strictEqual(
+      aboutDetail(messages.cs.menu, "0.1.11"),
+      "Verze 0.1.11. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
+    );
+    assert.strictEqual(
+      aboutDetail(messages.cs.menu, "0.1.12-nightly.20261201.116"),
+      "Verze 0.1.12-nightly.20261201.116. Noční (zkušební) verze. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
+    );
+    assert.strictEqual(
+      aboutDetail(messages.en.menu, "0.1.12-nightly.20261201.116"),
+      "Version 0.1.12-nightly.20261201.116. Nightly (preview) build. View → App status (Ctrl+Shift+D) shows the app's status.",
+    );
   });
 });

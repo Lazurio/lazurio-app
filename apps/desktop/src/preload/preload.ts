@@ -27,6 +27,7 @@ import {
   SIGN_IN_CHANNEL,
   COPY_SIGN_IN_CHANNEL,
   SIGN_OUT_CHANNEL,
+  SHOW_UPDATES_CHANNEL,
   STATUS_CHANGED_CHANNEL,
   STATUS_CHANNEL,
   TAB_COMMAND_CHANNEL,
@@ -48,6 +49,13 @@ const bridge: LazurioBridge = {
     Electron.ipcRenderer.on(STATUS_CHANGED_CHANNEL, receive);
     return () => {
       Electron.ipcRenderer.removeListener(STATUS_CHANGED_CHANNEL, receive);
+    };
+  },
+  onShowUpdates: (listener) => {
+    const receive = () => listener();
+    Electron.ipcRenderer.on(SHOW_UPDATES_CHANNEL, receive);
+    return () => {
+      Electron.ipcRenderer.removeListener(SHOW_UPDATES_CHANNEL, receive);
     };
   },
   setUpdateChannel: async (channel) => {

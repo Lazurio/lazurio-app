@@ -36,6 +36,8 @@ export function UpdatesSection({
     <section
       aria-label={text.title}
       className="shell__updates"
+      // Check for updates in a menu brings it into view and gives it the focus (App.tsx).
+      tabIndex={-1}
       data-updates-phase={updates.state.phase}
       data-updates-channel={updates.channel}
       data-updates-reason={updates.state.phase === "off" ? updates.state.reason : undefined}
