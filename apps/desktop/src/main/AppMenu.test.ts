@@ -172,16 +172,28 @@ describe("AppMenu.readyVersion", () => {
 describe("AppMenu.aboutDetail", () => {
   it("shows the whole version, and says in words that a nightly is one", () => {
     assert.strictEqual(
-      aboutDetail(messages.cs.menu, "0.1.11"),
+      aboutDetail(messages.cs.menu, "0.1.11", "win32"),
       "Verze 0.1.11. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
     );
     assert.strictEqual(
-      aboutDetail(messages.cs.menu, "0.1.12-nightly.20261201.116"),
+      aboutDetail(messages.cs.menu, "0.1.12-nightly.20261201.116", "linux"),
       "Verze 0.1.12-nightly.20261201.116. Noční (zkušební) verze. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
     );
     assert.strictEqual(
-      aboutDetail(messages.en.menu, "0.1.12-nightly.20261201.116"),
+      aboutDetail(messages.en.menu, "0.1.12-nightly.20261201.116", "win32"),
       "Version 0.1.12-nightly.20261201.116. Nightly (preview) build. View → App status (Ctrl+Shift+D) shows the app's status.",
     );
+  });
+
+  it("names the status column's key as the person presses it: Cmd on a Mac, Ctrl elsewhere", () => {
+    assert.strictEqual(
+      aboutDetail(messages.en.menu, "0.1.12", "darwin"),
+      "Version 0.1.12. View → App status (Cmd+Shift+D) shows the app's status.",
+    );
+    assert.strictEqual(
+      aboutDetail(messages.cs.menu, "0.1.12", "darwin"),
+      "Verze 0.1.12. Stav aplikace ukáže Zobrazit → Stav aplikace (Cmd+Shift+D).",
+    );
+    assert.include(aboutDetail(messages.en.menu, "0.1.12", "linux"), "(Ctrl+Shift+D)");
   });
 });

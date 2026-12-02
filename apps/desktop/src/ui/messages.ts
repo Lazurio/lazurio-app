@@ -182,6 +182,7 @@ export interface MenuText {
   readonly moveTabRight: string;
   readonly help: string;
   readonly about: string;
+  // "{version}" is the whole version, "{statusKey}" the status column's key on this system.
   readonly aboutDetail: string;
   // Follows the version's sentence in aboutDetail for a nightly build.
   readonly aboutNightly: string;
@@ -758,7 +759,7 @@ const cs: Text = {
     moveTabRight: "Přesunout záložku doprava",
     help: "Nápověda",
     about: `O aplikaci ${APP_NAME}`,
-    aboutDetail: "Verze {version}. Stav aplikace ukáže Zobrazit → Stav aplikace (Ctrl+Shift+D).",
+    aboutDetail: "Verze {version}. Stav aplikace ukáže Zobrazit → Stav aplikace ({statusKey}).",
     aboutNightly: "Noční (zkušební) verze.",
     checkUpdates: "Zkontrolovat aktualizace…",
     restartToUpdate: "Restartovat a aktualizovat na {version}",
@@ -1140,7 +1141,7 @@ const en: Text = {
     moveTabRight: "Move tab right",
     help: "Help",
     about: `About ${APP_NAME}`,
-    aboutDetail: "Version {version}. View → App status (Ctrl+Shift+D) shows the app's status.",
+    aboutDetail: "Version {version}. View → App status ({statusKey}) shows the app's status.",
     aboutNightly: "Nightly (preview) build.",
     checkUpdates: "Check for updates…",
     restartToUpdate: "Restart and update to {version}",
