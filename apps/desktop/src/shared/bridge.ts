@@ -29,6 +29,9 @@ export const DEVICE_CHECK_SCREEN_CAPTURE_CHANNEL = "lazurio:device-check-screen-
 export const DEVICE_ANSWER_PERMISSION_GUIDE_CHANNEL = "lazurio:device-answer-permission-guide";
 export const DEVICE_RESTART_APP_CHANNEL = "lazurio:device-restart-app";
 export const STATUS_PANEL_CHANNEL = "lazurio:status-panel";
+// The main process asks the status column to bring its Updates section into view, after Check for
+// updates in a menu.
+export const SHOW_UPDATES_CHANNEL = "lazurio:show-updates";
 export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
 // What a person without the Organization's network does, in a dialog of the system.
 export const NETWORK_HELP_CHANNEL = "lazurio:network-help";
@@ -342,6 +345,7 @@ export interface LazurioBridge {
   readonly status: () => Promise<AppStatus>;
   // Calls the listener with the whole status after every change; the result stops it.
   readonly onStatus: (listener: (status: AppStatus) => void) => () => void;
+  readonly onShowUpdates: (listener: () => void) => () => void;
   readonly setUpdateChannel: (channel: UpdateChannelName) => Promise<void>;
   // Installs a downloaded update: the app restarts once no agent works on the computer.
   readonly installUpdate: () => Promise<void>;

@@ -104,6 +104,7 @@ describe("Lifecycle", () => {
     const actions = {
       show: () => calls.push("show"),
       showStatus: () => calls.push("status"),
+      checkUpdates: () => calls.push("check-updates"),
       agentDesktop: () => calls.push("agent-desktop"),
       stopAgent: () => calls.push("stop"),
       quit: () => calls.push("quit"),
@@ -114,15 +115,27 @@ describe("Lifecycle", () => {
       [
         "Otevřít Lazurio App (Alpha)",
         "Stav aplikace",
+        "Zkontrolovat aktualizace…",
         "Agent Desktop…",
         "Ukončit Lazurio App (Alpha)",
       ],
     );
     for (const item of cs) item.click();
-    assert.deepStrictEqual(calls, ["show", "status", "agent-desktop", "quit"]);
+    assert.deepStrictEqual(calls, ["show", "status", "check-updates", "agent-desktop", "quit"]);
     assert.deepStrictEqual(
       trayMenu(messages.en.tray, actions, false).map((item) => item.label),
-      ["Open Lazurio App (Alpha)", "App status", "Agent Desktop…", "Quit Lazurio App (Alpha)"],
+      [
+        "Open Lazurio App (Alpha)",
+        "App status",
+        "Check for updates…",
+        "Agent Desktop…",
+        "Quit Lazurio App (Alpha)",
+      ],
+    );
+    // A ready update: the same item restarts into it.
+    assert.strictEqual(
+      trayMenu(messages.en.tray, actions, false, "0.1.12")[2]?.label,
+      "Restart and update to 0.1.12",
     );
   });
 
@@ -131,6 +144,7 @@ describe("Lifecycle", () => {
     const actions = {
       show: () => {},
       showStatus: () => {},
+      checkUpdates: () => {},
       agentDesktop: () => {},
       stopAgent: () => calls.push("stop"),
       quit: () => {},
@@ -141,12 +155,13 @@ describe("Lifecycle", () => {
       [
         "Otevřít Lazurio App (Alpha)",
         "Stav aplikace",
+        "Zkontrolovat aktualizace…",
         "Agent Desktop…",
         "Zastavit agenta",
         "Ukončit Lazurio App (Alpha)",
       ],
     );
-    working[3]?.click();
+    working[4]?.click();
     assert.deepStrictEqual(calls, ["stop"]);
     assert.strictEqual(trayTooltip(messages.cs.tray, false), "Lazurio App (Alpha)");
     assert.strictEqual(

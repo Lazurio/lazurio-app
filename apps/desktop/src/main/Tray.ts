@@ -13,11 +13,14 @@ export interface TrayOptions {
   readonly text: TrayText;
   readonly show: () => void;
   readonly showStatus: () => void;
+  readonly checkUpdates: () => void;
   readonly agentDesktop: () => void;
   readonly stopAgent: () => void;
   readonly quit: () => void;
-  // Whether an agent works now, and every change of that: the menu and tooltip follow it.
+  // Whether an agent works now and the version of a ready update, and every change of them: the
+  // menu and tooltip follow them.
   readonly agentWorking: () => boolean;
+  readonly readyVersion: () => string | null;
   readonly changes: (listener: () => void) => () => void;
   // Each menu the tray shows, for the end-to-end tests.
   readonly menuBuilt: (menu: Electron.Menu) => void;
@@ -62,14 +65,15 @@ export const serve = Effect.fn("Tray.serve")(function* (options: TrayOptions) {
         if (!tray.isDestroyed()) tray.destroy();
       }),
   );
-  let shownWorking: boolean | undefined;
+  let shown: { readonly working: boolean; readonly ready: string | null } | undefined;
   const update = () => {
     const working = options.agentWorking();
-    if (working === shownWorking || tray.isDestroyed()) return;
-    shownWorking = working;
+    const ready = options.readyVersion();
+    if ((shown?.working === working && shown.ready === ready) || tray.isDestroyed()) return;
+    shown = { working, ready };
     tray.setToolTip(trayTooltip(options.text, working));
     const menu = Electron.Menu.buildFromTemplate(
-      trayMenu(options.text, options, working).map((item) => ({
+      trayMenu(options.text, options, working, ready).map((item) => ({
         label: item.label,
         click: item.click,
       })),

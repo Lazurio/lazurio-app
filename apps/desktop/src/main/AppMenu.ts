@@ -1,4 +1,6 @@
+import type { UpdateState } from "../shared/bridge.ts";
 import type { MenuText } from "../ui/messages.ts";
+import { channelOfVersion } from "./UpdateChannel.ts";
 
 // The window's menu instead of Electron's English default (File, Edit, View, Window): editing for
 // the pages, the app's status column and Agent Desktop under View, and Help. A Mac also gets the
@@ -18,6 +20,8 @@ export interface AppMenuActions {
   readonly nextTab: () => void;
   readonly previousTab: () => void;
   readonly about: () => void;
+  // Looks for an update now and shows the app's status at Updates, or installs the ready one.
+  readonly checkUpdates: () => void;
 }
 
 // Electron.MenuItemConstructorOptions, kept free of Electron so tests can read it.
@@ -37,6 +41,20 @@ export interface MenuItem {
 // The accelerator of the status column: Ctrl+Shift+D (Cmd+Shift+D on a Mac), D for diagnostics.
 const STATUS_ACCELERATOR = "CmdOrCtrl+Shift+D";
 
+// The version a ready update installs, which the menu offers instead of a check.
+export const readyVersion = (state: UpdateState): string | null =>
+  state.phase === "ready" ? state.version : null;
+
+// The About box's text: the whole version, and for a nightly the word that it is one.
+export const aboutDetail = (text: MenuText, version: string): string => {
+  const detail = text.aboutDetail.replace("{version}", version);
+  if (channelOfVersion(version) !== "nightly") return detail;
+  const end = detail.indexOf(". ") + 1;
+  return end === 0
+    ? `${detail} ${text.aboutNightly}`
+    : `${detail.slice(0, end)} ${text.aboutNightly}${detail.slice(end)}`;
+};
+
 export const menuTemplate = (options: {
   readonly text: MenuText;
   readonly appName: string;
@@ -47,11 +65,20 @@ export const menuTemplate = (options: {
   readonly canGoForward: boolean;
   // Whether the window has tabs: it has them once it shows a page.
   readonly tabsOpen: boolean;
+  // The version of the update that is ready to install, if one is.
+  readonly readyVersion: string | null;
   readonly actions: AppMenuActions;
 }): ReadonlyArray<MenuItem> => {
   const { text, actions } = options;
   const separator: MenuItem = { type: "separator" };
   const mac = options.platform === "darwin";
+  const updates: MenuItem = {
+    label:
+      options.readyVersion === null
+        ? text.checkUpdates
+        : text.restartToUpdate.replace("{version}", options.readyVersion),
+    click: actions.checkUpdates,
+  };
   return [
     ...(mac
       ? [
@@ -59,6 +86,7 @@ export const menuTemplate = (options: {
             label: options.appName,
             submenu: [
               { label: text.about, click: actions.about },
+              updates,
               separator,
               // No Hide: the window never hides while an agent works (docs/adr/0006).
               { role: "quit" as const, label: text.quit },
@@ -135,6 +163,8 @@ export const menuTemplate = (options: {
           : []),
       ],
     },
-    ...(mac ? [] : [{ label: text.help, submenu: [{ label: text.about, click: actions.about }] }]),
+    ...(mac
+      ? []
+      : [{ label: text.help, submenu: [{ label: text.about, click: actions.about }, updates] }]),
   ];
 };
