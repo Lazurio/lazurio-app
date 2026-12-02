@@ -475,6 +475,83 @@ describe("Updates", () => {
   );
 });
 
+describe("Updates.installQuietly", () => {
+  it.effect("leaves the update ready and installs nothing while an agent works", () =>
+    Effect.gen(function* () {
+      const updater = fakeUpdater();
+      const { activity, setIdle } = yield* fakeActivity;
+      const steps: Array<string> = [];
+      return yield* withUpdates(
+        {
+          updater,
+          activity,
+          options: { stopHelpers: Effect.sync(() => steps.push("stop")) },
+        },
+        (updates) =>
+          Effect.gen(function* () {
+            yield* updater.emit("update-available", { version: "0.1.1" });
+            yield* updater.emit("update-downloaded", { version: "0.1.1" });
+            yield* waitFor(updates, "ready");
+            yield* setIdle(false);
+            assert.isFalse(yield* updates.installQuietly);
+            assert.deepStrictEqual(updates.current().state, { phase: "ready", version: "0.1.1" });
+            assert.deepStrictEqual(steps, []);
+            assert.isFalse(updater.calls.some((call) => call.startsWith("install")));
+            assert.isFalse(updates.leftForPerson());
+            // A later calm installs it.
+            yield* setIdle(true);
+            assert.isTrue(yield* updates.installQuietly);
+          }),
+      );
+    }),
+  );
+
+  it.effect("notes its versions and installs with a restart once the computer is free", () =>
+    Effect.gen(function* () {
+      const updater = fakeUpdater();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const quietMarkerPath = (yield* Path.Path).join(directory, "quiet-install.json");
+      return yield* withUpdates({ updater, options: { quietMarkerPath } }, (updates) =>
+        Effect.gen(function* () {
+          yield* updater.emit("update-available", { version: "0.1.1" });
+          yield* updater.emit("update-downloaded", { version: "0.1.1" });
+          yield* waitFor(updates, "ready");
+          assert.isTrue(yield* updates.installQuietly);
+          assert.deepStrictEqual(updater.calls.slice(-2), [
+            "install silent=true runAfter=true",
+            "quitForUpdate relaunch=true",
+          ]);
+          assert.deepStrictEqual(JSON.parse(yield* fileSystem.readFileString(quietMarkerPath)), {
+            from: "0.1.0",
+            to: "0.1.1",
+          });
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("removes its note and leaves the version to the person when the install fails", () =>
+    Effect.gen(function* () {
+      const updater = fakeUpdater({ failInstall: true });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const quietMarkerPath = (yield* Path.Path).join(directory, "quiet-install.json");
+      return yield* withUpdates({ updater, options: { quietMarkerPath } }, (updates) =>
+        Effect.gen(function* () {
+          yield* updater.emit("update-available", { version: "0.1.1" });
+          yield* updater.emit("update-downloaded", { version: "0.1.1" });
+          yield* waitFor(updates, "ready");
+          assert.isFalse(yield* updates.installQuietly);
+          assert.isFalse(yield* fileSystem.exists(quietMarkerPath));
+          assert.strictEqual(updates.current().state.phase, "failed");
+          assert.strictEqual(updates.current().notInstalled?.version, "0.1.1");
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("Updates after the helpers stopped", () => {
   it.effect(
     "installs nothing and starts the helpers again when the Device helper did not confirm that every engine ended",
