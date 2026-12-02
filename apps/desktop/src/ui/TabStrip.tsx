@@ -11,7 +11,14 @@ import type { TabsView } from "../shared/bridge.ts";
 import type { TabTitle } from "../shared/tabTitle.ts";
 import { downloadSentence } from "./downloadSentence.ts";
 import { localeOf, messages, type TabsText } from "./messages.ts";
-import { clampedOffset, dropIndex, reordered, stepAside, type Slot } from "./tabDrag.ts";
+import {
+  clampedOffset,
+  dropIndex,
+  edgeScroll,
+  reordered,
+  stepAside,
+  type Slot,
+} from "./tabDrag.ts";
 
 // The strip of the main window's tabs (?view=tabs; #82, variant A, after the window's prototype
 // #/lab/okno-gen4): Back, Forward and Reload of the tab in front, the tabs, and a new tab. The
@@ -88,17 +95,26 @@ function DownloadNote({
 // A press on a tab becomes a drag once the pointer has gone this far sideways, so a click with a
 // shaky hand stays a click.
 const DRAG_THRESHOLD = 4;
+// Within this distance of the strip's edge, or past it, a drag scrolls the strip, by at most
+// SCROLL_MAX pixels a frame.
+const SCROLL_EDGE = 32;
+const SCROLL_MAX = 14;
 
 interface Drag {
   readonly id: number;
   readonly pointerId: number;
+  // Where the press was, from the left of the strip's content.
   readonly startX: number;
   readonly from: number;
   readonly elements: ReadonlyArray<HTMLElement>;
   readonly slots: ReadonlyArray<Slot>;
   readonly step: number;
+  clientX: number;
   started: boolean;
   to: number;
+  frame: number | undefined;
+  // Stops listening to the window's pointer.
+  readonly stop: () => void;
 }
 
 export function TabStrip() {
@@ -116,10 +132,13 @@ export function TabStrip() {
   useEffect(() => {
     const element = strip.current;
     if (element === null) return;
-    const reveal = () =>
+    // Not during a drag, which scrolls the strip itself.
+    const reveal = () => {
+      if (element.dataset["dragging"] !== undefined) return;
       element
         .querySelector<HTMLElement>(`[data-tab="${view?.active ?? 0}"]`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
     reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(element);
@@ -133,71 +152,139 @@ export function TabStrip() {
     const current = drag.current;
     drag.current = null;
     if (current === null) return;
+    current.stop();
+    if (current.frame !== undefined) cancelAnimationFrame(current.frame);
     for (const element of current.elements) {
       element.style.transform = "";
       element.classList.remove("is-dragged");
     }
     if (strip.current !== null) delete strip.current.dataset["dragging"];
   };
+  // The pointer's place from the left of the strip's content, whatever the strip scrolled.
+  const contentX = (element: HTMLElement, clientX: number) =>
+    clientX - element.getBoundingClientRect().left + element.scrollLeft;
   const startDrag = (id: number) => (event: ReactPointerEvent<HTMLElement>) => {
     swallowClick.current = false;
-    if (event.button !== 0 || drag.current !== null || strip.current === null) return;
+    const element = strip.current;
+    if (event.button !== 0 || drag.current?.started === true || element === null) return;
+    // A new press ends any earlier one that never became a drag.
+    endDrag();
     if (event.target instanceof Element && event.target.closest(".tabs__close") !== null) return;
-    const elements = [...strip.current.querySelectorAll<HTMLElement>("[data-tab]")];
-    const from = elements.findIndex((element) => element.dataset["tab"] === String(id));
+    const elements = [...element.querySelectorAll<HTMLElement>("[data-tab]")];
+    const from = elements.findIndex((tab) => tab.dataset["tab"] === String(id));
     if (from === -1) return;
-    const slots = elements.map((element) => {
-      const { left, width } = element.getBoundingClientRect();
-      return { left, width };
+    const slots = elements.map((tab) => {
+      const { left, width } = tab.getBoundingClientRect();
+      return { left: contentX(element, left), width };
     });
-    const gap = Number.parseFloat(getComputedStyle(strip.current).columnGap) || 0;
+    const gap = Number.parseFloat(getComputedStyle(element).columnGap) || 0;
     drag.current = {
       id,
       pointerId: event.pointerId,
-      startX: event.clientX,
+      startX: contentX(element, event.clientX),
       from,
       elements,
       slots,
       step: (slots[from]?.width ?? 0) + gap,
+      clientX: event.clientX,
       started: false,
       to: from,
+      frame: undefined,
+      stop: () => {
+        window.removeEventListener("pointermove", moveDrag);
+        window.removeEventListener("pointerup", dropDrag);
+        window.removeEventListener("pointercancel", endDrag);
+      },
     };
+    // The whole strip's pointer, not only the tab's: a quick move leaves the tab before the drag
+    // starts, and a press may be let go anywhere.
+    window.addEventListener("pointermove", moveDrag);
+    window.addEventListener("pointerup", dropDrag);
+    window.addEventListener("pointercancel", endDrag);
   };
-  const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    const current = drag.current;
-    if (current === null || event.pointerId !== current.pointerId) return;
-    const raw = event.clientX - current.startX;
-    if (!current.started) {
-      if (Math.abs(raw) < DRAG_THRESHOLD || current.slots.length < 2) return;
-      current.started = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      current.elements[current.from]?.classList.add("is-dragged");
-      if (strip.current !== null) strip.current.dataset["dragging"] = "";
-    }
-    const offset = clampedOffset(current.slots, current.from, raw);
+  // The dragged tab under the pointer and the others out of its way.
+  const place = (current: Drag, element: HTMLElement) => {
+    const offset = clampedOffset(
+      current.slots,
+      current.from,
+      contentX(element, current.clientX) - current.startX,
+    );
     current.to = dropIndex(current.slots, current.from, offset);
-    current.elements.forEach((element, index) => {
+    current.elements.forEach((tab, index) => {
       const x =
         index === current.from ? offset : stepAside(index, current.from, current.to, current.step);
-      element.style.transform = x === 0 ? "" : `translateX(${x}px)`;
+      tab.style.transform = x === 0 ? "" : `translateX(${x}px)`;
     });
   };
-  const dropDrag = (event: ReactPointerEvent<HTMLElement>) => {
+  // Every frame of a drag: the strip scrolls while the pointer is at its edge, and the tabs follow.
+  const follow = () => {
+    const current = drag.current;
+    const element = strip.current;
+    if (current === null || !current.started || element === null) return;
+    const { left, right } = element.getBoundingClientRect();
+    const by = edgeScroll(current.clientX, left, right, SCROLL_EDGE, SCROLL_MAX);
+    if (by !== 0) {
+      const before = element.scrollLeft;
+      element.scrollLeft = before + by;
+      if (element.scrollLeft !== before) place(current, element);
+    }
+    current.frame = requestAnimationFrame(follow);
+  };
+  function moveDrag(event: PointerEvent): void {
+    const current = drag.current;
+    const element = strip.current;
+    if (current === null || element === null || event.pointerId !== current.pointerId) return;
+    if (!current.started) {
+      // The button was let go somewhere the strip did not hear of: the press is over.
+      if ((event.buttons & 1) === 0) {
+        endDrag();
+        return;
+      }
+      if (Math.abs(event.clientX - current.clientX) < DRAG_THRESHOLD || current.slots.length < 2) {
+        return;
+      }
+      current.started = true;
+      const dragged = current.elements[current.from];
+      // The dragged tab keeps the pointer wherever it goes; without it, the window still hears it.
+      try {
+        dragged?.setPointerCapture(event.pointerId);
+      } catch {}
+      dragged?.classList.add("is-dragged");
+      element.dataset["dragging"] = "";
+      current.frame = requestAnimationFrame(follow);
+    }
+    current.clientX = event.clientX;
+    place(current, element);
+  }
+  function dropDrag(event: PointerEvent): void {
     const current = drag.current;
     if (current === null || event.pointerId !== current.pointerId) return;
     if (!current.started) {
-      drag.current = null;
+      endDrag();
       return;
     }
     swallowClick.current = true;
     const { id, from, to } = current;
     // The new order shows at once, in the same frame the tabs leave their offsets, before the
     // main process confirms it.
-    if (to !== from) setView({ ...view, tabs: reordered(view.tabs, from, to) });
+    if (to !== from) {
+      setView((latest) =>
+        latest === null
+          ? latest
+          : {
+              ...latest,
+              tabs: reordered(
+                latest.tabs,
+                latest.tabs.findIndex((tab) => tab.id === id),
+                to,
+              ),
+            },
+      );
+    }
     endDrag();
     if (to !== from) void command({ _tag: "Move", id, to });
     void command({ _tag: "Activate", id });
-  };
+  }
   // Escape puts the dragged tab back.
   const cancelOnEscape = (event: ReactKeyboardEvent) => {
     if (event.key !== "Escape" || drag.current?.started !== true) return;
@@ -266,9 +353,6 @@ export function TabStrip() {
                 if (event.button === 1) event.preventDefault();
               }}
               onPointerDown={startDrag(tab.id)}
-              onPointerMove={moveDrag}
-              onPointerUp={dropDrag}
-              onPointerCancel={endDrag}
               onLostPointerCapture={(event) => {
                 if (drag.current?.pointerId === event.pointerId) endDrag();
               }}

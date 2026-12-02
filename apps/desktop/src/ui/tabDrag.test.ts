@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { clampedOffset, dropIndex, reordered, stepAside } from "./tabDrag.ts";
+import { clampedOffset, dropIndex, edgeScroll, reordered, stepAside } from "./tabDrag.ts";
 
 // Three tabs 100 px wide with a gap of 2 px.
 const slots = [
@@ -48,5 +48,18 @@ describe("a tab dragged along the strip", () => {
     assert.deepStrictEqual(reordered(["a", "b", "c"], 2, 0), ["c", "a", "b"]);
     assert.deepStrictEqual(reordered(["a", "b", "c"], 1, 1), ["a", "b", "c"]);
     assert.deepStrictEqual(reordered(["a", "b", "c"], 5, 0), ["a", "b", "c"]);
+  });
+
+  it("scrolls the strip at its edges, faster nearer the edge and past it, and not between", () => {
+    // A strip from 100 to 500 with edges of 32 px and at most 14 px a frame.
+    const scroll = (x: number) => edgeScroll(x, 100, 500, 32, 14);
+    assert.strictEqual(scroll(300), 0);
+    assert.strictEqual(scroll(132), 0);
+    assert.strictEqual(scroll(468), 0);
+    assert.strictEqual(scroll(116), -7);
+    assert.strictEqual(scroll(484), 7);
+    assert.strictEqual(scroll(100), -14);
+    assert.strictEqual(scroll(20), -14);
+    assert.strictEqual(scroll(900), 14);
   });
 });

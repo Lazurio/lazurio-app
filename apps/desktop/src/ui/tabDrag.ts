@@ -1,5 +1,7 @@
-// A tab dragged along the strip (TabStrip.tsx), as plain numbers: where it drops and how far each
-// other tab steps aside meanwhile. The tabs' places are measured once, when the drag starts.
+// A tab dragged along the strip (TabStrip.tsx), as plain numbers: where it drops, how far each
+// other tab steps aside meanwhile, and how fast the strip scrolls under it. The tabs' places are
+// measured once, when the drag starts, from the left of the strip's content, so a scroll of the
+// strip does not move them.
 
 export interface Slot {
   readonly left: number;
@@ -45,4 +47,22 @@ export const reordered = <T>(items: ReadonlyArray<T>, from: number, to: number):
   const rest = items.filter((_, index) => index !== from);
   const at = Math.max(0, Math.min(to, rest.length));
   return [...rest.slice(0, at), item, ...rest.slice(at)];
+};
+
+// How far the strip scrolls in one frame while the pointer is near or past one of its edges, so a
+// tab can go to a place out of view: faster the nearer the edge, at most `max`, and 0 between.
+export const edgeScroll = (
+  x: number,
+  left: number,
+  right: number,
+  edge: number,
+  max: number,
+): number => {
+  const ratio =
+    x < left + edge
+      ? (x - (left + edge)) / edge
+      : x > right - edge
+        ? (x - (right - edge)) / edge
+        : 0;
+  return Math.round(Math.max(-1, Math.min(1, ratio)) * max);
 };
