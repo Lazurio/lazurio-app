@@ -44,6 +44,15 @@ export interface QuietConditions {
   readonly threshold: number;
 }
 
+// Whether nobody uses the app: its windows hidden and no input for the threshold. The install asks
+// it again once it holds the computer, right before it stops anything, as the person may be back.
+export const stillCalm = (
+  calm: Pick<QuietConditions, "windowsHidden" | "idleState" | "idleSeconds" | "threshold">,
+): boolean =>
+  calm.windowsHidden &&
+  (calm.idleState === "idle" || calm.idleState === "locked") &&
+  calm.idleSeconds >= calm.threshold;
+
 // Whether the app may install the ready update now. Whether an agent works is not decided here:
 // the install asks the Device helper's lock once, and on a busy computer the update stays ready.
 export const mayInstallQuietly = (conditions: QuietConditions): boolean =>
@@ -51,9 +60,7 @@ export const mayInstallQuietly = (conditions: QuietConditions): boolean =>
   Option.isSome(conditions.ready) &&
   !conditions.leftForPerson &&
   !conditions.tried &&
-  conditions.windowsHidden &&
-  (conditions.idleState === "idle" || conditions.idleState === "locked") &&
-  conditions.idleSeconds >= conditions.threshold;
+  stillCalm(conditions);
 
 // `<userData>/quiet-install.json`, written right before a quiet install: the version it leaves and
 // the one it installs. The next start, which the installer opens with `--updated`, stays hidden

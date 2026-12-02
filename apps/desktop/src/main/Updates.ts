@@ -63,6 +63,13 @@ class AgentWorking extends Schema.TaggedError<AgentWorking>()("AgentWorking", {}
   }
 }
 
+// The person came back while a quiet install waited for the computer: nothing installs.
+class QuietEnded extends Schema.TaggedError<QuietEnded>()("QuietEnded", {}) {
+  override get message(): string {
+    return "the app is in use again";
+  }
+}
+
 class UpdateSettingsError extends Schema.TaggedError<UpdateSettingsError>()("UpdateSettingsError", {
   path: Schema.String,
   cause: Schema.Defect(),
@@ -83,6 +90,9 @@ export interface UpdatesOptions {
   readonly notInstalledPath?: string;
   // Where a quiet install notes the versions it leaves and installs (QuietInstall.MARKER_FILE).
   readonly quietMarkerPath?: string;
+  // A quiet install of this version did not apply before this start: it is remembered as an
+  // update that could not install, so no later start tries it quietly again (leftForPerson).
+  readonly quietNotApplied?: string;
   // Stops every helper and waits for it to exit. On Windows a running helper keeps its .exe locked,
   // and the installer would fail.
   readonly stopHelpers: Effect.Effect<void>;
@@ -109,9 +119,10 @@ export interface Updates {
   // before (notInstalled) until the person asks again or a newer version is ready.
   readonly installOnQuit: Effect.Effect<boolean>;
   // The install while nobody uses the app on Windows (QuietInstall.ts): as the window's Restart, but
-  // it asks the Device helper's lock once. While an agent works it installs nothing and the update
-  // stays ready; `true` when the app quits to install.
-  readonly installQuietly: Effect.Effect<boolean>;
+  // it asks the Device helper's lock once, and asks `stillQuiet` again once it holds it, right
+  // before it stops anything. While an agent works or once the app is in use again it installs
+  // nothing and the update stays ready; `true` when the app quits to install.
+  readonly installQuietly: (stillQuiet: Effect.Effect<boolean>) => Effect.Effect<boolean>;
   // Whether a quit leaves the ready update alone (quitDecision).
   readonly leftForPerson: () => boolean;
   // The update that could not install, once per failure: the next start says so.
@@ -367,12 +378,17 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       : fileSystem.remove(quietMarkerPath, { force: true }).pipe(Effect.ignore);
   // A quit installs and the app stays closed; only the window's Restart and a quiet install start
   // the new version. A quiet install asks for the computer once instead of waiting for it.
-  const runInstall = (version: string, relaunch: boolean, quiet: boolean) =>
+  const runInstall = (
+    version: string,
+    relaunch: boolean,
+    stillQuiet: Option.Option<Effect.Effect<boolean>>,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        if (quiet) {
+        if (Option.isSome(stillQuiet)) {
           if (!(yield* activity.holdForUpdate)) return yield* new AgentWorking();
           yield* writeQuietMarker(version);
+          if (!(yield* stillQuiet.value)) return yield* new QuietEnded();
         } else {
           yield* holdComputer(activity);
         }
@@ -391,10 +407,16 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
             Effect.andThen(Effect.logInfo("updates: a quiet install waits, an agent works")),
             Effect.as(false),
           ),
+        QuietEnded: () =>
+          removeQuietMarker.pipe(
+            Effect.andThen(setState({ phase: "ready", version })),
+            Effect.andThen(Effect.logInfo("updates: a quiet install stops, the app is in use")),
+            Effect.as(false),
+          ),
       }),
       // After a failed install, the helpers come back (on a quit, the app just ends).
       Effect.catch((error) =>
-        (quiet ? removeQuietMarker : Effect.void).pipe(
+        (Option.isSome(stillQuiet) ? removeQuietMarker : Effect.void).pipe(
           Effect.andThen(
             error._tag === "DeviceNotStopped" ? Effect.void : remember(version, error),
           ),
@@ -446,12 +468,15 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     }),
   );
   // A call that joins an install already under way keeps that install's relaunch.
-  const installWith = (relaunch: boolean, quiet = false) =>
+  const installWith = (
+    relaunch: boolean,
+    stillQuiet: Option.Option<Effect.Effect<boolean>> = Option.none(),
+  ) =>
     beginInstall.pipe(
       Effect.flatMap((step) => {
         if (step.kind === "join") return Deferred.await(step.done);
         if (step.kind === "none") return Effect.succeed(false);
-        return runInstall(step.version, relaunch, quiet).pipe(
+        return runInstall(step.version, relaunch, stillQuiet).pipe(
           Effect.tap((installed) =>
             Effect.suspend(() => {
               if (!installed) attempt = Option.none();
@@ -463,7 +488,18 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       Effect.withSpan("Updates.install"),
     );
   const install = installWith(true);
-  const installQuietly = installWith(true, true);
+  const installQuietly = (stillQuiet: Effect.Effect<boolean>) =>
+    installWith(true, Option.some(stillQuiet));
+  // A quiet install that did not apply is remembered once, like an install that failed.
+  const quietNotApplied = options.quietNotApplied;
+  if (
+    quietNotApplied !== undefined &&
+    !runsAtLeast(options.appVersion, quietNotApplied) &&
+    !(Option.isSome(memory) && memory.value.version === quietNotApplied)
+  ) {
+    yield* remember(quietNotApplied, new Error("a quiet install did not apply"));
+    yield* setStatus(latest);
+  }
 
   const setChannel = Effect.fn("Updates.setChannel")(function* (channel: UpdateChannel) {
     // The whole change takes its turn with starting an install (transitions).

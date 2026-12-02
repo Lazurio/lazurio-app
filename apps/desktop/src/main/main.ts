@@ -929,6 +929,10 @@ const program = Effect.gen(function* () {
     settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
     notInstalledPath: path.join(Electron.app.getPath("userData"), "update-not-installed.json"),
     quietMarkerPath,
+    ...(Option.isSome(quietRestart) &&
+    !QuietInstall.applied(quietRestart.value, Electron.app.getVersion())
+      ? { quietNotApplied: quietRestart.value.to }
+      : {}),
     // The switches stop first, quietly: a helper that ends for an install is no switch going off.
     stopHelpers: switches.appEnds.pipe(Effect.andThen(Scope.close(helpersScope, Exit.void))),
     // The tailnet nodes hang on their helper's connection, so a failed install brings everything
@@ -945,45 +949,46 @@ const program = Effect.gen(function* () {
     Effect.provide(ElectronUpdater.layer),
     Effect.provideService(DeviceActivity, deviceActivity),
   );
-  // The start after a quit that could not install the update says so, once: in the window's bar,
-  // which needs no permission, and as a notice, which a Mac may not show.
   // Windows: the ready update installs by itself while nobody uses the app (QuietInstall.ts). One
-  // quiet install per version in a run; one that did not apply before this start is not tried again.
+  // quiet install per version in a run; one that did not apply is remembered by the updater
+  // (quietNotApplied) and left to the person in later starts too.
   if (platform === "win32" && Electron.app.isPackaged) {
     const threshold = QuietInstall.idleThreshold(
       Electron.app.getVersion(),
       Option.getOrUndefined(yield* Config.option(Config.String(QuietInstall.TRIAL_IDLE_VARIABLE))),
     );
-    const tried = new Set<string>(
-      Option.isSome(quietRestart) &&
-        !QuietInstall.applied(quietRestart.value, Electron.app.getVersion())
-        ? [quietRestart.value.to]
-        : [],
-    );
-    const quietTick = Effect.suspend(() => {
-      const state = updates.current().state;
-      const ready = state.phase === "ready" ? Option.some(state.version) : Option.none<string>();
-      const windowsHidden =
+    const tried = new Set<string>();
+    // The windows and the computer's input now, for the first look and again before the install.
+    const calmNow = () => ({
+      windowsHidden:
         (Option.isNone(mainWindow) ||
           mainWindow.value.isDestroyed() ||
           !mainWindow.value.isVisible()) &&
-        !(Option.isSome(devicePanel) && devicePanel.value.visible());
-      const idleSeconds = Electron.powerMonitor.getSystemIdleTime();
+        !(Option.isSome(devicePanel) && devicePanel.value.visible()),
+      idleState: Electron.powerMonitor.getSystemIdleState(threshold),
+      idleSeconds: Electron.powerMonitor.getSystemIdleTime(),
+      threshold,
+    });
+    const quietTick = Effect.suspend(() => {
+      const state = updates.current().state;
+      const ready = state.phase === "ready" ? Option.some(state.version) : Option.none<string>();
+      const calm = calmNow();
       const conditions: QuietInstall.QuietConditions = {
         platform,
         ready,
         leftForPerson: updates.leftForPerson(),
         tried: Option.isSome(ready) && tried.has(ready.value),
-        windowsHidden,
-        idleState: Electron.powerMonitor.getSystemIdleState(threshold),
-        idleSeconds,
-        threshold,
+        ...calm,
       };
       if (!QuietInstall.mayInstallQuietly(conditions) || Option.isNone(ready)) return Effect.void;
       const version = ready.value;
+      const { idleSeconds } = calm;
       return Effect.logInfo("updates: a quiet install starts", { version, idleSeconds }).pipe(
-        Effect.andThen(updates.installQuietly),
-        // An agent at work leaves the update ready for a later calm; any other end counts as tried.
+        Effect.andThen(
+          updates.installQuietly(Effect.sync(() => QuietInstall.stillCalm(calmNow()))),
+        ),
+        // An agent at work or the app in use again leaves the update ready for a later calm; any
+        // other end counts as tried.
         Effect.tap(() =>
           Effect.sync(() => {
             if (updates.current().state.phase !== "ready") tried.add(version);
@@ -998,6 +1003,8 @@ const program = Effect.gen(function* () {
     );
     yield* Effect.logInfo("updates: quiet install on", { idleSeconds: threshold });
   }
+  // The start after a quit that could not install the update says so, once: in the window's bar,
+  // which needs no permission, and as a notice, which a Mac may not show.
   const notInstalled = yield* updates.takeNotice;
   let updateWaits = Option.getOrNull(notInstalled);
   if (Option.isSome(notInstalled)) {

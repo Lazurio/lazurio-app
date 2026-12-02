@@ -10,6 +10,7 @@ import {
   encodeMarker,
   idleThreshold,
   mayInstallQuietly,
+  stillCalm,
   QUIET_INSTALL_IDLE_SECONDS,
   takeMarker,
   type QuietConditions,
@@ -49,6 +50,15 @@ describe("QuietInstall.mayInstallQuietly", () => {
   it("does not try again a version that failed, was left for the person or already ran", () => {
     assert.isFalse(mayInstallQuietly({ ...calm, leftForPerson: true }));
     assert.isFalse(mayInstallQuietly({ ...calm, tried: true }));
+  });
+});
+
+describe("QuietInstall.stillCalm", () => {
+  it("holds only while the windows stay hidden and nobody used the computer", () => {
+    assert.isTrue(stillCalm(calm));
+    assert.isFalse(stillCalm({ ...calm, windowsHidden: false }));
+    assert.isFalse(stillCalm({ ...calm, idleState: "active", idleSeconds: 0 }));
+    assert.isFalse(stillCalm({ ...calm, idleSeconds: 3 }));
   });
 });
 
