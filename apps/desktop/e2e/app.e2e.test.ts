@@ -42,7 +42,13 @@ beforeAll(async () => {
 
   userData = temporaryUserData();
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, ".."), "--show-status"],
+    // Chromium's fake microphone, so a page's request for it reaches the app's permission handler on
+    // a runner without a sound device; the app still refuses it.
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      "--show-status",
+      "--use-fake-device-for-media-stream",
+    ],
     // Playwright adds --no-sandbox on Linux unless told otherwise. CI configures the SUID sandbox
     // and sets LAZURIO_APP_E2E_OS_SANDBOX, so the operating system's sandbox is on there too.
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
@@ -270,6 +276,33 @@ describe("Lazurio App GEN4", () => {
     assert.isTrue(opened);
     const permission = await inRemotePage(`Notification.requestPermission()`);
     assert.strictEqual(permission, "denied");
+  });
+
+  it("refuses a remote page the microphone and says why beside the tabs, once", async () => {
+    const logged = outputLine("microphone refused");
+    const result = await inRemotePage(
+      `navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "granted", (error) => error.name)`,
+    );
+    assert.strictEqual(result, "NotAllowedError");
+    await logged;
+    const sentence = (): Promise<string | null> =>
+      app.evaluate(({ webContents }) => {
+        const strip = webContents
+          .getAllWebContents()
+          .find((contents) => contents.getURL().includes("view=tabs"));
+        return (
+          strip?.executeJavaScript(
+            `document.querySelector("[data-microphone]")?.textContent ?? null`,
+          ) ?? null
+        );
+      });
+    let shown: string | null = null;
+    for (let tries = 0; tries < 50 && shown === null; tries++) {
+      shown = await sentence();
+      if (shown === null) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.match(shown ?? "", /microphone|mikrofon/u);
+    assert.notMatch(shown ?? "", /settings in|Settings|Nastavení systému/u);
   });
 
   it("keeps foreign pages out of a remote page's frames, also loaded directly", async () => {

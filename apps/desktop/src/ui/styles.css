@@ -1063,6 +1063,19 @@ body {
   white-space: nowrap;
 }
 
+/* The microphone's sentence (main/PagePermissions.ts) says why in two lines, within the strip. */
+.tabs__note--wrap {
+  max-width: 440px;
+}
+
+.tabs__note--wrap .tabs__note-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 15px;
+  white-space: normal;
+}
+
 button.tabs__note-text {
   cursor: pointer;
 }

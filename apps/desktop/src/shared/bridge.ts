@@ -320,6 +320,9 @@ export interface TabsView {
   readonly canGoForward: boolean;
   // A download a page started, said in one sentence beside the tabs (main/Downloads.ts).
   readonly download?: DownloadNote;
+  // The front tab's page asked for the microphone, which the app gives no page
+  // (main/PagePermissions.ts).
+  readonly microphone?: true;
 }
 
 // A download as the strip says it: its file's name and the name of the folder it goes to, never a

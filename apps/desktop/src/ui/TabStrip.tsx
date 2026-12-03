@@ -92,6 +92,16 @@ function DownloadNote({
   );
 }
 
+// The sentence that the page in front asked for the microphone, which the app gives no page: two
+// lines at most, so the whole reason shows without a tooltip.
+function MicrophoneNote({ text }: { text: TabsText }) {
+  return (
+    <div className="tabs__note tabs__note--wrap" role="status" data-microphone="refused">
+      <span className="tabs__note-text">{text.microphone}</span>
+    </div>
+  );
+}
+
 // A press on a tab becomes a drag once the pointer has gone this far sideways, so a click with a
 // shaky hand stays a click.
 const DRAG_THRESHOLD = 4;
@@ -391,6 +401,7 @@ export function TabStrip() {
           );
         })}
       </div>
+      {view.microphone === true ? <MicrophoneNote text={text} /> : null}
       {view.download === undefined ? null : (
         <DownloadNote
           note={view.download}

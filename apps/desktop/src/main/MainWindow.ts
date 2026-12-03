@@ -40,6 +40,7 @@ import {
   type DownloadState,
 } from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
+import { MICROPHONE_NOTE_MS, noteMicrophone } from "./PagePermissions.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { destinationOf, isOrganizationHost } from "./Navigation.ts";
 import {
@@ -500,6 +501,11 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let downloadShown: DownloadShown | undefined;
   let downloadClears: Fiber.Fiber<void> | undefined;
   let nextDownload = 1;
+  // The sentence that the front tab's page asked for the microphone, which the app refuses every
+  // page (PagePermissions.ts): the tab it belongs to, when it goes, and the tabs that got it.
+  let microphoneTab: number | undefined;
+  let microphoneClears: Fiber.Fiber<void> | undefined;
+  let microphoneNoted: ReadonlySet<number> = new Set();
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
@@ -517,6 +523,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
       ...(download === undefined ? {} : { download }),
+      ...(microphoneTab !== undefined && microphoneTab === list?.active
+        ? { microphone: true as const }
+        : {}),
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -788,12 +797,37 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     );
   }
 
+  // A page asked for the microphone and the session refused it (Hardening.ts): its tab says so once,
+  // while it is in front, and the log names the host.
+  const microphoneRefused = (contents: Electron.WebContents) => {
+    runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
+    const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
+    if (tab === undefined) return;
+    const next = noteMicrophone(microphoneNoted, tab.id);
+    microphoneNoted = next.noted;
+    if (!next.show) return;
+    if (microphoneClears !== undefined) runFork(Fiber.interrupt(microphoneClears));
+    microphoneTab = tab.id;
+    publish();
+    microphoneClears = runFork(
+      Effect.sleep(Duration.millis(MICROPHONE_NOTE_MS)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            microphoneClears = undefined;
+            microphoneTab = undefined;
+            publish();
+          }),
+        ),
+      ),
+    );
+  };
+
   let first: Tab | undefined;
   if (firstAddress !== undefined) {
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
-    yield* hardenSession(remote.webContents.session);
+    yield* hardenSession(remote.webContents.session, microphoneRefused);
     // The app's own page in a tab's place while its page cannot show. It has the bridge, so it can
     // open the status column.
     waiting = yield* acquireView(viewOptions({ preload: options.preloadPath }));
