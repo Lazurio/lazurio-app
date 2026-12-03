@@ -21,8 +21,19 @@ export const MICROPHONE_NOTE_MS = 15_000;
 // included, leaves the sentence waiting.
 const MICROPHONE_NOTE_MIN_WIDTH = 480;
 
-export const roomForMicrophoneNote = (pageWidth: number): boolean =>
-  pageWidth >= MICROPHONE_NOTE_MIN_WIDTH;
+// The strip's height with the sentence's row: the tabs' 40 pixels and the row's 56 (MainWindow.ts,
+// styles.css). A window with less room below its top bar leaves the sentence waiting.
+export const TAB_STRIP_HEIGHT = 40;
+export const MICROPHONE_ROW_HEIGHT = 56;
+
+// Whether the whole row can show: a page at least MICROPHONE_NOTE_MIN_WIDTH wide, and room below the
+// top bar for the tabs and the whole row.
+export const roomForMicrophoneNote = (room: {
+  readonly pageWidth: number;
+  readonly heightBelowBar: number;
+}): boolean =>
+  room.pageWidth >= MICROPHONE_NOTE_MIN_WIDTH &&
+  room.heightBelowBar >= TAB_STRIP_HEIGHT + MICROPHONE_ROW_HEIGHT;
 
 // The sentences of one run of the app; nothing is kept beyond it. A sentence counts as told only
 // once it has shown for its whole time; until then it waits for its tab to be in front in a window

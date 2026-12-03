@@ -44,11 +44,13 @@ import {
   MICROPHONE_NOTE_MS,
   microphoneRefused as microphoneRefusedIn,
   noMicrophoneNotes,
+  MICROPHONE_ROW_HEIGHT,
   noteExpired,
   roomForMicrophoneNote,
   settleMicrophoneNotes,
   showsMicrophoneNote,
   tabClosed,
+  TAB_STRIP_HEIGHT,
   type MicrophoneNotes,
 } from "./PagePermissions.ts";
 import { tabTitleOf } from "./TabTitle.ts";
@@ -423,9 +425,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
 });
 
 // The strip of tabs over the page (#82, variant A): Back, Forward, Reload, the tabs and a new tab.
-const STRIP_HEIGHT = 40;
-// The row under the tabs for the microphone's sentence: three lines of 15 pixels and its padding.
-const MICROPHONE_ROW_HEIGHT = 56;
+const STRIP_HEIGHT = TAB_STRIP_HEIGHT;
 
 // What the strip asks for, decoded before it acts (every value from outside goes through Schema).
 const TabCommandSchema = Schema.Union([
@@ -517,8 +517,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // (PagePermissions.ts), and the timer of the one that shows.
   let microphoneNotes: MicrophoneNotes = noMicrophoneNotes;
   let microphoneClears: Fiber.Fiber<void> | undefined;
-  // The page's width at the last layout: none while the status column takes the whole window.
-  let pageWidthNow = 0;
+  // The room at the last layout: the page's width beside the status column, and the height below the
+  // top bar.
+  let roomNow = { pageWidth: 0, heightBelowBar: 0 };
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
@@ -582,7 +583,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const pageWidth = Math.max(0, width - column);
     // The microphone's sentence shows only where the person can see it (PagePermissions.ts), in a
     // row of its own under the tabs, across the strip's width.
-    pageWidthNow = pageWidth;
+    roomNow = { pageWidth, heightBelowBar: Math.max(0, height - bar) };
     const settled = settleMicrophoneNotes(microphoneNotes, seenTab());
     if (settled !== microphoneNotes) microphoneUpdate(settled);
     const stripWanted = showsMicrophoneNote(microphoneNotes)
@@ -821,11 +822,12 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     );
   }
 
-  // The tab in front, when the person can see the sentence: the window shown and not minimized, and
-  // the page beside the status column wide enough for the whole sentence. None otherwise.
+  // The tab in front, when the person can see the sentence: the window shown and not minimized, the
+  // page beside the status column wide enough and the window tall enough below its top bar for the
+  // whole row. None otherwise.
   const seenTab = (): number | undefined =>
     list !== undefined &&
-    roomForMicrophoneNote(pageWidthNow) &&
+    roomForMicrophoneNote(roomNow) &&
     window.isVisible() &&
     !window.isMinimized()
       ? list.active

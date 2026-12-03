@@ -24,10 +24,26 @@ describe("PagePermissions.asksForMicrophone", () => {
 });
 
 describe("PagePermissions.roomForMicrophoneNote", () => {
-  it("counts a page as having room only from the width the whole sentence fits in", () => {
-    for (const width of [0, 1, 12, 359, 479])
-      assert.isFalse(roomForMicrophoneNote(width), `${width}`);
-    for (const width of [480, 920, 1280]) assert.isTrue(roomForMicrophoneNote(width), `${width}`);
+  it("needs a page wide enough for the whole sentence", () => {
+    for (const pageWidth of [0, 1, 12, 359, 479]) {
+      assert.isFalse(roomForMicrophoneNote({ pageWidth, heightBelowBar: 600 }), `${pageWidth}`);
+    }
+    for (const pageWidth of [480, 920, 1280]) {
+      assert.isTrue(roomForMicrophoneNote({ pageWidth, heightBelowBar: 600 }), `${pageWidth}`);
+    }
+  });
+
+  it("needs room below the top bar for the tabs and the whole row", () => {
+    for (const heightBelowBar of [0, 40, 41, 95]) {
+      assert.isFalse(
+        roomForMicrophoneNote({ pageWidth: 920, heightBelowBar }),
+        `${heightBelowBar}`,
+      );
+    }
+    assert.isTrue(roomForMicrophoneNote({ pageWidth: 920, heightBelowBar: 96 }));
+    // A window 136 pixels tall with Agent Desktop's bar of 40 over it has just the room it needs.
+    assert.isTrue(roomForMicrophoneNote({ pageWidth: 920, heightBelowBar: 136 - 40 }));
+    assert.isFalse(roomForMicrophoneNote({ pageWidth: 920, heightBelowBar: 120 - 40 }));
   });
 });
 
