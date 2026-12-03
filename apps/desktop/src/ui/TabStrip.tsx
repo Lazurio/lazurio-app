@@ -92,12 +92,13 @@ function DownloadNote({
   );
 }
 
-// The sentence that the page in front asked for the microphone, which the app gives no page: two
-// lines at most, so the whole reason shows without a tooltip.
+// The sentence that the page in front asked for the microphone, which the app gives no page, in a
+// row of its own across the strip, which the main process makes room for. A window too narrow for
+// its lines scrolls the row, so the whole reason stays readable.
 function MicrophoneNote({ text }: { text: TabsText }) {
   return (
-    <div className="tabs__note tabs__note--wrap" role="status" data-microphone="refused">
-      <span className="tabs__note-text">{text.microphone}</span>
+    <div className="tabs-note-row" role="status" data-microphone="refused">
+      {text.microphone}
     </div>
   );
 }
@@ -309,115 +310,117 @@ export function TabStrip() {
     void command({ _tag: "Close", id });
   };
   return (
-    <div className="tabs">
-      <div className="tabs__nav">
-        <button
-          type="button"
-          className="tabs__icon"
-          aria-label={text.back}
-          data-action="tab-back"
-          disabled={!view.canGoBack}
-          onClick={() => void command({ _tag: "Back" })}
+    <>
+      <div className="tabs">
+        <div className="tabs__nav">
+          <button
+            type="button"
+            className="tabs__icon"
+            aria-label={text.back}
+            data-action="tab-back"
+            disabled={!view.canGoBack}
+            onClick={() => void command({ _tag: "Back" })}
+          >
+            <Icon name="back" />
+          </button>
+          <button
+            type="button"
+            className="tabs__icon"
+            aria-label={text.forward}
+            data-action="tab-forward"
+            disabled={!view.canGoForward}
+            onClick={() => void command({ _tag: "Forward" })}
+          >
+            <Icon name="forward" />
+          </button>
+          <button
+            type="button"
+            className="tabs__icon"
+            aria-label={text.reload}
+            data-action="tab-reload"
+            onClick={() => void command({ _tag: "Reload" })}
+          >
+            <Icon name="reload" />
+          </button>
+        </div>
+        <div
+          className="tabs__strip"
+          role="tablist"
+          aria-label={text.strip}
+          ref={strip}
+          onKeyDown={cancelOnEscape}
         >
-          <Icon name="back" />
-        </button>
-        <button
-          type="button"
-          className="tabs__icon"
-          aria-label={text.forward}
-          data-action="tab-forward"
-          disabled={!view.canGoForward}
-          onClick={() => void command({ _tag: "Forward" })}
-        >
-          <Icon name="forward" />
-        </button>
-        <button
-          type="button"
-          className="tabs__icon"
-          aria-label={text.reload}
-          data-action="tab-reload"
-          onClick={() => void command({ _tag: "Reload" })}
-        >
-          <Icon name="reload" />
-        </button>
-      </div>
-      <div
-        className="tabs__strip"
-        role="tablist"
-        aria-label={text.strip}
-        ref={strip}
-        onKeyDown={cancelOnEscape}
-      >
-        {view.tabs.map((tab) => {
-          const { app, place } = nameParts(tab.title, text);
-          const name = fullName(tab.title, text);
-          const active = tab.id === view.active;
-          return (
-            <div
-              key={tab.id}
-              className={`tabs__tab${active ? " is-active" : ""}`}
-              data-tab={tab.id}
-              onAuxClick={closeOnMiddle(tab.id)}
-              onMouseDown={(event) => {
-                // No autoscroll on a middle click.
-                if (event.button === 1) event.preventDefault();
-              }}
-              onPointerDown={startDrag(tab.id)}
-              onLostPointerCapture={(event) => {
-                if (drag.current?.pointerId === event.pointerId) endDrag();
-              }}
-              onClickCapture={(event) => {
-                if (!swallowClick.current) return;
-                swallowClick.current = false;
-                event.stopPropagation();
-                event.preventDefault();
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                className="tabs__main"
-                aria-selected={active}
-                aria-busy={tab.loading}
-                onClick={() => void command({ _tag: "Activate", id: tab.id })}
+          {view.tabs.map((tab) => {
+            const { app, place } = nameParts(tab.title, text);
+            const name = fullName(tab.title, text);
+            const active = tab.id === view.active;
+            return (
+              <div
+                key={tab.id}
+                className={`tabs__tab${active ? " is-active" : ""}`}
+                data-tab={tab.id}
+                onAuxClick={closeOnMiddle(tab.id)}
+                onMouseDown={(event) => {
+                  // No autoscroll on a middle click.
+                  if (event.button === 1) event.preventDefault();
+                }}
+                onPointerDown={startDrag(tab.id)}
+                onLostPointerCapture={(event) => {
+                  if (drag.current?.pointerId === event.pointerId) endDrag();
+                }}
+                onClickCapture={(event) => {
+                  if (!swallowClick.current) return;
+                  swallowClick.current = false;
+                  event.stopPropagation();
+                  event.preventDefault();
+                }}
               >
-                <span className="tabs__dot" data-loading={tab.loading} aria-hidden="true" />
-                <span className="tabs__title">
-                  <span className="tabs__app">{app}</span>
-                  {place === undefined ? null : <span className="tabs__place"> · {place}</span>}
-                </span>
-              </button>
-              {view.canClose ? (
                 <button
                   type="button"
-                  className="tabs__close"
-                  aria-label={text.close.replace("{title}", name)}
-                  onClick={() => void command({ _tag: "Close", id: tab.id })}
+                  role="tab"
+                  className="tabs__main"
+                  aria-selected={active}
+                  aria-busy={tab.loading}
+                  onClick={() => void command({ _tag: "Activate", id: tab.id })}
                 >
-                  <Icon name="close" size={14} />
+                  <span className="tabs__dot" data-loading={tab.loading} aria-hidden="true" />
+                  <span className="tabs__title">
+                    <span className="tabs__app">{app}</span>
+                    {place === undefined ? null : <span className="tabs__place"> · {place}</span>}
+                  </span>
                 </button>
-              ) : null}
-            </div>
-          );
-        })}
+                {view.canClose ? (
+                  <button
+                    type="button"
+                    className="tabs__close"
+                    aria-label={text.close.replace("{title}", name)}
+                    onClick={() => void command({ _tag: "Close", id: tab.id })}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        {view.download === undefined ? null : (
+          <DownloadNote
+            note={view.download}
+            text={text}
+            show={() => void command({ _tag: "ShowDownload" })}
+          />
+        )}
+        <button
+          type="button"
+          className="tabs__icon tabs__new"
+          aria-label={text.newTab}
+          data-action="tab-new"
+          onClick={() => void command({ _tag: "New" })}
+        >
+          <Icon name="plus" />
+        </button>
       </div>
       {view.microphone === true ? <MicrophoneNote text={text} /> : null}
-      {view.download === undefined ? null : (
-        <DownloadNote
-          note={view.download}
-          text={text}
-          show={() => void command({ _tag: "ShowDownload" })}
-        />
-      )}
-      <button
-        type="button"
-        className="tabs__icon tabs__new"
-        aria-label={text.newTab}
-        data-action="tab-new"
-        onClick={() => void command({ _tag: "New" })}
-      >
-        <Icon name="plus" />
-      </button>
-    </div>
+    </>
   );
 }

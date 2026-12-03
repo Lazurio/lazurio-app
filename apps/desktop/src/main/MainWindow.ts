@@ -40,7 +40,16 @@ import {
   type DownloadState,
 } from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
-import { MICROPHONE_NOTE_MS, noteMicrophone } from "./PagePermissions.ts";
+import {
+  MICROPHONE_NOTE_MS,
+  microphoneRefused as microphoneRefusedIn,
+  noMicrophoneNotes,
+  noteExpired,
+  showsMicrophoneNote,
+  tabActivated,
+  tabClosed,
+  type MicrophoneNotes,
+} from "./PagePermissions.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { destinationOf, isOrganizationHost } from "./Navigation.ts";
 import {
@@ -414,6 +423,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
 
 // The strip of tabs over the page (#82, variant A): Back, Forward, Reload, the tabs and a new tab.
 const STRIP_HEIGHT = 40;
+// The row under the tabs for the microphone's sentence: three lines of 15 pixels and its padding.
+const MICROPHONE_ROW_HEIGHT = 56;
 
 // What the strip asks for, decoded before it acts (every value from outside goes through Schema).
 const TabCommandSchema = Schema.Union([
@@ -501,11 +512,10 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let downloadShown: DownloadShown | undefined;
   let downloadClears: Fiber.Fiber<void> | undefined;
   let nextDownload = 1;
-  // The sentence that the front tab's page asked for the microphone, which the app refuses every
-  // page (PagePermissions.ts): the tab it belongs to, when it goes, and the tabs that got it.
-  let microphoneTab: number | undefined;
+  // The sentences that a tab's page asked for the microphone, which the app refuses every page
+  // (PagePermissions.ts), and the timer of the one that shows.
+  let microphoneNotes: MicrophoneNotes = noMicrophoneNotes;
   let microphoneClears: Fiber.Fiber<void> | undefined;
-  let microphoneNoted: ReadonlySet<number> = new Set();
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
@@ -523,9 +533,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
       ...(download === undefined ? {} : { download }),
-      ...(microphoneTab !== undefined && microphoneTab === list?.active
-        ? { microphone: true as const }
-        : {}),
+      ...(showsMicrophoneNote(microphoneNotes, list?.active) ? { microphone: true as const } : {}),
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -566,7 +574,11 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     local.setVisible(shown);
     local.setBounds({ x: 0, y: bar, width: column, height: height - bar });
     const pageWidth = Math.max(0, width - column);
-    const stripHeight = strip === undefined ? 0 : Math.min(STRIP_HEIGHT, height - bar);
+    // The microphone's sentence takes a row of its own under the tabs, across the strip's width.
+    const stripWanted = showsMicrophoneNote(microphoneNotes, list?.active)
+      ? STRIP_HEIGHT + MICROPHONE_ROW_HEIGHT
+      : STRIP_HEIGHT;
+    const stripHeight = strip === undefined ? 0 : Math.min(stripWanted, height - bar);
     strip?.setBounds({ x: column, y: bar, width: pageWidth, height: stripHeight });
     const top = bar + stripHeight;
     const page = { x: column, y: top, width: pageWidth, height: Math.max(0, height - top) };
@@ -577,6 +589,11 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // The front tab changed, or its page: the window shows it, the menu follows its history, Agent
   // Desktop learns its page (its offer to add the Environment) and the strip redraws.
   const frontChanged = () => {
+    if (list !== undefined) {
+      const next = tabActivated(microphoneNotes, list.active);
+      if (next !== microphoneNotes) microphoneChanged(next);
+      else layout();
+    }
     showFront();
     const shown = front();
     const contents = pageOf(shown);
@@ -598,6 +615,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // A tab leaves the window: its view, and its scope with its page and watch.
   const removeTab = (tab: Tab) => {
     tabs.delete(tab.id);
+    microphoneNotes = tabClosed(microphoneNotes, tab.id);
     window.contentView.removeChildView(tab.view);
     runFork(Scope.close(tab.scope, Exit.void));
   };
@@ -797,29 +815,36 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     );
   }
 
+  // The microphone's sentences changed: the strip redraws and its row opens or closes. A sentence
+  // that starts to show gets its timer; a later one replaces an earlier one's.
+  const microphoneChanged = (next: MicrophoneNotes) => {
+    const started = next.showing !== undefined && next.showing !== microphoneNotes.showing;
+    microphoneNotes = next;
+    if (started) {
+      const tab = next.showing;
+      if (microphoneClears !== undefined) runFork(Fiber.interrupt(microphoneClears));
+      microphoneClears = runFork(
+        Effect.sleep(Duration.millis(MICROPHONE_NOTE_MS)).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              microphoneClears = undefined;
+              if (tab !== undefined) microphoneChanged(noteExpired(microphoneNotes, tab));
+            }),
+          ),
+        ),
+      );
+    }
+    layout();
+    publish();
+  };
   // A page asked for the microphone and the session refused it (Hardening.ts): its tab says so once,
-  // while it is in front, and the log names the host.
+  // when it is in front, and the log names the host.
   const microphoneRefused = (contents: Electron.WebContents) => {
     runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
     const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
     if (tab === undefined) return;
-    const next = noteMicrophone(microphoneNoted, tab.id);
-    microphoneNoted = next.noted;
-    if (!next.show) return;
-    if (microphoneClears !== undefined) runFork(Fiber.interrupt(microphoneClears));
-    microphoneTab = tab.id;
-    publish();
-    microphoneClears = runFork(
-      Effect.sleep(Duration.millis(MICROPHONE_NOTE_MS)).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            microphoneClears = undefined;
-            microphoneTab = undefined;
-            publish();
-          }),
-        ),
-      ),
-    );
+    const next = microphoneRefusedIn(microphoneNotes, tab.id, list?.active);
+    if (next !== microphoneNotes) microphoneChanged(next);
   };
 
   let first: Tab | undefined;

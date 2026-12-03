@@ -285,22 +285,24 @@ describe("Lazurio App GEN4", () => {
     );
     assert.strictEqual(result, "NotAllowedError");
     await logged;
-    const sentence = (): Promise<string | null> =>
-      app.evaluate(({ webContents }) => {
-        const strip = webContents
-          .getAllWebContents()
-          .find((contents) => contents.getURL().includes("view=tabs"));
-        return (
-          strip?.executeJavaScript(
-            `document.querySelector("[data-microphone]")?.textContent ?? null`,
-          ) ?? null
-        );
-      });
-    let shown: string | null = null;
-    for (let tries = 0; tries < 50 && shown === null; tries++) {
-      shown = await sentence();
-      if (shown === null) await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    // The strip shows the sentence once the main process publishes it; the page waits for it.
+    const shown = await app.evaluate(({ webContents }) => {
+      const strip = webContents
+        .getAllWebContents()
+        .find((contents) => contents.getURL().includes("view=tabs"));
+      return (
+        strip?.executeJavaScript(`new Promise((resolve) => {
+          const read = () => document.querySelector("[data-microphone]")?.textContent ?? null;
+          if (read() !== null) return resolve(read());
+          const observer = new MutationObserver(() => {
+            if (read() === null) return;
+            observer.disconnect();
+            resolve(read());
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        })`) ?? null
+      );
+    });
     assert.match(shown ?? "", /microphone|mikrofon/u);
     assert.notMatch(shown ?? "", /settings in|Settings|Nastavení systému/u);
   });
