@@ -731,7 +731,7 @@ const cs: Text = {
       show: "Zobrazit ve složce",
     },
     microphone:
-      "Lazurio App této stránce mikrofon nedává a žádné nastavení to nezmění. Otevřete-li stránku i v prohlížeči, můžete ho použít tam.",
+      "Lazurio App této stránce mikrofon nepovoluje a žádné nastavení to nezmění. Pokud si ji můžete otevřít i v prohlížeči, půjde vám mikrofon tam.",
     apps: {
       apps: "Aplikace",
       settings: "Nastavení",
@@ -1115,7 +1115,7 @@ const en: Text = {
       show: "Show in folder",
     },
     microphone:
-      "Lazurio App gives this page no microphone, and no setting changes that. If you open the page in a browser too, you can use it there.",
+      "Lazurio App does not allow this page the microphone, and no setting changes that. If you can open the page in a browser too, you can use the microphone there.",
     apps: {
       apps: "Apps",
       settings: "Settings",

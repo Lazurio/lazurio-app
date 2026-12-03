@@ -15,15 +15,16 @@ export const asksForMicrophone = (permission: string, details: object): boolean 
 // How long the sentence stays once its tab is in front.
 export const MICROPHONE_NOTE_MS = 15_000;
 
-// The sentences of one run of the app; nothing is kept beyond it. A tab whose page was refused in
-// the background waits until it comes to the front, so no tab's sentence is spent unseen and no
-// tab takes another's.
+// The sentences of one run of the app; nothing is kept beyond it. A sentence counts as told only
+// once it has shown for its whole time; until then it waits for its tab to be in front in a window
+// the person sees, with room for the page. So no sentence is spent unseen, and no tab takes
+// another's.
 export interface MicrophoneNotes {
-  // Tabs refused while in the background, whose sentence has not shown yet.
+  // Tabs whose sentence waits to show.
   readonly waiting: ReadonlySet<number>;
-  // Tabs whose sentence has shown; they get no second one.
+  // Tabs whose sentence has shown for its whole time; they get no second one.
   readonly told: ReadonlySet<number>;
-  // The tab whose sentence shows now, while it is in front.
+  // The tab whose sentence shows now; the caller runs its timer.
   readonly showing: number | undefined;
 }
 
@@ -36,31 +37,39 @@ export const noMicrophoneNotes: MicrophoneNotes = {
 const without = (tabs: ReadonlySet<number>, tab: number): ReadonlySet<number> =>
   new Set([...tabs].filter((other) => other !== tab));
 
-// The tab's sentence shows now; the caller starts its timer.
-const show = (notes: MicrophoneNotes, tab: number): MicrophoneNotes => ({
-  waiting: without(notes.waiting, tab),
-  told: new Set([...notes.told, tab]),
-  showing: tab,
-});
+const withTab = (tabs: ReadonlySet<number>, tab: number): ReadonlySet<number> =>
+  new Set([...tabs, tab]);
 
-// A page in the tab was refused the microphone, with `active` in front.
+// The sentences after what the person can see changed. `seen` is the tab in front when the window is
+// visible, not minimized and has room for the page; none otherwise. A sentence that shows but can no
+// longer be seen waits again; the seen tab's waiting sentence shows.
+export const settleMicrophoneNotes = (
+  notes: MicrophoneNotes,
+  seen: number | undefined,
+): MicrophoneNotes => {
+  let next = notes;
+  if (next.showing !== undefined && next.showing !== seen) {
+    next = { ...next, waiting: withTab(next.waiting, next.showing), showing: undefined };
+  }
+  if (seen !== undefined && next.showing === undefined && next.waiting.has(seen)) {
+    next = { ...next, waiting: without(next.waiting, seen), showing: seen };
+  }
+  return next;
+};
+
+// A page in the tab was refused the microphone, with `seen` as in settleMicrophoneNotes.
 export const microphoneRefused = (
   notes: MicrophoneNotes,
   tab: number,
-  active: number | undefined,
+  seen: number | undefined,
 ): MicrophoneNotes => {
-  if (notes.told.has(tab) || notes.waiting.has(tab)) return notes;
-  if (tab === active) return show(notes, tab);
-  return { ...notes, waiting: new Set([...notes.waiting, tab]) };
+  if (notes.told.has(tab) || notes.waiting.has(tab) || notes.showing === tab) return notes;
+  return settleMicrophoneNotes({ ...notes, waiting: withTab(notes.waiting, tab) }, seen);
 };
 
-// A tab came to the front: its waiting sentence shows now.
-export const tabActivated = (notes: MicrophoneNotes, active: number): MicrophoneNotes =>
-  notes.waiting.has(active) ? show(notes, active) : notes;
-
-// The tab's sentence has shown long enough.
+// The tab's sentence has shown for its whole time: it is told.
 export const noteExpired = (notes: MicrophoneNotes, tab: number): MicrophoneNotes =>
-  notes.showing === tab ? { ...notes, showing: undefined } : notes;
+  notes.showing === tab ? { ...notes, told: withTab(notes.told, tab), showing: undefined } : notes;
 
 // The tab closed: nothing of it waits or shows.
 export const tabClosed = (notes: MicrophoneNotes, tab: number): MicrophoneNotes => ({
@@ -69,6 +78,5 @@ export const tabClosed = (notes: MicrophoneNotes, tab: number): MicrophoneNotes 
   showing: notes.showing === tab ? undefined : notes.showing,
 });
 
-// Whether the strip shows the sentence: only its own tab in front.
-export const showsMicrophoneNote = (notes: MicrophoneNotes, active: number | undefined): boolean =>
-  notes.showing !== undefined && notes.showing === active;
+// Whether the strip shows the sentence now.
+export const showsMicrophoneNote = (notes: MicrophoneNotes): boolean => notes.showing !== undefined;

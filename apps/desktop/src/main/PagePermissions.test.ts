@@ -5,8 +5,8 @@ import {
   microphoneRefused,
   noMicrophoneNotes,
   noteExpired,
+  settleMicrophoneNotes,
   showsMicrophoneNote,
-  tabActivated,
   tabClosed,
 } from "./PagePermissions.ts";
 
@@ -23,47 +23,59 @@ describe("PagePermissions.asksForMicrophone", () => {
 });
 
 describe("PagePermissions microphone notes", () => {
-  it("shows the front tab's sentence at once, and only once in a run", () => {
+  it("shows the seen tab's sentence at once, and only once it has shown for its whole time", () => {
     const shown = microphoneRefused(noMicrophoneNotes, 1, 1);
-    assert.isTrue(showsMicrophoneNote(shown, 1));
-    const expired = noteExpired(shown, 1);
-    assert.isFalse(showsMicrophoneNote(expired, 1));
-    const again = microphoneRefused(expired, 1, 1);
-    assert.isFalse(showsMicrophoneNote(again, 1));
+    assert.strictEqual(shown.showing, 1);
+    const told = noteExpired(shown, 1);
+    assert.isFalse(showsMicrophoneNote(told));
+    assert.strictEqual(microphoneRefused(told, 1, 1), told);
   });
 
   it("keeps a background tab's sentence until that tab comes to the front", () => {
     const waiting = microphoneRefused(noMicrophoneNotes, 2, 1);
-    assert.isFalse(showsMicrophoneNote(waiting, 1));
-    assert.isFalse(showsMicrophoneNote(waiting, 2));
+    assert.isFalse(showsMicrophoneNote(waiting));
     // Long after the request, the person comes back to the tab.
-    const back = tabActivated(waiting, 2);
-    assert.isTrue(showsMicrophoneNote(back, 2));
+    assert.strictEqual(settleMicrophoneNotes(waiting, 2).showing, 2);
     // A second request in the background before then gives no second sentence.
     assert.strictEqual(microphoneRefused(waiting, 2, 1), waiting);
   });
 
   it("never lets one tab's request take another's sentence", () => {
     const first = microphoneRefused(noMicrophoneNotes, 1, 1);
-    // A background tab asks while the front tab's sentence shows.
     const overlap = microphoneRefused(first, 2, 1);
-    assert.isTrue(showsMicrophoneNote(overlap, 1));
-    // The front tab's timer ends: the background tab still waits.
+    assert.strictEqual(overlap.showing, 1);
     const expired = noteExpired(overlap, 1);
-    assert.isFalse(showsMicrophoneNote(expired, 1));
-    const second = tabActivated(expired, 2);
-    assert.isTrue(showsMicrophoneNote(second, 2));
+    const second = settleMicrophoneNotes(expired, 2);
+    assert.strictEqual(second.showing, 2);
     // The first tab's old timer, ending late, leaves the second tab's sentence alone.
-    assert.isTrue(showsMicrophoneNote(noteExpired(second, 1), 2));
+    assert.strictEqual(noteExpired(second, 1).showing, 2);
     // Back on the first tab: it was told already.
-    assert.isFalse(showsMicrophoneNote(tabActivated(second, 1), 1));
+    assert.isFalse(showsMicrophoneNote(settleMicrophoneNotes(noteExpired(second, 2), 1)));
+  });
+
+  it("waits while nothing can be seen: no room for the page, a hidden or minimized window", () => {
+    // Refused while the status column takes the whole width: nothing to see, so it waits.
+    const unseen = microphoneRefused(noMicrophoneNotes, 1, undefined);
+    assert.isFalse(showsMicrophoneNote(unseen));
+    assert.isFalse(unseen.told.has(1));
+    // The window widens or the column closes: the sentence shows.
+    const shown = settleMicrophoneNotes(unseen, 1);
+    assert.strictEqual(shown.showing, 1);
+    // The column opens again before its time is up: it waits again, not told.
+    const hidden = settleMicrophoneNotes(shown, undefined);
+    assert.isFalse(showsMicrophoneNote(hidden));
+    assert.isFalse(hidden.told.has(1));
+    assert.isTrue(hidden.waiting.has(1));
+    // A timer of the hidden sentence, ending late, tells nothing.
+    assert.strictEqual(noteExpired(hidden, 1), hidden);
+    // Seen again: it shows for its whole time once more.
+    assert.strictEqual(settleMicrophoneNotes(hidden, 1).showing, 1);
   });
 
   it("forgets a closed tab", () => {
     const waiting = microphoneRefused(noMicrophoneNotes, 2, 1);
-    const closed = tabClosed(waiting, 2);
-    assert.isFalse(closed.waiting.has(2));
+    assert.isFalse(tabClosed(waiting, 2).waiting.has(2));
     const shown = microphoneRefused(noMicrophoneNotes, 1, 1);
-    assert.isFalse(showsMicrophoneNote(tabClosed(shown, 1), 1));
+    assert.isFalse(showsMicrophoneNote(tabClosed(shown, 1)));
   });
 });
