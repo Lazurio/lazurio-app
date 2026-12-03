@@ -15,6 +15,15 @@ export const asksForMicrophone = (permission: string, details: object): boolean 
 // How long the sentence stays once its tab is in front.
 export const MICROPHONE_NOTE_MS = 15_000;
 
+// The narrowest page the sentence counts as seen beside: the longest sentence (en, about 160
+// characters at 12 pixels, with the row's 12-pixel padding on each side) fits within the row's three
+// lines from here, with room for a wider font. A narrower page, the status column beside it
+// included, leaves the sentence waiting.
+const MICROPHONE_NOTE_MIN_WIDTH = 480;
+
+export const roomForMicrophoneNote = (pageWidth: number): boolean =>
+  pageWidth >= MICROPHONE_NOTE_MIN_WIDTH;
+
 // The sentences of one run of the app; nothing is kept beyond it. A sentence counts as told only
 // once it has shown for its whole time; until then it waits for its tab to be in front in a window
 // the person sees, with room for the page. So no sentence is spent unseen, and no tab takes
@@ -41,7 +50,8 @@ const withTab = (tabs: ReadonlySet<number>, tab: number): ReadonlySet<number> =>
   new Set([...tabs, tab]);
 
 // The sentences after what the person can see changed. `seen` is the tab in front when the window is
-// visible, not minimized and has room for the page; none otherwise. A sentence that shows but can no
+// visible, not minimized and the page has room for the sentence (roomForMicrophoneNote); none
+// otherwise. A sentence that shows but can no
 // longer be seen waits again; the seen tab's waiting sentence shows.
 export const settleMicrophoneNotes = (
   notes: MicrophoneNotes,

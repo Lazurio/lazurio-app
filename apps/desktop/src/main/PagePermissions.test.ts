@@ -5,6 +5,7 @@ import {
   microphoneRefused,
   noMicrophoneNotes,
   noteExpired,
+  roomForMicrophoneNote,
   settleMicrophoneNotes,
   showsMicrophoneNote,
   tabClosed,
@@ -19,6 +20,14 @@ describe("PagePermissions.asksForMicrophone", () => {
     assert.isFalse(asksForMicrophone("media", { mediaTypes: "audio" }));
     assert.isFalse(asksForMicrophone("notifications", { mediaTypes: ["audio"] }));
     assert.isFalse(asksForMicrophone("geolocation", {}));
+  });
+});
+
+describe("PagePermissions.roomForMicrophoneNote", () => {
+  it("counts a page as having room only from the width the whole sentence fits in", () => {
+    for (const width of [0, 1, 12, 359, 479])
+      assert.isFalse(roomForMicrophoneNote(width), `${width}`);
+    for (const width of [480, 920, 1280]) assert.isTrue(roomForMicrophoneNote(width), `${width}`);
   });
 });
 

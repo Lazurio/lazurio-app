@@ -45,6 +45,7 @@ import {
   microphoneRefused as microphoneRefusedIn,
   noMicrophoneNotes,
   noteExpired,
+  roomForMicrophoneNote,
   settleMicrophoneNotes,
   showsMicrophoneNote,
   tabClosed,
@@ -820,10 +821,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     );
   }
 
-  // The tab in front, when the person can see it: the window shown and not minimized, with room for
-  // the page beside the status column. None otherwise.
+  // The tab in front, when the person can see the sentence: the window shown and not minimized, and
+  // the page beside the status column wide enough for the whole sentence. None otherwise.
   const seenTab = (): number | undefined =>
-    list !== undefined && pageWidthNow > 0 && window.isVisible() && !window.isMinimized()
+    list !== undefined &&
+    roomForMicrophoneNote(pageWidthNow) &&
+    window.isVisible() &&
+    !window.isMinimized()
       ? list.active
       : undefined;
   // The microphone's sentences changed: the strip redraws. A sentence that starts to show gets its

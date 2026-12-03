@@ -1064,7 +1064,8 @@ body {
 }
 
 /* The microphone's sentence (main/PagePermissions.ts): a row across the strip under the tabs, as
-   tall as MICROPHONE_ROW_HEIGHT in MainWindow.ts. A narrower window scrolls it. */
+   tall as MICROPHONE_ROW_HEIGHT in MainWindow.ts. It shows only on a page as wide as
+   MICROPHONE_NOTE_MIN_WIDTH (main/PagePermissions.ts); the scroll is a fallback for a wider font. */
 .tabs-note-row {
   box-sizing: border-box;
   height: 56px;
