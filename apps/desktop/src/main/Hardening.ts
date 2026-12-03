@@ -15,6 +15,7 @@ import {
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
+import { asksForMicrophone } from "./PagePermissions.ts";
 
 // Pages hold no power (decision 0248). Every permission is refused unless a later decision names
 // it, no page opens a window of its own (a page of Lazurio opens a tab of the main window, #82),
@@ -107,9 +108,19 @@ export const localViews = (): ReadonlyArray<Electron.WebContents> =>
     .getAllWebContents()
     .filter((contents) => !contents.isDestroyed() && views.get(contents)?.shown.kind === "Local");
 
-export const hardenSession = (session: Electron.Session): Effect.Effect<void> =>
+// A remote session also tells who shows the page that asked for the microphone (PagePermissions.ts):
+// the request is refused all the same.
+export const hardenSession = (
+  session: Electron.Session,
+  microphoneRefused?: (contents: Electron.WebContents) => void,
+): Effect.Effect<void> =>
   Effect.sync(() => {
-    session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    session.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(false);
+      if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
+        microphoneRefused(contents);
+      }
+    });
     session.setPermissionCheckHandler(() => false);
     session.setDevicePermissionHandler(() => false);
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));

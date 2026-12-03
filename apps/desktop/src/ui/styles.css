@@ -1063,6 +1063,21 @@ body {
   white-space: nowrap;
 }
 
+/* The microphone's sentence (main/PagePermissions.ts): a row across the strip under the tabs, as
+   tall as MICROPHONE_ROW_HEIGHT in MainWindow.ts. It shows only on a page as wide as
+   MICROPHONE_NOTE_MIN_WIDTH (main/PagePermissions.ts); the scroll is a fallback for a wider font. */
+.tabs-note-row {
+  box-sizing: border-box;
+  height: 56px;
+  overflow-y: auto;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 15px;
+}
+
 button.tabs__note-text {
   cursor: pointer;
 }
