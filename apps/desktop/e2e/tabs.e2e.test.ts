@@ -514,6 +514,36 @@ describe("Lazurio App GEN4's tabs", () => {
     }
   });
 
+  // The copy buttons of the Environment's onboarding call
+  // navigator.clipboard.writeText. A page of Lazurio may write text to the clipboard after a click,
+  // as in a browser; reading the clipboard stays refused.
+  it("lets a page of Lazurio write text to the clipboard after a click, never read it", async () => {
+    await firstPageShown();
+    const outcome = await app.evaluate(async ({ BaseWindow, clipboard }) => {
+      const page = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().startsWith("https://launchpad."));
+      if (page === undefined) throw new Error("no Launchpad");
+      await clipboard.writeText("before");
+      page.webContents.focus();
+      const write = (await page.webContents.executeJavaScript(
+        `navigator.clipboard.writeText("gh auth login --hostname github.com").then(
+          () => "written", (error) => "refused " + error.name)`,
+        true,
+      )) as string;
+      const read = (await page.webContents.executeJavaScript(
+        `navigator.clipboard.readText().then(() => "read", (error) => "refused " + error.name)`,
+        true,
+      )) as string;
+      return { write, read, clipboard: await clipboard.readText() };
+    });
+    assert.deepStrictEqual(outcome, {
+      write: "written",
+      read: "refused NotAllowedError",
+      clipboard: "gh auth login --hostname github.com",
+    });
+  });
+
   it.effect("sends a foreign site to the system's browser and opens no tab for it", () =>
     withCommandKey(async (command) => {
       await press("1", [command]);

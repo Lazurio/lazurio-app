@@ -1,5 +1,22 @@
-// What the app tells a person about a permission it refuses a page (decision 0248: every
-// permission is refused, Hardening.ts). A page that asks for the microphone gets one sentence in a
+import { destinationOf } from "./Navigation.ts";
+
+// Which permission a page gets, and what the app tells a person about one it refuses (decision
+// 0248: every permission is refused, Hardening.ts, with one exception below).
+
+// The one permission a page gets: a page of Lazurio, in a tab's main frame, may write text to the
+// clipboard after a click, as in a browser, so its copy buttons work.
+// Reading the clipboard, a subframe, a page outside Lazurio (ADR 0002 point 1) and every other
+// permission stay refused.
+export const mayWriteClipboard = (
+  permission: string,
+  page: { readonly address: string | undefined; readonly isMainFrame: boolean },
+): boolean =>
+  permission === "clipboard-sanitized-write" &&
+  page.isMainFrame &&
+  page.address !== undefined &&
+  destinationOf(page.address)._tag === "Lazurio";
+
+// A page that asks for the microphone gets one sentence in a
 // row under the tabs saying that Lazurio App gives this page none, once per tab, so the person does
 // not look for it in settings that cannot change it.
 

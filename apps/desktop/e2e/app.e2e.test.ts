@@ -278,6 +278,15 @@ describe("Lazurio App GEN4", () => {
     assert.strictEqual(permission, "denied");
   });
 
+  // Only Lazurio's pages may write to the clipboard ; this test's page is no
+  // page of Lazurio, so a write after a click is refused like every other permission.
+  it("refuses a page outside Lazurio writing to the clipboard", async () => {
+    const write = await inRemotePage(
+      `navigator.clipboard.writeText("x").then(() => "written", (error) => "refused " + error.name)`,
+    );
+    assert.strictEqual(write, "refused NotAllowedError");
+  });
+
   it("refuses a remote page the microphone and says why beside the tabs, once", async () => {
     const logged = outputLine("microphone refused");
     const result = await inRemotePage(

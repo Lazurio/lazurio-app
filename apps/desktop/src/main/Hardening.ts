@@ -15,10 +15,10 @@ import {
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
-import { asksForMicrophone } from "./PagePermissions.ts";
+import { asksForMicrophone, mayWriteClipboard } from "./PagePermissions.ts";
 
 // Pages hold no power (decision 0248). Every permission is refused unless a later decision names
-// it, no page opens a window of its own (a page of Lazurio opens a tab of the main window, #82),
+// it (so far only a page of Lazurio writing text to the clipboard, PagePermissions.ts), no page opens a window of its own (a page of Lazurio opens a tab of the main window, #82),
 // every frame of a view stays on what the view is for (with GitHub's
 // sign-in of ADR 0002), and an address outside Lazurio goes to the system's browser.
 
@@ -116,12 +116,19 @@ export const hardenSession = (
 ): Effect.Effect<void> =>
   Effect.sync(() => {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
-      callback(false);
+      const address = "requestingUrl" in details ? details.requestingUrl : undefined;
+      const isMainFrame = "isMainFrame" in details && details.isMainFrame;
+      callback(mayWriteClipboard(permission, { address, isMainFrame }));
       if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
         microphoneRefused(contents);
       }
     });
-    session.setPermissionCheckHandler(() => false);
+    session.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) =>
+      mayWriteClipboard(permission, {
+        address: details.requestingUrl ?? requestingOrigin,
+        isMainFrame: details.isMainFrame,
+      }),
+    );
     session.setDevicePermissionHandler(() => false);
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
   });
