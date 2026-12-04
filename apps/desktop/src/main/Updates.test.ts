@@ -701,6 +701,10 @@ describe("Updates on Windows, installing at the next start", () => {
             assert.deepStrictEqual(JSON.parse(yield* fileSystem.readFileString(readyPath)), {
               version: "0.1.1",
             });
+            // The quit itself leaves the update alone, so a second before-quit does not try again;
+            // a quiet install still may take it.
+            assert.strictEqual(quitDecision("ready", true, updates.quitLeavesUpdate()), "quit");
+            assert.isFalse(updates.leftForPerson());
             assert.isFalse(yield* updates.installOnQuit);
             assert.isFalse(updater.calls.some((call) => call.startsWith("install ")));
             // The window's Restart still installs now and opens the new version.
@@ -968,6 +972,7 @@ describe("Updates after a quit could not install", () => {
             yield* updater.emit("update-downloaded", { version: "0.1.1" });
             yield* waitFor(updates, "ready");
             assert.isTrue(updates.leftForPerson());
+            assert.isTrue(updates.quitLeavesUpdate());
             assert.isFalse(yield* updates.installOnQuit);
             assert.deepStrictEqual(steps, ["stop", "restart"]);
             // A newer version is the person's update again.
@@ -975,6 +980,7 @@ describe("Updates after a quit could not install", () => {
             yield* updater.emit("update-downloaded", { version: "0.1.2" });
             yield* waitFor(updates, "ready");
             assert.isFalse(updates.leftForPerson());
+            assert.isFalse(updates.quitLeavesUpdate());
           }),
       );
     },

@@ -1240,8 +1240,8 @@ const program = Effect.gen(function* () {
   );
   yield* hooks.startGate;
   // Every quit while the program runs goes through its end (Lifecycle.beforeQuitStep): a
-  // downloaded update installs first, a quit while that install waits for the computer joins it
-  // (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
+  // downloaded update installs first (on Windows at the next start instead), a quit while an install
+  // waits for the computer joins it (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
   // once its installer started.
   const services = yield* Effect.context<never>();
   yield* Effect.acquireRelease(
@@ -1253,7 +1253,7 @@ const program = Effect.gen(function* () {
           Updates.quitDecision(
             updates.current().state.phase,
             Effect.runSyncWith(services)(deviceActivity.reachable),
-            updates.leftForPerson(),
+            updates.quitLeavesUpdate(),
           ),
         );
         if (step === "end-program") {

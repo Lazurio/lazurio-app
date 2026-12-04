@@ -127,8 +127,11 @@ export interface Updates {
   // before it stops anything. While an agent works or once the app is in use again it installs
   // nothing and the update stays ready; `true` when the app quits to install.
   readonly installQuietly: (stillQuiet: Effect.Effect<boolean>) => Effect.Effect<boolean>;
-  // Whether a quit leaves the ready update alone (quitDecision).
+  // Whether the ready update could not install before, so a quiet install leaves it alone.
   readonly leftForPerson: () => boolean;
+  // Whether a quit leaves the ready update alone (quitDecision): one that could not install
+  // before, and on Windows every one, which installs at the next start.
+  readonly quitLeavesUpdate: () => boolean;
   // The update that could not install, once per failure: the next start says so.
   readonly takeNotice: Effect.Effect<Option.Option<UpdateNotInstalled>>;
 }
@@ -577,6 +580,8 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     install,
     installQuietly,
     leftForPerson,
+    quitLeavesUpdate: () =>
+      latest.state.phase === "ready" && (options.installAtStart !== undefined || leftForPerson()),
     takeNotice: Effect.suspend(() => {
       if (Option.isNone(memory) || memory.value.noticed) return Effect.succeedNone;
       const { version, reason } = memory.value;
