@@ -375,6 +375,8 @@ export interface UpdatesText {
   readonly checking: string;
   readonly downloading: string;
   readonly ready: string;
+  // Windows, where a ready update installs at the next start (StartInstall.ts).
+  readonly readyAtStart: string;
   readonly install: string;
   readonly installing: string;
   // While the app cannot reach the Device helper (its connection was lost).
@@ -386,6 +388,7 @@ export interface UpdatesText {
   // administrator, or another failure. The window's Restart tries again.
   readonly readyNeedsAdministrator: string;
   readonly readyNotInstalled: string;
+  readonly readyNotInstalledAtStart: string;
   // Said once, at the next start.
   readonly noticeAdministrator: string;
   readonly noticeFailed: string;
@@ -519,6 +522,7 @@ const cs: Text = {
     checking: "Hledá novou verzi…",
     downloading: "Stahuje verzi {version}…",
     ready: `Verze {version} je připravená. Nainstaluje se, až ${APP_NAME} ukončíte, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
+    readyAtStart: `Verze {version} je připravená. Nainstaluje se při příštím spuštění ${APP_NAME}, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
     install: "Restartovat a aktualizovat",
     installing:
       "Instaluje verzi {version}. Pokud na počítači zrovna pracuje agent, počká, až skončí.",
@@ -528,6 +532,7 @@ const cs: Text = {
     failed: `Aktualizace se nepovedla. ${APP_NAME} to zkusí znovu za hodinu.`,
     readyNeedsAdministrator: `Verze {version} čeká na instalaci. Na tomto Macu ji musí povolit správce: požádejte toho, kdo váš Mac spravuje, a pak zvolte Restartovat a aktualizovat. Do té doby ji ${APP_NAME} při ukončení nezkouší.`,
     readyNotInstalled: `Verze {version} se při ukončení nenainstalovala. Zkuste Restartovat a aktualizovat; do té doby ji ${APP_NAME} při ukončení nezkouší.`,
+    readyNotInstalledAtStart: `Verze {version} se při spuštění nenainstalovala. Zkuste Restartovat a aktualizovat; do té doby ji ${APP_NAME} při spuštění nezkouší.`,
     noticeAdministrator: `Aktualizace na verzi {version} čeká: na tomto Macu ji musí povolit správce. Najdete ji ve stavu aplikace.`,
     noticeFailed: `Aktualizace na verzi {version} se nenainstalovala. Zkusit ji znovu můžete ve stavu aplikace.`,
     barAdministrator: "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
@@ -909,6 +914,7 @@ const en: Text = {
     checking: "Looking for a new version…",
     downloading: "Downloading version {version}…",
     ready: `Version {version} is ready. It installs when you quit ${APP_NAME}, or now with the button. Closing the window does not quit the app.`,
+    readyAtStart: `Version {version} is ready. It installs the next time ${APP_NAME} starts, or now with the button. Closing the window does not quit the app.`,
     install: "Restart and update",
     installing:
       "Installing version {version}. If an agent is working on the computer, it waits until the agent is done.",
@@ -918,6 +924,7 @@ const en: Text = {
     failed: `The update did not work. ${APP_NAME} tries again in an hour.`,
     readyNeedsAdministrator: `Version {version} is waiting to install. On this Mac an administrator has to allow it: ask whoever manages your Mac, then choose Restart and update. Until then ${APP_NAME} does not try it when you quit.`,
     readyNotInstalled: `Version {version} did not install when you quit. Try Restart and update; until then ${APP_NAME} does not try it when you quit.`,
+    readyNotInstalledAtStart: `Version {version} did not install when ${APP_NAME} started. Try Restart and update; until then ${APP_NAME} does not try it at a start.`,
     noticeAdministrator: `The update to version {version} is waiting: on this Mac an administrator has to allow it. You find it in the app's status.`,
     noticeFailed: `The update to version {version} did not install. You can try it again in the app's status.`,
     barAdministrator:

@@ -675,6 +675,45 @@ describe("Updates after the helpers stopped", () => {
   );
 });
 
+describe("Updates on Windows, installing at the next start", () => {
+  // StartInstall.ts installs the noted update before the window of the next start; a quit only quits.
+  it.effect("notes each downloaded update for the next start, and a quit installs nothing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const readyPath = (yield* Path.Path).join(directory, "update-ready.json");
+      const updater = fakeUpdater();
+      const { activity, state } = yield* fakeActivity;
+      state.idle = true;
+      state.reachable = true;
+      return yield* withUpdates(
+        { updater, activity, options: { installAtStart: { readyPath } } },
+        (updates) =>
+          Effect.gen(function* () {
+            assert.isTrue(updates.current().installsAtStart);
+            yield* updater.emit("update-available", { version: "0.1.1" });
+            yield* updater.emit("update-downloaded", {
+              version: "0.1.1",
+              downloadedFile: "C:/updater/pending/setup.exe",
+              files: [{ sha512: "c2hh" }],
+            });
+            yield* waitFor(updates, "ready");
+            assert.deepStrictEqual(JSON.parse(yield* fileSystem.readFileString(readyPath)), {
+              version: "0.1.1",
+              file: "C:/updater/pending/setup.exe",
+              sha512: "c2hh",
+            });
+            assert.isFalse(yield* updates.installOnQuit);
+            assert.isFalse(updater.calls.some((call) => call.startsWith("install ")));
+            // The window's Restart still installs now and opens the new version.
+            assert.isTrue(yield* updates.install);
+            assert.include(updater.calls, "install silent=true runAfter=true");
+          }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("Updates when the Device helper cannot be reached", () => {
   it.effect(
     "lets a quit end the app without installing or waiting, and installs once a stop is confirmed",

@@ -17,6 +17,7 @@ import type {
 } from "../shared/bridge.ts";
 import { DeviceActivity, type DeviceActivityShape } from "./DeviceActivity.ts";
 import { encodeMarker } from "./QuietInstall.ts";
+import { encodeReady } from "./StartInstall.ts";
 import { ElectronUpdater } from "./ElectronUpdater.ts";
 import {
   encodeSettings,
@@ -98,6 +99,9 @@ export interface UpdatesOptions {
   readonly stopHelpers: Effect.Effect<void>;
   // After a failed install, brings the stopped helpers back.
   readonly restartHelpers: Effect.Effect<void>;
+  // Windows: a ready update installs at the app's next start, before any window, and a quit only
+  // quits (StartInstall.ts). Each downloaded update is noted here for that start.
+  readonly installAtStart?: { readonly readyPath: string };
   // Whether a channel has a release, asked after a failed check: Some(false) only when its feed
   // confirms none (ReleaseFeed.channelHasRelease), none when that is not known.
   readonly channelHasRelease?: (channel: UpdateChannel) => Effect.Effect<Option.Option<boolean>>;
@@ -160,6 +164,14 @@ const decodeNotInstalled = Schema.decodeUnknownOption(Schema.fromJsonString(NotI
 
 // electron-updater's UpdateInfo, of which the updater reads only the version.
 const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }));
+// electron-updater's update-downloaded: the update's info and the file it saved.
+const decodeDownloaded = Schema.decodeUnknownOption(
+  Schema.Struct({
+    downloadedFile: Schema.String,
+    sha512: Schema.optional(Schema.String),
+    files: Schema.optional(Schema.Array(Schema.Struct({ sha512: Schema.optional(Schema.String) }))),
+  }),
+);
 
 const describe = (value: unknown): string =>
   value instanceof Error ? value.message : "electron-updater reported an error";
@@ -219,6 +231,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   }
   let latest: UpdatesStatus = {
     channel: settings.channel,
+    ...(options.installAtStart === undefined ? {} : { installsAtStart: true as const }),
     state: Option.match(off, {
       onNone: (): UpdateState => ({ phase: "idle" }),
       onSome: (reason): UpdateState => ({ phase: "off", reason }),
@@ -344,12 +357,30 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       );
     });
 
+  // The downloaded installer and its SHA-512 for the next start (StartInstall.READY_FILE); an event
+  // without them notes nothing, and that start does not install.
+  const noteReady = (version: string, info: unknown) =>
+    Effect.suspend(() => {
+      const installAtStart = options.installAtStart;
+      if (installAtStart === undefined) return Effect.void;
+      const downloaded = decodeDownloaded(info);
+      if (Option.isNone(downloaded)) return Effect.void;
+      const sha512 = downloaded.value.sha512 ?? downloaded.value.files?.[0]?.sha512;
+      if (sha512 === undefined) return Effect.void;
+      return fileSystem
+        .writeFileString(
+          installAtStart.readyPath,
+          encodeReady({ version, file: downloaded.value.downloadedFile, sha512 }),
+        )
+        .pipe(Effect.ignore);
+    });
   const onDownloaded = (info: unknown) =>
     Effect.suspend(() => {
       const version = decodeVersion(info);
       if (Option.isNone(version) || !offered(version.value.version))
         return setState({ phase: "idle" });
-      return setState({ phase: "ready", version: version.value.version }).pipe(
+      return noteReady(version.value.version, info).pipe(
+        Effect.andThen(setState({ phase: "ready", version: version.value.version })),
         Effect.andThen(
           Effect.logInfo("update ready").pipe(
             Effect.annotateLogs({ version: version.value.version }),
@@ -572,21 +603,25 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     }),
     // An install already under way stopped the helpers itself, so the quit joins it.
     installOnQuit: Effect.suspend(() =>
-      Option.isSome(attempt)
-        ? installWith(false)
-        : leftForPerson()
-          ? Effect.logInfo("the app quits without the update that did not install before").pipe(
-              Effect.as(false),
-            )
-          : activity.reachable.pipe(
-              Effect.flatMap((reachable) =>
-                reachable
-                  ? installWith(false)
-                  : Effect.logWarning(
-                      "the app quits without installing the update: the Device helper cannot be reached",
-                    ).pipe(Effect.as(false)),
+      options.installAtStart !== undefined && Option.isNone(attempt)
+        ? Effect.logInfo("the app quits; a ready update installs at its next start").pipe(
+            Effect.as(false),
+          )
+        : Option.isSome(attempt)
+          ? installWith(false)
+          : leftForPerson()
+            ? Effect.logInfo("the app quits without the update that did not install before").pipe(
+                Effect.as(false),
+              )
+            : activity.reachable.pipe(
+                Effect.flatMap((reachable) =>
+                  reachable
+                    ? installWith(false)
+                    : Effect.logWarning(
+                        "the app quits without installing the update: the Device helper cannot be reached",
+                      ).pipe(Effect.as(false)),
+                ),
               ),
-            ),
     ),
   };
   return updates;

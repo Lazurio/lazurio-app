@@ -44,12 +44,17 @@ export const updateLabel = (
     case "ready": {
       // A quit could not install it before: the window's Restart is the person's try again.
       const before = updates.notInstalled?.version === state.version ? updates.notInstalled : null;
+      const atStart = updates.installsAtStart === true;
       const template =
         before === null
-          ? text.ready
+          ? atStart
+            ? text.readyAtStart
+            : text.ready
           : before.reason === "administrator"
             ? text.readyNeedsAdministrator
-            : text.readyNotInstalled;
+            : atStart
+              ? text.readyNotInstalledAtStart
+              : text.readyNotInstalled;
       return { text: withVersion(template, state.version), canInstall: true, floor };
     }
     case "downloading":

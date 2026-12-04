@@ -136,6 +136,8 @@ export interface UpdatesStatus {
   readonly channel: UpdateChannelName;
   readonly state: UpdateState;
   readonly notInstalled?: UpdateNotInstalled;
+  // Windows: a ready update installs at the next start, not at a quit (StartInstall.ts).
+  readonly installsAtStart?: true;
 }
 
 // The channel of one Environment's agents to this computer, as the Device helper reports it.
