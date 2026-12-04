@@ -40,19 +40,6 @@ import {
   type DownloadState,
 } from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
-import {
-  MICROPHONE_NOTE_MS,
-  microphoneRefused as microphoneRefusedIn,
-  noMicrophoneNotes,
-  MICROPHONE_ROW_HEIGHT,
-  noteExpired,
-  roomForMicrophoneNote,
-  settleMicrophoneNotes,
-  showsMicrophoneNote,
-  tabClosed,
-  TAB_STRIP_HEIGHT,
-  type MicrophoneNotes,
-} from "./PagePermissions.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { destinationOf, isOrganizationHost } from "./Navigation.ts";
 import {
@@ -425,7 +412,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
 });
 
 // The strip of tabs over the page (#82, variant A): Back, Forward, Reload, the tabs and a new tab.
-const STRIP_HEIGHT = TAB_STRIP_HEIGHT;
+const STRIP_HEIGHT = 40;
 
 // What the strip asks for, decoded before it acts (every value from outside goes through Schema).
 const TabCommandSchema = Schema.Union([
@@ -513,13 +500,6 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let downloadShown: DownloadShown | undefined;
   let downloadClears: Fiber.Fiber<void> | undefined;
   let nextDownload = 1;
-  // The sentences that a tab's page asked for the microphone, which the app refuses every page
-  // (PagePermissions.ts), and the timer of the one that shows.
-  let microphoneNotes: MicrophoneNotes = noMicrophoneNotes;
-  let microphoneClears: Fiber.Fiber<void> | undefined;
-  // The room at the last layout: the page's width beside the status column, and the height below the
-  // top bar.
-  let roomNow = { pageWidth: 0, heightBelowBar: 0 };
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
@@ -537,7 +517,6 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
       ...(download === undefined ? {} : { download }),
-      ...(showsMicrophoneNote(microphoneNotes) ? { microphone: true as const } : {}),
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -566,9 +545,6 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   };
 
   const layout = () => {
-    // A page may still report a navigation while the window closes (a front tab's page that answers
-    // late): a destroyed window has nothing to lay out.
-    if (window.isDestroyed()) return;
     // The content view's own size: on Linux the menu bar takes part of the content size.
     const { width, height } = window.contentView.getBounds();
     const hasPage = list !== undefined;
@@ -581,15 +557,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     local.setVisible(shown);
     local.setBounds({ x: 0, y: bar, width: column, height: height - bar });
     const pageWidth = Math.max(0, width - column);
-    // The microphone's sentence shows only where the person can see it (PagePermissions.ts), in a
-    // row of its own under the tabs, across the strip's width.
-    roomNow = { pageWidth, heightBelowBar: Math.max(0, height - bar) };
-    const settled = settleMicrophoneNotes(microphoneNotes, seenTab());
-    if (settled !== microphoneNotes) microphoneUpdate(settled);
-    const stripWanted = showsMicrophoneNote(microphoneNotes)
-      ? STRIP_HEIGHT + MICROPHONE_ROW_HEIGHT
-      : STRIP_HEIGHT;
-    const stripHeight = strip === undefined ? 0 : Math.min(stripWanted, height - bar);
+    const stripHeight = strip === undefined ? 0 : Math.min(STRIP_HEIGHT, height - bar);
     strip?.setBounds({ x: column, y: bar, width: pageWidth, height: stripHeight });
     const top = bar + stripHeight;
     const page = { x: column, y: top, width: pageWidth, height: Math.max(0, height - top) };
@@ -600,7 +568,6 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // The front tab changed, or its page: the window shows it, the menu follows its history, Agent
   // Desktop learns its page (its offer to add the Environment) and the strip redraws.
   const frontChanged = () => {
-    layout();
     showFront();
     const shown = front();
     const contents = pageOf(shown);
@@ -622,7 +589,6 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // A tab leaves the window: its view, and its scope with its page and watch.
   const removeTab = (tab: Tab) => {
     tabs.delete(tab.id);
-    microphoneNotes = tabClosed(microphoneNotes, tab.id);
     window.contentView.removeChildView(tab.view);
     runFork(Scope.close(tab.scope, Exit.void));
   };
@@ -822,61 +788,12 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     );
   }
 
-  // The tab in front, when the person can see the sentence: the window shown and not minimized, the
-  // page beside the status column wide enough and the window tall enough below its top bar for the
-  // whole row. None otherwise.
-  const seenTab = (): number | undefined =>
-    list !== undefined &&
-    roomForMicrophoneNote(roomNow) &&
-    window.isVisible() &&
-    !window.isMinimized()
-      ? list.active
-      : undefined;
-  // The microphone's sentences changed: the strip redraws. A sentence that starts to show gets its
-  // timer; one that stops showing loses it, and waits again unless its time was up.
-  const microphoneUpdate = (next: MicrophoneNotes) => {
-    const before = microphoneNotes.showing;
-    microphoneNotes = next;
-    if (next.showing !== before) {
-      if (microphoneClears !== undefined) runFork(Fiber.interrupt(microphoneClears));
-      microphoneClears = undefined;
-      const tab = next.showing;
-      if (tab !== undefined) {
-        microphoneClears = runFork(
-          Effect.sleep(Duration.millis(MICROPHONE_NOTE_MS)).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                microphoneClears = undefined;
-                microphoneChanged(noteExpired(microphoneNotes, tab));
-              }),
-            ),
-          ),
-        );
-      }
-    }
-    publish();
-  };
-  // The same, and the strip's row opens or closes.
-  const microphoneChanged = (next: MicrophoneNotes) => {
-    if (next === microphoneNotes) return;
-    microphoneUpdate(next);
-    layout();
-  };
-  // A page asked for the microphone and the session refused it (Hardening.ts): its tab says so once,
-  // when it is in front, and the log names the host.
-  const microphoneRefused = (contents: Electron.WebContents) => {
-    runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
-    const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
-    if (tab === undefined) return;
-    microphoneChanged(microphoneRefusedIn(microphoneNotes, tab.id, seenTab()));
-  };
-
   let first: Tab | undefined;
   if (firstAddress !== undefined) {
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
-    yield* hardenSession(remote.webContents.session, microphoneRefused);
+    yield* hardenSession(remote.webContents.session);
     // The app's own page in a tab's place while its page cannot show. It has the bridge, so it can
     // open the status column.
     waiting = yield* acquireView(viewOptions({ preload: options.preloadPath }));
@@ -982,11 +899,6 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   layout();
   // The content view changes size with the window and, on Linux, when the menu bar appears.
   window.contentView.on("bounds-changed", layout);
-  // Whether the person sees the window decides whether the microphone's sentence shows or waits.
-  window.on("show", layout);
-  window.on("hide", layout);
-  window.on("minimize", layout);
-  window.on("restore", layout);
   for (const view of [local, waiting, strip, options.topBar?.view]) {
     if (view !== undefined) catchKeys(view.webContents);
   }
