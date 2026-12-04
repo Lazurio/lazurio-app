@@ -1,8 +1,9 @@
 # The update test from build N to N+1 on Windows (docs/adr/0005, point 9). It installs N for the
 # current user, leaves a marker in the app's data folder, starts N, waits for N's log line that the
-# update is ready, quits N as the tray's Quit does (a second start with --quit), waits until N+1
-# is the installed app, checks that the app stayed closed after the quit, starts N+1 and waits
-# until it has opened the key N sealed with DPAPI (KeystoreCheck.ts). The marker
+# update is ready, quits N as the tray's Quit does (a second start with --quit), opens the app
+# again 2 seconds later as a person told to "quit and reopen" does, waits until N+1 is the installed
+# app and the installer has started it by itself (Updates.relaunchAfterQuitInstall), and waits
+# until N+1 has opened the key N sealed with DPAPI (KeystoreCheck.ts). The marker
 # must survive. It then uninstalls the app, which removes the updater's cache and keeps the data
 # folder. It stops only the processes it started, by their PIDs.
 param(
@@ -73,24 +74,27 @@ try {
 
   # A closed window only hides the app in the notification area (Lifecycle.closeStep), so N quits
   # as with the tray's Quit: a second start with --quit asks the running app to quit, through
-  # before-quit, which installs the downloaded update; the app then stays closed (Updates.ts).
+  # before-quit, which installs the downloaded update with --force-run (Updates.ts).
   Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
   Wait-Until { $app.HasExited } 'N has exited'
+  # The person reopens the app 2 seconds after Quit: N starts while the installer runs, which closes
+  # it. Later the file may be missing for a while, and then the start fails; both happened in the trial of 4 December.
+  Start-Sleep -Seconds 2
+  try {
+    $reopened = Start-Process -FilePath $exe -PassThru
+    Write-Host "Reopened the app 2 s after the quit, PID $($reopened.Id)"
+  } catch {
+    Write-Host "Reopening 2 s after the quit found no app: $($_.Exception.Message)"
+  }
   Wait-Until { ((Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion) -like "$ExpectedVersion*" } 'N+1 is installed'
   Write-Host "Installed N+1: $((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion)"
 
-  # A quit means the app stays closed: nothing starts N+1 by itself.
-  Start-Sleep -Seconds 15
-  if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
-    throw 'N+1 started by itself after a quit.'
-  }
-  Write-Host 'The app stayed closed after the quit.'
-  $appN1 = Start-Process -FilePath $exe -PassThru `
-    -RedirectStandardOutput (Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n1.log') `
-    -RedirectStandardError (Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n1.err')
-  Write-Host "Started N+1, PID $($appN1.Id)"
+  # The installer the quit started opens N+1 by itself, whatever happened to the reopened N: nothing
+  # else starts the app in this test from here.
+  Wait-Until { & $checkIs $ExpectedVersion 'opened' } 'N+1, started by the installer, has opened the key N sealed'
+  if ($reopened -and -not $reopened.HasExited) { throw 'The N reopened during the install still runs.' }
+  Write-Host 'The installer opened N+1 by itself after the quit.'
 
-  Wait-Until { & $checkIs $ExpectedVersion 'opened' } 'N+1 has opened the key N sealed'
   Write-Host 'N+1 opened the key N sealed.'
 
   if (-not (Test-Path -LiteralPath $marker)) { throw 'The data folder lost its marker in the update.' }

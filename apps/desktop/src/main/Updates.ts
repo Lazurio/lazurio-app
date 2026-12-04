@@ -98,6 +98,10 @@ export interface UpdatesOptions {
   readonly stopHelpers: Effect.Effect<void>;
   // After a failed install, brings the stopped helpers back.
   readonly restartHelpers: Effect.Effect<void>;
+  // Whether the installer a quit starts opens the app again once it installed (Windows): it
+  // closes an instance the person reopened meanwhile, and a start while it replaces the files
+  // finds none. Asked when the quit installs; none means the app stays closed.
+  readonly relaunchAfterQuitInstall?: () => boolean;
   // Whether a channel has a release, asked after a failed check: Some(false) only when its feed
   // confirms none (ReleaseFeed.channelHasRelease), none when that is not known.
   readonly channelHasRelease?: (channel: UpdateChannel) => Effect.Effect<Option.Option<boolean>>;
@@ -113,10 +117,10 @@ export interface Updates {
   // The window's Restart: installs a downloaded update and starts the new version, `true` when the
   // app quits to install it, `false` when there is none or the install failed.
   readonly install: Effect.Effect<boolean>;
-  // The install of a quit: as `install`, but the app stays closed after it, and `false` at once
-  // while the Device helper cannot be reached, so the update stays downloaded for a later quit. A
-  // quit during an install joins that install. It leaves alone an update that could not install
-  // before (notInstalled) until the person asks again or a newer version is ready.
+  // The install of a quit: as `install`, opening the app again only on relaunchAfterQuitInstall;
+  // `false` at once while the Device helper cannot be reached. A quit during an install joins it.
+  // It leaves an update that could not install before (notInstalled) until the person asks again
+  // or a newer version is ready.
   readonly installOnQuit: Effect.Effect<boolean>;
   // The install while nobody uses the app on Windows (QuietInstall.ts): as the window's Restart, but
   // it asks the Device helper's lock once, and asks `stillQuiet` again once it holds it, right
@@ -376,8 +380,8 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     quietMarkerPath === undefined
       ? Effect.void
       : fileSystem.remove(quietMarkerPath, { force: true }).pipe(Effect.ignore);
-  // A quit installs and the app stays closed; only the window's Restart and a quiet install start
-  // the new version. A quiet install asks for the computer once instead of waiting for it.
+  // A quit installs and the app stays closed, except on Windows (relaunchAfterQuitInstall); the
+  // window's Restart and a quiet install start the new version. A quiet install asks for the computer once instead of waiting for it.
   const runInstall = (
     version: string,
     relaunch: boolean,
@@ -468,6 +472,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     }),
   );
   // A call that joins an install already under way keeps that install's relaunch.
+  const relaunchAfterQuit = () => options.relaunchAfterQuitInstall?.() ?? false;
   const installWith = (
     relaunch: boolean,
     stillQuiet: Option.Option<Effect.Effect<boolean>> = Option.none(),
@@ -573,7 +578,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     // An install already under way stopped the helpers itself, so the quit joins it.
     installOnQuit: Effect.suspend(() =>
       Option.isSome(attempt)
-        ? installWith(false)
+        ? installWith(relaunchAfterQuit())
         : leftForPerson()
           ? Effect.logInfo("the app quits without the update that did not install before").pipe(
               Effect.as(false),
@@ -581,7 +586,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
           : activity.reachable.pipe(
               Effect.flatMap((reachable) =>
                 reachable
-                  ? installWith(false)
+                  ? installWith(relaunchAfterQuit())
                   : Effect.logWarning(
                       "the app quits without installing the update: the Device helper cannot be reached",
                     ).pipe(Effect.as(false)),

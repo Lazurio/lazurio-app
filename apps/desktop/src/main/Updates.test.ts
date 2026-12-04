@@ -675,6 +675,57 @@ describe("Updates after the helpers stopped", () => {
   );
 });
 
+describe("Updates installing on quit", () => {
+  // On Windows the installer a quit starts closes an instance the person reopened meanwhile,
+  // and a start while it replaces the files finds none, so it opens the app again itself.
+  it.effect("opens the app again after a quit's install when asked to, and only then", () =>
+    Effect.forEach(
+      [
+        {
+          relaunch: true,
+          calls: ["install silent=true runAfter=true", "quitForUpdate relaunch=true"],
+        },
+        {
+          relaunch: false,
+          calls: ["install silent=true runAfter=false", "quitForUpdate relaunch=false"],
+        },
+      ],
+      ({ relaunch, calls }) =>
+        Effect.gen(function* () {
+          const updater = fakeUpdater();
+          const { activity, state } = yield* fakeActivity;
+          state.idle = true;
+          state.reachable = true;
+          return yield* withUpdates(
+            {
+              updater,
+              activity,
+              options: {
+                stopHelpers: Effect.void,
+                restartHelpers: Effect.void,
+                relaunchAfterQuitInstall: () => relaunch,
+              },
+            },
+            (updates) =>
+              Effect.gen(function* () {
+                yield* updater.emit("update-available", { version: "0.1.1" });
+                yield* updater.emit("update-downloaded", { version: "0.1.1" });
+                yield* waitFor(updates, "ready");
+                assert.isTrue(yield* updates.installOnQuit);
+                assert.deepStrictEqual(
+                  updater.calls.filter(
+                    (call) => call.startsWith("install ") || call.startsWith("quitForUpdate"),
+                  ),
+                  calls,
+                );
+              }),
+          );
+        }),
+      { discard: true },
+    ),
+  );
+});
+
 describe("Updates when the Device helper cannot be reached", () => {
   it.effect(
     "lets a quit end the app without installing or waiting, and installs once a stop is confirmed",

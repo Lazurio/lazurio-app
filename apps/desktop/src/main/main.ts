@@ -923,6 +923,9 @@ const program = Effect.gen(function* () {
       signal.addEventListener("abort", () => request.abort());
       request.end();
     }).pipe(Effect.timeout("30 seconds"));
+  // Windows ends the person's session (the main window's session-end): an install the quit starts
+  // then opens nothing again.
+  let sessionEnding = false;
   const updates = yield* Updates.make({
     appVersion: Electron.app.getVersion(),
     packaged: Electron.app.isPackaged,
@@ -942,6 +945,10 @@ const program = Effect.gen(function* () {
       if (!quitting) Electron.app.relaunch();
       Electron.app.exit(0);
     }),
+    // A person told to quit and reopen the app gets the new version even when the installer had to
+    // close the reopened one or the start found no file. Not on a Mac, where Squirrel works
+    // differently and this is not verified.
+    relaunchAfterQuitInstall: () => platform === "win32" && !sessionEnding,
     channelHasRelease: (channel) =>
       Option.isSome(feedRepository)
         ? ReleaseFeed.channelHasRelease(feedRepository.value, channel, githubGet)
@@ -1447,6 +1454,9 @@ const program = Effect.gen(function* () {
       },
       created: (window) => {
         mainWindow = Option.some(window);
+        window.on("session-end", () => {
+          sessionEnding = true;
+        });
         window.once("show", () => {
           mainShown = true;
         });
