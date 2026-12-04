@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1102,14 +1103,20 @@ const program = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  // The person's networks after each sign-in and at the start of a signed-in app, unless IT's policy
-  // or the person's setting names them. A new list starts the app again, fixed for its run.
+  // Each time the window's front page enters the Overview, one at most waiting: a moment for the
+  // directory to read the person's networks again (NetworkDirectory.entersOverview).
+  const overviewEntered = yield* Queue.sliding<void>(1);
+  let frontPage: string | undefined;
+  // The person's networks after each sign-in and at the start of a signed-in app, then again a few
+  // times while the Overview stores a new member's membership, unless IT's policy or the person's
+  // setting names them. A new list starts the app again, fixed for its run.
   if (joining.source === "lazurio-auth" || joining.source === "built-in") {
     yield* NetworkDirectory.follow({
       auth,
       savedPath: yield* savedDirectoryPath(),
       inUse: joining.directoryText,
       computer: NodeOS.hostname(),
+      overviewEntered: Stream.fromQueue(overviewEntered),
       onRead: (outcome) =>
         Effect.sync(() => {
           if (outcome.kind !== "not-read") needsSignIn = outcome.kind === "needs-sign-in";
@@ -1423,6 +1430,10 @@ const program = Effect.gen(function* () {
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {
         switches.pageShown(url);
+        if (NetworkDirectory.entersOverview(frontPage, url)) {
+          Queue.offerUnsafe(overviewEntered, undefined);
+        }
+        frontPage = url;
       },
       pageOutcome: (outcome) => {
         page = outcome;

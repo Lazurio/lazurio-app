@@ -14,6 +14,7 @@ import type {
   NetworkDirectoryError,
   SignedOutError,
 } from "./AuthClient.ts";
+import { OVERVIEW_HOST } from "./Navigation.ts";
 import * as TailnetDirectory from "./TailnetDirectory.ts";
 
 // The person's networks from Lazurio Auth (Auth's docs/network-directory-read.md, task 644): read
@@ -132,7 +133,11 @@ export interface ReadOptions {
   // How the latest read went: read, or the session lacks the directory's scope (a sign-in from
   // before the app asked for it) and the person must sign in again, or not read for another reason.
   readonly onRead: (outcome: ReadOutcome) => Effect.Effect<void>;
-  // Tests only: after each sign-in's read is handled.
+  // Each time the window's front page enters the Overview (entersOverview): a moment to read again.
+  readonly overviewEntered?: Stream.Stream<void>;
+  // Tests only: the waits of READ_AGAIN_AFTER.
+  readonly readAgainAfter?: ReadonlyArray<Duration.Input>;
+  // Tests only: after each read is handled.
   readonly handled?: Effect.Effect<void>;
 }
 
@@ -155,94 +160,135 @@ const outcomeOfError = (
   }
 };
 
-// Reads the person's networks at each sign-in and saves the list it routes when it differs, an empty
-// one too. A network without zones never keeps the others out (routed). A refusal, Auth out of
-// reach, a name twice or an address outside Lazurio's domains keeps the last list until the next
-// sign-in or start; never in a loop.
-export const follow = Effect.fn("NetworkDirectory.follow")(function* (options: ReadOptions) {
+// Reads again 1 and 10 minutes after a sign-in or start (each entry waits after the previous read):
+// a new member's membership reaches Auth only once the Overview, the window's first page, reads its
+// catalog (Auth's docs/native-environment-catalog.md).
+export const READ_AGAIN_AFTER: ReadonlyArray<Duration.Input> = ["1 minute", "9 minutes"];
+
+const isOverview = (address: string): boolean => {
+  const url = URL.parse(address);
+  return url !== null && url.protocol === "https:" && url.host === OVERVIEW_HOST;
+};
+
+// Whether the window's front page entering the Overview is a moment to read again: a Dashboard page
+// after a page that was not one, such as the Overview's sign-in at Lazurio Auth or an Environment.
+// The page decides nothing and nothing is read from it.
+export const entersOverview = (previous: string | undefined, next: string): boolean =>
+  isOverview(next) && (previous === undefined || !isOverview(previous));
+
+// One read of the person's networks, which saves the list it routes when it differs, an empty one
+// too. A network without zones never keeps the others out (routed). A refusal, Auth out of reach, a
+// name twice or an address outside Lazurio's domains keeps the last list. A read again after the
+// sign-in reports only a list it took: its failure is logged and leaves the window as it was.
+const readOnce = Effect.fn("NetworkDirectory.readOnce")(function* (
+  options: ReadOptions,
+  again: boolean,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* options.auth.changes.pipe(
-    Stream.filter((state) => state === "signedIn"),
-    Stream.runForEach(() =>
-      Effect.gen(function* () {
-        const networks = yield* options.auth.networks.pipe(
-          Effect.tapError((error) =>
-            Effect.logWarning("network directory not read", { reason: error.message }).pipe(
-              Effect.andThen(options.onRead(outcomeOfError(error))),
+  const report = (outcome: ReadOutcome) =>
+    again && outcome.kind !== "read" ? Effect.void : options.onRead(outcome);
+  const networks = yield* options.auth.networks.pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("network directory not read", { reason: error.message }).pipe(
+        Effect.andThen(report(outcomeOfError(error))),
+      ),
+    ),
+    Effect.option,
+  );
+  if (Option.isNone(networks)) return;
+  const repeated = twice(networks.value);
+  if (repeated.length > 0) {
+    yield* Effect.logWarning("network directory refused whole: a name twice", {
+      tailnets: repeated,
+    });
+    return yield* report(notRead("refused", { tailnets: repeated }));
+  }
+  const unsafe = networks.value.flatMap((network) => {
+    const reason = TailnetDirectory.addressRefusalOf(network);
+    return reason === undefined ? [] : [{ tailnet: network.tailnet, reason }];
+  });
+  if (unsafe.length > 0) {
+    yield* Effect.logWarning("network directory refused whole", { refused: unsafe });
+    return yield* report(notRead("refused", { tailnets: unsafe.map((entry) => entry.tailnet) }));
+  }
+  const routes = routed(networks.value);
+  if (routes.byControlServer.length > 0) {
+    yield* Effect.logInfo("network directory: routed by the control server's suffix", {
+      tailnets: routes.byControlServer,
+    });
+  }
+  if (routes.skipped.length > 0) {
+    yield* Effect.logWarning("network directory: left out, without zones", {
+      tailnets: routes.skipped,
+    });
+  }
+  if (routes.networks.length === 0) {
+    yield* Effect.logInfo("network directory: no network for this person");
+  }
+  const text = textOf(routes.networks);
+  const directory = yield* TailnetDirectory.fromText(text, options.computer).pipe(Effect.option);
+  if (Option.isNone(directory) || directory.value.refused.length > 0) {
+    const refused = Option.match(directory, {
+      onNone: () => [],
+      onSome: (value) => value.refused,
+    });
+    yield* Effect.logWarning("network directory refused whole", { refused });
+    return yield* report(notRead("refused", { tailnets: refused.map((entry) => entry.tailnet) }));
+  }
+  // The read counts as done only once the list is saved: a list that cannot be written is never
+  // used, so the window says the read failed and offers it again. The list goes to a file of its
+  // own first and then takes the old one's place, so a stop during the write leaves the last list
+  // whole (Lazurio/lazurio-app#213).
+  const saved = yield* readSaved(options.savedPath);
+  if (Option.isNone(saved) || saved.value !== text) {
+    const written = yield* Effect.gen(function* () {
+      const next = `${options.savedPath}.new`;
+      yield* fileSystem.makeDirectory(path.dirname(options.savedPath), { recursive: true });
+      yield* fileSystem.remove(next, { force: true });
+      yield* fileSystem.writeFileString(next, text);
+      yield* fileSystem.rename(next, options.savedPath);
+    }).pipe(
+      Effect.tapError((error) => Effect.logWarning("network directory not saved", error)),
+      Effect.option,
+    );
+    if (Option.isNone(written)) return yield* report(notRead("not-saved"));
+    yield* Effect.logInfo("network directory saved", {
+      tailnets: directory.value.tailnets.map((tailnet) => tailnet.tailnet),
+    });
+  }
+  yield* options.onRead({
+    kind: "read",
+    byControlServer: routes.byControlServer,
+    skipped: routes.skipped,
+  });
+  if (Option.isNone(options.inUse) || options.inUse.value !== text) yield* options.changed;
+});
+
+// Reads the person's networks at each sign-in and at the start of a signed-in app, then again after
+// READ_AGAIN_AFTER and whenever the window enters the Overview (options.overviewEntered), for as
+// long as the app stays signed in. A sign-out stops the reads again; a new sign-in starts them over.
+// Never in a loop: one read at a time, only at these moments.
+export const follow = Effect.fn("NetworkDirectory.follow")(function* (options: ReadOptions) {
+  const again = options.readAgainAfter ?? READ_AGAIN_AFTER;
+  const moments = options.auth.changes.pipe(
+    Stream.switchMap((state) =>
+      state === "signedIn"
+        ? Stream.concat(
+            Stream.succeed(false),
+            Stream.merge(
+              Stream.fromIterable(again).pipe(
+                Stream.mapEffect((wait) => Effect.as(Effect.sleep(wait), true)),
+              ),
+              (options.overviewEntered ?? Stream.never).pipe(Stream.as(true)),
             ),
-          ),
-          Effect.option,
-        );
-        if (Option.isNone(networks)) return;
-        const repeated = twice(networks.value);
-        if (repeated.length > 0) {
-          yield* Effect.logWarning("network directory refused whole: a name twice", {
-            tailnets: repeated,
-          });
-          return yield* options.onRead(notRead("refused", { tailnets: repeated }));
-        }
-        const unsafe = networks.value.flatMap((network) => {
-          const reason = TailnetDirectory.addressRefusalOf(network);
-          return reason === undefined ? [] : [{ tailnet: network.tailnet, reason }];
-        });
-        if (unsafe.length > 0) {
-          yield* Effect.logWarning("network directory refused whole", { refused: unsafe });
-          return yield* options.onRead(
-            notRead("refused", { tailnets: unsafe.map((entry) => entry.tailnet) }),
-          );
-        }
-        const routes = routed(networks.value);
-        if (routes.byControlServer.length > 0) {
-          yield* Effect.logInfo("network directory: routed by the control server's suffix", {
-            tailnets: routes.byControlServer,
-          });
-        }
-        if (routes.skipped.length > 0) {
-          yield* Effect.logWarning("network directory: left out, without zones", {
-            tailnets: routes.skipped,
-          });
-        }
-        if (routes.networks.length === 0) {
-          yield* Effect.logInfo("network directory: no network for this person");
-        }
-        const text = textOf(routes.networks);
-        const directory = yield* TailnetDirectory.fromText(text, options.computer).pipe(
-          Effect.option,
-        );
-        if (Option.isNone(directory) || directory.value.refused.length > 0) {
-          const refused = Option.match(directory, {
-            onNone: () => [],
-            onSome: (value) => value.refused,
-          });
-          yield* Effect.logWarning("network directory refused whole", { refused });
-          return yield* options.onRead(
-            notRead("refused", { tailnets: refused.map((entry) => entry.tailnet) }),
-          );
-        }
-        // The read counts as done only once the list is saved: a list that cannot be written is
-        // never used, so the window says the read failed and offers it again.
-        const saved = yield* readSaved(options.savedPath);
-        if (Option.isNone(saved) || saved.value !== text) {
-          const written = yield* Effect.gen(function* () {
-            yield* fileSystem.makeDirectory(path.dirname(options.savedPath), { recursive: true });
-            yield* fileSystem.writeFileString(options.savedPath, text);
-          }).pipe(
-            Effect.tapError((error) => Effect.logWarning("network directory not saved", error)),
-            Effect.option,
-          );
-          if (Option.isNone(written)) return yield* options.onRead(notRead("not-saved"));
-          yield* Effect.logInfo("network directory saved", {
-            tailnets: directory.value.tailnets.map((tailnet) => tailnet.tailnet),
-          });
-        }
-        yield* options.onRead({
-          kind: "read",
-          byControlServer: routes.byControlServer,
-          skipped: routes.skipped,
-        });
-        if (Option.isNone(options.inUse) || options.inUse.value !== text) yield* options.changed;
-      }).pipe(Effect.andThen(options.handled ?? Effect.void)),
+          )
+        : Stream.empty,
+    ),
+  );
+  yield* moments.pipe(
+    Stream.runForEach((readAgain) =>
+      readOnce(options, readAgain).pipe(Effect.andThen(options.handled ?? Effect.void)),
     ),
     Effect.forkScoped,
   );

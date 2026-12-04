@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -17,7 +18,10 @@ import {
 } from "./AuthClient.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import {
+  entersOverview,
   follow,
+  READ_AGAIN_AFTER,
+  type ReadOptions,
   readSaved,
   type ReadOutcome,
   restartWhenIdle,
@@ -115,6 +119,7 @@ const withFollow = <E>(
     // Waits until the read after the latest sign-in is handled.
     readonly handled: Effect.Effect<void>;
   }) => Effect.Effect<void, E, FileSystem.FileSystem>,
+  extra: Pick<ReadOptions, "overviewEntered" | "readAgainAfter"> = {},
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -137,6 +142,7 @@ const withFollow = <E>(
         changes += 1;
       }),
       handled: Queue.offer(done, undefined).pipe(Effect.asVoid),
+      ...extra,
     });
     yield* test({
       auth,
@@ -533,5 +539,125 @@ describe("NetworkDirectory.restartWhenIdle", () => {
       yield* Fiber.join(fiber);
       assert.strictEqual(restarts, 1);
     }),
+  );
+});
+
+describe("NetworkDirectory.entersOverview", () => {
+  it("is the Overview's page after a page that was not one", () => {
+    const overview = "https://dashboard.lazurio.ai/";
+    assert.isTrue(entersOverview(undefined, overview));
+    assert.isTrue(entersOverview("https://auth.lazurio.ai/realms/workspace/protocol", overview));
+    assert.isTrue(
+      entersOverview("https://launchpad.a.b.lazurio.io/", "https://dashboard.lazurio.ai/x"),
+    );
+    // Moving within the Overview, or anywhere else, is no new moment.
+    assert.isFalse(entersOverview(overview, "https://dashboard.lazurio.ai/organizations"));
+    assert.isFalse(entersOverview(overview, "https://auth.lazurio.ai/realms/workspace"));
+    // Only the Overview itself over HTTPS, never a look-alike.
+    assert.isFalse(entersOverview(undefined, "http://dashboard.lazurio.ai/"));
+    assert.isFalse(entersOverview(undefined, "https://dashboard.lazurio.ai.example.com/"));
+    assert.isFalse(entersOverview(undefined, "https://dashboard.lazurio.ai:8443/"));
+    assert.isFalse(entersOverview(undefined, "not an address"));
+  });
+
+  it("reads again 1 and 10 minutes after a sign-in", () => {
+    assert.deepStrictEqual(READ_AGAIN_AFTER, ["1 minute", "9 minutes"]);
+  });
+});
+
+describe("NetworkDirectory.follow, reading again", () => {
+  // A new member's membership reaches Auth only once the Overview reads its catalog, a moment after
+  // the app's own sign-in: the first read finds nothing, a later one their Organization's network.
+  it.effect("takes the network that a read again finds after the sign-in's read found none", () => {
+    const answers: Array<ReadonlyArray<DirectoryNetwork>> = [[], [EXAMPLE]];
+    return withFollow(
+      () => Effect.succeed(answers.shift() ?? [EXAMPLE]),
+      Option.some(textOf([])),
+      ({ auth, reads, savedPath, changes, handled }) =>
+        Effect.gen(function* () {
+          yield* auth.signIn;
+          yield* handled;
+          assert.strictEqual(changes(), 0);
+          yield* TestClock.adjust("1 minute");
+          yield* handled;
+          assert.strictEqual(reads(), 2);
+          assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([EXAMPLE])));
+          assert.strictEqual(changes(), 1);
+          yield* TestClock.adjust("9 minutes");
+          yield* handled;
+          assert.strictEqual(reads(), 3);
+          // No more reads after the last wait, until the next sign-in or start.
+          yield* TestClock.adjust("1 hour");
+          assert.strictEqual(reads(), 3);
+        }),
+    );
+  });
+
+  it.effect("reads again each time the window enters the Overview while signed in", () =>
+    Effect.gen(function* () {
+      const entered = yield* Queue.unbounded<void>();
+      yield* withFollow(
+        () => Effect.succeed([EXAMPLE]),
+        Option.some(textOf([EXAMPLE])),
+        ({ auth, reads, signOut, handled }) =>
+          Effect.gen(function* () {
+            yield* auth.signIn;
+            yield* handled;
+            yield* Queue.offer(entered, undefined);
+            yield* handled;
+            assert.strictEqual(reads(), 2);
+            // Signed out, an entry reads nothing, and neither do the waits.
+            yield* signOut;
+            yield* Queue.offer(entered, undefined);
+            yield* TestClock.adjust("10 minutes");
+            assert.strictEqual(reads(), 2);
+          }),
+        { overviewEntered: Stream.fromQueue(entered) },
+      );
+    }),
+  );
+
+  // A read again is a second chance, not news: Auth out of reach then must not tell the person that
+  // their networks could not be read, after the sign-in's read took them.
+  it.effect("reports only a list a read again took, never its failure", () => {
+    const answers: Array<Effect.Effect<ReadonlyArray<DirectoryNetwork>, NetworkDirectoryError>> = [
+      Effect.succeed([EXAMPLE]),
+      Effect.fail(new NetworkDirectoryError({ reason: "unavailable", status: 503 })),
+      Effect.succeed([EXAMPLE, OTHER]),
+    ];
+    return withFollow(
+      () => answers.shift() ?? Effect.die("no more answers"),
+      Option.some(textOf([EXAMPLE])),
+      ({ auth, outcomes, changes, handled }) =>
+        Effect.gen(function* () {
+          yield* auth.signIn;
+          yield* handled;
+          yield* TestClock.adjust("1 minute");
+          yield* handled;
+          assert.deepStrictEqual(kinds(outcomes), ["read"]);
+          yield* TestClock.adjust("9 minutes");
+          yield* handled;
+          assert.deepStrictEqual(kinds(outcomes), ["read", "read"]);
+          assert.strictEqual(changes(), 1);
+        }),
+    );
+  });
+
+  it.effect("saves through a file of its own that takes the old list's place", () =>
+    withFollow(
+      () => Effect.succeed([EXAMPLE]),
+      Option.none(),
+      ({ auth, savedPath, handled }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          // A file left by a stop during an earlier write is replaced, not appended to.
+          yield* fileSystem.writeFileString(`${savedPath}.new`, "left over");
+          yield* fileSystem.writeFileString(savedPath, textOf([OTHER]));
+          yield* auth.signIn;
+          yield* handled;
+          assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([EXAMPLE])));
+          assert.isFalse(yield* fileSystem.exists(`${savedPath}.new`));
+        }),
+    ),
   );
 });
