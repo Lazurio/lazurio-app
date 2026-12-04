@@ -41,6 +41,7 @@ pub mod lazurio {
 pub mod channel;
 pub mod device;
 pub mod engine;
+pub mod engine_log;
 pub mod guard;
 pub mod history;
 pub mod lock;

@@ -114,7 +114,7 @@ impl Engine {
             .envs(spec.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -146,6 +146,7 @@ impl Engine {
         let missing = || io::Error::other("the engine's pipes are missing");
         let stdin = engine.child.stdin.take().ok_or_else(missing)?;
         let stdout = engine.child.stdout.take().ok_or_else(missing)?;
+        let stderr = engine.child.stderr.take().ok_or_else(missing)?;
         let (input, inbox) = mpsc::channel();
         // Its own writer, so an engine that reads slowly never stalls the session.
         thread::Builder::new()
@@ -154,6 +155,11 @@ impl Engine {
         thread::Builder::new()
             .name("lazurio-engine-out".to_owned())
             .spawn(move || read_lines(stdout, &outbox))?;
+        // The engine's diagnostics reach the app's log only in their safe form (`engine_log`); the
+        // pipe is read to its end, so a full pipe never stalls the engine.
+        thread::Builder::new()
+            .name("lazurio-engine-err".to_owned())
+            .spawn(move || crate::engine_log::forward(stderr, &mut io::stderr()))?;
         engine.input = Some(input);
         Ok(engine)
     }
