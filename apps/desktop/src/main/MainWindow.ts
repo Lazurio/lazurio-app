@@ -545,6 +545,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   };
 
   const layout = () => {
+    // A page may still report a navigation while the window closes (a front tab's page that answers
+    // late): a destroyed window has nothing to lay out.
+    if (window.isDestroyed()) return;
     // The content view's own size: on Linux the menu bar takes part of the content size.
     const { width, height } = window.contentView.getBounds();
     const hasPage = list !== undefined;
