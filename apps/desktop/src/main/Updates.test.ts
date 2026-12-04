@@ -676,7 +676,7 @@ describe("Updates after the helpers stopped", () => {
 });
 
 describe("Updates on Windows, installing at the next start", () => {
-  // StartInstall.ts installs the noted update before the window of the next start; a quit only quits.
+  // StartInstall.ts installs the noted version before the window of the next start; a quit only quits.
   it.effect("notes each downloaded update for the next start, and a quit installs nothing", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -695,13 +695,11 @@ describe("Updates on Windows, installing at the next start", () => {
             yield* updater.emit("update-downloaded", {
               version: "0.1.1",
               downloadedFile: "C:/updater/pending/setup.exe",
-              files: [{ sha512: "c2hh" }],
             });
             yield* waitFor(updates, "ready");
+            // Only the version: the start asks electron-updater for its checked file.
             assert.deepStrictEqual(JSON.parse(yield* fileSystem.readFileString(readyPath)), {
               version: "0.1.1",
-              file: "C:/updater/pending/setup.exe",
-              sha512: "c2hh",
             });
             assert.isFalse(yield* updates.installOnQuit);
             assert.isFalse(updater.calls.some((call) => call.startsWith("install ")));
