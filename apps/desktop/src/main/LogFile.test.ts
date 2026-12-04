@@ -90,6 +90,64 @@ const inFolder = (test: (folder: string) => void) => {
 };
 
 describe("LogFile.lineWriter", () => {
+  // The Device helper's line for a failed tool call (helpers/device/src/tool_failure.rs): its code
+  // goes under `error`, since every `code=` here is a sign-in's code and is hidden. Written through
+  // the real log, every engine code and delivery stays readable.
+  it("keeps the Device helper's failed tool call lines whole, every code and delivery", () => {
+    const codes = [
+      "PERM_DENIED",
+      "ELEMENT_NOT_FOUND",
+      "APP_NOT_FOUND",
+      "ACTION_FAILED",
+      "ACTION_NOT_SUPPORTED",
+      "STALE_REF",
+      "AMBIGUOUS_TARGET",
+      "WINDOW_NOT_FOUND",
+      "PLATFORM_NOT_SUPPORTED",
+      "TIMEOUT",
+      "INVALID_ARGS",
+      "NOTIFICATION_NOT_FOUND",
+      "SNAPSHOT_NOT_FOUND",
+      "SANDBOX_NOT_FOUND",
+      "POLICY_DENIED",
+      "APP_UNRESPONSIVE",
+      "INTERNAL",
+      "other",
+    ];
+    const deliveries = [
+      "unknown",
+      "not_delivered",
+      "delivery_uncertain",
+      "delivered_unverified",
+      "delivered_verified",
+      "other",
+    ];
+    const lines = [
+      ...codes.flatMap((code) =>
+        deliveries.map(
+          (delivery) =>
+            `[lazurio-device] engine: tool call failed: tool=desktop_dismiss_all_notifications error=${code} delivery=${delivery}`,
+        ),
+      ),
+      "[lazurio-device] engine: tool call failed: tool=other error=other delivery=unknown",
+      "[lazurio-device] engine: 40 more failed tool calls were not written",
+      "[lazurio-device] engine: agent-desktop mcp: tool=screenshot level=WARN module=agent_desktop_macos::system::screenshot codes=TIMEOUT,STALE_REF",
+    ];
+    inFolder((folder) => {
+      const log = rotatingLog(folder);
+      for (const line of lines) log.write(`${line}\n`);
+      assert.strictEqual(
+        NodeFS.readFileSync(log.file, "utf8"),
+        lines.map((line) => `${line}\n`).join(""),
+      );
+    });
+    // Why the key is not `code`: the log hides a sign-in's code, whatever follows it.
+    assert.strictEqual(
+      redact("engine: tool call failed: tool=desktop_click code=SNAPSHOT_NOT_FOUND"),
+      "engine: tool call failed: tool=desktop_click code=<redacted>",
+    );
+  });
+
   it("redacts a secret split across writes, as the file holds it", () => {
     inFolder((folder) => {
       const log = rotatingLog(folder);
