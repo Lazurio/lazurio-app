@@ -46,14 +46,18 @@ pub fn safe_line(line: &str) -> Option<&str> {
     if line.len() > MAX_LINE {
         return None;
     }
-    let rest = line.strip_prefix(PREFIX)?;
-    let mut words = rest.split(' ');
-    let tool = words.next()?.strip_prefix("tool=")?;
-    if !is_tool(tool) {
+    let words: Vec<&str> = line.strip_prefix(PREFIX)?.split(' ').collect();
+    let first = words.first()?.strip_prefix("tool=")?;
+    // The engine writes the tool's catalog path with its words joined by spaces (`skills get`):
+    // the path runs up to the first word of the record.
+    let record_at = words.iter().position(|word| starts_record(word))?;
+    let tool: Vec<&str> = std::iter::once(first)
+        .chain(words[1..record_at].iter().copied())
+        .collect();
+    if tool.len() > MAX_TOOL_WORDS || !tool.iter().all(|word| is_tool_word(word)) {
         return None;
     }
-    let words: Vec<&str> = words.collect();
-    let fits = match words.as_slice() {
+    let fits = match &words[record_at..] {
         [more] => more.strip_prefix("more=").is_some_and(is_count),
         ["panic", at] => at.strip_prefix("at=").is_some_and(is_source_place),
         [level, module] => is_level(level) && is_module(module),
@@ -63,16 +67,23 @@ pub fn safe_line(line: &str) -> Option<&str> {
     fits.then_some(line)
 }
 
-/// A tool's catalog path: lower-case words of letters, digits and `_`, joined by `.` or `/`.
-fn is_tool(tool: &str) -> bool {
-    !tool.is_empty()
-        && tool.len() <= 64
-        && tool.split(['.', '/']).all(|word| {
-            !word.is_empty()
-                && word
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        })
+/// A catalog path has at most this many words (`sandbox exec`, `skills get`).
+const MAX_TOOL_WORDS: usize = 4;
+
+/// Where the record after the tool's path begins.
+fn starts_record(word: &str) -> bool {
+    word == "panic" || word.starts_with("level=") || word.starts_with("more=")
+}
+
+/// One word of a catalog path: a command's name, in lower-case letters, digits and hyphens
+/// (`set-value`, `clipboard-set`). Nothing that could be a path, a file name or a title.
+fn is_tool_word(word: &str) -> bool {
+    let mut bytes = word.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && word.len() <= 32
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn is_count(count: &str) -> bool {
@@ -211,10 +222,16 @@ mod tests {
         for line in ENGINE_LINES {
             assert_eq!(safe_line(line), Some(line), "{line}");
         }
-        assert_eq!(
-            safe_line("agent-desktop mcp: tool=desktop/window_list level=INFO module=other"),
-            Some("agent-desktop mcp: tool=desktop/window_list level=INFO module=other")
-        );
+        // Catalog paths of the pinned engine: nested commands, joined by spaces, and hyphenated ones.
+        for line in [
+            "agent-desktop mcp: tool=skills get level=WARN module=agent_desktop_core::commands::skills",
+            "agent-desktop mcp: tool=sandbox exec panic at=crates/core/src/commands/sandbox.rs",
+            "agent-desktop mcp: tool=set-value level=ERROR module=agent_desktop_core::actions codes=STALE_REF",
+            "agent-desktop mcp: tool=clipboard-set more=3",
+            "agent-desktop mcp: tool=click level=INFO module=other",
+        ] {
+            assert_eq!(safe_line(line), Some(line), "{line}");
+        }
         assert_eq!(
             safe_line("agent-desktop mcp: tool=screenshot more=5\r"),
             Some("agent-desktop mcp: tool=screenshot more=5")
@@ -240,6 +257,13 @@ mod tests {
             "agent-desktop mcp: tool=screenshot more=1234567",
             // A tool that is not a catalog path, or text before or after the record.
             "agent-desktop mcp: tool=Jana's level=WARN module=other",
+            "agent-desktop mcp: tool=jana Novak level=WARN module=other",
+            "agent-desktop mcp: tool=open /Users/jana/Taxes.pdf level=WARN module=other",
+            "agent-desktop mcp: tool=open taxes.pdf level=WARN module=other",
+            "agent-desktop mcp: tool=a b c d e level=WARN module=other",
+            "agent-desktop mcp: tool=-click level=WARN module=other",
+            "agent-desktop mcp: tool=skills get",
+            "agent-desktop mcp: tool=skills  get level=WARN module=other",
             "agent-desktop mcp: tool= level=WARN module=other",
             "x agent-desktop mcp: tool=screenshot more=5",
             "agent-desktop mcp: tool=screenshot more=5 ",
