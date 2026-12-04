@@ -55,6 +55,7 @@ import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as QuietInstall from "./QuietInstall.ts";
+import * as StartInstall from "./StartInstall.ts";
 import * as LocalScheme from "./LocalScheme.ts";
 import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
@@ -594,8 +595,37 @@ const program = Effect.gen(function* () {
   // A start right after a quiet install (QuietInstall.ts) stays hidden as the app was, though the
   // installer opens it with `--updated`, and says whether the install applied.
   const quietMarkerPath = path.join(Electron.app.getPath("userData"), QuietInstall.MARKER_FILE);
+  // Windows: a ready update installs at a start, before any helper or window, and the app ends for
+  // its installer; a second start while it runs ends here (StartInstall.ts). A quit only quits.
+  const readyPath = path.join(Electron.app.getPath("userData"), StartInstall.READY_FILE);
+  const installingPath = path.join(Electron.app.getPath("userData"), StartInstall.INSTALLING_FILE);
+  const notInstalledPath = path.join(Electron.app.getPath("userData"), "update-not-installed.json");
+  const updateSettingsPath = path.join(Electron.app.getPath("userData"), "updates.json");
+  const installsAtStart = platform === "win32" && Electron.app.isPackaged;
+  const startStep = installsAtStart
+    ? yield* StartInstall.beforeReady({
+        readyPath,
+        installingPath,
+        running: Electron.app.getVersion(),
+        notInstalledPath,
+      })
+    : ({ kind: "start" } as const);
+  if (startStep.kind === "wait") {
+    yield* Effect.logInfo("updates: an install at the start runs, so this start ends");
+    Electron.app.exit(0);
+    return;
+  }
+  if (startStep.kind === "applied") yield* Effect.logInfo("updates: installed at the start");
+  if (startStep.kind === "not-applied") {
+    yield* Effect.logWarning("updates: the install at the start did not apply", {
+      version: startStep.version,
+    });
+  }
   const quietRestart = yield* QuietInstall.takeMarker(quietMarkerPath);
-  const startsHidden = Lifecycle.startsHidden(process.argv) || Option.isSome(quietRestart);
+  const startsHidden =
+    Lifecycle.startsHidden(process.argv) ||
+    Option.isSome(quietRestart) ||
+    (startStep.kind === "applied" && startStep.hidden);
   if (Option.isSome(quietRestart)) {
     const running = Electron.app.getVersion();
     yield* QuietInstall.applied(quietRestart.value, running)
@@ -682,6 +712,41 @@ const program = Effect.gen(function* () {
       }),
   );
   yield* Effect.promise(() => Electron.app.whenReady());
+  // electron-updater reads its feed through Electron's network, so the install waits for the ready
+  // app. Without a checked update, or when its installer did not start, the app opens as usual.
+  const installStep =
+    startStep.kind === "ask"
+      ? yield* StartInstall.whenReady({
+          version: startStep.version,
+          readyPath,
+          installingPath,
+          settingsPath: updateSettingsPath,
+          running: Electron.app.getVersion(),
+          hidden: Lifecycle.startsHidden(process.argv),
+        }).pipe(Effect.provide(ElectronUpdater.layer))
+      : undefined;
+  if (startStep.kind === "ask" && installStep !== undefined) {
+    if (installStep.kind === "install") {
+      yield* Effect.logInfo("updates: the ready update installs before the app opens", {
+        version: startStep.version,
+      });
+      Electron.app.exit(0);
+      return;
+    }
+    yield* Effect.logInfo("updates: the app opens without installing at the start", {
+      version: startStep.version,
+      reason: installStep.reason,
+    });
+  }
+  // An installer that did not start counts as an install that did not apply: no start tries again.
+  const startNotApplied =
+    startStep.kind === "not-applied"
+      ? startStep.version
+      : startStep.kind === "ask" &&
+          installStep?.kind === "start" &&
+          installStep.reason === "not-started"
+        ? startStep.version
+        : undefined;
   // A packaged app starts, hidden, when the person signs in: on Windows through its login item
   // (Lifecycle.loginItem), on a Mac through a LaunchAgent of the person's own (MacLoginItem.ts).
   const loginItem = Lifecycle.loginItem({ platform, packaged: Electron.app.isPackaged });
@@ -927,13 +992,16 @@ const program = Effect.gen(function* () {
     appVersion: Electron.app.getVersion(),
     packaged: Electron.app.isPackaged,
     unsupported: yield* selfUpdateUnsupported,
-    settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
-    notInstalledPath: path.join(Electron.app.getPath("userData"), "update-not-installed.json"),
+    settingsPath: updateSettingsPath,
+    notInstalledPath,
     quietMarkerPath,
     ...(Option.isSome(quietRestart) &&
     !QuietInstall.applied(quietRestart.value, Electron.app.getVersion())
       ? { quietNotApplied: quietRestart.value.to }
-      : {}),
+      : startNotApplied !== undefined
+        ? { quietNotApplied: startNotApplied }
+        : {}),
+    ...(installsAtStart ? { installAtStart: { readyPath } } : {}),
     // The switches stop first, quietly: a helper that ends for an install is no switch going off.
     stopHelpers: switches.appEnds.pipe(Effect.andThen(Scope.close(helpersScope, Exit.void))),
     // The tailnet nodes hang on their helper's connection, so a failed install brings everything
@@ -1172,8 +1240,8 @@ const program = Effect.gen(function* () {
   );
   yield* hooks.startGate;
   // Every quit while the program runs goes through its end (Lifecycle.beforeQuitStep): a
-  // downloaded update installs first, a quit while that install waits for the computer joins it
-  // (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
+  // downloaded update installs first (on Windows at the next start instead), a quit while an install
+  // waits for the computer joins it (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
   // once its installer started.
   const services = yield* Effect.context<never>();
   yield* Effect.acquireRelease(
@@ -1185,7 +1253,7 @@ const program = Effect.gen(function* () {
           Updates.quitDecision(
             updates.current().state.phase,
             Effect.runSyncWith(services)(deviceActivity.reachable),
-            updates.leftForPerson(),
+            updates.quitLeavesUpdate(),
           ),
         );
         if (step === "end-program") {

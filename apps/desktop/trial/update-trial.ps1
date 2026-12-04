@@ -1,9 +1,10 @@
 # The update test from build N to N+1 on Windows (docs/adr/0005, point 9). It installs N for the
 # current user, leaves a marker in the app's data folder, starts N, waits for N's log line that the
-# update is ready, quits N as the tray's Quit does (a second start with --quit), waits until N+1
-# is the installed app, checks that the app stayed closed after the quit, starts N+1 and waits
-# until it has opened the key N sealed with DPAPI (KeystoreCheck.ts). The marker
-# must survive. It then uninstalls the app, which removes the updater's cache and keeps the data
+# update is ready, quits N as the tray's Quit does (a second start with --quit), checks that the
+# quit installed nothing and left the app closed, replaces the downloaded installer in the updater's
+# cache with other content under the same name, starts N again, and waits until electron-updater in
+# that start has refused the forged file, downloaded N+1 again and run it (StartInstall.ts), and N+1,
+# which the installer opens, has opened the key N sealed with DPAPI (KeystoreCheck.ts). The marker must survive. It then uninstalls the app, which removes the updater's cache and keeps the data
 # folder. It stops only the processes it started, by their PIDs.
 param(
   [Parameter(Mandatory)] [string]$InstallerN,
@@ -73,25 +74,42 @@ try {
 
   # A closed window only hides the app in the notification area (Lifecycle.closeStep), so N quits
   # as with the tray's Quit: a second start with --quit asks the running app to quit, through
-  # before-quit, which installs the downloaded update; the app then stays closed (Updates.ts).
+  # before-quit. On Windows a quit only quits; the ready update installs at the next start.
   Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
   Wait-Until { $app.HasExited } 'N has exited'
+  Start-Sleep -Seconds 20
+  if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
+    throw 'The app started by itself after a quit.'
+  }
+  $afterQuit = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+  if ($afterQuit -like "$ExpectedVersion*") { throw 'The quit installed the update; it should wait for the next start.' }
+  Write-Host "The quit left the app closed and installed nothing ($afterQuit)."
+
+  # A forged installer of the same name in the updater's cache: the start must never run it. Its
+  # electron-updater checks the cached file against the feed's SHA-512, deletes it and downloads
+  # N+1 again (DownloadedUpdateHelper), and only then installs.
+  $pending = Join-Path $env:LOCALAPPDATA 'lazurio-app-updater\pending'
+  $cached = Get-ChildItem -LiteralPath $pending -Filter '*.exe' | Select-Object -First 1
+  if ($null -eq $cached) { throw "The updater's cache holds no downloaded installer." }
+  Set-Content -LiteralPath $cached.FullName -Value 'a forged installer'
+  Write-Host "Forged the cached installer $($cached.Name)."
+
+  # The next start of N asks electron-updater, which installs N+1 before any window, and ends; the
+  # installer opens N+1 by itself (--force-run).
+  $startLog = Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n-start.log'
+  $startErr = Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n-start.err'
+  $startN = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $startLog -RedirectStandardError $startErr
+  Write-Host "Started N again, PID $($startN.Id)"
+  Wait-Until { $startN.HasExited } 'the start of N has ended for the installer'
+  if (-not (Select-String -LiteralPath $startLog, $startErr -Pattern "Sha512 checksum doesn't match" -Quiet)) {
+    Get-Content $startLog, $startErr | Write-Host
+    throw 'The start did not refuse the forged installer.'
+  }
+  Write-Host 'The start refused the forged installer and downloaded N+1 again.'
   Wait-Until { ((Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion) -like "$ExpectedVersion*" } 'N+1 is installed'
   Write-Host "Installed N+1: $((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion)"
-
-  # A quit means the app stays closed: nothing starts N+1 by itself.
-  Start-Sleep -Seconds 15
-  if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
-    throw 'N+1 started by itself after a quit.'
-  }
-  Write-Host 'The app stayed closed after the quit.'
-  $appN1 = Start-Process -FilePath $exe -PassThru `
-    -RedirectStandardOutput (Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n1.log') `
-    -RedirectStandardError (Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n1.err')
-  Write-Host "Started N+1, PID $($appN1.Id)"
-
-  Wait-Until { & $checkIs $ExpectedVersion 'opened' } 'N+1 has opened the key N sealed'
-  Write-Host 'N+1 opened the key N sealed.'
+  Wait-Until { & $checkIs $ExpectedVersion 'opened' } 'N+1, opened by the installer, has opened the key N sealed'
+  Write-Host 'N+1, opened by the installer, opened the key N sealed.'
 
   if (-not (Test-Path -LiteralPath $marker)) { throw 'The data folder lost its marker in the update.' }
   Write-Host 'The data folder kept its marker.'

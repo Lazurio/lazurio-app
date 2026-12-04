@@ -62,6 +62,27 @@ describe("updateLabel", () => {
     assert.strictEqual(newer.text, text.ready.replace("{version}", "0.2.0"));
   });
 
+  it("says on Windows that a ready version installs at the next start, not at a quit", () => {
+    const state = { phase: "ready", version: "0.2.0" } as const;
+    const ready = updateLabel({ ...status(state), installsAtStart: true }, "0.1.0", text);
+    assert.strictEqual(ready.text, text.readyAtStart.replace("{version}", "0.2.0"));
+    assert.isTrue(ready.canInstall);
+    const failed = updateLabel(
+      {
+        ...status(state),
+        installsAtStart: true,
+        notInstalled: { version: "0.2.0", reason: "failed" },
+      },
+      "0.1.0",
+      text,
+    );
+    assert.strictEqual(failed.text, text.readyNotInstalledAtStart.replace("{version}", "0.2.0"));
+    for (const words of Object.values(messages)) {
+      assert.notInclude(words.updates.readyAtStart, "when you quit");
+      assert.notInclude(words.updates.readyAtStart, "až Lazurio App ukončíte");
+    }
+  });
+
   it("never shows the updater's own problem, only the catalog's text", () => {
     const label = updateLabel(status({ phase: "failed", problem: "ECONNRESET" }), "0.1.0", text);
     assert.strictEqual(label.text, text.failed);

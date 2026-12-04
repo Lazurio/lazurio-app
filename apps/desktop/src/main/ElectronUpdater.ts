@@ -61,6 +61,18 @@ export class ElectronUpdater extends Context.Service<
   }
 >()("@lazurio/app-desktop/main/ElectronUpdater") {}
 
+// The updater's settings for a channel, the same in the app (Updates.ts) and at a start that
+// installs (StartInstall.ts). Its channel setter turns allowDowngrade on, so that goes off after it.
+export const applyChannel = Effect.fn("ElectronUpdater.applyChannel")(function* (
+  updater: ElectronUpdater["Service"],
+  channel: string,
+) {
+  yield* updater.setChannel(channel);
+  yield* updater.setAllowPrerelease(channel === "nightly");
+  yield* updater.setAllowDowngrade(false);
+  yield* updater.setFullChangelog(channel === "nightly");
+});
+
 const make = ElectronUpdater.of({
   setChannel: Effect.fn("ElectronUpdater.setChannel")(function* (channel: string) {
     yield* Effect.sync(() => {
