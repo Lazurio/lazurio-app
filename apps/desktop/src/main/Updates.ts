@@ -526,6 +526,12 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
               (cause) => new UpdateSettingsError({ path: options.settingsPath, cause }),
             ),
           );
+        // The version noted for the next start was of the other channel.
+        if (options.installAtStart !== undefined) {
+          yield* fileSystem
+            .remove(options.installAtStart.readyPath, { force: true })
+            .pipe(Effect.ignore);
+        }
         const state: UpdateState = latest.state.phase === "off" ? latest.state : { phase: "idle" };
         yield* setStatus({ ...latest, channel, state });
         if (state.phase === "off") return false;

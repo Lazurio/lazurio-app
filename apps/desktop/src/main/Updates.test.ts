@@ -712,6 +712,41 @@ describe("Updates on Windows, installing at the next start", () => {
   );
 });
 
+describe("Updates on Windows, a channel switch with an update noted for the next start", () => {
+  it.effect(
+    "drops the noted version, and notes none a download of the old channel brings later",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const directory = yield* fileSystem.makeTempDirectoryScoped();
+        const readyPath = (yield* Path.Path).join(directory, "update-ready.json");
+        const updater = fakeUpdater();
+        const nightly = "0.2.0-nightly.20261118.1";
+        return yield* withUpdates(
+          { updater, options: { installAtStart: { readyPath } } },
+          (updates) =>
+            Effect.gen(function* () {
+              yield* updates.setChannel("nightly");
+              yield* updater.emit("update-available", { version: nightly });
+              yield* updater.emit("update-downloaded", { version: nightly });
+              yield* waitFor(updates, "ready");
+              assert.isTrue(yield* fileSystem.exists(readyPath));
+              // Back to stable: the nightly is no longer noted for the next start.
+              yield* updates.setChannel("latest");
+              assert.isFalse(yield* fileSystem.exists(readyPath));
+              // A nightly download under way at the switch ends after it: nothing is noted.
+              yield* updates.setChannel("nightly");
+              yield* updater.emit("update-available", { version: nightly });
+              yield* updates.setChannel("latest");
+              yield* updater.emit("update-downloaded", { version: nightly });
+              assert.isFalse(yield* fileSystem.exists(readyPath));
+              assert.strictEqual(updates.current().state.phase, "idle");
+            }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("Updates when the Device helper cannot be reached", () => {
   it.effect(
     "lets a quit end the app without installing or waiting, and installs once a stop is confirmed",

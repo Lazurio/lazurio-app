@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { applyChannel, ElectronUpdater } from "./ElectronUpdater.ts";
-import { runsAtLeast, settingsFrom } from "./UpdateChannel.ts";
+import { isOffered, runsAtLeast, settingsFrom } from "./UpdateChannel.ts";
 
 // On Windows a ready update installs when the app starts, before any window, and a quit only quits
 // (ADR 0005). The start installs only through electron-updater, as the window's Restart does: what
@@ -175,8 +175,12 @@ const ask = (version: string, channel: string) =>
 type InstallStep =
   // electron-updater started the installer; the app ends for it.
   | { readonly kind: "install" }
-  // The start opens as usual: no checked update, or its installer did not start.
-  | { readonly kind: "start"; readonly reason: "no-answer" | "other" | "not-started" };
+  // The start opens as usual: no checked update, no note of the install, or its installer did not
+  // start.
+  | {
+      readonly kind: "start";
+      readonly reason: "no-answer" | "other" | "no-marker" | "not-started";
+    };
 
 // Once the app is ready, before any helper or window: when electron-updater holds the noted update,
 // notes the install and has electron-updater start it, silent with --force-run, as Restart does.
@@ -197,12 +201,20 @@ export const whenReady = Effect.fn("StartInstall.whenReady")(function* (options:
     yield* fileSystem.readFileString(options.settingsPath).pipe(Effect.option),
     options.running,
   );
+  // A version outside the person's channel now (a nightly noted before a switch to stable) never
+  // installs, and electron-updater is not asked.
+  if (!isOffered({ running: options.running, offered: options.version, channel })) {
+    yield* remove(options.readyPath);
+    return { kind: "start", reason: "other" } satisfies InstallStep;
+  }
   const answer = yield* ask(options.version, channel);
   if (answer.kind === "no-answer")
     return { kind: "start", reason: "no-answer" } satisfies InstallStep;
   yield* remove(options.readyPath);
   if (answer.kind === "other") return { kind: "start", reason: "other" } satisfies InstallStep;
-  yield* fileSystem
+  // The installer starts only once its note is written: without it the next start could neither
+  // tell the install applied nor keep a hidden start hidden.
+  const noted = yield* fileSystem
     .writeFileString(
       options.installingPath,
       encodeInstalling({
@@ -212,7 +224,14 @@ export const whenReady = Effect.fn("StartInstall.whenReady")(function* (options:
         hidden: options.hidden,
       }),
     )
-    .pipe(Effect.ignore);
+    .pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  if (!noted) {
+    yield* remove(options.installingPath);
+    return { kind: "start", reason: "no-marker" } satisfies InstallStep;
+  }
   const started = yield* updater.install({ isSilent: true, isForceRunAfter: true }).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),

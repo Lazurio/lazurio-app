@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -85,6 +86,8 @@ const fakeUpdater = (feed: {
   readonly installFails?: boolean;
 }) => {
   const calls: Array<string> = [];
+  // Done once electron-updater is asked to download: past that the start only waits.
+  const downloadAsked = Deferred.makeUnsafe<void>();
   const listeners = new Map<UpdaterEvent, (value: unknown) => void>();
   const record = (call: string) =>
     Effect.sync(() => {
@@ -102,7 +105,10 @@ const fakeUpdater = (feed: {
     setAutoDownload: (value) => record(`autoDownload ${value}`),
     setAutoInstallOnAppQuit: (value) => record(`autoInstallOnAppQuit ${value}`),
     checkForUpdates: record("check").pipe(Effect.andThen(emitAll(feed.check))),
-    downloadUpdate: record("download").pipe(Effect.andThen(emitAll(feed.download))),
+    downloadUpdate: record("download").pipe(
+      Effect.andThen(Deferred.succeed(downloadAsked, undefined)),
+      Effect.andThen(emitAll(feed.download)),
+    ),
     install: ({ isSilent, isForceRunAfter }) =>
       record(`install silent=${isSilent} runAfter=${isForceRunAfter}`).pipe(
         Effect.andThen(
@@ -123,7 +129,7 @@ const fakeUpdater = (feed: {
           }),
       ),
   });
-  return { calls, service };
+  return { calls, service, downloadAsked };
 };
 
 const available = ["update-available", { version: "0.1.14" }] as const;
@@ -173,7 +179,7 @@ describe("StartInstall.whenReady", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         yield* fileSystem.writeFileString(
           paths.settingsPath,
-          JSON.stringify({ channel: "nightly" }),
+          JSON.stringify({ channel: "latest" }),
         );
         const updater = fakeUpdater({ check: [available], download: [downloaded] });
         assert.deepStrictEqual(yield* install(paths, updater), { kind: "install" });
@@ -182,10 +188,10 @@ describe("StartInstall.whenReady", () => {
         assert.deepStrictEqual(updater.calls, [
           "autoDownload false",
           "autoInstallOnAppQuit false",
-          "channel nightly",
-          "allowPrerelease true",
+          "channel latest",
+          "allowPrerelease false",
           "allowDowngrade false",
-          "fullChangelog true",
+          "fullChangelog false",
           "check",
           "download",
           "install silent=true runAfter=true",
@@ -209,6 +215,7 @@ describe("StartInstall.whenReady", () => {
         // (the cache test below), so no update-downloaded comes within the start's wait.
         const updater = fakeUpdater({ check: [available], download: [] });
         const fiber = yield* install(paths, updater).pipe(Effect.forkChild);
+        yield* Deferred.await(updater.downloadAsked);
         yield* TestClock.adjust(ASK_WITHIN);
         assert.deepStrictEqual(yield* Fiber.join(fiber), { kind: "start", reason: "no-answer" });
         assert.notInclude(updater.calls.join("\n"), "install");
@@ -238,6 +245,46 @@ describe("StartInstall.whenReady", () => {
         );
       }
     }),
+  );
+
+  it.effect("never installs a version of the channel the person left", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        // A stable version noted, then a switch to nightly; the same holds the other way round.
+        yield* fileSystem.writeFileString(
+          paths.settingsPath,
+          JSON.stringify({ channel: "nightly" }),
+        );
+        const updater = fakeUpdater({ check: [available], download: [downloaded] });
+        assert.deepStrictEqual(yield* install(paths, updater), { kind: "start", reason: "other" });
+        assert.deepStrictEqual(updater.calls, []);
+        assert.isFalse(yield* fileSystem.exists(paths.readyPath));
+      }),
+    ),
+  );
+
+  it.effect("starts no installer whose install it could not note", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        // A folder that is not there stands for a disk that takes no write.
+        const installingPath = path.join(
+          path.dirname(paths.installingPath),
+          "gone",
+          INSTALLING_FILE,
+        );
+        const updater = fakeUpdater({ check: [available], download: [downloaded] });
+        assert.deepStrictEqual(yield* install({ ...paths, installingPath }, updater), {
+          kind: "start",
+          reason: "no-marker",
+        });
+        assert.notInclude(updater.calls.join("\n"), "install");
+        // The attempt counts: no later start asks for this version again.
+        assert.isFalse(yield* fileSystem.exists(paths.readyPath));
+      }),
+    ),
   );
 
   it.effect("opens as usual offline, and when the installer does not start", () =>
