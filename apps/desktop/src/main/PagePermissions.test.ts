@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   asksForMicrophone,
+  CLIPBOARD_AFTER_INPUT_MS,
   mayWriteClipboard,
   microphoneRefused,
   noMicrophoneNotes,
@@ -107,6 +108,20 @@ describe("PagePermissions microphone notes", () => {
 });
 
 describe("the one permission a page gets", () => {
+  it("lets a page write only within five seconds of a person's click or key in it", () => {
+    const write = (sinceInput: number | undefined) =>
+      mayWriteClipboard("clipboard-sanitized-write", {
+        address: "https://launchpad.env.example.lazurio.io/",
+        isMainFrame: true,
+        sinceInput,
+      });
+    assert.isTrue(write(0));
+    assert.isTrue(write(CLIPBOARD_AFTER_INPUT_MS));
+    assert.isFalse(write(CLIPBOARD_AFTER_INPUT_MS + 1));
+    assert.isFalse(write(undefined));
+    assert.isFalse(write(-1));
+  });
+
   it("lets a page of Lazurio write text to the clipboard from its main frame", () => {
     for (const address of [
       "https://launchpad.env.example.lazurio.io/onboarding",
@@ -115,7 +130,11 @@ describe("the one permission a page gets", () => {
       "https://launchpad.env.example.lazurio.io",
     ]) {
       assert.isTrue(
-        mayWriteClipboard("clipboard-sanitized-write", { address, isMainFrame: true }),
+        mayWriteClipboard("clipboard-sanitized-write", {
+          address,
+          isMainFrame: true,
+          sinceInput: 100,
+        }),
         address,
       );
     }
@@ -123,15 +142,27 @@ describe("the one permission a page gets", () => {
 
   it("refuses reading, subframes, pages outside Lazurio and every other permission", () => {
     const lazurio = "https://launchpad.env.example.lazurio.io/";
-    assert.isFalse(mayWriteClipboard("clipboard-read", { address: lazurio, isMainFrame: true }));
     assert.isFalse(
-      mayWriteClipboard("deprecated-sync-clipboard-read", { address: lazurio, isMainFrame: true }),
+      mayWriteClipboard("clipboard-read", { address: lazurio, isMainFrame: true, sinceInput: 100 }),
     );
     assert.isFalse(
-      mayWriteClipboard("clipboard-sanitized-write", { address: lazurio, isMainFrame: false }),
+      mayWriteClipboard("deprecated-sync-clipboard-read", {
+        address: lazurio,
+        isMainFrame: true,
+        sinceInput: 100,
+      }),
+    );
+    assert.isFalse(
+      mayWriteClipboard("clipboard-sanitized-write", {
+        address: lazurio,
+        isMainFrame: false,
+        sinceInput: 100,
+      }),
     );
     for (const permission of ["media", "notifications", "geolocation", "fullscreen", "unknown"]) {
-      assert.isFalse(mayWriteClipboard(permission, { address: lazurio, isMainFrame: true }));
+      assert.isFalse(
+        mayWriteClipboard(permission, { address: lazurio, isMainFrame: true, sinceInput: 100 }),
+      );
     }
     for (const address of [
       "https://github.com/login",
@@ -145,7 +176,11 @@ describe("the one permission a page gets", () => {
       undefined,
     ]) {
       assert.isFalse(
-        mayWriteClipboard("clipboard-sanitized-write", { address, isMainFrame: true }),
+        mayWriteClipboard("clipboard-sanitized-write", {
+          address,
+          isMainFrame: true,
+          sinceInput: 100,
+        }),
         String(address),
       );
     }

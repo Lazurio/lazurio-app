@@ -278,9 +278,16 @@ describe("Lazurio App GEN4", () => {
     assert.strictEqual(permission, "denied");
   });
 
-  // Only Lazurio's pages may write to the clipboard ; this test's page is no
-  // page of Lazurio, so a write after a click is refused like every other permission.
-  it("refuses a page outside Lazurio writing to the clipboard", async () => {
+  // Only Lazurio's pages may write to the clipboard; this test's page is no page of Lazurio, so a
+  // write right after a click in it is refused like every other permission.
+  it("refuses a page outside Lazurio writing to the clipboard, even after a click", async () => {
+    await inRemotePage(`document.title`);
+    await app.evaluate(({ webContents }, url) => {
+      const remote = webContents.getAllWebContents().find((contents) => contents.getURL() === url);
+      remote?.focus();
+      remote?.sendInputEvent({ type: "mouseDown", x: 20, y: 20, button: "left", clickCount: 1 });
+      remote?.sendInputEvent({ type: "mouseUp", x: 20, y: 20, button: "left", clickCount: 1 });
+    }, remoteUrl);
     const write = await inRemotePage(
       `navigator.clipboard.writeText("x").then(() => "written", (error) => "refused " + error.name)`,
     );

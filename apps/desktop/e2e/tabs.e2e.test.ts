@@ -514,31 +514,40 @@ describe("Lazurio App GEN4's tabs", () => {
     }
   });
 
-  // The copy buttons of the Environment's onboarding call
-  // navigator.clipboard.writeText. A page of Lazurio may write text to the clipboard after a click,
-  // as in a browser; reading the clipboard stays refused.
-  it("lets a page of Lazurio write text to the clipboard after a click, never read it", async () => {
+  // The copy buttons of the Environment's onboarding call navigator.clipboard.writeText. A page of
+  // Lazurio may write text to the clipboard right after a person's click in it, as in a browser; a
+  // script's own call, even with a gesture, is refused, and reading the clipboard stays refused.
+  it("lets a page of Lazurio write to the clipboard only after a click in it, never read it", async () => {
     await firstPageShown();
-    const outcome = await app.evaluate(async ({ BaseWindow, clipboard }) => {
+    const outcome = await app.evaluate(async ({ BaseWindow, clipboard }, launchpad) => {
       const page = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
         .filter((child): child is Electron.WebContentsView => "webContents" in child)
         .find((view) => view.webContents.getURL().startsWith("https://launchpad."));
       if (page === undefined) throw new Error("no Launchpad");
+      const contents = page.webContents;
+      const write = (gesture: boolean) =>
+        contents.executeJavaScript(
+          `navigator.clipboard.writeText("gh auth login --hostname github.com").then(
+            () => "written", (error) => "refused " + error.name)`,
+          gesture,
+        ) as Promise<string>;
       await clipboard.writeText("before");
-      page.webContents.focus();
-      const write = (await page.webContents.executeJavaScript(
-        `navigator.clipboard.writeText("gh auth login --hostname github.com").then(
-          () => "written", (error) => "refused " + error.name)`,
-        true,
-      )) as string;
-      const read = (await page.webContents.executeJavaScript(
+      // A fresh page, which no click of an earlier page counts for.
+      await contents.loadURL(launchpad);
+      contents.focus();
+      const withoutClick = await write(true);
+      contents.sendInputEvent({ type: "mouseDown", x: 20, y: 20, button: "left", clickCount: 1 });
+      contents.sendInputEvent({ type: "mouseUp", x: 20, y: 20, button: "left", clickCount: 1 });
+      const afterClick = await write(false);
+      const read = (await contents.executeJavaScript(
         `navigator.clipboard.readText().then(() => "read", (error) => "refused " + error.name)`,
         true,
       )) as string;
-      return { write, read, clipboard: await clipboard.readText() };
-    });
+      return { withoutClick, afterClick, read, clipboard: await clipboard.readText() };
+    }, LAUNCHPAD);
     assert.deepStrictEqual(outcome, {
-      write: "written",
+      withoutClick: "refused NotAllowedError",
+      afterClick: "written",
       read: "refused NotAllowedError",
       clipboard: "gh auth login --hostname github.com",
     });
