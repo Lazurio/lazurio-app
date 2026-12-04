@@ -3,8 +3,9 @@
 //!
 //! The line holds exactly three things: the tool's name, the error code of the engine's envelope and
 //! its delivery. Never the error's message, a ref, a window title, a path or an argument: each value
-//! comes from a closed list, or from the shape of an engine tool name, and anything else is written as
-//! `other`. A call that succeeded writes nothing. At most [`MAX_PER_MINUTE`] lines a minute: a loop of
+//! comes from a closed list, and anything else is written as `other`. The channel passes a tool's name
+//! only when the engine itself listed it (`Tap::engine_lists`), since the name in a request is the
+//! agent's text; the shape check here is a second fence. A call that succeeded writes nothing. At most [`MAX_PER_MINUTE`] lines a minute: a loop of
 //! failing calls writes one more line with how many were left out once the next minute's first
 //! failure comes.
 
