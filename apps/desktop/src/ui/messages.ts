@@ -167,10 +167,6 @@ export interface TabsText {
     // The saved file's sentence is a button that shows the file in its folder.
     readonly show: string;
   };
-  // A page asked for the microphone, which the app gives no page (main/PagePermissions.ts): two
-  // short sentences beside the tabs. They must stay true whatever a later decision gives a page,
-  // never send the person to a setting, and offer a browser only to those who can open the page there.
-  readonly microphone: string;
 }
 
 export interface MenuText {
@@ -747,8 +743,6 @@ const cs: Text = {
       failed: "Nepodařilo se stáhnout: {name}",
       show: "Zobrazit ve složce",
     },
-    microphone:
-      "Lazurio App této stránce mikrofon nepovoluje a žádné nastavení to nezmění. Pokud si ji můžete otevřít i v prohlížeči, půjde vám mikrofon tam.",
     apps: {
       apps: "Aplikace",
       settings: "Nastavení",
@@ -1139,8 +1133,6 @@ const en: Text = {
       failed: "Could not download: {name}",
       show: "Show in folder",
     },
-    microphone:
-      "Lazurio App does not allow this page the microphone, and no setting changes that. If you can open the page in a browser too, you can use the microphone there.",
     apps: {
       apps: "Apps",
       settings: "Settings",

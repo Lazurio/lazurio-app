@@ -42,13 +42,7 @@ beforeAll(async () => {
 
   userData = temporaryUserData();
   app = await _electron.launch({
-    // Chromium's fake microphone, so a page's request for it reaches the app's permission handler on
-    // a runner without a sound device; the app still refuses it.
-    args: [
-      NodePath.resolve(import.meta.dirname, ".."),
-      "--show-status",
-      "--use-fake-device-for-media-stream",
-    ],
+    args: [NodePath.resolve(import.meta.dirname, ".."), "--show-status"],
     // Playwright adds --no-sandbox on Linux unless told otherwise. CI configures the SUID sandbox
     // and sets LAZURIO_APP_E2E_OS_SANDBOX, so the operating system's sandbox is on there too.
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
@@ -276,35 +270,6 @@ describe("Lazurio App GEN4", () => {
     assert.isTrue(opened);
     const permission = await inRemotePage(`Notification.requestPermission()`);
     assert.strictEqual(permission, "denied");
-  });
-
-  it("refuses a remote page the microphone and says why beside the tabs, once", async () => {
-    const logged = outputLine("microphone refused");
-    const result = await inRemotePage(
-      `navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "granted", (error) => error.name)`,
-    );
-    assert.strictEqual(result, "NotAllowedError");
-    await logged;
-    // The strip shows the sentence once the main process publishes it; the page waits for it.
-    const shown = await app.evaluate(({ webContents }) => {
-      const strip = webContents
-        .getAllWebContents()
-        .find((contents) => contents.getURL().includes("view=tabs"));
-      return (
-        strip?.executeJavaScript(`new Promise((resolve) => {
-          const read = () => document.querySelector("[data-microphone]")?.textContent ?? null;
-          if (read() !== null) return resolve(read());
-          const observer = new MutationObserver(() => {
-            if (read() === null) return;
-            observer.disconnect();
-            resolve(read());
-          });
-          observer.observe(document.body, { childList: true, subtree: true });
-        })`) ?? null
-      );
-    });
-    assert.match(shown ?? "", /microphone|mikrofon/u);
-    assert.notMatch(shown ?? "", /settings in|Settings|Nastavení systému/u);
   });
 
   it("keeps foreign pages out of a remote page's frames, also loaded directly", async () => {
