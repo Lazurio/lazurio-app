@@ -23,7 +23,7 @@
 //! in it: a second message in the same frame would reach the engine without the tap seeing it.
 //! Batches are not part of MCP 2025-06-18 and are refused for the same reason.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
@@ -164,6 +164,10 @@ pub struct Tap {
     /// Every other request passed on to the engine and not answered yet: its method by its
     /// id's JSON. Each answer is matched to the request it answers.
     forwarded: HashMap<String, String>,
+    /// The tool names the engine itself listed in its answers to `tools/list`: the one source a
+    /// tool's name may come from in the app's log ([`crate::tool_failure`]). A name in the
+    /// Environment's request is the agent's text.
+    engine_tools: HashSet<String>,
 }
 
 impl Tap {
@@ -280,6 +284,7 @@ impl Tap {
         }
         if let Some(method) = self.forwarded.remove(&id) {
             if method == "tools/list" {
+                self.learn_tools(&object);
                 return FromEngine::Forward(self.without_withheld(object, line));
             }
             // The answer to a request that is no tool call ends none.
@@ -341,6 +346,26 @@ impl Tap {
                 .is_some_and(|name| self.withheld.has(name))
         });
         Value::Object(object).to_string()
+    }
+
+    /// Keeps the names in the engine's answer to `tools/list`.
+    fn learn_tools(&mut self, object: &Map<String, Value>) {
+        let Some(Value::Array(tools)) = object.get("result").and_then(|result| result.get("tools"))
+        else {
+            return;
+        };
+        self.engine_tools.extend(
+            tools
+                .iter()
+                .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                .map(str::to_owned),
+        );
+    }
+
+    /// Whether the engine itself listed `tool` in an answer to `tools/list`.
+    #[must_use]
+    pub fn engine_lists(&self, tool: &str) -> bool {
+        self.engine_tools.contains(tool)
     }
 
     /// Whether a tool call waits for the engine.
@@ -786,5 +811,27 @@ mod tests {
             ),
             FromEngine::Swallow
         );
+    }
+
+    #[test]
+    fn only_a_tool_the_engine_listed_counts_as_its_tool() {
+        let mut tap = Tap::default();
+        // A name the agent sends before any list, of an engine tool's shape, is still its text.
+        assert!(!tap.engine_lists("desktop_click"));
+        tap.sort_environment(r#"{"id": 1, "method": "tools/list"}"#);
+        tap.sort_engine(
+            r#"{"id": 1, "result": {"tools": [{"name": "desktop_click"}, {"name": "desktop_skills_get"}]}}"#,
+            "1.2.3",
+        );
+        assert!(tap.engine_lists("desktop_click"));
+        assert!(tap.engine_lists("desktop_skills_get"));
+        assert!(!tap.engine_lists("desktop_private_patient_name"));
+        // An answer to another request names no tools.
+        tap.sort_environment(r#"{"id": 2, "method": "resources/list"}"#);
+        tap.sort_engine(
+            r#"{"id": 2, "result": {"tools": [{"name": "desktop_private_patient_name"}]}}"#,
+            "1.2.3",
+        );
+        assert!(!tap.engine_lists("desktop_private_patient_name"));
     }
 }
