@@ -2,7 +2,9 @@
 //! could not click" names the engine's error code without starting the app in a special way.
 //!
 //! The line holds exactly three things: the tool's name, the error code of the engine's envelope and
-//! its delivery. Never the error's message, a ref, a window title, a path or an argument: each value
+//! its delivery, as `tool=… error=… delivery=…`. The code goes under `error`, because the app's log
+//! hides the value of every `code=` (a sign-in's code) and every run of 40 base64url characters, and a
+//! test of the log (`LogFile.test.ts`) checks that these lines pass it whole. Never the error's message, a ref, a window title, a path or an argument: each value
 //! comes from a closed list, and anything else is written as `other`. The channel passes a tool's name
 //! only when the engine itself listed it (`Tap::engine_lists`), since the name in a request is the
 //! agent's text; the shape check here is a second fence. A call that succeeded writes nothing. At most [`MAX_PER_MINUTE`] lines a minute: a loop of
@@ -84,7 +86,7 @@ fn line(tool: &str, code: Option<&str>, delivery: Option<&str>) -> String {
         Some(delivery) if DELIVERIES.contains(&delivery) => delivery,
         Some(_) => "other",
     };
-    format!("engine: tool call failed: tool={tool} code={code} delivery={delivery}")
+    format!("engine: tool call failed: tool={tool} error={code} delivery={delivery}")
 }
 
 /// The shape of the engine's tool names (`desktop_click`, `desktop_skills_get`): the name comes from
@@ -188,7 +190,7 @@ mod tests {
         let written = summary("desktop_click", &failed(&envelope)).expect("a failed call");
         assert_eq!(
             written,
-            "engine: tool call failed: tool=desktop_click code=ACTION_FAILED delivery=not_delivered"
+            "engine: tool call failed: tool=desktop_click error=ACTION_FAILED delivery=not_delivered"
         );
         for leaked in [
             "Jana",
@@ -222,7 +224,7 @@ mod tests {
             "code": "NEW_CODE /home/jana", "disposition": {"delivery": "half /tmp/x"}}});
         assert_eq!(
             summary("desktop_click", &failed(&envelope)).as_deref(),
-            Some("engine: tool call failed: tool=desktop_click code=other delivery=other")
+            Some("engine: tool call failed: tool=desktop_click error=other delivery=other")
         );
         // The tool's name comes from the agent: only an engine tool's shape is written.
         for tool in [
@@ -235,13 +237,13 @@ mod tests {
         ] {
             assert_eq!(
                 summary(tool, &failed(&envelope)).as_deref(),
-                Some("engine: tool call failed: tool=other code=other delivery=other"),
+                Some("engine: tool call failed: tool=other error=other delivery=other"),
                 "{tool:?}"
             );
         }
         assert_eq!(
             summary("desktop_skills_get", &failed(&json!({"ok": false}))).as_deref(),
-            Some("engine: tool call failed: tool=desktop_skills_get code=other delivery=unknown")
+            Some("engine: tool call failed: tool=desktop_skills_get error=other delivery=unknown")
         );
     }
 
@@ -262,7 +264,7 @@ mod tests {
             let written = summary("desktop_screenshot", &answer).expect("a failed call");
             assert_eq!(
                 written,
-                "engine: tool call failed: tool=desktop_screenshot code=other delivery=unknown"
+                "engine: tool call failed: tool=desktop_screenshot error=other delivery=unknown"
             );
         }
     }
@@ -295,5 +297,30 @@ mod tests {
         // A quiet minute writes nothing about left-out calls.
         let later = limiter.admit(start + WINDOW * 3, "h".to_owned());
         assert_eq!(later, vec!["h".to_owned()]);
+    }
+
+    #[test]
+    fn the_line_has_the_shape_the_logs_test_checks() {
+        // LogFile.test.ts writes exactly these lines through the app's log; keep both in step.
+        assert_eq!(
+            line(
+                "desktop_click",
+                Some("SNAPSHOT_NOT_FOUND"),
+                Some("not_delivered")
+            ),
+            "engine: tool call failed: tool=desktop_click error=SNAPSHOT_NOT_FOUND delivery=not_delivered"
+        );
+        let mut limiter = Limiter::default();
+        let start = Instant::now();
+        for _ in 0..=MAX_PER_MINUTE {
+            limiter.admit(start, String::new());
+        }
+        assert_eq!(
+            limiter
+                .admit(start + WINDOW, String::new())
+                .first()
+                .map(String::as_str),
+            Some("engine: 1 more failed tool calls were not written")
+        );
     }
 }

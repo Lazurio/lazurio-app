@@ -576,6 +576,61 @@ describe("Lazurio App GEN4's tabs", () => {
     });
   });
 
+  // Electron shows no menu of its own on a right-click: the app builds a browser's menu for a page of
+  // Lazurio. The test catches the built menu instead of a native popup, which it cannot click.
+  it("opens a browser's menu on a right-click into a page's field, whose Copy copies from the page", async () => {
+    await firstPageShown();
+    const outcome = await app.evaluate(async ({ BaseWindow, Menu }) => {
+      const page = (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+        .filter((child): child is Electron.WebContentsView => "webContents" in child)
+        .find((view) => view.webContents.getURL().startsWith("https://launchpad."));
+      if (page === undefined) throw new Error("no Launchpad");
+      const contents = page.webContents;
+      const shown = new Promise<Electron.Menu>((resolve) => {
+        const popup = Menu.prototype.popup;
+        Menu.prototype.popup = function (this: Electron.Menu) {
+          Menu.prototype.popup = popup;
+          resolve(this);
+        };
+      });
+      contents.focus();
+      const [x, y] = (await contents.executeJavaScript(
+        `(() => {
+          const field = document.createElement("input");
+          field.value = "gh auth login";
+          document.body.append(field);
+          field.focus();
+          field.select();
+          const box = field.getBoundingClientRect();
+          return [Math.round(box.x + 10), Math.round(box.y + box.height / 2)];
+        })()`,
+        true,
+      )) as [number, number];
+      contents.sendInputEvent({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
+      contents.sendInputEvent({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
+      const menu = await shown;
+      const labels = menu.items.map((item) => (item.type === "separator" ? "-" : item.label));
+      // Copy asks the page's own web contents to copy, as the Edit menu does.
+      let copied = false;
+      const copy = contents.copy.bind(contents);
+      contents.copy = () => {
+        copied = true;
+        copy();
+      };
+      menu.items.find((item) => item.label === "Copy" || item.label === "Kopírovat")?.click();
+      contents.copy = copy;
+      return { labels, copied };
+    });
+    assert.include(
+      [
+        ["Cut", "Copy", "Paste", "-", "Select all"].join("|"),
+        ["Vyjmout", "Kopírovat", "Vložit", "-", "Vybrat vše"].join("|"),
+      ],
+      outcome.labels.join("|"),
+    );
+    assert.isTrue(outcome.copied);
+  });
+
   it.effect("sends a foreign site to the system's browser and opens no tab for it", () =>
     withCommandKey(async (command) => {
       await press("1", [command]);

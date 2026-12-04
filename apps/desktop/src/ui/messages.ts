@@ -103,6 +103,15 @@ export interface Text {
   readonly tabs: TabsText;
   // The system could not open an address in the browser.
   readonly browser: { readonly failed: string; readonly copy: string; readonly close: string };
+  // The menu of a right-click on a page (ContextMenu.ts).
+  readonly contextMenu: {
+    readonly cut: string;
+    readonly copy: string;
+    readonly paste: string;
+    readonly selectAll: string;
+    readonly copyLink: string;
+    readonly openInBrowser: string;
+  };
 }
 
 // {host} is the page's host, {code} Chromium's network error.
@@ -158,10 +167,6 @@ export interface TabsText {
     // The saved file's sentence is a button that shows the file in its folder.
     readonly show: string;
   };
-  // A page asked for the microphone, which the app gives no page (main/PagePermissions.ts): two
-  // short sentences beside the tabs. They must stay true whatever a later decision gives a page,
-  // never send the person to a setting, and offer a browser only to those who can open the page there.
-  readonly microphone: string;
 }
 
 export interface MenuText {
@@ -717,6 +722,14 @@ const cs: Text = {
     copy: "Kopírovat adresu",
     close: "Zavřít",
   },
+  contextMenu: {
+    cut: "Vyjmout",
+    copy: "Kopírovat",
+    paste: "Vložit",
+    selectAll: "Vybrat vše",
+    copyLink: "Kopírovat adresu odkazu",
+    openInBrowser: "Otevřít v prohlížeči",
+  },
   tabs: {
     strip: "Záložky",
     back: "Zpět",
@@ -730,8 +743,6 @@ const cs: Text = {
       failed: "Nepodařilo se stáhnout: {name}",
       show: "Zobrazit ve složce",
     },
-    microphone:
-      "Lazurio App této stránce mikrofon nepovoluje a žádné nastavení to nezmění. Pokud si ji můžete otevřít i v prohlížeči, půjde vám mikrofon tam.",
     apps: {
       apps: "Aplikace",
       settings: "Nastavení",
@@ -1101,6 +1112,14 @@ const en: Text = {
     copy: "Copy address",
     close: "Close",
   },
+  contextMenu: {
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select all",
+    copyLink: "Copy link address",
+    openInBrowser: "Open in browser",
+  },
   tabs: {
     strip: "Tabs",
     back: "Back",
@@ -1114,8 +1133,6 @@ const en: Text = {
       failed: "Could not download: {name}",
       show: "Show in folder",
     },
-    microphone:
-      "Lazurio App does not allow this page the microphone, and no setting changes that. If you can open the page in a browser too, you can use the microphone there.",
     apps: {
       apps: "Apps",
       settings: "Settings",

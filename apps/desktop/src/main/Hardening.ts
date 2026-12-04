@@ -15,7 +15,8 @@ import {
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
-import { asksForMicrophone, mayWriteClipboard } from "./PagePermissions.ts";
+import { popUp } from "./ContextMenu.ts";
+import { mayWriteClipboard } from "./PagePermissions.ts";
 
 // Pages hold no power (decision 0248): every permission is refused but the clipboard's one write
 // (PagePermissions.ts), a page opens no window of its own, only a tab, every frame stays on what its
@@ -119,12 +120,7 @@ const sinceInput = (contents: Electron.WebContents): number | undefined => {
   return last === undefined ? undefined : performance.now() - last;
 };
 
-// A remote session also tells who shows the page that asked for the microphone (PagePermissions.ts):
-// the request is refused all the same.
-export const hardenSession = (
-  session: Electron.Session,
-  microphoneRefused?: (contents: Electron.WebContents) => void,
-): Effect.Effect<void> =>
+export const hardenSession = (session: Electron.Session): Effect.Effect<void> =>
   Effect.sync(() => {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const address = "requestingUrl" in details ? details.requestingUrl : undefined;
@@ -132,9 +128,6 @@ export const hardenSession = (
       callback(
         mayWriteClipboard(permission, { address, isMainFrame, sinceInput: sinceInput(contents) }),
       );
-      if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
-        microphoneRefused(contents);
-      }
     });
     session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
       mayWriteClipboard(permission, {
@@ -217,6 +210,16 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.on("input-event", (_event, input) => {
     if (PERSON_INPUT.has(input.type)) lastInput.set(contents, performance.now());
+  });
+  // A page of Lazurio gets a browser's menu for editing and links on a right-click (ContextMenu.ts).
+  contents.on("context-menu", (_event, place) => {
+    if (views.get(contents)?.shown.kind !== "Lazurio") return;
+    popUp(
+      contents,
+      place,
+      messages[localeOf(Electron.app.getLocale())].contextMenu,
+      observer.openExternally,
+    );
   });
 };
 
