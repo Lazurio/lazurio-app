@@ -676,51 +676,43 @@ describe("Updates after the helpers stopped", () => {
 });
 
 describe("Updates installing on quit", () => {
-  // On Windows the installer a quit starts closes an instance the person reopened meanwhile,
-  // and a start while it replaces the files finds none, so it opens the app again itself.
-  it.effect("opens the app again after a quit's install when asked to, and only then", () =>
+  // A start while the installer of a quit runs reads this marker and asks the installer to open the
+  // app afterwards (QuitInstall.ts); the Restart opens the app itself and leaves none.
+  it.effect("notes the versions of a quit's install, and only of a quit's", () =>
     Effect.forEach(
-      [
-        {
-          relaunch: true,
-          calls: ["install silent=true runAfter=true", "quitForUpdate relaunch=true"],
-        },
-        {
-          relaunch: false,
-          calls: ["install silent=true runAfter=false", "quitForUpdate relaunch=false"],
-        },
-      ],
-      ({ relaunch, calls }) =>
+      ["quit", "restart"] as const,
+      (how) =>
         Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const directory = yield* fileSystem.makeTempDirectoryScoped();
+          const quitMarkerPath = (yield* Path.Path).join(directory, "quit-install.json");
           const updater = fakeUpdater();
           const { activity, state } = yield* fakeActivity;
           state.idle = true;
           state.reachable = true;
-          return yield* withUpdates(
-            {
-              updater,
-              activity,
-              options: {
-                stopHelpers: Effect.void,
-                restartHelpers: Effect.void,
-                relaunchAfterQuitInstall: () => relaunch,
-              },
-            },
-            (updates) =>
-              Effect.gen(function* () {
-                yield* updater.emit("update-available", { version: "0.1.1" });
-                yield* updater.emit("update-downloaded", { version: "0.1.1" });
-                yield* waitFor(updates, "ready");
-                assert.isTrue(yield* updates.installOnQuit);
-                assert.deepStrictEqual(
-                  updater.calls.filter(
-                    (call) => call.startsWith("install ") || call.startsWith("quitForUpdate"),
-                  ),
-                  calls,
-                );
-              }),
+          return yield* withUpdates({ updater, activity, options: { quitMarkerPath } }, (updates) =>
+            Effect.gen(function* () {
+              yield* updater.emit("update-available", { version: "0.1.1" });
+              yield* updater.emit("update-downloaded", { version: "0.1.1" });
+              yield* waitFor(updates, "ready");
+              assert.isTrue(yield* how === "quit" ? updates.installOnQuit : updates.install);
+              const written = yield* fileSystem.readFileString(quitMarkerPath).pipe(Effect.option);
+              if (how === "restart") {
+                assert.isTrue(Option.isNone(written));
+                return;
+              }
+              const marker = JSON.parse(Option.getOrElse(written, () => "{}")) as Record<
+                string,
+                unknown
+              >;
+              assert.strictEqual(marker["from"], "0.1.0");
+              assert.strictEqual(marker["to"], "0.1.1");
+              assert.isNumber(marker["at"]);
+              // The quit still leaves the app closed.
+              assert.include(updater.calls, "install silent=true runAfter=false");
+            }),
           );
-        }),
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       { discard: true },
     ),
   );

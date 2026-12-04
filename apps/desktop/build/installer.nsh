@@ -9,3 +9,17 @@
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "io.lazurio.app"
   ${endIf}
 !macroend
+
+; The install a quit starts leaves the app closed (ADR 0005), unless the person opened the app again
+; while it ran: that start, which this installer would have closed, left a request in the data
+; folder and ended (src/main/QuitInstall.ts, REOPEN_FILE; the folder is main.ts's DATA_FOLDER). Then
+; the installer opens the app once it installed, as --force-run does. The Restart button and a
+; quiet install already pass --force-run.
+!macro customInstall
+  ${if} ${isUpdated}
+  ${andIfNot} ${isForceRun}
+  ${andIf} ${FileExists} "$APPDATA\Lazurio App\reopen-after-update"
+    Delete "$APPDATA\Lazurio App\reopen-after-update"
+    !insertmacro StartApp
+  ${endIf}
+!macroend

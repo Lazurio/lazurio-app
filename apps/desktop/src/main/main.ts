@@ -55,6 +55,7 @@ import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as QuietInstall from "./QuietInstall.ts";
+import * as QuitInstall from "./QuitInstall.ts";
 import * as LocalScheme from "./LocalScheme.ts";
 import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
@@ -594,6 +595,21 @@ const program = Effect.gen(function* () {
   // A start right after a quiet install (QuietInstall.ts) stays hidden as the app was, though the
   // installer opens it with `--updated`, and says whether the install applied.
   const quietMarkerPath = path.join(Electron.app.getPath("userData"), QuietInstall.MARKER_FILE);
+  // A start while the installer of a quit runs (Windows): the installer would close it, so it asks
+  // the installer to open the app once it installed and ends now, before any window (QuitInstall.ts).
+  const quitMarkerPath = path.join(Electron.app.getPath("userData"), QuitInstall.MARKER_FILE);
+  if (platform === "win32") {
+    const quitInstall = yield* QuitInstall.atStart({
+      marker: quitMarkerPath,
+      reopen: path.join(Electron.app.getPath("userData"), QuitInstall.REOPEN_FILE),
+      running: Electron.app.getVersion(),
+    });
+    if (quitInstall === "reopen-after-install") {
+      yield* Effect.logInfo("updates: the app opens again once the installer of the quit finished");
+      Electron.app.exit(0);
+      return;
+    }
+  }
   const quietRestart = yield* QuietInstall.takeMarker(quietMarkerPath);
   const startsHidden = Lifecycle.startsHidden(process.argv) || Option.isSome(quietRestart);
   if (Option.isSome(quietRestart)) {
@@ -923,9 +939,6 @@ const program = Effect.gen(function* () {
       signal.addEventListener("abort", () => request.abort());
       request.end();
     }).pipe(Effect.timeout("30 seconds"));
-  // Windows ends the person's session (the main window's session-end): an install the quit starts
-  // then opens nothing again.
-  let sessionEnding = false;
   const updates = yield* Updates.make({
     appVersion: Electron.app.getVersion(),
     packaged: Electron.app.isPackaged,
@@ -933,6 +946,7 @@ const program = Effect.gen(function* () {
     settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
     notInstalledPath: path.join(Electron.app.getPath("userData"), "update-not-installed.json"),
     quietMarkerPath,
+    ...(platform === "win32" ? { quitMarkerPath } : {}),
     ...(Option.isSome(quietRestart) &&
     !QuietInstall.applied(quietRestart.value, Electron.app.getVersion())
       ? { quietNotApplied: quietRestart.value.to }
@@ -945,10 +959,6 @@ const program = Effect.gen(function* () {
       if (!quitting) Electron.app.relaunch();
       Electron.app.exit(0);
     }),
-    // A person told to quit and reopen the app gets the new version even when the installer had to
-    // close the reopened one or the start found no file. Not on a Mac, where Squirrel works
-    // differently and this is not verified.
-    relaunchAfterQuitInstall: () => platform === "win32" && !sessionEnding,
     channelHasRelease: (channel) =>
       Option.isSome(feedRepository)
         ? ReleaseFeed.channelHasRelease(feedRepository.value, channel, githubGet)
@@ -1454,9 +1464,6 @@ const program = Effect.gen(function* () {
       },
       created: (window) => {
         mainWindow = Option.some(window);
-        window.on("session-end", () => {
-          sessionEnding = true;
-        });
         window.once("show", () => {
           mainShown = true;
         });
