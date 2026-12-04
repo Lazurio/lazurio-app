@@ -50,6 +50,7 @@ pub mod secret_start;
 pub mod tap;
 #[cfg(test)]
 mod testkit;
+pub mod tool_failure;
 pub mod wire;
 
 use lazurio::app::device::v1::DeviceStopped;

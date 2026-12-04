@@ -1086,6 +1086,9 @@ impl Worker {
                         history::kind::TOOL,
                         Some(&call.tool),
                     );
+                    // A failed call leaves one line in the app's log: the tool, the engine's error
+                    // code and its delivery, never its message or arguments.
+                    crate::tool_failure::record(&call.tool, &line, &mut std::io::stderr());
                     if !served.tap.calls_open() {
                         self.report(channel_state::State::Connected(Connected {}));
                     }
