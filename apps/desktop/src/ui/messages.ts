@@ -103,6 +103,15 @@ export interface Text {
   readonly tabs: TabsText;
   // The system could not open an address in the browser.
   readonly browser: { readonly failed: string; readonly copy: string; readonly close: string };
+  // The menu of a right-click on a page (ContextMenu.ts).
+  readonly contextMenu: {
+    readonly cut: string;
+    readonly copy: string;
+    readonly paste: string;
+    readonly selectAll: string;
+    readonly copyLink: string;
+    readonly openInBrowser: string;
+  };
 }
 
 // {host} is the page's host, {code} Chromium's network error.
@@ -713,6 +722,14 @@ const cs: Text = {
     copy: "Kopírovat adresu",
     close: "Zavřít",
   },
+  contextMenu: {
+    cut: "Vyjmout",
+    copy: "Kopírovat",
+    paste: "Vložit",
+    selectAll: "Vybrat vše",
+    copyLink: "Kopírovat adresu odkazu",
+    openInBrowser: "Otevřít v prohlížeči",
+  },
   tabs: {
     strip: "Záložky",
     back: "Zpět",
@@ -1094,6 +1111,14 @@ const en: Text = {
       "The browser could not be opened. Copy the address and open it in your browser yourself.",
     copy: "Copy address",
     close: "Close",
+  },
+  contextMenu: {
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select all",
+    copyLink: "Copy link address",
+    openInBrowser: "Open in browser",
   },
   tabs: {
     strip: "Tabs",

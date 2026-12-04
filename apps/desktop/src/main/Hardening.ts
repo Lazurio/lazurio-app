@@ -15,6 +15,7 @@ import {
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
+import { popUp } from "./ContextMenu.ts";
 
 // Pages hold no power (decision 0248). Every permission is refused unless a later decision names
 // it, no page opens a window of its own (a page of Lazurio opens a tab of the main window, #82),
@@ -181,6 +182,16 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
     if (isMainFrame) advance({ _tag: "ShowError", address: url });
   });
   contents.on("will-attach-webview", (event) => event.preventDefault());
+  // A page of Lazurio gets a browser's menu for editing and links on a right-click (ContextMenu.ts).
+  contents.on("context-menu", (_event, place) => {
+    if (views.get(contents)?.shown.kind !== "Lazurio") return;
+    popUp(
+      contents,
+      place,
+      messages[localeOf(Electron.app.getLocale())].contextMenu,
+      observer.openExternally,
+    );
+  });
 };
 
 // Guards every web contents the app creates, for as long as the scope lives.
