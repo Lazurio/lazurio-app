@@ -12,6 +12,7 @@ import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
 import { networkHelpOf } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
+import { updateNoteOf } from "./updateNote.ts";
 
 // The label at the end of the tab strip (variant B of the window's messages, prototypes-lazurio#179):
 // one state, its one action and "?" for the bubble "Status" with every message, one thing at a
@@ -239,34 +240,8 @@ export function StripLabel({
     );
   }
 
-  // The update the label speaks of: one that waits after a failed install, else the ready one, and
-  // its sentence for the bubble, true for where it installs (a Windows start, a Mac's quit).
-  function updateOf(current: NonNullable<typeof status>): {
-    readonly version: string;
-    readonly reason: "administrator" | "failed" | "ready";
-    readonly sentence: string;
-  } {
-    const bubble = text.tabs.bubble;
-    const waits = current.updateWaits;
-    if (waits !== null) {
-      return {
-        version: waits.version,
-        reason: waits.reason,
-        sentence: (waits.reason === "administrator"
-          ? bubble.updateAdministrator
-          : bubble.updateFailed
-        ).replace("{version}", waits.version),
-      };
-    }
-    const version = current.updates.state.phase === "ready" ? current.updates.state.version : "";
-    return {
-      version,
-      reason: "ready",
-      sentence: (current.updates.installsAtStart === true
-        ? bubble.updateReadyAtStart
-        : bubble.updateReady
-      ).replace("{version}", version),
-    };
+  function updateOf(current: NonNullable<typeof status>) {
+    return updateNoteOf(current, text);
   }
 
   function labelOf(): ReactNode {

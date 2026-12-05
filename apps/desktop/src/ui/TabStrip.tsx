@@ -128,6 +128,15 @@ export function TabStrip() {
     readonly left: number;
   } | null>(null);
   const closeMicrophone = useCallback(() => setMicrophone(null), []);
+  // A bubble whose tab no longer has the icon (another page, or the tab closed) is closed for good,
+  // so a later request of a new page opens nothing by itself (adjusted while rendering).
+  if (
+    microphone !== null &&
+    view !== null &&
+    !view.tabs.some((tab) => tab.id === microphone.id && tab.microphone === true)
+  ) {
+    setMicrophone(null);
+  }
   const strip = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   // The click that ends a drag does not also act on the tab's button.
@@ -459,9 +468,7 @@ export function TabStrip() {
         <Icon name="plus" />
       </button>
       <StripLabel text={words} room={view.bubbleRoom} />
-      {/* Only while its tab's page is the one that asked. */}
-      {microphone !== null &&
-      view.tabs.some((tab) => tab.id === microphone.id && tab.microphone === true) ? (
+      {microphone !== null ? (
         <Bubble
           title={text.microphone.title}
           closeLabel={text.bubble.close}

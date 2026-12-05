@@ -376,11 +376,26 @@ describe("Lazurio App GEN4", () => {
     assert.notMatch(sentence, /settings|Settings|Nastavení/u);
     await strip.keyboard.press("Escape");
     await bubble.waitFor({ state: "detached" });
-    // Another page in the tab: the icon goes with the page that asked.
+    // Another page in the tab, with the bubble open: the icon and the bubble go with the page that
+    // asked, and the new page's own request shows the icon without opening the bubble.
+    await icon.click();
+    await bubble.waitFor();
     await app.evaluate(async ({ webContents }, address) => {
       const page = webContents.getAllWebContents().find((each) => each.getURL() === address);
       await page?.loadURL(`${address}another`);
     }, remoteUrl);
     await icon.waitFor({ state: "detached" });
+    await bubble.waitFor({ state: "detached" });
+    const again = await app.evaluate(async ({ webContents }, address) => {
+      const page = webContents.getAllWebContents().find((each) => each.getURL() === address);
+      return page?.executeJavaScript(
+        `navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "granted", (error) => error.name)`,
+        true,
+      );
+    }, `${remoteUrl}another`);
+    assert.strictEqual(again, "NotAllowedError");
+    await icon.waitFor();
+    assert.strictEqual(await icon.getAttribute("aria-expanded"), "false");
+    assert.strictEqual(await bubble.count(), 0);
   });
 });
