@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 
 import * as Electron from "electron";
 
-import { agentBarHeight, updateBarShown, workingAgent } from "../shared/agentBar.ts";
+import { stripLabelOf, workingAgent } from "../shared/agentBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import { namedEnvironment } from "../shared/environmentName.ts";
 import {
@@ -34,7 +34,7 @@ import {
   type PageOutcome,
   type UpdatesOffReason,
 } from "../shared/bridge.ts";
-import { networkBarShown, type NetworksProblem } from "../shared/networkBar.ts";
+import type { NetworksProblem } from "../shared/networkBar.ts";
 import { networkHelpOf } from "../ui/networkSentences.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
@@ -55,6 +55,7 @@ import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as QuietInstall from "./QuietInstall.ts";
+import * as StartInstall from "./StartInstall.ts";
 import * as LocalScheme from "./LocalScheme.ts";
 import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
@@ -173,9 +174,13 @@ const testHooks = Effect.gen(function* () {
     helperPids[name] = pid;
   };
   const openBrowser = (address: string) => Effect.sync(() => observer.openExternally(address));
-  // The notice, a second start and the tray's menu, where a test can see and use them.
+  // The notice, a second start and the tray's menu, where a test can see and use them. A notice of
+  // the start may come before the test listens to the output, so it is kept in the process too.
+  const notices: Array<string> = [];
+  Reflect.set(globalThis, "lazurioAppE2eNotices", notices);
   const notice = (body: string) =>
     Effect.sync(() => {
+      notices.push(body);
       process.stdout.write(`lazurio-app-e2e notice ${body}\n`);
     });
   const secondInstance = () => {
@@ -594,8 +599,37 @@ const program = Effect.gen(function* () {
   // A start right after a quiet install (QuietInstall.ts) stays hidden as the app was, though the
   // installer opens it with `--updated`, and says whether the install applied.
   const quietMarkerPath = path.join(Electron.app.getPath("userData"), QuietInstall.MARKER_FILE);
+  // Windows: a ready update installs at a start, before any helper or window, and the app ends for
+  // its installer; a second start while it runs ends here (StartInstall.ts). A quit only quits.
+  const readyPath = path.join(Electron.app.getPath("userData"), StartInstall.READY_FILE);
+  const installingPath = path.join(Electron.app.getPath("userData"), StartInstall.INSTALLING_FILE);
+  const notInstalledPath = path.join(Electron.app.getPath("userData"), "update-not-installed.json");
+  const updateSettingsPath = path.join(Electron.app.getPath("userData"), "updates.json");
+  const installsAtStart = platform === "win32" && Electron.app.isPackaged;
+  const startStep = installsAtStart
+    ? yield* StartInstall.beforeReady({
+        readyPath,
+        installingPath,
+        running: Electron.app.getVersion(),
+        notInstalledPath,
+      })
+    : ({ kind: "start" } as const);
+  if (startStep.kind === "wait") {
+    yield* Effect.logInfo("updates: an install at the start runs, so this start ends");
+    Electron.app.exit(0);
+    return;
+  }
+  if (startStep.kind === "applied") yield* Effect.logInfo("updates: installed at the start");
+  if (startStep.kind === "not-applied") {
+    yield* Effect.logWarning("updates: the install at the start did not apply", {
+      version: startStep.version,
+    });
+  }
   const quietRestart = yield* QuietInstall.takeMarker(quietMarkerPath);
-  const startsHidden = Lifecycle.startsHidden(process.argv) || Option.isSome(quietRestart);
+  const startsHidden =
+    Lifecycle.startsHidden(process.argv) ||
+    Option.isSome(quietRestart) ||
+    (startStep.kind === "applied" && startStep.hidden);
   if (Option.isSome(quietRestart)) {
     const running = Electron.app.getVersion();
     yield* QuietInstall.applied(quietRestart.value, running)
@@ -618,8 +652,8 @@ const program = Effect.gen(function* () {
     window.focus();
   };
   // The app's status column beside the page: hidden by default (Matěj, 2026-11-18), shown from
-  // the menu, the tray, --show-status or the waiting page. An agent at work shows in the bar over
-  // the page (AgentBar), not by opening the column.
+  // the menu, the tray, --show-status or the waiting page. An agent at work shows in the strip's
+  // label (TabStrip.tsx), not by opening the column.
   let statusShown = Lifecycle.showsStatus(process.argv);
   let windowControls = Option.none<MainWindow.MainWindowControls>();
   // How the window's page last ended, for Copy status (MainWindow.pageOutcome).
@@ -636,7 +670,7 @@ const program = Effect.gen(function* () {
     if (window.isMinimized() || !window.isVisible()) showWindow();
   };
   // Only the person opens or hides the column (menu, tray, --show-status): an agent at work never
-  // does, since the bar with Stop says it (Matěj, 2026-11-23).
+  // does, since the strip's label with Stop says it (Matěj, 2026-11-23).
   const setStatusShown = (requested: boolean) => {
     statusShown = requested;
     if (requested) showWindow();
@@ -682,6 +716,41 @@ const program = Effect.gen(function* () {
       }),
   );
   yield* Effect.promise(() => Electron.app.whenReady());
+  // electron-updater reads its feed through Electron's network, so the install waits for the ready
+  // app. Without a checked update, or when its installer did not start, the app opens as usual.
+  const installStep =
+    startStep.kind === "ask"
+      ? yield* StartInstall.whenReady({
+          version: startStep.version,
+          readyPath,
+          installingPath,
+          settingsPath: updateSettingsPath,
+          running: Electron.app.getVersion(),
+          hidden: Lifecycle.startsHidden(process.argv),
+        }).pipe(Effect.provide(ElectronUpdater.layer))
+      : undefined;
+  if (startStep.kind === "ask" && installStep !== undefined) {
+    if (installStep.kind === "install") {
+      yield* Effect.logInfo("updates: the ready update installs before the app opens", {
+        version: startStep.version,
+      });
+      Electron.app.exit(0);
+      return;
+    }
+    yield* Effect.logInfo("updates: the app opens without installing at the start", {
+      version: startStep.version,
+      reason: installStep.reason,
+    });
+  }
+  // An installer that did not start counts as an install that did not apply: no start tries again.
+  const startNotApplied =
+    startStep.kind === "not-applied"
+      ? startStep.version
+      : startStep.kind === "ask" &&
+          installStep?.kind === "start" &&
+          installStep.reason === "not-started"
+        ? startStep.version
+        : undefined;
   // A packaged app starts, hidden, when the person signs in: on Windows through its login item
   // (Lifecycle.loginItem), on a Mac through a LaunchAgent of the person's own (MacLoginItem.ts).
   const loginItem = Lifecycle.loginItem({ platform, packaged: Electron.app.isPackaged });
@@ -927,13 +996,16 @@ const program = Effect.gen(function* () {
     appVersion: Electron.app.getVersion(),
     packaged: Electron.app.isPackaged,
     unsupported: yield* selfUpdateUnsupported,
-    settingsPath: path.join(Electron.app.getPath("userData"), "updates.json"),
-    notInstalledPath: path.join(Electron.app.getPath("userData"), "update-not-installed.json"),
+    settingsPath: updateSettingsPath,
+    notInstalledPath,
     quietMarkerPath,
     ...(Option.isSome(quietRestart) &&
     !QuietInstall.applied(quietRestart.value, Electron.app.getVersion())
       ? { quietNotApplied: quietRestart.value.to }
-      : {}),
+      : startNotApplied !== undefined
+        ? { quietNotApplied: startNotApplied }
+        : {}),
+    ...(installsAtStart ? { installAtStart: { readyPath } } : {}),
     // The switches stop first, quietly: a helper that ends for an install is no switch going off.
     stopHelpers: switches.appEnds.pipe(Effect.andThen(Scope.close(helpersScope, Exit.void))),
     // The tailnet nodes hang on their helper's connection, so a failed install brings everything
@@ -1043,15 +1115,15 @@ const program = Effect.gen(function* () {
   });
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
-  let barShown = false;
+  let labelShown = false;
   const broadcastStatus = () => {
     const current = status();
     for (const contents of Hardening.localViews()) {
       contents.send(STATUS_CHANGED_CHANNEL, current);
     }
-    // The bar takes height only while it says something (networkBarShown, updateBarShown).
-    if ((networkBarShown(current) || updateBarShown(current)) !== barShown) {
-      barShown = !barShown;
+    // Without a page the strip takes height only while its label says something.
+    if ((stripLabelOf(null, current) !== "none") !== labelShown) {
+      labelShown = !labelShown;
       if (Option.isSome(windowControls)) windowControls.value.relayout();
     }
   };
@@ -1172,8 +1244,8 @@ const program = Effect.gen(function* () {
   );
   yield* hooks.startGate;
   // Every quit while the program runs goes through its end (Lifecycle.beforeQuitStep): a
-  // downloaded update installs first, a quit while that install waits for the computer joins it
-  // (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
+  // downloaded update installs first (on Windows at the next start instead), a quit while an install
+  // waits for the computer joins it (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
   // once its installer started.
   const services = yield* Effect.context<never>();
   yield* Effect.acquireRelease(
@@ -1185,7 +1257,7 @@ const program = Effect.gen(function* () {
           Updates.quitDecision(
             updates.current().state.phase,
             Effect.runSyncWith(services)(deviceActivity.reachable),
-            updates.leftForPerson(),
+            updates.quitLeavesUpdate(),
           ),
         );
         if (step === "end-program") {
@@ -1340,7 +1412,7 @@ const program = Effect.gen(function* () {
     ),
   });
   // An agent holds the computer, or may (the helper was lost and nothing confirmed that its work
-  // ended): the window stays in view, with the bar and Stop (docs/adr/0006).
+  // ended): the window stays in view, with the strip's label and Stop (docs/adr/0006).
   agentWorksNow = () => deviceControls.current().agent !== null;
   // The network setting written while the app runs starts it again, so the person restarts
   // nothing (SettingWatch, #81); the new start shows the window, even after one with --hidden.
@@ -1357,7 +1429,7 @@ const program = Effect.gen(function* () {
     });
   }
   let agentBefore: DeviceStatus["agent"] = null;
-  // The bar with Stop says that an agent works; the status column never opens for it. A helper lost
+  // The strip's label with Stop says that an agent works; the status column never opens for it. A helper lost
   // unconfirmed has no bar, so on entering that state, also in the middle of an agent's work, its
   // warning shows in the Agent Desktop window instead.
   const showWhileAgentWorks = () => {
@@ -1368,33 +1440,6 @@ const program = Effect.gen(function* () {
     } else if (agent !== null) keepWindowInView();
     agentBefore = agent;
   };
-  // Agent Desktop's bar over the page while an agent holds the computer (src/ui/AgentBar.tsx): a
-  // local view with the bridge, laid out again whenever Agent Desktop's state changes. It is made
-  // when the main window first takes it, after its status column, and loads once the column's page
-  // has loaded (showOnLoad), so the column stays the window's first page; it closes with the scope.
-  let agentBarView = Option.none<Electron.WebContentsView>();
-  const agentBar = (): Electron.WebContentsView => {
-    if (Option.isSome(agentBarView)) return agentBarView.value;
-    const view = new Electron.WebContentsView(
-      MainWindow.localViewOptions(path.join(appPath, "dist-electron", "preload.cjs")),
-    );
-    Hardening.registerView(view.webContents, "Local");
-    agentBarView = Option.some(view);
-    return view;
-  };
-  const loadAgentBar = () => {
-    const view = agentBar();
-    if (view.webContents.getURL() === "") {
-      void view.webContents.loadURL(`${LocalScheme.LOCAL_ENTRY}?view=agent-bar`);
-    }
-  };
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      if (Option.isSome(agentBarView) && !agentBarView.value.webContents.isDestroyed()) {
-        agentBarView.value.webContents.close();
-      }
-    }),
-  );
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       deviceControls.subscribe(() => {
@@ -1457,22 +1502,8 @@ const program = Effect.gen(function* () {
           openAgentDesktop();
         }
       },
-      // Agent Desktop's bar while an agent holds the computer (src/ui/AgentBar.tsx).
-      topBar: {
-        get view() {
-          return agentBar();
-        },
-        height: () =>
-          agentBarHeight(
-            deviceControls.current(),
-            networkBarShown(status()) || updateBarShown(status()),
-          ),
-      },
-      // Called once the column's page has loaded: the bar's page follows it.
-      showOnLoad: () => {
-        loadAgentBar();
-        return showWanted;
-      },
+      labelShown: () => stripLabelOf(deviceControls.current(), status()) !== "none",
+      showOnLoad: () => showWanted,
       closeStep: () => Lifecycle.closeStep(quitting, agentWorksNow()),
       hidden: () => {
         showWanted = false;

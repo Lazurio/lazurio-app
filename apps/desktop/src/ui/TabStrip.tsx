@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -10,7 +11,9 @@ import {
 import type { TabsView } from "../shared/bridge.ts";
 import type { TabTitle } from "../shared/tabTitle.ts";
 import { downloadSentence } from "./downloadSentence.ts";
+import { Bubble } from "./Bubble.tsx";
 import { localeOf, messages, type TabsText } from "./messages.ts";
+import { StripLabel } from "./StripLabel.tsx";
 import {
   clampedOffset,
   dropIndex,
@@ -20,10 +23,10 @@ import {
   type Slot,
 } from "./tabDrag.ts";
 
-// The strip of the main window's tabs (?view=tabs; #82, variant A, after the window's prototype
-// #/lab/okno-gen4): Back, Forward and Reload of the tab in front, the tabs, and a new tab. The
-// main process names each tab from its address, never its page's title. Only a drag moves a tab
-// (people switch tabs all day): the others make room, and the dropped tab comes to the front.
+// The strip of the main window's tabs (?view=tabs, #82 variant A): Back, Forward, Reload, the tabs,
+// a new tab and at the end the label with what the person needs to know (StripLabel.tsx). Tabs
+// are named from their address, never their page's title, and only a drag moves one. Without a
+// page the strip says so and keeps its label.
 
 const nameParts = (
   title: TabTitle,
@@ -119,6 +122,21 @@ interface Drag {
 
 export function TabStrip() {
   const [view, setView] = useState<TabsView | null>(null);
+  // The tab whose microphone bubble is open, and where its tab begins.
+  const [microphone, setMicrophone] = useState<{
+    readonly id: number;
+    readonly left: number;
+  } | null>(null);
+  const closeMicrophone = useCallback(() => setMicrophone(null), []);
+  // A bubble whose tab no longer has the icon (another page, or the tab closed) is closed for good,
+  // so a later request of a new page opens nothing by itself (adjusted while rendering).
+  if (
+    microphone !== null &&
+    view !== null &&
+    !view.tabs.some((tab) => tab.id === microphone.id && tab.microphone === true)
+  ) {
+    setMicrophone(null);
+  }
   const strip = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   // The click that ends a drag does not also act on the tab's button.
@@ -144,9 +162,30 @@ export function TabStrip() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [view]);
-  const text = messages[localeOf(navigator.language)].tabs;
+  const words = messages[localeOf(navigator.language)];
+  const text = words.tabs;
   const command = window.lazurio.tabs.command;
   if (view === null) return <div className="tabs" />;
+  if (view.tabs.length === 0) {
+    return (
+      <div className="tabs" data-page="none">
+        {/* As with a page, but with nothing to go to; no new tab either, which needs a page. */}
+        <div className="tabs__nav">
+          <button type="button" className="tabs__icon" aria-label={text.back} disabled>
+            <Icon name="back" />
+          </button>
+          <button type="button" className="tabs__icon" aria-label={text.forward} disabled>
+            <Icon name="forward" />
+          </button>
+          <button type="button" className="tabs__icon" aria-label={text.reload} disabled>
+            <Icon name="reload" />
+          </button>
+        </div>
+        <p className="tabs__none">{text.noPage}</p>
+        <StripLabel text={words} room={view.bubbleRoom} />
+      </div>
+    );
+  }
   // Each tab back in its place, the strip as before the drag.
   const endDrag = () => {
     const current = drag.current;
@@ -169,7 +208,12 @@ export function TabStrip() {
     if (event.button !== 0 || drag.current?.started === true || element === null) return;
     // A new press ends any earlier one that never became a drag.
     endDrag();
-    if (event.target instanceof Element && event.target.closest(".tabs__close") !== null) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".tabs__close, .tabs__mic") !== null
+    ) {
+      return;
+    }
     const elements = [...element.querySelectorAll<HTMLElement>("[data-tab]")];
     const from = elements.findIndex((tab) => tab.dataset["tab"] === String(id));
     if (from === -1) return;
@@ -377,6 +421,22 @@ export function TabStrip() {
                   {place === undefined ? null : <span className="tabs__place"> · {place}</span>}
                 </span>
               </button>
+              {tab.microphone === true ? (
+                <button
+                  type="button"
+                  className="tabs__mic"
+                  aria-label={text.microphone.icon}
+                  aria-expanded={microphone?.id === tab.id}
+                  data-action="tab-microphone"
+                  onClick={(event) => {
+                    const left =
+                      event.currentTarget.closest(".tabs__tab")?.getBoundingClientRect().left ?? 8;
+                    setMicrophone((open) => (open?.id === tab.id ? null : { id: tab.id, left }));
+                  }}
+                >
+                  <MicrophoneOff />
+                </button>
+              ) : null}
               {view.canClose ? (
                 <button
                   type="button"
@@ -407,6 +467,41 @@ export function TabStrip() {
       >
         <Icon name="plus" />
       </button>
+      <StripLabel text={words} room={view.bubbleRoom} />
+      {microphone !== null ? (
+        <Bubble
+          title={text.microphone.title}
+          closeLabel={text.bubble.close}
+          room={view.bubbleRoom}
+          place={{ left: microphone.left }}
+          toggle="tab-microphone"
+          name="microphone"
+          onClose={closeMicrophone}
+        >
+          <p>{text.microphone.text}</p>
+        </Bubble>
+      ) : null}
     </div>
+  );
+}
+
+// A microphone struck through (prototypes-lazurio#179), in the text's colour.
+function MicrophoneOff() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-5.6-1.5M9 9v3a3 3 0 0 0 4.5 2.6M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 11.3 5.5M12 18v3M3 3l18 18"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }

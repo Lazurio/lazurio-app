@@ -16,7 +16,7 @@ import {
   windowOpenOf,
 } from "./Navigation.ts";
 import { popUp } from "./ContextMenu.ts";
-import { mayWriteClipboard } from "./PagePermissions.ts";
+import { asksForMicrophone, mayWriteClipboard } from "./PagePermissions.ts";
 
 // Pages hold no power (decision 0248): every permission is refused but the clipboard's one write
 // (PagePermissions.ts), a page opens no window of its own, only a tab, every frame stays on what its
@@ -120,7 +120,12 @@ const sinceInput = (contents: Electron.WebContents): number | undefined => {
   return last === undefined ? undefined : performance.now() - last;
 };
 
-export const hardenSession = (session: Electron.Session): Effect.Effect<void> =>
+// A remote session also tells whose page asked for the microphone (PagePermissions.ts): the request
+// is refused all the same.
+export const hardenSession = (
+  session: Electron.Session,
+  microphoneRefused?: (contents: Electron.WebContents) => void,
+): Effect.Effect<void> =>
   Effect.sync(() => {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const address = "requestingUrl" in details ? details.requestingUrl : undefined;
@@ -128,6 +133,9 @@ export const hardenSession = (session: Electron.Session): Effect.Effect<void> =>
       callback(
         mayWriteClipboard(permission, { address, isMainFrame, sinceInput: sinceInput(contents) }),
       );
+      if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
+        microphoneRefused(contents);
+      }
     });
     session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
       mayWriteClipboard(permission, {

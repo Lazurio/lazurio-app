@@ -1,8 +1,8 @@
 // End-to-end: a first start with only the built-in list (no IT policy, no setting of the person's,
-// no list from their account yet). The bar over every page and the page in an Environment's place
-// offer the sign-in with the Lazurio account. The test follows the address the app hands to the
+// no list from their account yet). The label at the end of the tab strip and the page in an
+// Environment's place offer the sign-in with the Lazurio account. The test follows the address the app hands to the
 // "system's browser" to a fake Lazurio Auth on the loopback, and the app reads the person's networks
-// with a token of exactly the directory's scope. Auth answers 503 here, so the bar says the read
+// with a token of exactly the directory's scope. Auth answers 503 here, so the label says the read
 // failed and offers it again: a list that changes starts the app again, which a test cannot follow.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
 import * as NodeHttp from "node:http";
@@ -190,33 +190,37 @@ const shot = async (page: import("playwright-core").Page, name: string) => {
   }
 };
 
-// The bar at narrow and normal widths of the window: nothing wraps out of its 36 px, and the
-// sentence keeps room to be read.
-const fitsAtWidths = async (bar: import("playwright-core").Page, name: string) => {
+// The strip at narrow and normal widths of the window: nothing wraps out of its 40 px, the label
+// stays whole inside the window, and a tab keeps room to be read.
+const fitsAtWidths = async (strip: import("playwright-core").Page, name: string) => {
   for (const width of [390, 600, 1280]) {
     await app.evaluate(({ BaseWindow }, wanted) => {
       const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
       main?.setSize(wanted, 800);
     }, width);
-    await bar.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
-    const fit = await bar.evaluate(() => ({
-      height: document.querySelector(".agent-bar")?.scrollHeight ?? 0,
-      text: document.querySelector(".agent-bar__text")?.clientWidth ?? 0,
+    await strip.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
+    const fit = await strip.evaluate(() => ({
+      height: document.querySelector(".tabs")?.scrollHeight ?? 0,
+      label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+      tabs: document.querySelector(".tabs__strip")?.clientWidth ?? 0,
+      window: innerWidth,
     }));
-    assert.isAtMost(fit.height, 36, `${name} at ${width} px`);
-    assert.isAtLeast(fit.text, 120, `${name} at ${width} px`);
-    await shot(bar, `${name}-${width}.png`);
+    assert.isAtMost(fit.height, 40, `${name} at ${width} px`);
+    assert.isAtMost(fit.label, fit.window, `${name} at ${width} px`);
+    assert.isAtLeast(fit.tabs, 96, `${name} at ${width} px`);
+    await shot(strip, `${name}-${width}.png`);
   }
 };
 
 describe("Lazurio App GEN4 at a first start without the Organization's network", () => {
-  it("offers the account's sign-in in the bar and in the Environment's place", async () => {
-    const bar = await localPage(app, "view=agent-bar");
-    const network = bar.locator('[data-agent-bar="network"][data-network-step="sign-in"]');
+  it("offers the account's sign-in in the strip's label and in the Environment's place", async () => {
+    const strip = await localPage(app, "view=tabs");
+    const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
-    assert.match(await network.innerText(), /not set up yet|zatím není nastavená/u);
+    assert.match(await network.locator(".tabs__state").innerText(), /Not signed in|Nepřihlášeno/u);
     assert.strictEqual(await network.locator('[data-action="networks-sign-in"]').count(), 1);
-    await fitsAtWidths(bar, "network-bar-sign-in");
+    assert.strictEqual(await network.locator('[data-action="status-bubble"]').count(), 1);
+    await fitsAtWidths(strip, "network-label-sign-in");
     const page = await localPage(app, "problem=network");
     await page.locator('main[data-problem="network"]').waitFor();
     assert.match(
@@ -228,19 +232,19 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
   });
 
   it("signs in through the browser and reads the networks with exactly the directory's scope", async () => {
-    const bar = await localPage(app, "view=agent-bar");
+    const bar = await localPage(app, "view=tabs");
     const from = output.join("").length;
     await bar.locator('[data-action="networks-sign-in"]').click();
     const address = await handedToBrowser(from);
-    // While the sign-in waits, the bar says so, and its address can be copied for another browser.
+    // While the sign-in waits, the label says so, and its address can be copied for another browser.
     await bar.locator('[data-action="networks-copy-sign-in"]').waitFor();
-    // The page in the Environment's place asks for a sign-in too while the bar's attempt waits:
+    // The page in the Environment's place asks for a sign-in too while the label's attempt waits:
     // that attempt and its address stay.
     const page = await localPage(app, "problem=network");
     await page.locator('[data-action="networks-sign-in"]').click();
     await page.locator('[data-action="networks-sign-in"]:not([disabled])').waitFor();
     assert.strictEqual(await bar.locator('[data-action="networks-copy-sign-in"]').count(), 1);
-    await fitsAtWidths(bar, "network-bar-signing-in");
+    await fitsAtWidths(bar, "network-label-signing-in");
     await bar.locator('[data-action="networks-copy-sign-in"]').click();
     await bar
       .locator('[data-action="networks-copy-sign-in"]', { hasText: /Copied|Zkopírováno/u })
@@ -249,11 +253,18 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
     // The person signs in in the system's browser, which comes back to the app's loopback.
     // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
     await fetch(address);
-    // Auth's directory is out of reach: the bar says so and offers the read again.
-    const notRead = bar.locator('[data-agent-bar="network"][data-network-step="not-read"]');
+    // Auth's directory is out of reach: the label says so and offers the read again.
+    const notRead = bar.locator('[data-strip-label="network"][data-network-step="not-read"]');
     await notRead.waitFor();
-    assert.match(await notRead.innerText(), /could not be read|nepodařilo načíst/u);
-    await shot(bar, "network-bar-not-read.png");
+    assert.match(
+      await notRead.locator(".tabs__state").innerText(),
+      /Networks not read|Sítě se nenačetly/u,
+    );
+    assert.match(
+      await notRead.locator('[data-action="networks-sign-in"]').innerText(),
+      /Try again|Zkusit znovu/u,
+    );
+    await shot(bar, "network-label-not-read.png");
     // The attempt ended: nothing to copy any more.
     assert.strictEqual(await bar.locator('[data-action="networks-copy-sign-in"]').count(), 0);
     assert.strictEqual(signIns, 1);

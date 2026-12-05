@@ -1,6 +1,6 @@
-// End-to-end: the start after a quit that could not install an update says so once in the bar at
-// the top of the window, which needs no permission of the system. Closing the bar ends it for this
-// run, and the next start stays quiet; the app's status keeps its sentence.
+// End-to-end: the start after a quit that could not install an update says so once in the label at
+// the end of the tab strip, which needs no permission of the system. Its "?" says why, and the
+// app's status from there ends it for this run; the next start stays quiet.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test writes the app's note on disk.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server is the remote page.
@@ -58,28 +58,33 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
 
-describe("Lazurio App GEN4's bar after an update that could not install", () => {
-  it("says once that the update waits for an administrator, until the person closes it", async () => {
+describe("Lazurio App GEN4's label after an update that could not install", () => {
+  it("says once that an update waits, until its ? opened the app's status", async () => {
     app = await launch();
-    const bar = await localPage(app, "view=agent-bar");
-    const update = bar.locator('[data-agent-bar="update"][data-update-reason="administrator"]');
+    const bar = await localPage(app, "view=tabs");
+    const update = bar.locator('[data-strip-label="update"][data-update-reason="administrator"]');
     await update.waitFor();
     assert.match(
-      await update.innerText(),
-      /Version 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Verze 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
+      await update.locator(".tabs__state").innerText(),
+      /Version 99\.0\.0|Verze 99\.0\.0/u,
     );
-    // An unpackaged app never has an update ready: the bar offers the app's status, where the
-    // Updates section says why, and opening it works.
+    // An unpackaged app never has an update ready: no Update, only "?" with the sentence and the
+    // way to the app's status.
     assert.strictEqual(await update.locator('[data-action="update-install"]').count(), 0);
     const columnVisible = () =>
       app?.evaluate(({ BaseWindow }) =>
         BaseWindow.getAllWindows()[0]?.contentView.children[0]?.getVisible(),
       );
     assert.isFalse(await columnVisible());
-    await update.locator('[data-action="update-show-status"]').click();
+    await update.locator('[data-action="status-bubble"]').click();
+    const bubble = bar.locator("[data-status-bubble]");
+    assert.match(
+      await bubble.locator('[data-bubble-item="update"]').innerText(),
+      /Version 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Verze 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
+    );
+    await bubble.locator('[data-action="status-show"]').click();
     await expect.poll(columnVisible).toBe(true);
-    await update.locator('[data-action="update-bar-close"]').click();
-    await bar.locator('[data-agent-bar="none"]').waitFor({ state: "attached" });
+    await update.waitFor({ state: "detached" });
     // The status keeps the note for the Updates section.
     const status = await bar.evaluate(() => window.lazurio.status());
     assert.isNull(status.updateWaits);
@@ -92,9 +97,9 @@ describe("Lazurio App GEN4's bar after an update that could not install", () => 
   it("stays quiet at the next start of the same build", async () => {
     await app?.close();
     app = await launch();
-    const bar = await localPage(app, "view=agent-bar");
+    const bar = await localPage(app, "view=tabs");
     const status = await bar.evaluate(() => window.lazurio.status());
     assert.isNull(status.updateWaits);
-    assert.strictEqual(await bar.locator('[data-agent-bar="update"]').count(), 0);
+    assert.strictEqual(await bar.locator('[data-strip-label="update"]').count(), 0);
   });
 });

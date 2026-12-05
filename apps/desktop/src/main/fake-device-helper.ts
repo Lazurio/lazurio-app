@@ -2,7 +2,7 @@
 // Ping, "mute" closes its output. "v3": StartChannel gets Connecting, then the next of
 // LAZURIO_FAKE_DEVICE_OUTCOMES (connected, working, needs-hand-over, refused:<reason>); FAKE_DEVICE_STOP
 // =silent ignores StopChannel; once FAKE_DEVICE_AGENT_FILE exists, its "<id>|<label>" holds the computer,
-// and after StopAgent once it is written again.
+// and after StopAgent once it is written again; FAKE_DEVICE_STOP_AGENT=fail refuses StopAgent.
 // LAZURIO_FAKE_DEVICE_EXIT_AFTER_READY=true exits after DeviceReady without DeviceStopped.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A fixture outside Effect: a file that appears.
 import * as NodeFS from "node:fs";
@@ -24,6 +24,7 @@ const outcomes = (process.env["LAZURIO_FAKE_DEVICE_OUTCOMES"] ?? "")
   .split(",")
   .filter((outcome) => outcome !== "");
 const silentStop = process.env["LAZURIO_FAKE_DEVICE_STOP"] === "silent";
+const failStopAgent = process.env["LAZURIO_FAKE_DEVICE_STOP_AGENT"] === "fail";
 
 type Kind = NonNullable<MessageInitShape<typeof HelperMessageSchema>["kind"]>;
 type AppKind = AppMessage["kind"];
@@ -118,6 +119,13 @@ const v3 = (requestId: bigint, request: AppKind): boolean => {
     }
     case "stopAgent":
       process.stderr.write("lazurio-fake-device stop-agent\n");
+      if (failStopAgent) {
+        answer(requestId, {
+          case: "failure",
+          value: { code: "stop_failed", message: "the test refuses the stop" },
+        });
+        return true;
+      }
       idle += 1n;
       answer(requestId, {
         case: "lockState",

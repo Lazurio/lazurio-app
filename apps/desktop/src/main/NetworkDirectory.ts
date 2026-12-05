@@ -160,9 +160,9 @@ const outcomeOfError = (
   }
 };
 
-// Reads again 1 and 10 minutes after a sign-in or start (each entry waits after the previous read):
-// a new member's membership reaches Auth only once the Overview, the window's first page, reads its
-// catalog (Auth's docs/native-environment-catalog.md).
+// Reads again 1 and 10 minutes after a sign-in or start, and after the last entry into the Overview
+// (each wait follows the previous one): a new member's membership reaches Auth only once the
+// Overview reads its catalog (Auth's docs/native-environment-catalog.md), which may be any time.
 export const READ_AGAIN_AFTER: ReadonlyArray<Duration.Input> = ["1 minute", "9 minutes"];
 
 const isOverview = (address: string): boolean => {
@@ -271,18 +271,22 @@ const readOnce = Effect.fn("NetworkDirectory.readOnce")(function* (
 // Never in a loop: one read at a time, only at these moments.
 export const follow = Effect.fn("NetworkDirectory.follow")(function* (options: ReadOptions) {
   const again = options.readAgainAfter ?? READ_AGAIN_AFTER;
+  // A read at once, then the reads again of READ_AGAIN_AFTER; `false` for the sign-in's own read.
+  const readsFrom = (readAgain: boolean) =>
+    Stream.concat(
+      Stream.succeed(readAgain),
+      Stream.fromIterable(again).pipe(
+        Stream.mapEffect((wait) => Effect.as(Effect.sleep(wait), true)),
+      ),
+    );
+  // From the sign-in or start, and anew from each entry into the Overview, while signed in.
   const moments = options.auth.changes.pipe(
     Stream.switchMap((state) =>
       state === "signedIn"
-        ? Stream.concat(
+        ? Stream.merge(
             Stream.succeed(false),
-            Stream.merge(
-              Stream.fromIterable(again).pipe(
-                Stream.mapEffect((wait) => Effect.as(Effect.sleep(wait), true)),
-              ),
-              (options.overviewEntered ?? Stream.never).pipe(Stream.as(true)),
-            ),
-          )
+            (options.overviewEntered ?? Stream.never).pipe(Stream.as(true)),
+          ).pipe(Stream.switchMap(readsFrom))
         : Stream.empty,
     ),
   );

@@ -15,13 +15,20 @@ export type RowState =
   | "working"
   | "stopping"
   | "error"
+  // Lazurio Auth refused the hand-over with `forbidden` (not-permitted): Agent Desktop is not
+  // turned on for this Environment for this account, which the Organization's Admin does.
+  | "not-on"
   | "unknown";
 
 export const rowState = (entry: DeviceSwitchStatus): RowState => {
   const phase = entry.switch;
   switch (phase.phase) {
     case "off":
-      return phase.problem === null ? "off" : "error";
+      return phase.problem === null
+        ? "off"
+        : phase.problem.from === "auth" && phase.problem.reason === "not-permitted"
+          ? "not-on"
+          : "error";
     case "signing-in":
       return "signing-in";
     case "connecting":
@@ -70,6 +77,8 @@ export const rowStateWord = (state: RowState, text: DeviceText): string => {
       return words.stopping;
     case "error":
       return words.error;
+    case "not-on":
+      return words.notOn;
     case "unknown":
       return words.unknown;
   }

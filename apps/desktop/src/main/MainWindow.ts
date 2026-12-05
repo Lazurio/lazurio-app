@@ -102,8 +102,9 @@ export interface MainWindowOptions {
   readonly sessionEnds: () => void;
   // Whether the app's status column shows beside the page; hidden by default (2026-11-18).
   readonly statusShown: () => boolean;
-  // A bar above the page, laid out with the window (Agent Desktop's "an agent works" bar).
-  readonly topBar?: { readonly view: Electron.WebContentsView; readonly height: () => number };
+  // Whether the strip's label says something (shared/agentBar.stripLabelShown): without a page the
+  // strip then spans the window over the column, so Stop and the sign-in stay in reach.
+  readonly labelShown: () => boolean;
   // The window's controls once its views exist: lay them out again, reload the page.
   readonly controls: (controls: MainWindowControls) => void;
   // End-to-end tests only: where a download goes, by its file's name, without the Save dialog.
@@ -113,7 +114,7 @@ export interface MainWindowOptions {
 }
 
 export interface MainWindowControls {
-  // Lays the views out again, after the status column or the top bar showed or hid.
+  // Lays the views out again, after the status column or the strip's label showed or hid.
   readonly relayout: () => void;
   readonly reloadPage: () => void;
   // Back and Forward in the page's history, and where it can go (the View menu).
@@ -424,7 +425,10 @@ const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Forward", {}),
   Schema.TaggedStruct("Reload", {}),
   Schema.TaggedStruct("ShowDownload", {}),
+  Schema.TaggedStruct("Bubble", { height: Schema.Number }),
 ]);
+// The most the strip's bubble may take over the page.
+const BUBBLE_MAX = 480;
 const decodeTabCommand = Schema.decodeUnknownEffect(TabCommandSchema);
 
 // One tab: its page's view, the scope its page and watch live in, and the app's page that shows
@@ -440,6 +444,9 @@ interface Tab {
   // Whether a page of Lazurio opened the tab, and whether it has shown a page since (Downloads.ts).
   readonly fromPage: boolean;
   shown: boolean;
+  // Whether its page asked for the microphone, which the app refused (PagePermissions.ts), until
+  // the tab shows another page.
+  microphone: boolean;
 }
 
 export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowOptions) {
@@ -481,15 +488,24 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   local.setBackgroundColor(WINDOW_BACKGROUND);
   registerView(local.webContents, "Local");
   window.contentView.addChildView(local);
+  // The strip, also without a page: its label at the end (TabStrip.tsx) says what the person
+  // needs to know, and without a page it is the only place for Stop.
+  const strip = yield* acquireView(viewOptions({ preload: options.preloadPath }));
+  // See-through below its 40 px, where its bubble lies over the page while open.
+  strip.setBackgroundColor("#00000000");
+  registerView(strip.webContents, "Local");
+  window.contentView.addChildView(strip);
 
   // The tabs, by id, and their order with the one in front (Tabs.ts). The first tab's page is the
   // window's first page; its view comes right after the column, the app's page for a page that
-  // cannot show after it, then every other tab, the strip and Agent Desktop's bar.
+  // cannot show after it, then every other tab, and the strip last.
   const tabs = new Map<number, Tab>();
+  // The height the strip's bubble takes over the page while it is open, and the most it has.
+  let bubbleHeight = 0;
+  let bubbleRoom = 0;
   let list: TabList | undefined;
   let nextId = 1;
   let waiting: Electron.WebContentsView | undefined;
-  let strip: Electron.WebContentsView | undefined;
   // The address the app's page in a tab's place has loaded, and the one it loads now.
   let coverLoaded: string | undefined;
   let coverLoading: string | undefined;
@@ -510,13 +526,21 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         const tab = tabs.get(id);
         const contents = pageOf(tab);
         if (contents === undefined) return [];
-        return [{ id, title: tabTitleOf(contents.getURL()), loading: contents.isLoading() }];
+        return [
+          {
+            id,
+            title: tabTitleOf(contents.getURL()),
+            loading: contents.isLoading(),
+            ...(tab?.microphone === true ? { microphone: true as const } : {}),
+          },
+        ];
       }),
       active: list?.active ?? 0,
       canClose: list !== undefined && canClose(list),
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
       ...(download === undefined ? {} : { download }),
+      bubbleRoom,
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -553,16 +577,26 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const hasPage = list !== undefined;
     const shown = !hasPage || options.statusShown();
     const column = !hasPage ? width : shown ? Math.min(LOCAL_COLUMN_WIDTH, width) : 0;
-    // The bar spans the whole width over the column and the page, so its message, Stop and Agent
-    // Desktop stay usable in a narrow window and without a remote page (review of #62).
-    const bar = Math.min(options.topBar?.height() ?? 0, height);
-    options.topBar?.view.setBounds({ x: 0, y: 0, width, height: bar });
-    local.setVisible(shown);
-    local.setBounds({ x: 0, y: bar, width: column, height: height - bar });
     const pageWidth = Math.max(0, width - column);
-    const stripHeight = strip === undefined ? 0 : Math.min(STRIP_HEIGHT, height - bar);
-    strip?.setBounds({ x: column, y: bar, width: pageWidth, height: stripHeight });
-    const top = bar + stripHeight;
+    // Over the page; without a page over the whole window while its label says something, so
+    // Stop stays usable without a remote page (review of #62).
+    const stripHeight = hasPage || options.labelShown() ? Math.min(STRIP_HEIGHT, height) : 0;
+    // The bubble lies over the page, which keeps its place; the strip learns how much room it has.
+    const stripView = stripHeight === 0 ? 0 : Math.min(height, stripHeight + bubbleHeight);
+    const room = Math.max(0, height - stripHeight);
+    if (room !== bubbleRoom) {
+      bubbleRoom = room;
+      publish();
+    }
+    strip.setBounds(
+      hasPage
+        ? { x: column, y: 0, width: pageWidth, height: stripView }
+        : { x: 0, y: 0, width, height: stripView },
+    );
+    const columnTop = hasPage ? 0 : stripHeight;
+    local.setVisible(shown);
+    local.setBounds({ x: 0, y: columnTop, width: column, height: height - columnTop });
+    const top = stripHeight;
     const page = { x: column, y: top, width: pageWidth, height: Math.max(0, height - top) };
     for (const tab of tabs.values()) tab.view.setBounds(page);
     waiting?.setBounds(page);
@@ -681,11 +715,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       outcome: { outcome: "none" },
       fromPage,
       shown: false,
+      microphone: false,
     };
     tabs.set(id, tab);
     const isFront = () => list?.active === id;
     contents.on("did-navigate", (_event, _address, responseCode) => {
       if (responseCode > 0) tab.shown = true;
+      tab.microphone = false;
       if (isFront()) frontChanged();
       else publish();
     });
@@ -718,9 +754,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         ),
       );
     });
-    const index = strip === undefined ? -1 : window.contentView.children.indexOf(strip);
-    if (index === -1) window.contentView.addChildView(view);
-    else window.contentView.addChildView(view, index);
+    window.contentView.addChildView(view, window.contentView.children.indexOf(strip));
     tab.watch = runSync(
       Scope.provide(scope)(
         watchPage({
@@ -796,18 +830,20 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
-    yield* hardenSession(remote.webContents.session);
+    yield* hardenSession(remote.webContents.session, (contents) => {
+      const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
+      if (tab === undefined || tab.microphone) return;
+      tab.microphone = true;
+      runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
+      publish();
+    });
     // The app's own page in a tab's place while its page cannot show. It has the bridge, so it can
     // open the status column.
     waiting = yield* acquireView(viewOptions({ preload: options.preloadPath }));
     waiting.setBackgroundColor(WINDOW_BACKGROUND);
     registerView(waiting.webContents, "Local");
     waiting.setVisible(false);
-    window.contentView.addChildView(waiting);
-    strip = yield* acquireView(viewOptions({ preload: options.preloadPath }));
-    strip.setBackgroundColor(WINDOW_BACKGROUND);
-    registerView(strip.webContents, "Local");
-    window.contentView.addChildView(strip);
+    window.contentView.addChildView(waiting, window.contentView.children.indexOf(strip));
     // A download a page starts (Downloads.ts): Electron's Save dialog stays; a tab a page opened
     // for it and that shows nothing closes once the person chose, and the strip says where the
     // file goes. The log names the host and how it ended, never the file or its path.
@@ -872,37 +908,43 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           session.off("will-download", onDownload);
         }),
     );
-    yield* serveTabs({
-      view: tabsView,
-      command: (command) => {
-        if (list === undefined) return;
-        switch (command._tag) {
-          case "Activate":
-            return activate(activated(list, command.id));
-          case "Close":
-            return closeTab(command.id);
-          case "Move":
-            return reorder(moved(list, command.id, command.to));
-          case "New":
-            return newTab();
-          case "Back":
-            return goBack();
-          case "Forward":
-            return goForward();
-          case "Reload":
-            return reloadPage();
-          case "ShowDownload":
-            if (downloadShown?.note?.phase !== "saved") return;
-            return (options.revealFile ?? Electron.shell.showItemInFolder)(downloadShown.savePath);
-        }
-      },
-    });
   }
-  if (options.topBar !== undefined) window.contentView.addChildView(options.topBar.view);
+  // Also without a page, whose strip has no tabs: every command but the bubble then has nothing
+  // to act on.
+  yield* serveTabs({
+    view: tabsView,
+    command: (command) => {
+      if (command._tag === "Bubble") {
+        const wanted = Number.isFinite(command.height) ? command.height : 0;
+        bubbleHeight = Math.max(0, Math.min(BUBBLE_MAX, Math.round(wanted)));
+        return layout();
+      }
+      if (list === undefined) return;
+      switch (command._tag) {
+        case "Activate":
+          return activate(activated(list, command.id));
+        case "Close":
+          return closeTab(command.id);
+        case "Move":
+          return reorder(moved(list, command.id, command.to));
+        case "New":
+          return newTab();
+        case "Back":
+          return goBack();
+        case "Forward":
+          return goForward();
+        case "Reload":
+          return reloadPage();
+        case "ShowDownload":
+          if (downloadShown?.note?.phase !== "saved") return;
+          return (options.revealFile ?? Electron.shell.showItemInFolder)(downloadShown.savePath);
+      }
+    },
+  });
   layout();
   // The content view changes size with the window and, on Linux, when the menu bar appears.
   window.contentView.on("bounds-changed", layout);
-  for (const view of [local, waiting, strip, options.topBar?.view]) {
+  for (const view of [local, waiting, strip]) {
     if (view !== undefined) catchKeys(view.webContents);
   }
   function goBack(): void {
@@ -944,10 +986,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     yield* Effect.promise(() => view.webContents.loadURL(`${LOCAL_ENTRY}#waiting`));
     coverLoaded = `${LOCAL_ENTRY}#waiting`;
   }
-  if (strip !== undefined) {
-    const view = strip;
-    yield* Effect.promise(() => view.webContents.loadURL(`${LOCAL_ENTRY}?view=tabs`));
-  }
+  yield* Effect.promise(() => strip.webContents.loadURL(`${LOCAL_ENTRY}?view=tabs`));
   if (options.showOnLoad()) window.show();
   if (first !== undefined && firstAddress !== undefined) {
     const firstTab = first;

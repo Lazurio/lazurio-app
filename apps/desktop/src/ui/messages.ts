@@ -23,14 +23,12 @@ export interface Text {
   readonly noTailnets: string;
   // A stable build without the Organization's network.
   readonly networkMissing: string;
-  // The same, short, in the bar over every page, with the button for the whole explanation.
-  readonly networkBar: string;
-  readonly networkHelp: string;
   // The network setting appeared while the app ran: it starts again (SettingWatch.ts, #81).
   readonly networkFound: string;
   // The person's networks from their account changed: it starts again (NetworkDirectory.ts).
   readonly networksChanged: string;
-  // The bar's sentence for each step of the account's sign-in (shared/networkBar.ts).
+  // The sentences for each step of the account's sign-in (shared/networkBar.ts), for the page in
+  // an Environment's place and "What to do" under the strip label's "?".
   readonly networkBarSteps: {
     readonly reading: string;
     readonly notRead: string;
@@ -55,6 +53,8 @@ export interface Text {
   // The whole explanation ("What to do") for a read that failed, and for left-out networks.
   readonly networkNotReadHelp: string;
   readonly networkSkippedHelp: string;
+  // What to do when the account's list names no network yet: the Overview first, then Try again.
+  readonly networkEmptyHelp: string;
   // Networks routed by their control server's suffix, under the networks; {names} names them.
   readonly networksByControlServer: string;
   // Signing in for the person's networks, while the app has none from their account yet.
@@ -86,9 +86,10 @@ export interface Text {
     readonly signInAgain: string;
     readonly connectingTitle: string;
     readonly connectingLead: string;
+    // The network runs and the Environment does not answer: not approved yet, or not running. The
+    // app cannot tell the two apart, so the sentence fits both.
     readonly unreachableTitle: string;
     readonly unreachableLead: string;
-    readonly unreachableAfter: string;
     readonly keyTitle: string;
     readonly keyUnopenedLead: string;
     readonly keyLead: string;
@@ -166,6 +167,57 @@ export interface TabsText {
     readonly failed: string;
     // The saved file's sentence is a button that shows the file in its folder.
     readonly show: string;
+  };
+  // The strip without a page (no tab): its place says so, and the label stays.
+  readonly noPage: string;
+  // A tab whose page asked for the microphone, which the app refused: its icon, and the bubble's
+  // title and sentence after a click on it.
+  readonly microphone: {
+    readonly icon: string;
+    readonly title: string;
+    readonly text: string;
+  };
+  // The label at the end of the strip (variant B of the window's messages): one state, one action
+  // and "?" for the whole explanation.
+  readonly label: {
+    readonly help: string;
+    readonly agent: string;
+    readonly stop: string;
+    // Stop in a narrow window, where the label's state does not show.
+    readonly stopAgent: string;
+    // A stop that failed, short enough for a narrow window beside Stop, which tries again.
+    readonly stopFailed: string;
+    readonly notSignedIn: string;
+    readonly signingIn: string;
+    readonly signInFailed: string;
+    readonly reading: string;
+    readonly notRead: string;
+    readonly skipped: string;
+    readonly empty: string;
+    readonly notSetUp: string;
+    // {version} is the update's version.
+    readonly version: string;
+    readonly install: string;
+  };
+  // The bubble "Status" under the label's "?": every message with its sentence and action.
+  readonly bubble: {
+    readonly title: string;
+    readonly close: string;
+    readonly ok: string;
+    readonly appStatus: string;
+    readonly agentTitle: string;
+    // {label} is the Environment's name.
+    readonly agentText: string;
+    readonly networkTitle: string;
+    readonly networkSignIn: string;
+    readonly whatToDo: string;
+    readonly updateTitle: string;
+    // {version} is the update's version.
+    readonly updateAdministrator: string;
+    readonly updateFailed: string;
+    // A ready update: it installs when the app quits (a Mac), or at its next start (Windows).
+    readonly updateReady: string;
+    readonly updateReadyAtStart: string;
   };
 }
 
@@ -254,13 +306,12 @@ export interface DeviceText {
     readonly working: string;
     readonly stopping: string;
     readonly error: string;
+    readonly notOn: string;
     readonly unknown: string;
   };
   // The row of an agent at work, with the application when the helper names one.
   readonly workingTitle: string;
   readonly workingIn: string;
-  // The bar over the main window's page. "{label}" stands for the Environment's name.
-  readonly agentWorking: string;
   readonly stop: string;
   readonly stopFailed: string;
   // The account at the window's foot. "{name}" stands for the name in the ID token.
@@ -287,9 +338,10 @@ export interface DeviceText {
   // Under a switch's problem: the problem is the outcome of the last attempt, from "{time}" (the
   // time of day, with the date when it was another day).
   readonly asOf: string;
-  // The column's way into the Agent Desktop window, the bar's button, and the label of "?".
+  // After the sentence of an Environment Agent Desktop is not turned on for: who turns it on.
+  readonly notOnWho: string;
+  // The column's way into the Agent Desktop window, and the label of "?".
   readonly openWindow: string;
-  readonly barOpen: string;
   readonly help: string;
   // Why a switch went off by itself: one short sentence, and the details behind it.
   readonly problems: SwitchProblemText;
@@ -375,6 +427,8 @@ export interface UpdatesText {
   readonly checking: string;
   readonly downloading: string;
   readonly ready: string;
+  // Windows, where a ready update installs at the next start (StartInstall.ts).
+  readonly readyAtStart: string;
   readonly install: string;
   readonly installing: string;
   // While the app cannot reach the Device helper (its connection was lost).
@@ -386,13 +440,10 @@ export interface UpdatesText {
   // administrator, or another failure. The window's Restart tries again.
   readonly readyNeedsAdministrator: string;
   readonly readyNotInstalled: string;
+  readonly readyNotInstalledAtStart: string;
   // Said once, at the next start.
   readonly noticeAdministrator: string;
   readonly noticeFailed: string;
-  // The bar at the top of the window, at the same start; it closes for this run.
-  readonly barAdministrator: string;
-  readonly barFailed: string;
-  readonly barClose: string;
   // The chosen channel has no release yet (docs/adr/0005, point 4: the person's choice stays).
   readonly noRelease: string;
   readonly channelNotSaved: string;
@@ -409,10 +460,10 @@ const cs: Text = {
   addresses: "Adresy v síti",
   networkNotReadHelp: `${APP_NAME} nenačetla sítě vašeho účtu Lazurio a dál používá ty, které znala. Zkuste to znovu. Když se to opakuje, otevřete stav aplikace, zkopírujte ho a pošlete Adminovi své Organizace.`,
   networkSkippedHelp: `Lazurio zatím nezná adresy některých vašich sítí, takže je ${APP_NAME} nepřipojí. Ostatní sítě používá. Až adresy doplní Lazurio nebo Admin vaší Organizace, ${APP_NAME} je připojí po dalším přihlášení nebo spuštění.`,
+  networkEmptyHelp:
+    "Otevřete Přehled Organizace tady v okně a přihlaste se do něj. Pak zmáčkněte Zkusit znovu.",
   networksByControlServer:
     "Adresy sítě {names} vzala aplikace z jejího řídicího serveru, protože je Lazurio zatím nezná.",
-  networkBar: "Síť vaší Organizace zatím není nastavená.",
-  networkHelp: "Co dělat",
   networkMissing: `Síť vaší Organizace zatím není nastavená. Přihlaste se účtem Lazurio, se kterým vás Admin přidal do Organizace; ${APP_NAME} pak síť načte a sama se spustí znovu. Když k účtu žádná síť nepatří, požádejte Admina své Organizace, aby vás přidal, a ${APP_NAME} spusťte znovu.`,
   networkFound: `Síť vaší Organizace je nastavená. ${APP_NAME} se teď spustí znovu a připojí se.`,
   networksChanged: `Sítě vašeho účtu Lazurio se změnily. ${APP_NAME} se teď spustí znovu.`,
@@ -473,10 +524,9 @@ const cs: Text = {
     signInAgain: "Otevřít přihlášení znovu",
     connectingTitle: "Připojuje se k síti Organizace",
     connectingLead: `Chvíli to potrvá. Jakmile bude síť připojená, ${APP_NAME} načte Prostředí sama.`,
-    unreachableTitle: "Síť je připojená, Prostředí zatím neodpovídá",
-    unreachableLead: `Počítač je přihlášený do sítě vaší Organizace. Možná ještě čeká na schválení Adminem Organizace; po schválení ${APP_NAME} načte Prostředí sama.`,
-    unreachableAfter:
-      "Pokud už je počítač schválený, Prostředí se možná teprve spouští nebo neběží. Zkuste to za chvíli znovu, nebo napište svému kontaktu v Lazuriu.",
+    unreachableTitle: "Prostředí zatím neodpovídá",
+    unreachableLead:
+      "Počítač je v síti. Když čeká na schválení Adminem, Prostředí se po něm otevře samo.",
     keyTitle: "Síť Organizace se nespustila",
     keyUnopenedLead: `Systém neotevřel ${APP_NAME} uložený klíč sítě. Na Macu se to stane třeba po zamítnutí dotazu Klíčenky: ukončete ${APP_NAME}, spusťte ji znovu a na dotaz Klíčenky zadejte heslo k Macu a zvolte Vždy povolit. Když to nepomůže, otevřete stav aplikace: najdete v něm postup, jak síť obnovit.`,
     keyLead:
@@ -519,6 +569,7 @@ const cs: Text = {
     checking: "Hledá novou verzi…",
     downloading: "Stahuje verzi {version}…",
     ready: `Verze {version} je připravená. Nainstaluje se, až ${APP_NAME} ukončíte, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
+    readyAtStart: `Verze {version} je připravená. Nainstaluje se při příštím spuštění ${APP_NAME}, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
     install: "Restartovat a aktualizovat",
     installing:
       "Instaluje verzi {version}. Pokud na počítači zrovna pracuje agent, počká, až skončí.",
@@ -528,11 +579,9 @@ const cs: Text = {
     failed: `Aktualizace se nepovedla. ${APP_NAME} to zkusí znovu za hodinu.`,
     readyNeedsAdministrator: `Verze {version} čeká na instalaci. Na tomto Macu ji musí povolit správce: požádejte toho, kdo váš Mac spravuje, a pak zvolte Restartovat a aktualizovat. Do té doby ji ${APP_NAME} při ukončení nezkouší.`,
     readyNotInstalled: `Verze {version} se při ukončení nenainstalovala. Zkuste Restartovat a aktualizovat; do té doby ji ${APP_NAME} při ukončení nezkouší.`,
+    readyNotInstalledAtStart: `Verze {version} se při spuštění nenainstalovala. Zkuste Restartovat a aktualizovat; do té doby ji ${APP_NAME} při spuštění nezkouší.`,
     noticeAdministrator: `Aktualizace na verzi {version} čeká: na tomto Macu ji musí povolit správce. Najdete ji ve stavu aplikace.`,
     noticeFailed: `Aktualizace na verzi {version} se nenainstalovala. Zkusit ji znovu můžete ve stavu aplikace.`,
-    barAdministrator: "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
-    barFailed: "Verze {version} se při ukončení nenainstalovala.",
-    barClose: "Zavřít",
     noRelease: `Vybraný kanál zatím nemá žádné vydání, takže se ${APP_NAME} nemá na co aktualizovat. Přepněte na druhý kanál, nebo počkejte na jeho první vydání.`,
     channelNotSaved: `Kanál se nepodařilo změnit. Zkontrolujte, že do složky dat ${APP_NAME} jde zapisovat, a zkuste to znovu.`,
   },
@@ -540,9 +589,9 @@ const cs: Text = {
     title: "Agent Desktop",
     computer: "Tento počítač",
     computerLead:
-      "Zapnutý vypínač dá agentům z daného Prostředí plné ovládání tohoto počítače: vidí obrazovku, hýbou skutečnou myší a píšou na klávesnici. Platí, dokud ho nevypnete, i po restartu počítače. Agent pracuje s tím, co je na obrazovce, i s okny, která jsou zrovna navrchu. Co vidět nemá, předem zavřete. Dokud agent pracuje, je nahoře v okně lišta s tlačítkem Zastavit.",
+      "Zapnutý vypínač dá agentům z daného Prostředí plné ovládání tohoto počítače: vidí obrazovku, hýbou skutečnou myší a píšou na klávesnici. Platí, dokud ho nevypnete, i po restartu počítače. Agent pracuje s tím, co je na obrazovce, i s okny, která jsou zrovna navrchu. Co vidět nemá, předem zavřete. Dokud agent pracuje, je na konci lišty záložek tlačítko Zastavit.",
     computerHelp:
-      "Agent pracuje jako vy: hýbe kurzorem, kliká, táhne a píše do okna, které je vpředu. Když na počítači pracuje agent, sami na něm nepracujte, nebo agenta nejdřív zastavte. Zastavit ukončí jeho práci kdykoli, v liště nahoře v okně i v oznamovací oblasti; vypínač nechá zapnutý. Zapnutý vypínač platí, dokud ho tady nevypnete: aplikace se spouští po přihlášení k počítači a připojí se sama. Když se připojit nemůže, vypínač ukáže proč a přijde upozornění. Vypínače jsou jen v tomto okně. Webové Lazurio stav ukáže, ale nic nezapne.",
+      "Agent pracuje jako vy: hýbe kurzorem, kliká, táhne a píše do okna, které je vpředu. Když na počítači pracuje agent, sami na něm nepracujte, nebo agenta nejdřív zastavte. Zastavit ukončí jeho práci kdykoli, na konci lišty záložek i v oznamovací oblasti; vypínač nechá zapnutý. Zapnutý vypínač platí, dokud ho tady nevypnete: aplikace se spouští po přihlášení k počítači a připojí se sama. Když se připojit nemůže, vypínač ukáže proč a přijde upozornění. Vypínače jsou jen v tomto okně. Webové Lazurio stav ukáže, ale nic nezapne.",
     offNotice:
       "Agent Desktop se k Prostředí {name} nepřipojil. Vypínač zůstává zapnutý, dokud ho nevypnete, a aplikace se připojí znovu při dalším spuštění. Otevřete okno Agent Desktop, uvidíte proč.",
     permissionsNotice:
@@ -567,11 +616,11 @@ const cs: Text = {
       working: "Agent pracuje",
       stopping: "Vypíná se",
       error: "Chyba",
+      notOn: "Nezapnuto",
       unknown: "Neznámý stav",
     },
     workingTitle: "Agent pracuje",
     workingIn: "Agent pracuje v aplikaci {application}",
-    agentWorking: "Agent z Prostředí {label} pracuje na tomto počítači.",
     stop: "Zastavit",
     stopFailed: "Agenta se nepodařilo zastavit. Zkuste to znovu.",
     signedIn: "Přihlášeno",
@@ -595,15 +644,15 @@ const cs: Text = {
     copied: "Zkopírováno",
     code: "Kód: {code}",
     asOf: "Stav z {time}",
+    notOnWho: "Zapíná ho Admin Organizace.",
     openWindow: "Otevřít Agent Desktop",
-    barOpen: "Agent Desktop",
     help: "Nápověda",
     problems: {
       signInFailed: "Přihlášení se nedokončilo.",
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
       unknownEnvironment:
         "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních to zatím nejde.",
-      notPermitted: "Toto Prostředí není přiřazené vám.",
+      notPermitted: "Agent Desktop pro toto Prostředí zatím není zapnutý.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
       helperUnavailable: `Agent Desktop neodpovídá. Spusťte ${APP_NAME} znovu.`,
@@ -629,7 +678,7 @@ const cs: Text = {
       unknownEnvironment:
         "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
       notPermitted:
-        "Lazurio toto Prostředí vede jako přiřazené někomu jinému, a proto s ním tento počítač propojit nejde. Agent Desktop jde zapnout jen pro vaše Prostředí.",
+        "Lazurio pro toto Prostředí a váš účet Agent Desktop zatím nezapnulo. Zapíná ho Admin Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
       environmentStateConflict:
         "Prostředí teď počítač připojit nemůže, například proto, že se zrovna mění nebo aktualizuje. Zapněte vypínač znovu později.",
       rejected:
@@ -743,6 +792,47 @@ const cs: Text = {
       failed: "Nepodařilo se stáhnout: {name}",
       show: "Zobrazit ve složce",
     },
+    noPage: "Žádná otevřená stránka",
+    microphone: {
+      icon: "Mikrofon nepovolen",
+      title: "Mikrofon",
+      text: "Lazurio App této stránce nepovolila mikrofon.",
+    },
+    label: {
+      help: "Nápověda",
+      agent: "Agent pracuje",
+      stop: "Zastavit",
+      stopAgent: "Zastavit agenta",
+      stopFailed: "Nezastaveno",
+      notSignedIn: "Nepřihlášeno",
+      signingIn: "Přihlášení v prohlížeči",
+      signInFailed: "Přihlášení se nedokončilo",
+      reading: "Načítají se sítě",
+      notRead: "Sítě se nenačetly",
+      skipped: "Některé sítě chybí",
+      empty: "Žádná síť",
+      notSetUp: "Síť není nastavená",
+      version: "Verze {version}",
+      install: "Aktualizovat",
+    },
+    bubble: {
+      title: "Stav",
+      close: "Zavřít",
+      ok: "Vše v pořádku",
+      appStatus: "Stav aplikace",
+      agentTitle: "Agent pracuje",
+      agentText: "Agent z Prostředí {label} ovládá tento počítač.",
+      networkTitle: "Sítě Organizací",
+      networkSignIn:
+        "Nepřihlášeno účtem Lazurio. Po přihlášení aplikace najde sítě vašich Organizací.",
+      whatToDo: "Co dělat",
+      updateTitle: "Aktualizace",
+      updateAdministrator:
+        "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
+      updateFailed: "Verze {version} se nenainstalovala.",
+      updateReady: "Verze {version} se nainstaluje, až aplikaci ukončíte.",
+      updateReadyAtStart: `Verze {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
+    },
     apps: {
       apps: "Aplikace",
       settings: "Nastavení",
@@ -795,10 +885,10 @@ const en: Text = {
   addresses: "Addresses in the network",
   networkNotReadHelp: `${APP_NAME} could not read the networks of your Lazurio account and keeps using the ones it knew. Try again. If it keeps happening, open the app's status, copy it and send it to your Organization's Admin.`,
   networkSkippedHelp: `Lazurio does not know the addresses of some of your networks yet, so ${APP_NAME} does not join them. It uses your other networks. Once Lazurio or your Organization's Admin adds the addresses, ${APP_NAME} joins them after the next sign-in or start.`,
+  networkEmptyHelp:
+    "Open the Organization's Overview here in the window and sign in to it. Then press Try again.",
   networksByControlServer:
     "The app took the addresses of the network {names} from its control server, because Lazurio does not know them yet.",
-  networkBar: "Your Organization's network is not set up yet.",
-  networkHelp: "What to do",
   networkMissing: `Your Organization's network is not set up yet. Sign in with the Lazurio account your Admin added to the Organization; ${APP_NAME} then reads the network and starts again by itself. If no network belongs to the account, ask your Organization's Admin to add you, then start ${APP_NAME} again.`,
   networkFound: `Your Organization's network is set up. ${APP_NAME} starts again now and connects.`,
   networksChanged: `The networks of your Lazurio account changed. ${APP_NAME} starts again now.`,
@@ -863,10 +953,9 @@ const en: Text = {
     signInAgain: "Open the sign-in again",
     connectingTitle: "Connecting to your Organization's network",
     connectingLead: `This takes a moment. Once the network is connected, ${APP_NAME} loads the Environment by itself.`,
-    unreachableTitle: "The network is connected, the Environment does not answer yet",
-    unreachableLead: `This computer is signed in to your Organization's network. It may still wait for approval by your Organization's Admin; once approved, ${APP_NAME} loads the Environment by itself.`,
-    unreachableAfter:
-      "If the computer is already approved, the Environment may still be starting or not be running. Try again in a moment, or write to your contact at Lazurio.",
+    unreachableTitle: "The Environment does not answer yet",
+    unreachableLead:
+      "This computer is in the network. If it waits for the Admin's approval, the Environment opens by itself once approved.",
     keyTitle: "Your Organization's network did not start",
     keyUnopenedLead: `The system did not open ${APP_NAME}'s saved network key. On a Mac this happens, for example, after the Keychain's prompt was denied: quit ${APP_NAME}, start it again, and at the Keychain's prompt enter your Mac's password and choose Always Allow. If that does not help, open the app's status: it shows how to restore the network.`,
     keyLead:
@@ -909,6 +998,7 @@ const en: Text = {
     checking: "Looking for a new version…",
     downloading: "Downloading version {version}…",
     ready: `Version {version} is ready. It installs when you quit ${APP_NAME}, or now with the button. Closing the window does not quit the app.`,
+    readyAtStart: `Version {version} is ready. It installs the next time ${APP_NAME} starts, or now with the button. Closing the window does not quit the app.`,
     install: "Restart and update",
     installing:
       "Installing version {version}. If an agent is working on the computer, it waits until the agent is done.",
@@ -918,12 +1008,9 @@ const en: Text = {
     failed: `The update did not work. ${APP_NAME} tries again in an hour.`,
     readyNeedsAdministrator: `Version {version} is waiting to install. On this Mac an administrator has to allow it: ask whoever manages your Mac, then choose Restart and update. Until then ${APP_NAME} does not try it when you quit.`,
     readyNotInstalled: `Version {version} did not install when you quit. Try Restart and update; until then ${APP_NAME} does not try it when you quit.`,
+    readyNotInstalledAtStart: `Version {version} did not install when ${APP_NAME} started. Try Restart and update; until then ${APP_NAME} does not try it at a start.`,
     noticeAdministrator: `The update to version {version} is waiting: on this Mac an administrator has to allow it. You find it in the app's status.`,
     noticeFailed: `The update to version {version} did not install. You can try it again in the app's status.`,
-    barAdministrator:
-      "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
-    barFailed: "Version {version} did not install when you quit.",
-    barClose: "Close",
     noRelease: `The chosen channel has no release yet, so ${APP_NAME} has nothing to update to. Switch to the other channel, or wait for its first release.`,
     channelNotSaved: `The channel could not be changed. Check that the data folder of ${APP_NAME} can be written, and try again.`,
   },
@@ -931,9 +1018,9 @@ const en: Text = {
     title: "Agent Desktop",
     computer: "This computer",
     computerLead:
-      "A switch that is on gives agents from that Environment full control of this computer: they see the screen, move the real mouse and type on the keyboard. It stays on until you turn it off, also after the computer restarts. The agent works with what is on the screen, including whatever window is on top. Close what it should not see first. While an agent works, a bar with Stop is at the top of the window.",
+      "A switch that is on gives agents from that Environment full control of this computer: they see the screen, move the real mouse and type on the keyboard. It stays on until you turn it off, also after the computer restarts. The agent works with what is on the screen, including whatever window is on top. Close what it should not see first. While an agent works, Stop is at the end of the tab strip.",
     computerHelp:
-      "An agent works the way you do: it moves the pointer, clicks, drags and types into the window in front. While an agent works on the computer, do not use it yourself, or stop the agent first. Stop ends its work at any time, in the bar at the top of the window and in the notification area; the switch stays on. A switch that is on stays on until you turn it off here: the app starts when you sign in to the computer and connects by itself. When it cannot connect, the switch shows why and a notice comes. The switches are only in this window. The web Lazurio shows their state but turns nothing on.",
+      "An agent works the way you do: it moves the pointer, clicks, drags and types into the window in front. While an agent works on the computer, do not use it yourself, or stop the agent first. Stop ends its work at any time, at the end of the tab strip and in the notification area; the switch stays on. A switch that is on stays on until you turn it off here: the app starts when you sign in to the computer and connects by itself. When it cannot connect, the switch shows why and a notice comes. The switches are only in this window. The web Lazurio shows their state but turns nothing on.",
     offNotice:
       "Agent Desktop did not connect to the Environment {name}. Its switch stays on until you turn it off, and the app connects again at its next start. Open the Agent Desktop window to see why.",
     permissionsNotice:
@@ -958,11 +1045,11 @@ const en: Text = {
       working: "Agent working",
       stopping: "Turning off",
       error: "Error",
+      notOn: "Not turned on",
       unknown: "State unknown",
     },
     workingTitle: "An agent is working",
     workingIn: "An agent is working in {application}",
-    agentWorking: "An agent from the Environment {label} is working on this computer.",
     stop: "Stop",
     stopFailed: "The agent could not be stopped. Try again.",
     signedIn: "Signed in",
@@ -986,15 +1073,15 @@ const en: Text = {
     copied: "Copied",
     code: "Code: {code}",
     asOf: "As of {time}",
+    notOnWho: "Your Organization's Admin turns it on.",
     openWindow: "Open Agent Desktop",
-    barOpen: "Agent Desktop",
     help: "Help",
     problems: {
       signInFailed: "The sign-in did not finish.",
       signedOut: "Your sign-in to your Lazurio account ended.",
       unknownEnvironment:
         "Lazurio does not know this Environment. Personal ones cannot do this yet.",
-      notPermitted: "This Environment is not assigned to you.",
+      notPermitted: "Agent Desktop is not turned on for this Environment yet.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
       helperUnavailable: `Agent Desktop is not answering. Start ${APP_NAME} again.`,
@@ -1018,7 +1105,7 @@ const en: Text = {
       unknownEnvironment:
         "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
-        "Lazurio has this Environment assigned to someone else, so this computer cannot be connected to it. Agent Desktop can be turned on only for your own Environments.",
+        "Lazurio has not turned Agent Desktop on for this Environment and your account yet. Your Organization's Admin turns it on. The Environment itself opens in the app as usual.",
       environmentStateConflict:
         "The Environment cannot connect a computer right now, for example because it is changing or updating. Turn the switch on again later.",
       rejected:
@@ -1132,6 +1219,47 @@ const en: Text = {
       saved: "Downloaded to {folder}: {name}",
       failed: "Could not download: {name}",
       show: "Show in folder",
+    },
+    noPage: "No page open",
+    microphone: {
+      icon: "Microphone denied",
+      title: "Microphone",
+      text: "Lazurio App denied microphone access to this page.",
+    },
+    label: {
+      help: "Help",
+      agent: "Agent working",
+      stop: "Stop",
+      stopAgent: "Stop the agent",
+      stopFailed: "Not stopped",
+      notSignedIn: "Not signed in",
+      signingIn: "Signing in in your browser",
+      signInFailed: "The sign-in did not finish",
+      reading: "Reading networks",
+      notRead: "Networks not read",
+      skipped: "Some networks missing",
+      empty: "No network",
+      notSetUp: "No network set up",
+      version: "Version {version}",
+      install: "Update",
+    },
+    bubble: {
+      title: "Status",
+      close: "Close",
+      ok: "All is well",
+      appStatus: "App status",
+      agentTitle: "Agent working",
+      agentText: "An agent from the Environment {label} is controlling this computer.",
+      networkTitle: "Organizations' networks",
+      networkSignIn:
+        "Not signed in with Lazurio. Once you sign in, the app finds your Organizations' networks.",
+      whatToDo: "What to do",
+      updateTitle: "Update",
+      updateAdministrator:
+        "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
+      updateFailed: "Version {version} did not install.",
+      updateReady: "Version {version} installs when you quit the app.",
+      updateReadyAtStart: `Version {version} installs the next time ${APP_NAME} starts.`,
     },
     apps: {
       apps: "Apps",

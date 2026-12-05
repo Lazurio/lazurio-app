@@ -7,6 +7,8 @@
   --line: #e3e6eb;
   --ok: #1f7a4d;
   --problem: #b42318;
+  --on-problem: #ffffff;
+  --attention: #b54708;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -18,6 +20,8 @@
     --line: #2a2e37;
     --ok: #5bd39a;
     --problem: #ff8a80;
+    --on-problem: #111318;
+    --attention: #f5b04c;
   }
 }
 
@@ -385,81 +389,9 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* The bar across the main window while an agent works (AgentBar.tsx), 36 px tall. */
-.agent-bar {
-  box-sizing: border-box;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  height: 36px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  font-size: 13px;
-}
-
-.agent-bar__text {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-bar button {
-  flex: none;
-  white-space: nowrap;
-  padding: 3px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--text);
-  color: var(--surface);
-  font: inherit;
-  cursor: pointer;
-}
-
-/* A narrow window keeps the sentence and the next step; the page in the Environment's place says
-   what to do. */
-.agent-bar .agent-bar__short {
-  display: none;
-}
-
-@media (max-width: 560px) {
-  .agent-bar .agent-bar__help,
-  .agent-bar .agent-bar__long {
-    display: none;
-  }
-
-  .agent-bar .agent-bar__short {
-    display: inline;
-  }
-
-  /* Two lines of the sentence still fit the bar's 36 px. */
-  .agent-bar__text {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    font-size: 12px;
-    line-height: 15px;
-    white-space: normal;
-  }
-}
-
-.agent-bar .agent-bar__secondary {
-  background: transparent;
-  color: var(--text);
-}
-
-.agent-bar button:focus-visible,
 .device__help summary:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
-}
-
-.agent-bar button:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 /* Agent Desktop's panel "This computer" (AgentDesktopView.tsx), after the approved GEN4 prototype:
@@ -814,6 +746,10 @@ body {
   line-height: 1.4;
 }
 
+.ad__problem[data-quiet="true"] .ad__problem-text {
+  color: var(--muted);
+}
+
 /* Under the sentence: from when it is, as its cause may be gone since. */
 .ad__problem-when {
   margin: -4px 0 0;
@@ -1077,7 +1013,8 @@ button.tabs__note-text:focus-visible {
   display: flex;
   flex: 1;
   gap: 2px;
-  min-width: 0;
+  /* At least one readable tab, whatever the label at the end says. */
+  min-width: 96px;
   height: 100%;
   align-items: center;
   overflow-x: auto;
@@ -1176,7 +1113,28 @@ button.tabs__note-text:focus-visible {
   cursor: pointer;
 }
 
+/* A tab whose page was refused the microphone (TabStrip.tsx): its icon opens the bubble. */
+.tabs__mic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--problem);
+  cursor: pointer;
+}
+
+.tabs__mic:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
 @media (hover: hover) and (pointer: fine) {
+  .tabs__mic:hover,
   .tabs__icon:not(:disabled):hover,
   .tabs__close:hover,
   .tabs__tab:not(.is-active):hover {
@@ -1189,6 +1147,234 @@ button.tabs__note-text:focus-visible {
 .tabs__close:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: -2px;
+}
+
+/* Without a page the strip's place says so (TabStrip.tsx). */
+.tabs__none {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The label at the end of the strip (StripLabel.tsx, variant B of prototypes-lazurio#179): one
+   state, one action and "?". */
+.tabs__label {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  padding-left: 6px;
+}
+
+.tabs__state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tabs__state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+.tabs__label[data-tone="agent"] .tabs__state-dot {
+  background: currentColor;
+}
+
+.tabs__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabs__action--primary {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--surface);
+}
+
+.tabs__action--danger {
+  border-color: var(--problem);
+  background: var(--problem);
+  color: var(--on-problem);
+}
+
+.tabs__action:active {
+  transform: scale(0.97);
+}
+
+.tabs__action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.tabs__action:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.tabs__narrow {
+  display: none;
+}
+
+/* A narrow strip: the action stands for the state; a state without an action stays. */
+@media (max-width: 559px) {
+  .tabs__label[data-tone="agent"] .tabs__state,
+  .tabs__label[data-has-action="true"] .tabs__state {
+    display: none;
+  }
+
+  /* A failed stop says so, and Stop beside it is short again. */
+  .tabs__label[data-stop-failed="true"] .tabs__state {
+    display: inline-flex;
+  }
+
+  .tabs__label[data-stop-failed="true"] .tabs__narrow {
+    display: none;
+  }
+
+  .tabs__label[data-stop-failed="true"] .tabs__wide {
+    display: inline;
+  }
+
+  /* The failure comes before a readable tab: the agent may still be at work. */
+  .tabs:has([data-stop-failed="true"]) .tabs__strip {
+    min-width: 0;
+  }
+
+  .tabs__label {
+    padding-left: 0;
+  }
+
+  .tabs__wide {
+    display: none;
+  }
+
+  .tabs__narrow {
+    display: inline;
+  }
+}
+
+/* The strip's page is see-through below the strip, where its bubble lies over the page. */
+html:has(.tabs),
+body:has(.tabs) {
+  background: transparent;
+}
+
+/* A bubble under the strip, over the page (Bubble.tsx): "Status" under the label's "?", or a tab's
+   microphone under its tab. */
+.tabs__bubble {
+  position: fixed;
+  top: 46px;
+  right: 8px;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 16px));
+  /* Its height at most comes from the room under the strip (Bubble.tsx). */
+  max-height: 480px;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.16),
+    0 0 0 1px rgb(0 0 0 / 0.08);
+  font-size: 13px;
+  outline: none;
+  transform-origin: top right;
+  animation: tabs-bubble-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  .tabs__bubble {
+    box-shadow:
+      0 12px 32px rgb(0 0 0 / 0.5),
+      0 0 0 1px rgb(255 255 255 / 0.1);
+  }
+}
+
+@keyframes tabs-bubble-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.tabs__bubble header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tabs__bubble p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.tabs__bubble-items {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tabs__bubble-items li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.tabs__bubble .tabs__bubble-ok {
+  color: var(--ok);
+}
+
+.tabs__link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tabs__link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs__action:active {
+    transform: none;
+  }
+
+  .tabs__bubble {
+    animation: none;
+  }
 }
 
 .shell__sign-in {

@@ -1,5 +1,6 @@
-// The one permission a page gets (decision 0248: every permission is refused, Hardening.ts, with
-// this exception, ADR 0001 point 4).
+// What a page gets and what the app says about what it does not get (decision 0248: every
+// permission is refused, Hardening.ts, with the clipboard's one exception, ADR 0001 point 4). A page
+// that asked for the microphone gets an icon at its tab (variant B, prototypes-lazurio#179).
 import { destinationOf } from "./Navigation.ts";
 
 // How long after a person's click or key in a page it may write to the clipboard: the transient
@@ -26,3 +27,12 @@ export const mayWriteClipboard = (
   page.sinceInput <= CLIPBOARD_AFTER_INPUT_MS &&
   page.address !== undefined &&
   destinationOf(page.address)._tag === "Lazurio";
+
+// Whether a refused request asked for the microphone: Electron's "media" with audio, alone or with
+// video. A request for the camera alone, or for anything else, is not about the microphone. The
+// details are Electron's, read without trusting their shape.
+export const asksForMicrophone = (permission: string, details: object): boolean =>
+  permission === "media" &&
+  "mediaTypes" in details &&
+  Array.isArray(details.mediaTypes) &&
+  details.mediaTypes.includes("audio");

@@ -39,7 +39,9 @@ describe("rowState", () => {
       ],
       [entry({ phase: "stopping" }), "stopping"],
       [entry({ phase: "unknown" }), "unknown"],
-      [entry({ phase: "off", problem: { from: "auth", reason: "not-permitted" } }), "error"],
+      [entry({ phase: "off", problem: { from: "auth", reason: "sign-in-failed" } }), "error"],
+      // Auth's forbidden is Agent Desktop not turned on for this Environment, no error.
+      [entry({ phase: "off", problem: { from: "auth", reason: "not-permitted" } }), "not-on"],
     ] as const;
     for (const [row, kind] of states) assert.strictEqual(rowState(row), kind);
   });

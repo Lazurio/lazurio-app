@@ -1,7 +1,7 @@
 // End-to-end: a build with only the built-in list whose network runs (Lazurio Example in a
-// nightly). Neither the bar nor the status column says that the network is not set up or offers
-// to sign in "again": both offer the sign-in that brings the person's own networks, and the column
-// lists the running network. The fake tailnet helper (e2e/fake-tailnet-helper.ts) runs it.
+// nightly). Neither the strip's label, its "?" nor the status column says that the network is not
+// set up or offers to sign in "again": they offer the sign-in that brings the person's own
+// networks, and the column lists the running network. The fake tailnet helper (e2e/fake-tailnet-helper.ts) runs it.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server is the page and the helper's cue.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its fixture on disk.
@@ -66,19 +66,34 @@ afterAll(async () => {
 });
 
 describe("Lazurio App GEN4 with only the built-in network, running", () => {
-  it("offers the sign-in for the person's own networks in the bar and the status column", async () => {
+  it("offers the sign-in for the person's own networks in the strip and the status column", async () => {
     const shell = await columnPage(app);
     await shell.locator('[data-tailnet="example"][data-state="running"]').waitFor({
       state: "attached",
     });
-    const bar = await localPage(app, "view=agent-bar");
-    const network = bar.locator('[data-agent-bar="network"][data-network-step="sign-in"]');
+    const strip = await localPage(app, "view=tabs");
+    const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
+    assert.match(await network.innerText(), /Not signed in|Nepřihlášeno/u);
+    assert.notMatch(await network.innerText(), /not set up|není nastavená|again|znovu/u);
+    // Its "?" and "What to do" there: the system's dialog, which the test records instead of showing.
+    await app.evaluate(({ dialog }) => {
+      const shown = Promise.withResolvers<unknown>();
+      Reflect.set(globalThis, "lazurioE2eDialog", shown.promise);
+      Reflect.set(dialog, "showMessageBox", async (...args: Array<unknown>) => {
+        shown.resolve(args.at(-1));
+        return { response: 0, checkboxChecked: false };
+      });
+    });
+    await network.locator('[data-action="status-bubble"]').click();
+    await strip.locator('[data-status-bubble] [data-action="network-help"]').click();
+    const help = (await app.evaluate(() => Reflect.get(globalThis, "lazurioE2eDialog"))) as {
+      readonly message?: string;
+    };
     assert.match(
-      await network.innerText(),
+      help.message ?? "",
       /so the app knows your Organizations' networks|ať aplikace zná sítě vašich Organizací/u,
     );
-    assert.notMatch(await network.innerText(), /not set up|není nastavená|again|znovu/u);
     // The column: the same sentence and button, the running network, and no "not set up".
     const signIn = shell.locator("[data-networks-sign-in]");
     const words = await signIn.evaluate((element) => element.textContent ?? "");

@@ -17,7 +17,8 @@ import type {
 } from "../shared/bridge.ts";
 import { DeviceActivity, type DeviceActivityShape } from "./DeviceActivity.ts";
 import { encodeMarker } from "./QuietInstall.ts";
-import { ElectronUpdater } from "./ElectronUpdater.ts";
+import { encodeReady } from "./StartInstall.ts";
+import { applyChannel, ElectronUpdater } from "./ElectronUpdater.ts";
 import {
   encodeSettings,
   isOffered,
@@ -98,6 +99,9 @@ export interface UpdatesOptions {
   readonly stopHelpers: Effect.Effect<void>;
   // After a failed install, brings the stopped helpers back.
   readonly restartHelpers: Effect.Effect<void>;
+  // Windows: a ready update installs at the app's next start, before any window, and a quit only
+  // quits (StartInstall.ts). Each downloaded version is noted here for that start.
+  readonly installAtStart?: { readonly readyPath: string };
   // Whether a channel has a release, asked after a failed check: Some(false) only when its feed
   // confirms none (ReleaseFeed.channelHasRelease), none when that is not known.
   readonly channelHasRelease?: (channel: UpdateChannel) => Effect.Effect<Option.Option<boolean>>;
@@ -123,8 +127,11 @@ export interface Updates {
   // before it stops anything. While an agent works or once the app is in use again it installs
   // nothing and the update stays ready; `true` when the app quits to install.
   readonly installQuietly: (stillQuiet: Effect.Effect<boolean>) => Effect.Effect<boolean>;
-  // Whether a quit leaves the ready update alone (quitDecision).
+  // Whether the ready update could not install before, so a quiet install leaves it alone.
   readonly leftForPerson: () => boolean;
+  // Whether a quit leaves the ready update alone (quitDecision): one that could not install
+  // before, and on Windows every one, which installs at the next start.
+  readonly quitLeavesUpdate: () => boolean;
   // The update that could not install, once per failure: the next start says so.
   readonly takeNotice: Effect.Effect<Option.Option<UpdateNotInstalled>>;
 }
@@ -219,6 +226,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   }
   let latest: UpdatesStatus = {
     channel: settings.channel,
+    ...(options.installAtStart === undefined ? {} : { installsAtStart: true as const }),
     state: Option.match(off, {
       onNone: (): UpdateState => ({ phase: "idle" }),
       onSome: (reason): UpdateState => ({ phase: "off", reason }),
@@ -263,13 +271,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
   const offered = (version: string) =>
     isOffered({ running: options.appVersion, offered: version, channel: latest.channel });
 
-  // electron-updater's channel setter turns allowDowngrade on, so it goes off after it.
-  const applyChannel = Effect.fn("Updates.applyChannel")(function* (channel: UpdateChannel) {
-    yield* updater.setChannel(channel);
-    yield* updater.setAllowPrerelease(channel === "nightly");
-    yield* updater.setAllowDowngrade(false);
-    yield* updater.setFullChangelog(channel === "nightly");
-  });
+  const setUpdaterChannel = (channel: UpdateChannel) => applyChannel(updater, channel);
 
   // A failed check: no release when the channel's feed confirms it has none, a failure otherwise.
   // The failure shows at once; the feed's answer turns it into no release only while that same
@@ -344,12 +346,21 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       );
     });
 
+  // The downloaded version, a hint for the next start to ask electron-updater for it
+  // (StartInstall.READY_FILE).
+  const noteReady = (version: string) =>
+    options.installAtStart === undefined
+      ? Effect.void
+      : fileSystem
+          .writeFileString(options.installAtStart.readyPath, encodeReady({ version }))
+          .pipe(Effect.ignore);
   const onDownloaded = (info: unknown) =>
     Effect.suspend(() => {
       const version = decodeVersion(info);
       if (Option.isNone(version) || !offered(version.value.version))
         return setState({ phase: "idle" });
-      return setState({ phase: "ready", version: version.value.version }).pipe(
+      return noteReady(version.value.version).pipe(
+        Effect.andThen(setState({ phase: "ready", version: version.value.version })),
         Effect.andThen(
           Effect.logInfo("update ready").pipe(
             Effect.annotateLogs({ version: version.value.version }),
@@ -518,10 +529,16 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
               (cause) => new UpdateSettingsError({ path: options.settingsPath, cause }),
             ),
           );
+        // The version noted for the next start was of the other channel.
+        if (options.installAtStart !== undefined) {
+          yield* fileSystem
+            .remove(options.installAtStart.readyPath, { force: true })
+            .pipe(Effect.ignore);
+        }
         const state: UpdateState = latest.state.phase === "off" ? latest.state : { phase: "idle" };
         yield* setStatus({ ...latest, channel, state });
         if (state.phase === "off") return false;
-        yield* applyChannel(channel);
+        yield* setUpdaterChannel(channel);
         return true;
       }),
     );
@@ -536,7 +553,7 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     // The updater downloads and installs only on its own steps below.
     yield* updater.setAutoDownload(false);
     yield* updater.setAutoInstallOnAppQuit(false);
-    yield* applyChannel(latest.channel);
+    yield* setUpdaterChannel(latest.channel);
     yield* updater.on("update-available", (info) => run(onAvailable(info)));
     // A look for a newer update than the ready one finds none: the ready one stays.
     yield* updater.on("update-not-available", () => {
@@ -563,6 +580,8 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     install,
     installQuietly,
     leftForPerson,
+    quitLeavesUpdate: () =>
+      latest.state.phase === "ready" && (options.installAtStart !== undefined || leftForPerson()),
     takeNotice: Effect.suspend(() => {
       if (Option.isNone(memory) || memory.value.noticed) return Effect.succeedNone;
       const { version, reason } = memory.value;
@@ -572,21 +591,25 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     }),
     // An install already under way stopped the helpers itself, so the quit joins it.
     installOnQuit: Effect.suspend(() =>
-      Option.isSome(attempt)
-        ? installWith(false)
-        : leftForPerson()
-          ? Effect.logInfo("the app quits without the update that did not install before").pipe(
-              Effect.as(false),
-            )
-          : activity.reachable.pipe(
-              Effect.flatMap((reachable) =>
-                reachable
-                  ? installWith(false)
-                  : Effect.logWarning(
-                      "the app quits without installing the update: the Device helper cannot be reached",
-                    ).pipe(Effect.as(false)),
+      options.installAtStart !== undefined && Option.isNone(attempt)
+        ? Effect.logInfo("the app quits; a ready update installs at its next start").pipe(
+            Effect.as(false),
+          )
+        : Option.isSome(attempt)
+          ? installWith(false)
+          : leftForPerson()
+            ? Effect.logInfo("the app quits without the update that did not install before").pipe(
+                Effect.as(false),
+              )
+            : activity.reachable.pipe(
+                Effect.flatMap((reachable) =>
+                  reachable
+                    ? installWith(false)
+                    : Effect.logWarning(
+                        "the app quits without installing the update: the Device helper cannot be reached",
+                      ).pipe(Effect.as(false)),
+                ),
               ),
-            ),
     ),
   };
   return updates;

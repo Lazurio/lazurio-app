@@ -675,6 +675,82 @@ describe("Updates after the helpers stopped", () => {
   );
 });
 
+describe("Updates on Windows, installing at the next start", () => {
+  // StartInstall.ts installs the noted version before the window of the next start; a quit only quits.
+  it.effect("notes each downloaded update for the next start, and a quit installs nothing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const readyPath = (yield* Path.Path).join(directory, "update-ready.json");
+      const updater = fakeUpdater();
+      const { activity, state } = yield* fakeActivity;
+      state.idle = true;
+      state.reachable = true;
+      return yield* withUpdates(
+        { updater, activity, options: { installAtStart: { readyPath } } },
+        (updates) =>
+          Effect.gen(function* () {
+            assert.isTrue(updates.current().installsAtStart);
+            yield* updater.emit("update-available", { version: "0.1.1" });
+            yield* updater.emit("update-downloaded", {
+              version: "0.1.1",
+              downloadedFile: "C:/updater/pending/setup.exe",
+            });
+            yield* waitFor(updates, "ready");
+            // Only the version: the start asks electron-updater for its checked file.
+            assert.deepStrictEqual(JSON.parse(yield* fileSystem.readFileString(readyPath)), {
+              version: "0.1.1",
+            });
+            // The quit itself leaves the update alone, so a second before-quit does not try again;
+            // a quiet install still may take it.
+            assert.strictEqual(quitDecision("ready", true, updates.quitLeavesUpdate()), "quit");
+            assert.isFalse(updates.leftForPerson());
+            assert.isFalse(yield* updates.installOnQuit);
+            assert.isFalse(updater.calls.some((call) => call.startsWith("install ")));
+            // The window's Restart still installs now and opens the new version.
+            assert.isTrue(yield* updates.install);
+            assert.include(updater.calls, "install silent=true runAfter=true");
+          }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("Updates on Windows, a channel switch with an update noted for the next start", () => {
+  it.effect(
+    "drops the noted version, and notes none a download of the old channel brings later",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const directory = yield* fileSystem.makeTempDirectoryScoped();
+        const readyPath = (yield* Path.Path).join(directory, "update-ready.json");
+        const updater = fakeUpdater();
+        const nightly = "0.2.0-nightly.20261118.1";
+        return yield* withUpdates(
+          { updater, options: { installAtStart: { readyPath } } },
+          (updates) =>
+            Effect.gen(function* () {
+              yield* updates.setChannel("nightly");
+              yield* updater.emit("update-available", { version: nightly });
+              yield* updater.emit("update-downloaded", { version: nightly });
+              yield* waitFor(updates, "ready");
+              assert.isTrue(yield* fileSystem.exists(readyPath));
+              // Back to stable: the nightly is no longer noted for the next start.
+              yield* updates.setChannel("latest");
+              assert.isFalse(yield* fileSystem.exists(readyPath));
+              // A nightly download under way at the switch ends after it: nothing is noted.
+              yield* updates.setChannel("nightly");
+              yield* updater.emit("update-available", { version: nightly });
+              yield* updates.setChannel("latest");
+              yield* updater.emit("update-downloaded", { version: nightly });
+              assert.isFalse(yield* fileSystem.exists(readyPath));
+              assert.strictEqual(updates.current().state.phase, "idle");
+            }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("Updates when the Device helper cannot be reached", () => {
   it.effect(
     "lets a quit end the app without installing or waiting, and installs once a stop is confirmed",
@@ -896,6 +972,7 @@ describe("Updates after a quit could not install", () => {
             yield* updater.emit("update-downloaded", { version: "0.1.1" });
             yield* waitFor(updates, "ready");
             assert.isTrue(updates.leftForPerson());
+            assert.isTrue(updates.quitLeavesUpdate());
             assert.isFalse(yield* updates.installOnQuit);
             assert.deepStrictEqual(steps, ["stop", "restart"]);
             // A newer version is the person's update again.
@@ -903,6 +980,7 @@ describe("Updates after a quit could not install", () => {
             yield* updater.emit("update-downloaded", { version: "0.1.2" });
             yield* waitFor(updates, "ready");
             assert.isFalse(updates.leftForPerson());
+            assert.isFalse(updates.quitLeavesUpdate());
           }),
       );
     },

@@ -24,7 +24,7 @@ const STATES = [
   "reconnecting",
   "error-paired",
   "error-unknown-environment",
-  "error-not-yours",
+  "not-turned-on",
   "error-device-not-approved",
   "permissions-offer",
   "permissions-missing",
