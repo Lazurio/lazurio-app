@@ -190,6 +190,23 @@ export interface TabsText {
     readonly version: string;
     readonly install: string;
   };
+  // The bubble "Status" under the label's "?": every message with its sentence and action.
+  readonly bubble: {
+    readonly title: string;
+    readonly close: string;
+    readonly ok: string;
+    readonly appStatus: string;
+    readonly agentTitle: string;
+    // {label} is the Environment's name.
+    readonly agentText: string;
+    readonly networkTitle: string;
+    readonly networkSignIn: string;
+    readonly whatToDo: string;
+    readonly updateTitle: string;
+    // {version} is the update's version.
+    readonly updateAdministrator: string;
+    readonly updateFailed: string;
+  };
 }
 
 export interface MenuText {
@@ -779,6 +796,22 @@ const cs: Text = {
       version: "Verze {version}",
       install: "Aktualizovat",
     },
+    bubble: {
+      title: "Stav",
+      close: "Zavřít",
+      ok: "Vše v pořádku",
+      appStatus: "Stav aplikace",
+      agentTitle: "Agent pracuje",
+      agentText: "Agent z Prostředí {label} ovládá tento počítač.",
+      networkTitle: "Sítě Organizací",
+      networkSignIn:
+        "Nepřihlášeno účtem Lazurio. Po přihlášení aplikace najde sítě vašich Organizací.",
+      whatToDo: "Co dělat",
+      updateTitle: "Aktualizace",
+      updateAdministrator:
+        "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
+      updateFailed: "Verze {version} se nenainstalovala.",
+    },
     apps: {
       apps: "Aplikace",
       settings: "Nastavení",
@@ -1181,6 +1214,22 @@ const en: Text = {
       notSetUp: "No network set up",
       version: "Version {version}",
       install: "Update",
+    },
+    bubble: {
+      title: "Status",
+      close: "Close",
+      ok: "All is well",
+      appStatus: "App status",
+      agentTitle: "Agent working",
+      agentText: "An agent from the Environment {label} is controlling this computer.",
+      networkTitle: "Organizations' networks",
+      networkSignIn:
+        "Not signed in with Lazurio. Once you sign in, the app finds your Organizations' networks.",
+      whatToDo: "What to do",
+      updateTitle: "Update",
+      updateAdministrator:
+        "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
+      updateFailed: "Version {version} did not install.",
     },
     apps: {
       apps: "Apps",

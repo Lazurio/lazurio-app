@@ -343,6 +343,8 @@ export type TabCommand =
   | { readonly _tag: "Forward" }
   // Shows the file of the download the strip speaks of in the system's file manager.
   | { readonly _tag: "ShowDownload" }
+  // The bubble "Status" under the strip: the height it takes over the page, 0 once it closed.
+  | { readonly _tag: "Bubble"; readonly height: number }
   | { readonly _tag: "Reload" };
 
 export interface LazurioBridge {

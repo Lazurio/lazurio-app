@@ -116,7 +116,8 @@ describe("Lazurio App GEN4 without the Organization's network, on a page outside
       Reflect.set(dialog, "showMessageBox", record);
     });
     const strip = await localPage(app, "view=tabs");
-    await strip.locator('[data-action="network-help"]').click();
+    await strip.locator('[data-action="status-bubble"]').click();
+    await strip.locator('[data-status-bubble] [data-action="network-help"]').click();
     const dialogs = [
       (await app.evaluate(() => Reflect.get(globalThis, "lazurioE2eDialog"))) as {
         readonly message?: string;
