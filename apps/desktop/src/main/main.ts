@@ -8,6 +8,7 @@ import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -1213,6 +1214,54 @@ const program = Effect.gen(function* () {
       windowSignInRefused = outcome === "refused";
       broadcastStatus();
     });
+  // A visit of Lazurio Auth's sign-in in the window, while the app is signed in and the window has
+  // no cookie of its session, waits for one hand-over and then goes on (WindowSignIn.isSignInVisit).
+  const signInVisitServices = yield* Effect.context<never>();
+  // Auth's authorization endpoint, once its discovery answered.
+  let authorizationEndpoint: string | undefined;
+  yield* auth.authorizationEndpoint.pipe(
+    Effect.tap((found) =>
+      Effect.sync(() => {
+        authorizationEndpoint = Option.getOrUndefined(found);
+      }),
+    ),
+    Effect.repeat({
+      schedule: Schedule.spaced(Duration.minutes(1)),
+      until: (found) => Option.isSome(found),
+    }),
+    Effect.forkScoped,
+  );
+  windowPartition().webRequest.onBeforeRequest(
+    { urls: [`${authOrigin}/*`] },
+    (details, callback) => {
+      if (
+        account !== "signedIn" ||
+        windowSignInRefused ||
+        authorizationEndpoint === undefined ||
+        !WindowSignIn.isSignInVisit(details, authorizationEndpoint)
+      ) {
+        callback({});
+        return;
+      }
+      Effect.runForkWith(signInVisitServices)(
+        Effect.gen(function* () {
+          const identity = yield* Effect.tryPromise({
+            try: () =>
+              windowPartition().cookies.get({
+                domain: new URL(authOrigin).hostname,
+                name: "KEYCLOAK_IDENTITY",
+              }),
+            catch: () => "not read" as const,
+          }).pipe(Effect.orElseSucceed(() => []));
+          if (identity.length > 0) return;
+          yield* Effect.logInfo(
+            "auth: the window visits Lazurio Auth's sign-in, so it takes the app's",
+          );
+          yield* WindowSignIn.handOver(auth, windowFetch).pipe(Effect.flatMap(settleWindowSignIn));
+        }).pipe(Effect.ensuring(Effect.sync(() => callback({})))),
+      );
+    },
+  );
   // After a sign-in, the window takes it too, and a page that waits at Lazurio Auth's sign-in
   // goes to the window's first page; a sign-out takes every cookie out of the window.
   yield* auth.changes.pipe(

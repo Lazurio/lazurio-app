@@ -90,6 +90,25 @@ export const handOverAndSettle = Effect.fn("WindowSignIn.handOverAndSettle")(fun
   return first;
 });
 
+// Whether a request is the window's own visit of Lazurio Auth's authorization endpoint, where Auth
+// shows its sign-in to a window without the session's cookie. Such a visit waits for one hand-over
+// and then goes on with its cookie, once per visit, so nothing repeats (the coordinator of Lazurio
+// App, 5. 12.); the page is never refused (ADR 0009).
+export const isSignInVisit = (
+  request: { readonly url: string; readonly method: string; readonly resourceType: string },
+  authorizationEndpoint: string,
+): boolean => {
+  if (request.method !== "GET" || request.resourceType !== "mainFrame") return false;
+  const url = URL.parse(request.url);
+  const endpoint = URL.parse(authorizationEndpoint);
+  return (
+    url !== null &&
+    endpoint !== null &&
+    url.origin === endpoint.origin &&
+    url.pathname === endpoint.pathname
+  );
+};
+
 // The window's partition at a sign-out: its cookies removed and counted, or its whole storage
 // removed.
 export interface WindowPartition {

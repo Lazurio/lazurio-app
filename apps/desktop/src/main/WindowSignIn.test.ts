@@ -15,6 +15,7 @@ import {
   HANDOVER_WITHIN,
   handOver,
   handOverAndSettle,
+  isSignInVisit,
   type Outcome,
   type PartitionFetch,
   SIGN_OUT_PENDING_FILE,
@@ -203,4 +204,25 @@ describe("WindowSignIn.takeOut", () => {
       }),
     ),
   );
+});
+
+describe("WindowSignIn.isSignInVisit", () => {
+  const endpoint = "https://auth.example.test/realms/workspace/protocol/auth";
+  const visit = (url: string, method = "GET", resourceType = "mainFrame") =>
+    isSignInVisit({ url, method, resourceType }, endpoint);
+
+  it("is the window's own top-level GET of Auth's authorization endpoint, with any query", () => {
+    assert.isTrue(visit(`${endpoint}?client_id=dashboard&state=s`));
+    assert.isTrue(visit(endpoint));
+  });
+
+  it("is no other page, method, frame or host", () => {
+    assert.isFalse(visit(`${endpoint}/more`));
+    assert.isFalse(visit("https://auth.example.test/realms/workspace/account"));
+    assert.isFalse(visit(endpoint, "POST"));
+    assert.isFalse(visit(endpoint, "GET", "subFrame"));
+    assert.isFalse(visit(endpoint, "GET", "xhr"));
+    assert.isFalse(visit("https://auth.example.test.evil.test/realms/workspace/protocol/auth"));
+    assert.isFalse(visit("not an address"));
+  });
 });

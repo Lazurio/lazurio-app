@@ -223,6 +223,9 @@ export interface AuthClientShape {
   // At a start: revokes the refresh token of an earlier sign-out whose revocation failed, and
   // forgets it once Lazurio Auth answered. The token serves nothing else.
   readonly retryRevocation: Effect.Effect<void>;
+  // Lazurio Auth's authorization endpoint from its discovery, where a page of the window would meet
+  // Auth's sign-in (WindowSignIn.isSignInVisit); none while Auth cannot be reached.
+  readonly authorizationEndpoint: Effect.Effect<Option.Option<string>>;
   // `origin` is `https://<the host of the Environment's Launchpad>`.
   readonly handOver: (
     origin: string,
@@ -956,6 +959,10 @@ export const layer = (options: AuthClientOptions) =>
           yield* fileSystem.remove(revocationPath, { force: true }).pipe(Effect.ignore);
           if (revoked) yield* Effect.logInfo("auth: the earlier sign-out revoked at Lazurio Auth");
         }).pipe(Effect.withSpan("AuthClient.retryRevocation")),
+        authorizationEndpoint: discover().pipe(
+          Effect.map((found) => Option.some(found.authorization)),
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
         signOut: Effect.gen(function* () {
           const { ended, removed } = yield* lock.withPermits(1)(
             Effect.gen(function* () {
