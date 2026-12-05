@@ -49,7 +49,6 @@ export function Waiting() {
     >
       <h1>{words.title}</h1>
       <p>{words.lead}</p>
-      {step === "unreachable" ? <p>{text.waiting.unreachableAfter}</p> : null}
       {problem === undefined ||
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
@@ -58,55 +57,59 @@ export function Waiting() {
       )}
       {words.code === undefined ? null : <p className="waiting__code">{words.code}</p>}
       {signs && network.failed ? <p role="alert">{text.networksSignInFailed}</p> : null}
-      <div className="waiting__actions">
-        {step === "sign-in" && served !== undefined ? (
+      {/* Waiting for the Environment (variant B of prototypes-lazurio#179): it opens by itself
+          once it answers, and nothing the person presses changes that. */}
+      {step === "unreachable" ? null : (
+        <div className="waiting__actions">
+          {step === "sign-in" && served !== undefined ? (
+            <button
+              type="button"
+              data-action="tailnet-sign-in-again"
+              onClick={() => void window.lazurio.openTailnetSignIn(served)}
+            >
+              {text.waiting.signInAgain}
+            </button>
+          ) : null}
+          {signs ? (
+            <button
+              type="button"
+              data-action="networks-sign-in"
+              disabled={network.signingIn}
+              onClick={network.signIn}
+            >
+              {network.signingIn || network.step === undefined
+                ? text.networkBarSteps.signingIn
+                : signInLabel(network.step, network.failed, text)}
+            </button>
+          ) : null}
           <button
             type="button"
-            data-action="tailnet-sign-in-again"
-            onClick={() => void window.lazurio.openTailnetSignIn(served)}
+            className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
+            data-action="page-retry"
+            disabled={retrying}
+            onClick={retry}
           >
-            {text.waiting.signInAgain}
+            {retrying ? text.page.retrying : text.page.retry}
           </button>
-        ) : null}
-        {signs ? (
           <button
             type="button"
-            data-action="networks-sign-in"
-            disabled={network.signingIn}
-            onClick={network.signIn}
+            className="waiting__secondary"
+            data-action="page-first"
+            disabled={retrying}
+            onClick={back}
           >
-            {network.signingIn || network.step === undefined
-              ? text.networkBarSteps.signingIn
-              : signInLabel(network.step, network.failed, text)}
+            {text.page.back}
           </button>
-        ) : null}
-        <button
-          type="button"
-          className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
-          data-action="page-retry"
-          disabled={retrying}
-          onClick={retry}
-        >
-          {retrying ? text.page.retrying : text.page.retry}
-        </button>
-        <button
-          type="button"
-          className="waiting__secondary"
-          data-action="page-first"
-          disabled={retrying}
-          onClick={back}
-        >
-          {text.page.back}
-        </button>
-        <button
-          type="button"
-          className="waiting__secondary"
-          data-action="waiting-show-status"
-          onClick={() => void window.lazurio.setStatusPanel(true)}
-        >
-          {text.waiting.showStatus}
-        </button>
-      </div>
+          <button
+            type="button"
+            className="waiting__secondary"
+            data-action="waiting-show-status"
+            onClick={() => void window.lazurio.setStatusPanel(true)}
+          >
+            {text.waiting.showStatus}
+          </button>
+        </div>
+      )}
     </main>
   );
 }

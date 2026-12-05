@@ -194,18 +194,18 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     assert.strictEqual(signInsOpened(), opened + 1, "the button opened the sign-in again");
 
     // Signed in, the node runs while its tunnels still fail: the page names approval as one
-    // possibility, not as the cause, and what to do if the computer is already approved.
+    // possibility, not as the cause, and offers nothing to press, as the page opens by itself.
     letRun();
     await page.locator('main.waiting[data-waiting-step="unreachable"]').waitFor();
     assert.match(
       await page.locator("main.waiting h1").innerText(),
-      /the Environment does not answer yet|Prostředí zatím neodpovídá/u,
+      /The Environment does not answer yet|Prostředí zatím neodpovídá/u,
     );
     assert.match(
       await page.locator("main.waiting").innerText(),
-      /already approved|už je počítač schválený/u,
+      /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
     );
-    assert.strictEqual(await page.locator('[data-action="tailnet-sign-in-again"]').count(), 0);
+    assert.strictEqual(await page.locator("main.waiting button").count(), 0);
     await shot(page, "waiting-approval.png");
 
     // The Organization approves the Device: the tunnel works, and the page loads by itself.

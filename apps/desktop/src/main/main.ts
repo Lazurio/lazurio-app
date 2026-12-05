@@ -666,7 +666,7 @@ const program = Effect.gen(function* () {
     if (window.isMinimized() || !window.isVisible()) showWindow();
   };
   // Only the person opens or hides the column (menu, tray, --show-status): an agent at work never
-  // does, since the bar with Stop says it (Matěj, 2026-11-23).
+  // does, since the strip's label with Stop says it (Matěj, 2026-11-23).
   const setStatusShown = (requested: boolean) => {
     statusShown = requested;
     if (requested) showWindow();
@@ -1408,7 +1408,7 @@ const program = Effect.gen(function* () {
     ),
   });
   // An agent holds the computer, or may (the helper was lost and nothing confirmed that its work
-  // ended): the window stays in view, with the bar and Stop (docs/adr/0006).
+  // ended): the window stays in view, with the strip's label and Stop (docs/adr/0006).
   agentWorksNow = () => deviceControls.current().agent !== null;
   // The network setting written while the app runs starts it again, so the person restarts
   // nothing (SettingWatch, #81); the new start shows the window, even after one with --hidden.
@@ -1425,7 +1425,7 @@ const program = Effect.gen(function* () {
     });
   }
   let agentBefore: DeviceStatus["agent"] = null;
-  // The bar with Stop says that an agent works; the status column never opens for it. A helper lost
+  // The strip's label with Stop says that an agent works; the status column never opens for it. A helper lost
   // unconfirmed has no bar, so on entering that state, also in the middle of an agent's work, its
   // warning shows in the Agent Desktop window instead.
   const showWhileAgentWorks = () => {

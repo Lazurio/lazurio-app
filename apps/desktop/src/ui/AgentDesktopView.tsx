@@ -208,7 +208,7 @@ function EnvironmentRow({
           <strong>{name}</strong>
           {organization === null ? null : <small>{organization}</small>}
         </span>
-        {/* An agent at work says so in the bar above, with Stop; the row repeats nothing. */}
+        {/* An agent at work says so in the main window's strip, with Stop; the row repeats nothing. */}
         {state === "working" ? null : (
           <span className="ad__state" data-row-state={state}>
             <span className="ad__dot" data-state={state} aria-hidden="true" />

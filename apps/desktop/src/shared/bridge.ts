@@ -35,7 +35,7 @@ export const SHOW_UPDATES_CHANNEL = "lazurio:show-updates";
 export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
 // What a person without the Organization's network does, in a dialog of the system.
 export const NETWORK_HELP_CHANNEL = "lazurio:network-help";
-// Closes, for this run, the bar that says an update waits (UpdateNotInstalled).
+// Ends, for this run, the strip's label that says an update waits (UpdateNotInstalled).
 export const DISMISS_UPDATE_WAITS_CHANNEL = "lazurio:dismiss-update-waits";
 // Copies the sign-in address of a tailnet that waits for sign-in; the address stays in the main
 // process.
@@ -46,7 +46,7 @@ export const OPEN_TAILNET_SIGN_IN_CHANNEL = "lazurio:open-tailnet-sign-in";
 export const RETRY_PAGE_CHANNEL = "lazurio:retry-page";
 // Leaves that page for the window's first page, the Overview (#68).
 export const FIRST_PAGE_CHANNEL = "lazurio:first-page";
-// Opens the Agent Desktop window (DevicePanel.ts), from the bar that says an agent works.
+// Opens the Agent Desktop window (DevicePanel.ts), from the label that says an agent works.
 export const DEVICE_OPEN_WINDOW_CHANNEL = "lazurio:device-open-window";
 // The main window's tabs (#82): their state, every change of it, and what the strip asks for.
 export const TABS_CHANNEL = "lazurio:tabs";
@@ -300,8 +300,8 @@ export interface AppStatus {
   // The account's sign-in under way has handed its address to the browser, so it can be copied.
   readonly signInCopyable: boolean;
   readonly updates: UpdatesStatus;
-  // The update a quit could not install, said once in the bar at the start after it, until the
-  // person closes the bar.
+  // The update that could not install, said once in the strip's label at the start after it, until
+  // its "?" opened the app's status.
   readonly updateWaits: UpdateNotInstalled | null;
   readonly page: PageOutcome;
 }

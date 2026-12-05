@@ -55,7 +55,7 @@ export interface WindowControls {
   readonly firstPage: Effect.Effect<void>;
   // Says in a dialog of the system what a person without the Organization's network does.
   readonly networkHelp: Effect.Effect<void>;
-  // Closes the bar that says an update waits, for this run.
+  // Ends the strip's label that says an update waits, for this run.
   readonly dismissUpdateWaits: Effect.Effect<void>;
 }
 

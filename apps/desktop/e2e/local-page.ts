@@ -51,7 +51,7 @@ export const localPage = async (
   ]);
 };
 
-// The status column's page. Other local pages (the bar, the Agent Desktop window, the waiting page)
+// The status column's page. Other local pages (the strip, the Agent Desktop window, the waiting page)
 // may come first, so a test never takes `app.firstWindow()` for it.
 export const columnPage = (app: ElectronApplication): Promise<Page> =>
   localPage(app, COLUMN_PAGE, true);
