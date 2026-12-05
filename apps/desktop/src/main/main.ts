@@ -832,17 +832,20 @@ const program = Effect.gen(function* () {
   const windowFetch: WindowSignIn.PartitionFetch = (url, init) =>
     Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init);
   const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
-  const windowAuthCookies: WindowSignIn.PartitionCookies = {
-    clear: () =>
-      Electron.session
-        .fromPartition(MainWindow.REMOTE_PARTITION)
-        .clearStorageData({ origin: authOrigin, storages: ["cookies"] }),
-    remaining: () =>
-      Electron.session
-        .fromPartition(MainWindow.REMOTE_PARTITION)
+  const windowPartition = () => Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
+  const windowStorage: WindowSignIn.WindowPartition = {
+    clearAuthCookies: () =>
+      windowPartition().clearStorageData({ origin: authOrigin, storages: ["cookies"] }),
+    authCookiesLeft: () =>
+      windowPartition()
         .cookies.get({ domain: new URL(authOrigin).hostname })
         .then((cookies) => cookies.length),
+    clearAll: () => windowPartition().clearStorageData(),
   };
+  const signOutPendingPath = path.join(
+    Electron.app.getPath("userData"),
+    WindowSignIn.SIGN_OUT_PENDING_FILE,
+  );
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
@@ -1214,7 +1217,7 @@ const program = Effect.gen(function* () {
                 : Effect.void;
             }),
           )
-        : WindowSignIn.takeOut(windowAuthCookies),
+        : WindowSignIn.takeOut(windowStorage, signOutPendingPath),
     ),
     Effect.forkScoped,
   );
@@ -1501,6 +1504,7 @@ const program = Effect.gen(function* () {
     hooks.notice(text.tray.hiddenNotice),
   );
   // A signed-in app hands its sign-in to the window before its first page loads.
+  yield* WindowSignIn.clearPending(windowStorage, signOutPendingPath);
   if ((yield* auth.state) === "signedIn") yield* WindowSignIn.handOver(auth, windowFetch);
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(

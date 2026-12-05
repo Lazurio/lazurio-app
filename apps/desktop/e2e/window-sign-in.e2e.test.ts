@@ -3,6 +3,8 @@
 // Max-Age, KEYCLOAK_SESSION with it). The window's partition keeps them, a page of the window sends
 // them to Auth, a restart loses the one without Max-Age and the next start's hand-over brings it
 // back, and a sign-out takes Auth's cookies out of the window. Every launch has the same data folder.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The note of a failed sign-out, on disk.
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
@@ -345,6 +347,30 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     assert.strictEqual(handovers.length, before);
     assert.deepStrictEqual(await authCookies(), []);
     assert.include(await echoInWindow(), "no cookie");
+    assert.strictEqual(await silentSignIn(), "login_required");
+  });
+
+  it("clears the window's storage at the next start when a sign-out could not", async () => {
+    // A sign-out whose clearing failed left Auth's cookie and its note (WindowSignIn.takeOut).
+    await app.evaluate(
+      ({ session }, url) =>
+        session
+          .fromPartition("persist:lazurio-remote")
+          .cookies.set({
+            url,
+            name: "KEYCLOAK_SESSION",
+            value: "stale",
+            expirationDate: 4_102_444_800,
+          }),
+      `${issuer}/`,
+    );
+    assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_SESSION"]);
+    await app.close();
+    NodeFS.writeFileSync(NodePath.join(userData, "window-sign-out-pending"), "");
+    await launch();
+    await printed("auth: the window's storage cleared at the start, after a sign-out");
+    assert.deepStrictEqual(await authCookies(), []);
+    assert.isFalse(NodeFS.existsSync(NodePath.join(userData, "window-sign-out-pending")));
     assert.strictEqual(await silentSignIn(), "login_required");
   });
 });

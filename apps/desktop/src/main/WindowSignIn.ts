@@ -1,5 +1,6 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
@@ -56,24 +57,62 @@ export const handOver = Effect.fn("WindowSignIn.handOver")(function* (
   return true;
 });
 
-// The window partition's cookies of Lazurio Auth: removed, and counted after.
-export interface PartitionCookies {
-  readonly clear: () => Promise<void>;
-  readonly remaining: () => Promise<number>;
+// The window's partition at a sign-out: Lazurio Auth's cookies removed and counted, or its whole
+// storage removed.
+export interface WindowPartition {
+  readonly clearAuthCookies: () => Promise<void>;
+  readonly authCookiesLeft: () => Promise<number>;
+  readonly clearAll: () => Promise<void>;
 }
 
-// A sign-out of the app takes Lazurio Auth's cookies out of the window, so the window signs in
-// again only with a new sign-in (the coordinator of Lazurio App, 5. 12.: the browser stays signed
-// in). Whether none remains; a failure is logged as an error and never stops the app.
-export const takeOut = Effect.fn("WindowSignIn.takeOut")(function* (cookies: PartitionCookies) {
-  const remaining = yield* Effect.tryPromise({
-    try: () => cookies.clear().then(() => cookies.remaining()),
+// In userData: a sign-out that could not clear the window, which the next start clears first.
+export const SIGN_OUT_PENDING_FILE = "window-sign-out-pending";
+
+// How many of Lazurio Auth's cookies are left after the step, none when it failed.
+const leftAfter = (step: () => Promise<void>, partition: WindowPartition) =>
+  Effect.tryPromise({
+    try: () => step().then(() => partition.authCookiesLeft()),
     catch: () => "failed" as const,
-  }).pipe(Effect.orElseSucceed(() => "failed" as const));
-  if (remaining !== 0) {
-    yield* Effect.logError("auth: the window's sign-in was not taken out", { remaining });
-    return false;
+  }).pipe(Effect.option);
+
+// A sign-out of the app takes Lazurio Auth's cookies out of the window, so the window signs in again
+// only with a new sign-in: the session lives on for the browser, and an old cookie would sign the
+// window in with prompt=none (the coordinator of Lazurio App, 5. 12.). When the cookies stay, the
+// partition's whole storage goes; when that fails too, the next start clears it first.
+export const takeOut = Effect.fn("WindowSignIn.takeOut")(function* (
+  partition: WindowPartition,
+  pendingPath: string,
+) {
+  const cookies = yield* leftAfter(partition.clearAuthCookies, partition);
+  if (Option.getOrUndefined(cookies) === 0) {
+    yield* Effect.logInfo("auth: the window's sign-in taken out");
+    return "cookies" as const;
   }
-  yield* Effect.logInfo("auth: the window's sign-in taken out");
-  return true;
+  yield* Effect.logWarning("auth: the window's sign-in stayed, so its whole storage goes", {
+    left: Option.getOrElse(cookies, () => "unknown"),
+  });
+  const all = yield* leftAfter(partition.clearAll, partition);
+  if (Option.getOrUndefined(all) === 0) {
+    yield* Effect.logInfo("auth: the window's sign-in taken out with its whole storage");
+    return "storage" as const;
+  }
+  yield* Effect.logError("auth: the window's storage stayed; the next start clears it first");
+  yield* (yield* FileSystem.FileSystem).writeFileString(pendingPath, "").pipe(Effect.ignore);
+  return "next-start" as const;
+});
+
+// At a start, before the window loads anything: the storage of a sign-out that could not clear it.
+export const clearPending = Effect.fn("WindowSignIn.clearPending")(function* (
+  partition: WindowPartition,
+  pendingPath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  if (!(yield* fileSystem.exists(pendingPath).pipe(Effect.orElseSucceed(() => false)))) return;
+  const all = yield* leftAfter(partition.clearAll, partition);
+  if (Option.getOrUndefined(all) !== 0) {
+    yield* Effect.logError("auth: the window's storage stayed at the start too; tried again next");
+    return;
+  }
+  yield* fileSystem.remove(pendingPath, { force: true }).pipe(Effect.ignore);
+  yield* Effect.logInfo("auth: the window's storage cleared at the start, after a sign-out");
 });
