@@ -170,6 +170,13 @@ export interface TabsText {
   };
   // The strip without a page (no tab): its place says so, and the label stays.
   readonly noPage: string;
+  // A tab whose page asked for the microphone, which the app refused: its icon, and the bubble's
+  // title and sentence after a click on it.
+  readonly microphone: {
+    readonly icon: string;
+    readonly title: string;
+    readonly text: string;
+  };
   // The label at the end of the strip (variant B of the window's messages): one state, one action
   // and "?" for the whole explanation.
   readonly label: {
@@ -208,6 +215,9 @@ export interface TabsText {
     // {version} is the update's version.
     readonly updateAdministrator: string;
     readonly updateFailed: string;
+    // A ready update: it installs when the app quits (a Mac), or at its next start (Windows).
+    readonly updateReady: string;
+    readonly updateReadyAtStart: string;
   };
 }
 
@@ -783,6 +793,11 @@ const cs: Text = {
       show: "Zobrazit ve složce",
     },
     noPage: "Žádná otevřená stránka",
+    microphone: {
+      icon: "Mikrofon nepovolen",
+      title: "Mikrofon",
+      text: "Lazurio App této stránce nepovolila mikrofon.",
+    },
     label: {
       help: "Nápověda",
       agent: "Agent pracuje",
@@ -815,6 +830,8 @@ const cs: Text = {
       updateAdministrator:
         "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
       updateFailed: "Verze {version} se nenainstalovala.",
+      updateReady: "Verze {version} se nainstaluje, až aplikaci ukončíte.",
+      updateReadyAtStart: `Verze {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
     },
     apps: {
       apps: "Aplikace",
@@ -1204,6 +1221,11 @@ const en: Text = {
       show: "Show in folder",
     },
     noPage: "No page open",
+    microphone: {
+      icon: "Microphone denied",
+      title: "Microphone",
+      text: "Lazurio App denied microphone access to this page.",
+    },
     label: {
       help: "Help",
       agent: "Agent working",
@@ -1236,6 +1258,8 @@ const en: Text = {
       updateAdministrator:
         "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
       updateFailed: "Version {version} did not install.",
+      updateReady: "Version {version} installs when you quit the app.",
+      updateReadyAtStart: `Version {version} installs the next time ${APP_NAME} starts.`,
     },
     apps: {
       apps: "Apps",

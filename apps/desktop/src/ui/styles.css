@@ -1113,7 +1113,28 @@ button.tabs__note-text:focus-visible {
   cursor: pointer;
 }
 
+/* A tab whose page was refused the microphone (TabStrip.tsx): its icon opens the bubble. */
+.tabs__mic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--problem);
+  cursor: pointer;
+}
+
+.tabs__mic:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
 @media (hover: hover) and (pointer: fine) {
+  .tabs__mic:hover,
   .tabs__icon:not(:disabled):hover,
   .tabs__close:hover,
   .tabs__tab:not(.is-active):hover {
@@ -1258,7 +1279,8 @@ body:has(.tabs) {
   background: transparent;
 }
 
-/* The bubble "Status" under the label's "?" (StripLabel.tsx), over the page. */
+/* A bubble under the strip, over the page (Bubble.tsx): "Status" under the label's "?", or a tab's
+   microphone under its tab. */
 .tabs__bubble {
   position: fixed;
   top: 46px;
@@ -1268,7 +1290,7 @@ body:has(.tabs) {
   gap: 8px;
   box-sizing: border-box;
   width: min(320px, calc(100vw - 16px));
-  /* Its height at most comes from the room under the strip (StripLabel.tsx). */
+  /* Its height at most comes from the room under the strip (Bubble.tsx). */
   max-height: 480px;
   padding: 10px 12px 12px;
   overflow: auto;
