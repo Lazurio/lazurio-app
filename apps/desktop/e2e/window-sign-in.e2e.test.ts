@@ -354,14 +354,12 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     // A sign-out whose clearing failed left Auth's cookie and its note (WindowSignIn.takeOut).
     await app.evaluate(
       ({ session }, url) =>
-        session
-          .fromPartition("persist:lazurio-remote")
-          .cookies.set({
-            url,
-            name: "KEYCLOAK_SESSION",
-            value: "stale",
-            expirationDate: 4_102_444_800,
-          }),
+        session.fromPartition("persist:lazurio-remote").cookies.set({
+          url,
+          name: "KEYCLOAK_SESSION",
+          value: "stale",
+          expirationDate: 4_102_444_800,
+        }),
       `${issuer}/`,
     );
     assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_SESSION"]);
