@@ -586,7 +586,7 @@ describe("NetworkDirectory.follow, reading again", () => {
           yield* TestClock.adjust("9 minutes");
           yield* handled;
           assert.strictEqual(reads(), 3);
-          // No more reads after the last wait, until the next sign-in or start.
+          // No more reads after the last wait, until the next sign-in, start or entry into the Overview.
           yield* TestClock.adjust("1 hour");
           assert.strictEqual(reads(), 3);
         }),
@@ -611,6 +611,53 @@ describe("NetworkDirectory.follow, reading again", () => {
             yield* Queue.offer(entered, undefined);
             yield* TestClock.adjust("10 minutes");
             assert.strictEqual(reads(), 2);
+          }),
+        { overviewEntered: Stream.fromQueue(entered) },
+      );
+    }),
+  );
+
+  // The person signs in to the Overview long after the start: the membership begins a moment
+  // after that entry, and the read again a minute after it takes the network.
+  it.effect("reads again a minute after an entry into the Overview, however late it comes", () =>
+    Effect.gen(function* () {
+      const entered = yield* Queue.unbounded<void>();
+      let member = false;
+      yield* withFollow(
+        () => Effect.sync(() => (member ? [EXAMPLE] : [])),
+        Option.some(textOf([])),
+        ({ auth, reads, savedPath, changes, handled }) =>
+          Effect.gen(function* () {
+            yield* auth.signIn;
+            yield* handled;
+            yield* TestClock.adjust("1 minute");
+            yield* handled;
+            yield* TestClock.adjust("9 minutes");
+            yield* handled;
+            yield* TestClock.adjust("5 minutes");
+            assert.strictEqual(reads(), 3);
+            // 15 minutes after the start: the entry's own read comes before the membership.
+            yield* Queue.offer(entered, undefined);
+            yield* handled;
+            assert.strictEqual(reads(), 4);
+            assert.strictEqual(changes(), 0);
+            member = true;
+            yield* TestClock.adjust("1 minute");
+            yield* handled;
+            assert.strictEqual(reads(), 5);
+            assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([EXAMPLE])));
+            assert.strictEqual(changes(), 1);
+            // A later entry starts the waits anew: a read now and a minute after it, and the
+            // earlier entry's read at 10 minutes (25 minutes after the start) no longer comes.
+            yield* TestClock.adjust("7 minutes");
+            yield* Queue.offer(entered, undefined);
+            yield* handled;
+            assert.strictEqual(reads(), 6);
+            yield* TestClock.adjust("1 minute");
+            yield* handled;
+            assert.strictEqual(reads(), 7);
+            yield* TestClock.adjust("90 seconds");
+            assert.strictEqual(reads(), 7);
           }),
         { overviewEntered: Stream.fromQueue(entered) },
       );
