@@ -57,33 +57,33 @@ export const handOver = Effect.fn("WindowSignIn.handOver")(function* (
   return true;
 });
 
-// The window's partition at a sign-out: Lazurio Auth's cookies removed and counted, or its whole
-// storage removed.
+// The window's partition at a sign-out: its cookies removed and counted, or its whole storage
+// removed.
 export interface WindowPartition {
-  readonly clearAuthCookies: () => Promise<void>;
-  readonly authCookiesLeft: () => Promise<number>;
+  readonly clearCookies: () => Promise<void>;
+  readonly cookiesLeft: () => Promise<number>;
   readonly clearAll: () => Promise<void>;
 }
 
 // In userData: a sign-out that could not clear the window, which the next start clears first.
 export const SIGN_OUT_PENDING_FILE = "window-sign-out-pending";
 
-// How many of Lazurio Auth's cookies are left after the step, none when it failed.
+// How many cookies the window has left after the step, none when it failed.
 const leftAfter = (step: () => Promise<void>, partition: WindowPartition) =>
   Effect.tryPromise({
-    try: () => step().then(() => partition.authCookiesLeft()),
+    try: () => step().then(() => partition.cookiesLeft()),
     catch: () => "failed" as const,
   }).pipe(Effect.option);
 
-// A sign-out of the app takes Lazurio Auth's cookies out of the window, so the window signs in again
-// only with a new sign-in: the session lives on for the browser, and an old cookie would sign the
-// window in with prompt=none (the coordinator of Lazurio App, 5. 12.). When the cookies stay, the
-// partition's whole storage goes; when that fails too, the next start clears it first.
+// A sign-out of the app takes every cookie out of the window (Auth's, the Overview's, the
+// Environments' gateways', the modules'): the session lives on for the browser, and an old cookie
+// would sign the window in again (the coordinator of Lazurio App, 5. 12.). When one stays, the whole
+// storage goes; when that fails too, the next start clears it first.
 export const takeOut = Effect.fn("WindowSignIn.takeOut")(function* (
   partition: WindowPartition,
   pendingPath: string,
 ) {
-  const cookies = yield* leftAfter(partition.clearAuthCookies, partition);
+  const cookies = yield* leftAfter(partition.clearCookies, partition);
   if (Option.getOrUndefined(cookies) === 0) {
     yield* Effect.logInfo("auth: the window's sign-in taken out");
     return "cookies" as const;

@@ -98,6 +98,7 @@ const fakeAuth = (
       signOut: SubscriptionRef.set(state, "signedOut"),
       handOver: () => Effect.die("no hand-over here"),
       sessionHandover: Effect.succeedNone,
+      retryRevocation: Effect.void,
       accountName: Effect.succeedNone,
       networks: Effect.suspend(() => {
         reads += 1;

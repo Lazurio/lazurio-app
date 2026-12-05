@@ -85,7 +85,7 @@ describe("WindowSignIn.handOver", () => {
   );
 });
 
-// A window's partition whose steps answer as given: how many of Auth's cookies each leaves, or a
+// A window's partition whose steps answer as given: how many cookies each leaves, or a
 // failure; and which steps ran.
 const partitionWith = (afterCookies: number | "fails", afterAll: number | "fails") => {
   const steps: Array<string> = [];
@@ -97,8 +97,8 @@ const partitionWith = (afterCookies: number | "fails", afterAll: number | "fails
     return Promise.resolve();
   };
   const partition: WindowPartition = {
-    clearAuthCookies: run("cookies", afterCookies),
-    authCookiesLeft: () => Promise.resolve(left),
+    clearCookies: run("cookies", afterCookies),
+    cookiesLeft: () => Promise.resolve(left),
     clearAll: run("all", afterAll),
   };
   return { steps, partition };
@@ -115,7 +115,7 @@ const inTemp = <A, E>(
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("WindowSignIn.takeOut", () => {
-  it.effect("takes Auth's cookies out, and nothing more when none remains", () =>
+  it.effect("takes every cookie out, and nothing more when none remains", () =>
     inTemp((pendingPath) =>
       Effect.gen(function* () {
         const window = partitionWith(0, 0);

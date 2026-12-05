@@ -827,18 +827,17 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
-  // The window's partition, whose sign-in the app hands over (WindowSignIn.ts), and Lazurio Auth's
-  // origin, whose cookies in it go with the app's sign-out.
+  // The window's partition, whose sign-in the app hands over (WindowSignIn.ts) and whose cookies go
+  // with the app's sign-out, and Lazurio Auth's origin.
   const windowFetch: WindowSignIn.PartitionFetch = (url, init) =>
     Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init);
   const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
   const windowPartition = () => Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
   const windowStorage: WindowSignIn.WindowPartition = {
-    clearAuthCookies: () =>
-      windowPartition().clearStorageData({ origin: authOrigin, storages: ["cookies"] }),
-    authCookiesLeft: () =>
+    clearCookies: () => windowPartition().clearStorageData({ storages: ["cookies"] }),
+    cookiesLeft: () =>
       windowPartition()
-        .cookies.get({ domain: new URL(authOrigin).hostname })
+        .cookies.get({})
         .then((cookies) => cookies.length),
     clearAll: () => windowPartition().clearStorageData(),
   };
@@ -1505,6 +1504,7 @@ const program = Effect.gen(function* () {
   );
   // A signed-in app hands its sign-in to the window before its first page loads.
   yield* WindowSignIn.clearPending(windowStorage, signOutPendingPath);
+  yield* auth.retryRevocation.pipe(Effect.forkScoped);
   if ((yield* auth.state) === "signedIn") yield* WindowSignIn.handOver(auth, windowFetch);
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
