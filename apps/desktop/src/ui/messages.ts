@@ -176,6 +176,8 @@ export interface TabsText {
     readonly stop: string;
     // Stop in a narrow window, where the label's state does not show.
     readonly stopAgent: string;
+    // A stop that failed, short enough for a narrow window beside Stop, which tries again.
+    readonly stopFailed: string;
     readonly notSignedIn: string;
     readonly signingIn: string;
     readonly signInFailed: string;
@@ -765,6 +767,7 @@ const cs: Text = {
       agent: "Agent pracuje",
       stop: "Zastavit",
       stopAgent: "Zastavit agenta",
+      stopFailed: "Nezastaveno",
       notSignedIn: "Nepřihlášeno",
       signingIn: "Přihlášení v prohlížeči",
       signInFailed: "Přihlášení se nedokončilo",
@@ -1167,6 +1170,7 @@ const en: Text = {
       agent: "Agent working",
       stop: "Stop",
       stopAgent: "Stop the agent",
+      stopFailed: "Not stopped",
       notSignedIn: "Not signed in",
       signingIn: "Signing in in your browser",
       signInFailed: "The sign-in did not finish",

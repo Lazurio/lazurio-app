@@ -75,14 +75,21 @@ export function StripLabel({ text }: { readonly text: Text }) {
         .finally(() => setStopping(false));
     };
     return (
-      <div className="tabs__label" data-tone="agent" data-strip-label="agent" role="status">
+      <div
+        className="tabs__label"
+        data-tone="agent"
+        data-strip-label="agent"
+        data-stop-failed={stopFailed}
+        role="status"
+      >
+        {/* A stop that failed shows in every width: the agent may still be at work. */}
         <span
           className="tabs__state"
           data-agent-environment={agent?.environmentId}
           {...(stopFailed ? { role: "alert" } : {})}
         >
           <span className="tabs__state-dot" aria-hidden="true" />
-          {stopFailed ? text.device.stopFailed : words.agent}
+          {stopFailed ? words.stopFailed : words.agent}
         </span>
         <button
           type="button"

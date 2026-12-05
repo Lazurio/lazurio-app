@@ -205,12 +205,14 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
       await page.locator("main.waiting").innerText(),
       /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
     );
-    assert.deepStrictEqual(
-      await page
-        .locator("main.waiting button")
-        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-action"))),
-      ["page-first"],
-    );
+    // The page loads again at each attempt, which may end a read in the middle: asked again then.
+    await expect
+      .poll(() =>
+        page
+          .locator("main.waiting button")
+          .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-action"))),
+      )
+      .toEqual(["page-first"]);
     await shot(page, "waiting-approval.png");
 
     // The Organization approves the Device: the tunnel works, and the page loads by itself.

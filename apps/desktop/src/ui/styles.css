@@ -1013,7 +1013,8 @@ button.tabs__note-text:focus-visible {
   display: flex;
   flex: 1;
   gap: 2px;
-  min-width: 0;
+  /* At least one readable tab, whatever the label at the end says. */
+  min-width: 96px;
   height: 100%;
   align-items: center;
   overflow-x: auto;
@@ -1218,6 +1219,28 @@ button.tabs__note-text:focus-visible {
   .tabs__label[data-tone="agent"] .tabs__state,
   .tabs__label[data-has-action="true"] .tabs__state {
     display: none;
+  }
+
+  /* A failed stop says so, and Stop beside it is short again. */
+  .tabs__label[data-stop-failed="true"] .tabs__state {
+    display: inline-flex;
+  }
+
+  .tabs__label[data-stop-failed="true"] .tabs__narrow {
+    display: none;
+  }
+
+  .tabs__label[data-stop-failed="true"] .tabs__wide {
+    display: inline;
+  }
+
+  /* The failure comes before a readable tab: the agent may still be at work. */
+  .tabs:has([data-stop-failed="true"]) .tabs__strip {
+    min-width: 0;
+  }
+
+  .tabs__label {
+    padding-left: 0;
   }
 
   .tabs__wide {
