@@ -119,7 +119,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
         <h2>{text.tailnets}</h2>
         {offersSignIn ? (
           <div className="shell__sign-in" data-networks-sign-in={current.account}>
-            {/* As in the bar: with the built-in network joined, the sign-in brings the person's own
+            {/* As under the strip label's "?": with the built-in network joined, the sign-in brings the person's own
                 networks; a session from before the directory signed in for no network yet. */}
             <p>
               {current.tailnets.length > 0

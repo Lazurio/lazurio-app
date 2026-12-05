@@ -5,7 +5,6 @@ import { viewOf } from "./view.ts";
 describe("viewOf", () => {
   it("picks the view of a local page by its query, and the column otherwise", () => {
     assert.strictEqual(viewOf("", ""), "column");
-    assert.strictEqual(viewOf("?view=agent-bar", ""), "agent-bar");
     assert.strictEqual(viewOf("?view=agent-desktop", ""), "agent-desktop");
     assert.strictEqual(
       viewOf("?view=agent-desktop-fixtures&state=empty", ""),

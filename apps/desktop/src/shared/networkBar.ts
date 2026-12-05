@@ -1,6 +1,6 @@
 import type { AppStatus } from "./bridge.ts";
 
-// Why the latest read of the person's networks was not taken (NetworkDirectory.follow), for the bar,
+// Why the latest read of the person's networks was not taken (NetworkDirectory.follow), for the label,
 // the help page and Copy status: Lazurio Auth out of reach; its 401, either 503 or another answer;
 // a list that names a network twice or an address outside Lazurio's domains (`tailnets` names
 // those networks); or a list this computer could not save. The last complete list stays.
@@ -19,7 +19,7 @@ export interface NetworksProblem {
   readonly tailnets: ReadonlyArray<string>;
 }
 
-// What the main window says while the Organization's network is missing (AgentBar.tsx, and the
+// What the main window says while the Organization's network is missing (StripLabel.tsx, and the
 // "network" page in a page's place): sign in with the Lazurio account, which brings the person's
 // networks (NetworkDirectory), sign in again, the read under way or failed, or an account whose
 // list names no network; "help" where the account plays no part (IT's policy or a setting).
@@ -52,7 +52,7 @@ export const networkBarStep = (
   }
 };
 
-// Whether the bar says something about the networks: the Organization's network is missing, or the
+// Whether the strip's label says something about the networks: the Organization's network is missing, or the
 // account's latest read was not taken or left networks out, even while other networks are joined.
 export const networkBarShown = (
   status: Pick<AppStatus, "networkMissing" | "account" | "networksProblem" | "networksSkipped">,
@@ -60,29 +60,6 @@ export const networkBarShown = (
   status.networkMissing ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));
-
-// The bar's sentence: before the account's sign-in, "not set up" only when the app joins no network
-// at all; with the built-in Lazurio Example joined, the sign-in brings the person's own networks.
-export type NetworkBarSentence =
-  | "not-set-up"
-  | "own-networks"
-  | "reading"
-  | "not-read"
-  | "skipped"
-  | "empty"
-  | "help";
-
-export const networkBarSentence = (step: NetworkBarStep, joinsAny: boolean): NetworkBarSentence => {
-  switch (step) {
-    case "sign-in":
-    case "sign-in-again":
-      return joinsAny ? "own-networks" : "not-set-up";
-    case "help":
-      return "not-set-up";
-    default:
-      return step;
-  }
-};
 
 // The steps where a sign-in is what the person does next: an empty list offers it to read again
 // once the Admin added the person.

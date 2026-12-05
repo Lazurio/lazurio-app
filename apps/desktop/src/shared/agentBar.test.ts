@@ -1,13 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import type { DeviceStatus } from "./bridge.ts";
-import {
-  AGENT_BAR_HEIGHT,
-  agentBarHeight,
-  updateBarAction,
-  updateBarShown,
-  workingAgent,
-} from "./agentBar.ts";
+import { stripLabelOf, updateBarAction, updateBarShown, workingAgent } from "./agentBar.ts";
 
 const status = (agent: DeviceStatus["agent"], state: DeviceStatus["state"] = "ready") =>
   ({
@@ -19,33 +13,53 @@ const status = (agent: DeviceStatus["agent"], state: DeviceStatus["state"] = "re
     addable: null,
   }) satisfies DeviceStatus;
 
-describe("the agent's bar", () => {
-  it("shows only while an agent holds the computer", () => {
+const quiet = {
+  networkMissing: false,
+  account: "signed-in",
+  networksProblem: null,
+  networksSkipped: [],
+  updateWaits: null,
+} as const;
+
+describe("the strip's label", () => {
+  it("says an agent works only while one holds the computer", () => {
     const working = status({ environmentId: "https://launchpad.bob.lazurio.io", label: "Bob" });
     assert.deepStrictEqual(workingAgent(working), {
       environmentId: "https://launchpad.bob.lazurio.io",
       label: "Bob",
     });
-    assert.strictEqual(agentBarHeight(working), AGENT_BAR_HEIGHT);
+    assert.strictEqual(stripLabelOf(working, quiet), "agent");
     assert.isNull(workingAgent(status(null)));
-    assert.strictEqual(agentBarHeight(status(null)), 0);
+    assert.strictEqual(stripLabelOf(status(null), quiet), "none");
   });
 
-  it("hides when nobody knows whether an agent works, or Agent Desktop is absent", () => {
-    // The lost helper's warning lives in the Agent Desktop window; the bar offers only Stop, which
-    // cannot reach a lost helper.
-    assert.strictEqual(agentBarHeight(status("unknown", "lost")), 0);
-    assert.strictEqual(agentBarHeight(null), 0);
+  it("says nothing of an agent when nobody knows whether one works, or Agent Desktop is absent", () => {
+    // The lost helper's warning lives in the Agent Desktop window; the label offers only Stop,
+    // which cannot reach a lost helper.
+    assert.strictEqual(stripLabelOf(status("unknown", "lost"), quiet), "none");
+    assert.strictEqual(stripLabelOf(null, quiet), "none");
   });
 
-  it("says on every page that the Organization's network is missing, while no agent works", () => {
-    assert.strictEqual(agentBarHeight(status(null), true), AGENT_BAR_HEIGHT);
-    assert.strictEqual(agentBarHeight(null, true), AGENT_BAR_HEIGHT);
-    assert.strictEqual(agentBarHeight(status("unknown", "lost"), true), AGENT_BAR_HEIGHT);
+  it("puts the agent before the networks, and the networks before an update", () => {
+    const working = status({ environmentId: "https://launchpad.bob.lazurio.io", label: "Bob" });
+    const missing = { ...quiet, networkMissing: true, account: "signed-out" } as const;
+    const waits = { ...quiet, updateWaits: { version: "0.1.14", reason: "failed" } } as const;
+    assert.strictEqual(
+      stripLabelOf(working, { ...missing, updateWaits: waits.updateWaits }),
+      "agent",
+    );
+    assert.strictEqual(
+      stripLabelOf(status(null), { ...missing, updateWaits: waits.updateWaits }),
+      "network",
+    );
+    assert.strictEqual(stripLabelOf(status("unknown", "lost"), missing), "network");
+    assert.strictEqual(stripLabelOf(null, waits), "update");
+    // Before the app's status arrives, only an agent.
+    assert.strictEqual(stripLabelOf(status(null), undefined), "none");
   });
 });
 
-describe("the bar after an update that could not install", () => {
+describe("the label after an update that could not install", () => {
   it("shows while the note of this start lasts", () => {
     assert.isTrue(updateBarShown({ updateWaits: { version: "0.1.11", reason: "administrator" } }));
     assert.isFalse(updateBarShown({ updateWaits: null }));
