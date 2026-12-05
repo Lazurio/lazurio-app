@@ -9,3 +9,23 @@
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "io.lazurio.app"
   ${endIf}
 !macroend
+
+; An update a start installs while the person looks on (main/UpdatingWindow.ts): the app's window
+; "updating" closes with the app, so the installer says the same two sentences until it opens the
+; new version. The app leaves them in its language in update-window.txt; a hidden start or a quiet
+; install leaves none, and then nothing shows.
+!macro customInit
+  ${if} ${isUpdated}
+    IfFileExists "$APPDATA\Lazurio App\update-window.txt" 0 lazurio_no_window
+      FileOpen $0 "$APPDATA\Lazurio App\update-window.txt" r
+      FileReadUTF16LE $0 $1
+      FileReadUTF16LE $0 $2
+      FileClose $0
+      Delete "$APPDATA\Lazurio App\update-window.txt"
+      ; Each line ends with CRLF, which the window does not show.
+      StrCpy $1 $1 -2
+      StrCpy $2 $2 -2
+      Banner::show /set 76 "$2" "$1"
+    lazurio_no_window:
+  ${endIf}
+!macroend

@@ -193,6 +193,9 @@ export const whenReady = Effect.fn("StartInstall.whenReady")(function* (options:
   readonly settingsPath: string;
   readonly running: string;
   readonly hidden: boolean;
+  // A start the person sees: the note for the installer's own window, which says the same as the
+  // app's window "updating" once the installer closes the app (build/installer.nsh).
+  readonly installerNote?: { readonly path: string; readonly content: Uint8Array };
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const updater = yield* ElectronUpdater;
@@ -232,11 +235,17 @@ export const whenReady = Effect.fn("StartInstall.whenReady")(function* (options:
     yield* remove(options.installingPath);
     return { kind: "start", reason: "no-marker" } satisfies InstallStep;
   }
+  // Without the note the installer only shows nothing, as before.
+  const note = options.installerNote;
+  if (note !== undefined) {
+    yield* fileSystem.writeFile(note.path, note.content).pipe(Effect.ignore);
+  }
   const started = yield* updater.install({ isSilent: true, isForceRunAfter: true }).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   );
   if (started) return { kind: "install" } satisfies InstallStep;
   yield* remove(options.installingPath);
+  if (note !== undefined) yield* remove(note.path);
   return { kind: "start", reason: "not-started" } satisfies InstallStep;
 });

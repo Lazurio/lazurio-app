@@ -99,7 +99,46 @@ try {
   $startLog = Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n-start.log'
   $startErr = Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n-start.err'
   $startN = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $startLog -RedirectStandardError $startErr
+  $started = Get-Date
   Write-Host "Started N again, PID $($startN.Id)"
+  # A timeline of what the screen shows until N+1 runs: the app's window "updating", then the
+  # installer's own window (build/installer.nsh), then N+1's window; a picture at each first sight.
+  $shots = Join-Path $PSScriptRoot 'out\shots'
+  New-Item -ItemType Directory -Force -Path $shots | Out-Null
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  function Save-Screen([string]$Name) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+    $bitmap.Save((Join-Path $shots $Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose(); $bitmap.Dispose()
+  }
+  $seen = @{}
+  $timeline = New-Object System.Collections.Generic.List[string]
+  $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+  while ((Get-Date) -lt $deadline) {
+    $ms = [int]((Get-Date) - $started).TotalMilliseconds
+    $windows = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.Path -eq $exe -or $_.ProcessName -like 'Lazurio-App-Setup*') }
+    $now = @($windows | ForEach-Object { "$($_.ProcessName) [$($_.MainWindowTitle)] pid $($_.Id)" })
+    $line = "$ms ms: " + ($(if ($now.Count -eq 0) { 'no window' } else { $now -join '; ' }))
+    if ($timeline.Count -eq 0 -or -not $timeline[-1].EndsWith(($line -split ': ', 2)[1])) { $timeline.Add($line) }
+    foreach ($window in $windows) {
+      $kind = if ($window.ProcessName -like 'Lazurio-App-Setup*') { 'installer' } elseif ($window.Id -eq $startN.Id) { 'updating' } else { 'n1' }
+      if (-not $seen.ContainsKey($kind)) {
+        $seen[$kind] = $ms
+        Start-Sleep -Milliseconds 300
+        Save-Screen "$kind.png"
+      }
+    }
+    if ($seen.ContainsKey('n1')) { break }
+    Start-Sleep -Milliseconds 150
+  }
+  Write-Host 'Timeline of the start that installs:'
+  $timeline | ForEach-Object { Write-Host "  $_" }
+  Write-Host ("First seen: updating {0} ms, installer {1} ms, N+1 {2} ms." -f $seen['updating'], $seen['installer'], $seen['n1'])
+  if (-not $seen.ContainsKey('updating')) { throw "The start showed no window updating." }
+  if ($seen['updating'] -gt 2000) { Write-Host "::warning::The window updating showed only after $($seen['updating']) ms." }
   Wait-Until { $startN.HasExited } 'the start of N has ended for the installer'
   if (-not (Select-String -LiteralPath $startLog, $startErr -Pattern "Sha512 checksum doesn't match" -Quiet)) {
     Get-Content $startLog, $startErr | Write-Host
