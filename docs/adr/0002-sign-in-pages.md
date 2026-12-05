@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Decided:** 2026-11-14 by Matěj Suchánek, after the first sign-in through the app's tailnet node ([#4](https://github.com/Lazurio/lazurio-app/issues/4))
 - **Amended:** 2026-11-15 by Matěj Suchánek: `lazurio.app` with its subdomains, for an Organization's production applications (point 1, decisions 0239 and 0248)
-- **Superseded in part:** 2026-12-05 by [ADR 0009](0009-window-as-a-browser.md): websites outside Lazurio open in the window's tabs, in a partition of their own (points 1 to 3); the sign-in of point 2 stays only as the way a tab of Lazurio keeps a sign-in in its partition
+- **Superseded in part:** 2026-12-05 by [ADR 0009](0009-window-as-a-browser.md): websites outside Lazurio open in the window's tabs, in a partition of their own (points 1 and 3); a tab of Lazurio still shows only Lazurio's pages, and point 2, GitHub's sign-in inside a sign-in of Lazurio Auth, stays unchanged
 - **Related:**
   - decision 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md), which records this exception in its paragraph "Pages hold no power" ([Lazurio/LazurioPlatform#988](https://github.com/Lazurio/LazurioPlatform/pull/988)), and its addendum of 2026-11-15 on `lazurio.app` and the window ([Lazurio/LazurioPlatform#1007](https://github.com/Lazurio/LazurioPlatform/pull/1007));
   - [ADR 0001](0001-technological-foundation.md), whose point 4 this amends.
