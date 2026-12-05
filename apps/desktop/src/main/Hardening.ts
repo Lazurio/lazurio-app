@@ -15,13 +15,13 @@ import {
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
-import { asksForMicrophone } from "./PagePermissions.ts";
 import { popUp } from "./ContextMenu.ts";
+import { asksForMicrophone, mayWriteClipboard } from "./PagePermissions.ts";
 
-// Pages hold no power (decision 0248). Every permission is refused unless a later decision names
-// it, no page opens a window of its own (a page of Lazurio opens a tab of the main window, #82),
-// every frame of a view stays on what the view is for (with GitHub's
-// sign-in of ADR 0002), and an address outside Lazurio goes to the system's browser.
+// Pages hold no power (decision 0248): every permission is refused but the clipboard's one write
+// (PagePermissions.ts), a page opens no window of its own, only a tab, every frame stays on what its
+// view is for (with GitHub's sign-in of ADR 0002), and an address outside Lazurio goes to the
+// system's browser.
 
 export interface NavigationObserver {
   // Opens an address outside Lazurio in the system's browser.
@@ -109,6 +109,17 @@ export const localViews = (): ReadonlyArray<Electron.WebContents> =>
     .getAllWebContents()
     .filter((contents) => !contents.isDestroyed() && views.get(contents)?.shown.kind === "Local");
 
+// When each view last got a person's click or key, for the clipboard's one permission
+// (PagePermissions.mayWriteClipboard), until its main frame starts another page. A script's call,
+// with or without a gesture, is no input.
+const lastInput = new WeakMap<Electron.WebContents, number>();
+const PERSON_INPUT: ReadonlySet<string> = new Set(["mouseDown", "keyDown", "rawKeyDown"]);
+
+const sinceInput = (contents: Electron.WebContents): number | undefined => {
+  const last = lastInput.get(contents);
+  return last === undefined ? undefined : performance.now() - last;
+};
+
 // A remote session also tells whose page asked for the microphone (PagePermissions.ts): the request
 // is refused all the same.
 export const hardenSession = (
@@ -117,12 +128,22 @@ export const hardenSession = (
 ): Effect.Effect<void> =>
   Effect.sync(() => {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
-      callback(false);
+      const address = "requestingUrl" in details ? details.requestingUrl : undefined;
+      const isMainFrame = "isMainFrame" in details && details.isMainFrame;
+      callback(
+        mayWriteClipboard(permission, { address, isMainFrame, sinceInput: sinceInput(contents) }),
+      );
       if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
         microphoneRefused(contents);
       }
     });
-    session.setPermissionCheckHandler(() => false);
+    session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
+      mayWriteClipboard(permission, {
+        address: details.requestingUrl ?? requestingOrigin,
+        isMainFrame: details.isMainFrame,
+        sinceInput: contents === null ? undefined : sinceInput(contents),
+      }),
+    );
     session.setDevicePermissionHandler(() => false);
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
   });
@@ -178,6 +199,8 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   // frame. A navigation that ends without a page is never reported (Navigation.Tracked).
   contents.on("did-start-navigation", (event) => {
     if (event.isSameDocument) return;
+    // A new page starts without the last page's click or key.
+    if (event.isMainFrame) lastInput.delete(contents);
     advance({ _tag: "Start", address: event.url, frame: frameOf(event.isMainFrame) });
   });
   contents.on("will-frame-navigate", (event) =>
@@ -193,6 +216,9 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
     if (isMainFrame) advance({ _tag: "ShowError", address: url });
   });
   contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.on("input-event", (_event, input) => {
+    if (PERSON_INPUT.has(input.type)) lastInput.set(contents, performance.now());
+  });
   // A page of Lazurio gets a browser's menu for editing and links on a right-click (ContextMenu.ts).
   contents.on("context-menu", (_event, place) => {
     if (views.get(contents)?.shown.kind !== "Lazurio") return;
