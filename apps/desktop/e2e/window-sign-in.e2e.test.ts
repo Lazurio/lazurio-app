@@ -2,13 +2,13 @@
 // Auth whose cookies are those of Keycloak 26.7.3 for the hand-over (KEYCLOAK_IDENTITY without
 // Max-Age, KEYCLOAK_SESSION with it). The window's partition keeps them, a page of the window sends
 // them to Auth, a restart loses the one without Max-Age and the next start's hand-over brings it
-// back, and a sign-out takes Auth's cookies out of the window. Two launches, the same data folder.
+// back, and a sign-out takes Auth's cookies out of the window. Every launch has the same data folder.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { localPage } from "./local-page.ts";
@@ -32,6 +32,8 @@ const handovers: Array<{
   readonly length: number;
   readonly search: string;
 }> = [];
+// Each refresh token the app revoked.
+const revoked: Array<string> = [];
 // How Auth answers the next hand-overs: 204 with the session's cookies, or 401.
 let handoverAnswer: 204 | 401 = 204;
 
@@ -97,7 +99,16 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
         token_endpoint: `${issuer}/protocol/openid-connect/token`,
         revocation_endpoint: `${issuer}/protocol/openid-connect/revoke`,
       });
+    // A page's silent sign-in (prompt=none): Keycloak signs in only with its login cookie.
     case "GET /protocol/openid-connect/auth": {
+      if (url.searchParams.get("prompt") === "none") {
+        const back = new URL(url.searchParams.get("redirect_uri") ?? "");
+        const signedIn = (request.headers.cookie ?? "").includes("KEYCLOAK_IDENTITY=");
+        back.searchParams.set(signedIn ? "code" : "error", signedIn ? "silent" : "login_required");
+        response.writeHead(302, { location: back.toString() });
+        response.end();
+        return;
+      }
       signIns += 1;
       const back = new URL(url.searchParams.get("redirect_uri") ?? "");
       const code = `code-${signIns}`;
@@ -127,6 +138,7 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
       });
     }
     case "POST /protocol/openid-connect/revoke":
+      revoked.push(new URLSearchParams(body).get("token") ?? "");
       response.writeHead(200);
       response.end();
       return;
@@ -220,6 +232,36 @@ const echoInWindow = () =>
     return view.webContents.executeJavaScript("document.body.innerText") as Promise<string>;
   }, `${issuer}/echo`);
 
+// Where a silent sign-in (prompt=none) with the window's cookies came back: a code or an error.
+// The guard keeps the window's pages on Lazurio, which the stand-in on the loopback is not, so the
+// request goes from the window's partition itself, with its cookies.
+const silentSignIn = () =>
+  app.evaluate(
+    async ({ net, session }, { address, back }) => {
+      const silent = new URL(address);
+      silent.searchParams.set("prompt", "none");
+      silent.searchParams.set("client_id", "a-page-of-lazurio");
+      silent.searchParams.set("redirect_uri", back);
+      const landed = await new Promise<URL>((resolve, reject) => {
+        const request = net.request({
+          url: silent.toString(),
+          session: session.fromPartition("persist:lazurio-remote"),
+          useSessionCookies: true,
+          redirect: "manual",
+        });
+        request.on("redirect", (_status, _method, location) => {
+          request.abort();
+          resolve(new URL(location));
+        });
+        request.on("response", () => reject(new Error("no redirect")));
+        request.on("error", reject);
+        request.end();
+      });
+      return landed.searchParams.get("error") ?? landed.searchParams.get("code") ?? "nothing";
+    },
+    { address: `${issuer}/protocol/openid-connect/auth`, back: pageUrl },
+  );
+
 beforeAll(async () => {
   auth = NodeHttp.createServer((request, response) => {
     serveAuth(request, response).catch(() => {
@@ -269,6 +311,7 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     ]);
     assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_IDENTITY", "KEYCLOAK_SESSION"]);
     assert.include(await echoInWindow(), "KEYCLOAK_IDENTITY=identity-1");
+    assert.strictEqual(await silentSignIn(), "silent");
   });
 
   it("loses the session cookie at a restart, and the next start's hand-over brings it back", async () => {
@@ -287,10 +330,21 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     assert.isTrue(handovers.every((each) => each.origin === undefined));
   });
 
-  it("takes Auth's cookies out of the window at a sign-out", async () => {
+  it("takes Auth's cookies out of the window at a sign-out, and a restart brings none back", async () => {
     const strip = await localPage(app, "view=tabs");
     await strip.evaluate(() => window.lazurio.signOut());
     await printed("auth: the window's sign-in taken out");
-    await expect.poll(authCookies).toEqual([]);
+    // The coordinator's choice of 5. 12.: the app and the window sign out, the browser does not.
+    assert.deepStrictEqual(revoked, [`refresh-${signIns}`]);
+    assert.deepStrictEqual(await authCookies(), []);
+    assert.strictEqual(await silentSignIn(), "login_required");
+    // The next start, without a new sign-in, hands nothing over: it runs before the window opens.
+    const before = handovers.length;
+    await app.close();
+    await launch();
+    assert.strictEqual(handovers.length, before);
+    assert.deepStrictEqual(await authCookies(), []);
+    assert.include(await echoInWindow(), "no cookie");
+    assert.strictEqual(await silentSignIn(), "login_required");
   });
 });

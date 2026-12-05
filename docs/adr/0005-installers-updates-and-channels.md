@@ -95,7 +95,7 @@ An update replaces the app's files and nothing else. Everything the person has l
 | the channel and settings                 | settings file in `userData`                                                  | yes                                         |
 | macOS Accessibility and Screen Recording | macOS, by identity and signing team                                          | only between builds signed by the same team |
 
-- **The window's sign-in at Lazurio Auth comes back at each start** (ADR 0002, point 4): Auth's login cookie lasts only while the app runs, so neither a restart nor an update keeps it, and the first start of the new version hands it over again from the app's own session.
+- **The window's sign-in at Lazurio Auth comes back at each start** (ADR 0002, point 4): Auth's login cookie lasts only while the app runs, so neither a restart nor an update keeps it, and the first start of the new version hands it over again from the app's own session. A start after a sign-out hands nothing over (ADR 0002, point 4).
 - **Nothing lives beside the binaries.** The helpers keep no state in `resources/helpers`, which an update replaces.
 - **On macOS every helper sits inside the bundle,** is signed by the same team and is started by the app's main process, so macOS counts its permissions to `io.lazurio.app`.
 - **GEN5 opens the same `userData`, the same Keychain item and the same sealed keys,** because it is the same identity, the same signing team and the same data folder name (point 1).

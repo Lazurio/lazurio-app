@@ -6,7 +6,13 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AuthUnreachableError, type SessionHandover } from "./AuthClient.ts";
-import { HANDOVER_WITHIN, handOver, type PartitionFetch } from "./WindowSignIn.ts";
+import {
+  HANDOVER_WITHIN,
+  handOver,
+  type PartitionCookies,
+  type PartitionFetch,
+  takeOut,
+} from "./WindowSignIn.ts";
 
 const handover: SessionHandover = {
   url: "https://auth.lazurio.ai/realms/workspace/lazurio-session-handover/session",
@@ -71,5 +77,27 @@ describe("WindowSignIn.handOver", () => {
       );
       assert.lengthOf(partition.requests, 0);
     }),
+  );
+});
+
+describe("WindowSignIn.takeOut", () => {
+  const cookies = (clear: () => Promise<void>, left: number): PartitionCookies => ({
+    clear,
+    remaining: () => Promise.resolve(left),
+  });
+
+  it.effect("is taken out once no cookie of Lazurio Auth remains", () =>
+    Effect.gen(function* () {
+      assert.isTrue(yield* takeOut(cookies(() => Promise.resolve(), 0)));
+    }),
+  );
+
+  it.effect(
+    "tells a cookie that remained, or a clearing that failed, and never fails the app",
+    () =>
+      Effect.gen(function* () {
+        assert.isFalse(yield* takeOut(cookies(() => Promise.resolve(), 1)));
+        assert.isFalse(yield* takeOut(cookies(() => Promise.reject(new Error("disk")), 0)));
+      }),
   );
 });

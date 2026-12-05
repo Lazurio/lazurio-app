@@ -832,6 +832,17 @@ const program = Effect.gen(function* () {
   const windowFetch: WindowSignIn.PartitionFetch = (url, init) =>
     Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init);
   const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
+  const windowAuthCookies: WindowSignIn.PartitionCookies = {
+    clear: () =>
+      Electron.session
+        .fromPartition(MainWindow.REMOTE_PARTITION)
+        .clearStorageData({ origin: authOrigin, storages: ["cookies"] }),
+    remaining: () =>
+      Electron.session
+        .fromPartition(MainWindow.REMOTE_PARTITION)
+        .cookies.get({ domain: new URL(authOrigin).hostname })
+        .then((cookies) => cookies.length),
+  };
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
@@ -1203,11 +1214,7 @@ const program = Effect.gen(function* () {
                 : Effect.void;
             }),
           )
-        : Effect.promise(() =>
-            Electron.session
-              .fromPartition(MainWindow.REMOTE_PARTITION)
-              .clearStorageData({ origin: authOrigin, storages: ["cookies"] }),
-          ).pipe(Effect.andThen(Effect.logInfo("auth: the window's sign-in taken out"))),
+        : WindowSignIn.takeOut(windowAuthCookies),
     ),
     Effect.forkScoped,
   );

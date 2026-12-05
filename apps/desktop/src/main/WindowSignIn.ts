@@ -55,3 +55,25 @@ export const handOver = Effect.fn("WindowSignIn.handOver")(function* (
   yield* Effect.logInfo("auth: the window's sign-in handed over");
   return true;
 });
+
+// The window partition's cookies of Lazurio Auth: removed, and counted after.
+export interface PartitionCookies {
+  readonly clear: () => Promise<void>;
+  readonly remaining: () => Promise<number>;
+}
+
+// A sign-out of the app takes Lazurio Auth's cookies out of the window, so the window signs in
+// again only with a new sign-in (the coordinator of Lazurio App, 5. 12.: the browser stays signed
+// in). Whether none remains; a failure is logged as an error and never stops the app.
+export const takeOut = Effect.fn("WindowSignIn.takeOut")(function* (cookies: PartitionCookies) {
+  const remaining = yield* Effect.tryPromise({
+    try: () => cookies.clear().then(() => cookies.remaining()),
+    catch: () => "failed" as const,
+  }).pipe(Effect.orElseSucceed(() => "failed" as const));
+  if (remaining !== 0) {
+    yield* Effect.logError("auth: the window's sign-in was not taken out", { remaining });
+    return false;
+  }
+  yield* Effect.logInfo("auth: the window's sign-in taken out");
+  return true;
+});
