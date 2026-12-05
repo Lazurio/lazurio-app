@@ -15,6 +15,7 @@ import {
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
+import { asksForMicrophone } from "./PagePermissions.ts";
 import { popUp } from "./ContextMenu.ts";
 
 // Pages hold no power (decision 0248). Every permission is refused unless a later decision names
@@ -108,9 +109,19 @@ export const localViews = (): ReadonlyArray<Electron.WebContents> =>
     .getAllWebContents()
     .filter((contents) => !contents.isDestroyed() && views.get(contents)?.shown.kind === "Local");
 
-export const hardenSession = (session: Electron.Session): Effect.Effect<void> =>
+// A remote session also tells whose page asked for the microphone (PagePermissions.ts): the request
+// is refused all the same.
+export const hardenSession = (
+  session: Electron.Session,
+  microphoneRefused?: (contents: Electron.WebContents) => void,
+): Effect.Effect<void> =>
   Effect.sync(() => {
-    session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    session.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(false);
+      if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
+        microphoneRefused(contents);
+      }
+    });
     session.setPermissionCheckHandler(() => false);
     session.setDevicePermissionHandler(() => false);
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));

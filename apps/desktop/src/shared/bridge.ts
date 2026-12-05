@@ -313,6 +313,8 @@ export interface TabsView {
     readonly id: number;
     readonly title: TabTitle;
     readonly loading: boolean;
+    // Its page asked for the microphone, which the app refused (main/PagePermissions.ts).
+    readonly microphone?: true;
   }>;
   readonly active: number;
   // Whether a tab can close; the window keeps one tab at least.

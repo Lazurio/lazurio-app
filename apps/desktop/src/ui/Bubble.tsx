@@ -1,0 +1,118 @@
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+
+// A bubble under the tab strip, over the page (prototypes-lazurio#179, B): the label's "Status" at
+// the strip's end, or a tab's microphone under its tab. The strip's view grows by its height while
+// it is open (TabCommand "Bubble"); a press elsewhere, Escape or leaving the strip closes it.
+
+// The strip's own height (MainWindow.STRIP_HEIGHT); the bubble lies under it, over the page.
+const STRIP_HEIGHT = 40;
+// Room for the bubble's shadow below it, and its gap under the strip (styles.css, top: 46px).
+const SHADOW = 24;
+const GAP = 6;
+// The bubble's height at most, however tall the window.
+const BUBBLE_MAX = 480;
+
+export function Bubble({
+  title,
+  closeLabel,
+  room,
+  place,
+  toggle,
+  name,
+  onClose,
+  children,
+}: {
+  readonly title: string;
+  readonly closeLabel: string;
+  // The height under the strip (TabsView.bubbleRoom): the bubble scrolls within what is left of it.
+  readonly room: number | undefined;
+  // At the strip's end, or from a point at the left (a tab's left edge).
+  readonly place: { readonly end: true } | { readonly left: number };
+  // The data-action of the button that opens and closes it: a press there is no press elsewhere.
+  readonly toggle: string;
+  readonly name: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  const maxHeight =
+    room === undefined ? BUBBLE_MAX : Math.max(0, Math.min(BUBBLE_MAX, room - GAP - SHADOW));
+  const bubble = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = bubble.current;
+    if (element === null) return;
+    const report = () => {
+      const height = Math.ceil(element.getBoundingClientRect().bottom) - STRIP_HEIGHT + SHADOW;
+      void window.lazurio.tabs.command({ _tag: "Bubble", height });
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    element.focus();
+    return () => {
+      observer.disconnect();
+      void window.lazurio.tabs.command({ _tag: "Bubble", height: 0 });
+    };
+  }, []);
+  useEffect(() => {
+    const away = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return onClose();
+      if (bubble.current?.contains(target) === true) return;
+      if (target.closest(`[data-action="${toggle}"]`) !== null) return;
+      onClose();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", escape);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", away);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose, toggle]);
+  const position =
+    "end" in place
+      ? { right: 8 }
+      : {
+          left: `clamp(8px, ${place.left}px, calc(100vw - min(320px, 100vw - 16px) - 8px))`,
+          right: "auto",
+          transformOrigin: "top left",
+        };
+  return (
+    <section
+      className="tabs__bubble"
+      ref={bubble}
+      role="dialog"
+      aria-label={title}
+      tabIndex={-1}
+      data-bubble={name}
+      {...(name === "status" ? { "data-status-bubble": "" } : {})}
+      style={{ maxHeight, ...position }}
+    >
+      <header>
+        <strong>{title}</strong>
+        <button
+          type="button"
+          className="tabs__icon"
+          aria-label={closeLabel}
+          data-action={`${toggle}-close`}
+          onClick={onClose}
+        >
+          <svg width={13} height={13} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path
+              d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      </header>
+      {children}
+    </section>
+  );
+}

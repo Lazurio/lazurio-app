@@ -42,7 +42,13 @@ beforeAll(async () => {
 
   userData = temporaryUserData();
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, ".."), "--show-status"],
+    // Chromium's fake microphone, so a page's request for it reaches the app's permission handler on
+    // a runner without a sound device; the app still refuses it.
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      "--show-status",
+      "--use-fake-device-for-media-stream",
+    ],
     // Playwright adds --no-sandbox on Linux unless told otherwise. CI configures the SUID sandbox
     // and sets LAZURIO_APP_E2E_OS_SANDBOX, so the operating system's sandbox is on there too.
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
@@ -349,5 +355,32 @@ describe("Lazurio App GEN4", () => {
     const missing = shell.locator("[data-network-missing]");
     await missing.waitFor();
     assert.match(await missing.innerText(), /not set up yet|zatím není nastavená/u);
+  });
+
+  // Last: it moves the remote page on.
+  it("refuses a remote page the microphone and says so at its tab until it shows another page", async () => {
+    const logged = outputLine("microphone refused");
+    const result = await inRemotePage(
+      `navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "granted", (error) => error.name)`,
+    );
+    assert.strictEqual(result, "NotAllowedError");
+    await logged;
+    const strip = await localPage(app, "view=tabs");
+    const icon = strip.locator('[data-action="tab-microphone"]');
+    await icon.waitFor();
+    // The sentence after a click, never only on a hover; nothing points to settings.
+    await icon.click();
+    const bubble = strip.locator('[data-bubble="microphone"]');
+    const sentence = await bubble.innerText();
+    assert.match(sentence, /denied microphone access to this page|nepovolila mikrofon/u);
+    assert.notMatch(sentence, /settings|Settings|Nastavení/u);
+    await strip.keyboard.press("Escape");
+    await bubble.waitFor({ state: "detached" });
+    // Another page in the tab: the icon goes with the page that asked.
+    await app.evaluate(async ({ webContents }, address) => {
+      const page = webContents.getAllWebContents().find((each) => each.getURL() === address);
+      await page?.loadURL(`${address}another`);
+    }, remoteUrl);
+    await icon.waitFor({ state: "detached" });
   });
 });

@@ -444,6 +444,9 @@ interface Tab {
   // Whether a page of Lazurio opened the tab, and whether it has shown a page since (Downloads.ts).
   readonly fromPage: boolean;
   shown: boolean;
+  // Whether its page asked for the microphone, which the app refused (PagePermissions.ts), until
+  // the tab shows another page.
+  microphone: boolean;
 }
 
 export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowOptions) {
@@ -523,7 +526,14 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         const tab = tabs.get(id);
         const contents = pageOf(tab);
         if (contents === undefined) return [];
-        return [{ id, title: tabTitleOf(contents.getURL()), loading: contents.isLoading() }];
+        return [
+          {
+            id,
+            title: tabTitleOf(contents.getURL()),
+            loading: contents.isLoading(),
+            ...(tab?.microphone === true ? { microphone: true as const } : {}),
+          },
+        ];
       }),
       active: list?.active ?? 0,
       canClose: list !== undefined && canClose(list),
@@ -705,11 +715,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       outcome: { outcome: "none" },
       fromPage,
       shown: false,
+      microphone: false,
     };
     tabs.set(id, tab);
     const isFront = () => list?.active === id;
     contents.on("did-navigate", (_event, _address, responseCode) => {
       if (responseCode > 0) tab.shown = true;
+      tab.microphone = false;
       if (isFront()) frontChanged();
       else publish();
     });
@@ -818,7 +830,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
-    yield* hardenSession(remote.webContents.session);
+    yield* hardenSession(remote.webContents.session, (contents) => {
+      const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
+      if (tab === undefined || tab.microphone) return;
+      tab.microphone = true;
+      runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
+      publish();
+    });
     // The app's own page in a tab's place while its page cannot show. It has the bridge, so it can
     // open the status column.
     waiting = yield* acquireView(viewOptions({ preload: options.preloadPath }));

@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-import { stripLabelOf, updateBarAction, updateBarShown, workingAgent } from "../shared/agentBar.ts";
+import {
+  stripLabelOf,
+  updateBarAction,
+  updateLabelShown,
+  workingAgent,
+} from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import { networkBarShown, offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
+import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
 import { networkHelpOf } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
@@ -10,14 +16,6 @@ import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 // The label at the end of the tab strip (variant B of the window's messages, prototypes-lazurio#179):
 // one state, its one action and "?" for the bubble "Status" with every message, one thing at a
 // time (stripLabelOf). In a narrow strip the action stands for the state.
-
-// The strip's own height (MainWindow.STRIP_HEIGHT); the bubble lies under it, over the page.
-const STRIP_HEIGHT = 40;
-// Room for the bubble's shadow below it, and its gap under the strip (styles.css, top: 46px).
-const SHADOW = 24;
-const GAP = 6;
-// The bubble's height at most, however tall the window.
-const BUBBLE_MAX = 480;
 
 const help = (text: Text, open: boolean, onClick: () => void) => (
   <button
@@ -61,96 +59,6 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
       return words.notSetUp;
   }
 };
-
-// The bubble "Status" under the strip, over the page (prototypes-lazurio#179, B): every message with
-// its sentence and action. The strip's view grows by its height while it is open (TabCommand
-// "Bubble"); a press elsewhere, Escape or leaving the strip closes it.
-function StatusBubble({
-  text,
-  room,
-  onClose,
-  children,
-}: {
-  readonly text: Text;
-  // The height under the strip (TabsView.bubbleRoom): the bubble scrolls within what is left of it.
-  readonly room: number | undefined;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) {
-  const maxHeight =
-    room === undefined ? BUBBLE_MAX : Math.max(0, Math.min(BUBBLE_MAX, room - GAP - SHADOW));
-  const bubble = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const element = bubble.current;
-    if (element === null) return;
-    const report = () => {
-      const height = Math.ceil(element.getBoundingClientRect().bottom) - STRIP_HEIGHT + SHADOW;
-      void window.lazurio.tabs.command({ _tag: "Bubble", height });
-    };
-    report();
-    const observer = new ResizeObserver(report);
-    observer.observe(element);
-    element.focus();
-    return () => {
-      observer.disconnect();
-      void window.lazurio.tabs.command({ _tag: "Bubble", height: 0 });
-    };
-  }, []);
-  useEffect(() => {
-    const away = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return onClose();
-      if (bubble.current?.contains(target) === true) return;
-      if (target.closest('[data-action="status-bubble"]') !== null) return;
-      onClose();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("pointerdown", away);
-    window.addEventListener("keydown", escape);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("pointerdown", away);
-      window.removeEventListener("keydown", escape);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
-  const words = text.tabs.bubble;
-  return (
-    <section
-      className="tabs__bubble"
-      ref={bubble}
-      role="dialog"
-      aria-label={words.title}
-      tabIndex={-1}
-      data-status-bubble=""
-      style={{ maxHeight }}
-    >
-      <header>
-        <strong>{words.title}</strong>
-        <button
-          type="button"
-          className="tabs__icon"
-          aria-label={words.close}
-          data-action="status-bubble-close"
-          onClick={onClose}
-        >
-          <svg width={13} height={13} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path
-              d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
-      </header>
-      {children}
-    </section>
-  );
-}
 
 export function StripLabel({
   text,
@@ -234,9 +142,17 @@ export function StripLabel({
     <>
       {label}
       {open ? (
-        <StatusBubble text={text} room={room} onClose={close}>
+        <Bubble
+          title={text.tabs.bubble.title}
+          closeLabel={text.tabs.bubble.close}
+          room={room}
+          place={{ end: true }}
+          toggle="status-bubble"
+          name="status"
+          onClose={close}
+        >
           {bubbleItems()}
-        </StatusBubble>
+        </Bubble>
       ) : null}
     </>
   );
@@ -286,17 +202,12 @@ export function StripLabel({
         </li>,
       );
     }
-    if (status?.updateWaits != null && updateBarShown(status)) {
-      const waits = status.updateWaits;
+    if (status !== undefined && updateLabelShown(status)) {
+      const update = updateOf(status);
       items.push(
         <li key="update" data-bubble-item="update">
           <strong>{bubble.updateTitle}</strong>
-          <p>
-            {(waits.reason === "administrator"
-              ? bubble.updateAdministrator
-              : bubble.updateFailed
-            ).replace("{version}", waits.version)}
-          </p>
+          <p>{update.sentence}</p>
           {installs ? installButton : null}
         </li>,
       );
@@ -326,6 +237,36 @@ export function StripLabel({
         </button>
       </>
     );
+  }
+
+  // The update the label speaks of: one that waits after a failed install, else the ready one, and
+  // its sentence for the bubble, true for where it installs (a Windows start, a Mac's quit).
+  function updateOf(current: NonNullable<typeof status>): {
+    readonly version: string;
+    readonly reason: "administrator" | "failed" | "ready";
+    readonly sentence: string;
+  } {
+    const bubble = text.tabs.bubble;
+    const waits = current.updateWaits;
+    if (waits !== null) {
+      return {
+        version: waits.version,
+        reason: waits.reason,
+        sentence: (waits.reason === "administrator"
+          ? bubble.updateAdministrator
+          : bubble.updateFailed
+        ).replace("{version}", waits.version),
+      };
+    }
+    const version = current.updates.state.phase === "ready" ? current.updates.state.version : "";
+    return {
+      version,
+      reason: "ready",
+      sentence: (current.updates.installsAtStart === true
+        ? bubble.updateReadyAtStart
+        : bubble.updateReady
+      ).replace("{version}", version),
+    };
   }
 
   function labelOf(): ReactNode {
@@ -381,20 +322,20 @@ export function StripLabel({
         </div>
       );
     }
-    if (kind === "update" && status?.updateWaits != null) {
-      const waits = status.updateWaits;
+    if (kind === "update" && status !== undefined) {
+      const update = updateOf(status);
       return (
         <div
           className="tabs__label"
           data-tone="attention"
           data-strip-label="update"
-          data-update-reason={waits.reason}
+          data-update-reason={update.reason}
           data-has-action={installs}
           role="status"
         >
           <span className="tabs__state">
             <span className="tabs__state-dot" aria-hidden="true" />
-            {words.version.replace("{version}", waits.version)}
+            {words.version.replace("{version}", update.version)}
           </span>
           {installs ? installButton : null}
           {help(text, open, toggle)}

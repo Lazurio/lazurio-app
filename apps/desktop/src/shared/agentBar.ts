@@ -17,15 +17,25 @@ export const stripLabelOf = (
   status:
     | Pick<
         AppStatus,
-        "networkMissing" | "account" | "networksProblem" | "networksSkipped" | "updateWaits"
+        | "networkMissing"
+        | "account"
+        | "networksProblem"
+        | "networksSkipped"
+        | "updateWaits"
+        | "updates"
       >
     | undefined,
 ): StripLabelKind => {
   if (workingAgent(device) !== null) return "agent";
   if (status === undefined) return "none";
   if (networkBarShown(status)) return "network";
-  return updateBarShown(status) ? "update" : "none";
+  return updateLabelShown(status) ? "update" : "none";
 };
+
+// The label speaks of an update that waits after a failed install, or of one that is ready, which
+// installs at the next start or quit, or now with the label's Update.
+export const updateLabelShown = (status: Pick<AppStatus, "updateWaits" | "updates">): boolean =>
+  updateBarShown(status) || status.updates.state.phase === "ready";
 
 // The label says that an update waits, once per version that could not install, at the start
 // after it, until its "?" opened the app's status; a Mac's notice may never show.
