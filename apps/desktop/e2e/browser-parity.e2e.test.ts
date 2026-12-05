@@ -131,7 +131,10 @@ afterAll(async () => {
   ].join("\n");
   NodeFS.writeFileSync(REPORT, `${table}\n`);
   NodeFS.writeFileSync(`${REPORT}.json`, JSON.stringify({ platform: SYSTEM, rows }, null, 2));
-  await app?.close();
+  // The page that printed holds its renderer, and a quit waits for its unload: exit without it.
+  const exited = new Promise((resolve) => app?.process().once("exit", resolve));
+  await app?.evaluate(({ app: electron }) => electron.exit(0)).catch(() => undefined);
+  await exited;
   removeUserData(userData);
   server?.closeAllConnections();
   await new Promise<void>((resolve) => server?.close(() => resolve()));
