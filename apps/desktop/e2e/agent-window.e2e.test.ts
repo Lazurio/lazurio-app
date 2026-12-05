@@ -8,7 +8,7 @@ import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its fixture on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { columnPage, localPage } from "./local-page.ts";
@@ -63,9 +63,21 @@ const screenshot = async (page: Page, name: string) => {
 };
 
 describe.each([
-  { lang: "en-US", tag: "en", stop: /Stop/u, label: /Agent working/u },
-  { lang: "cs", tag: "cs", stop: /Zastavit/u, label: /Agent pracuje/u },
-])("Agent Desktop's label and window ($tag)", ({ lang, tag, stop, label }) => {
+  {
+    lang: "en-US",
+    tag: "en",
+    stop: /Stop/u,
+    label: /Agent working/u,
+    bubbleSentence: /An agent from the Environment Bob is controlling this computer/u,
+  },
+  {
+    lang: "cs",
+    tag: "cs",
+    stop: /Zastavit/u,
+    label: /Agent pracuje/u,
+    bubbleSentence: /Agent z Prostředí Bob ovládá tento počítač/u,
+  },
+])("Agent Desktop's label and window ($tag)", ({ lang, tag, stop, label, bubbleSentence }) => {
   let userData: string;
   let server: NodeHttp.Server;
   let app: ElectronApplication;
@@ -125,7 +137,7 @@ describe.each([
     assert.strictEqual(windows, 1);
   });
 
-  it("says in the strip that an agent works, and its ? opens one Agent Desktop window", async () => {
+  it("says in the strip that an agent works, its ? says more over the page, and Agent Desktop opens one window", async () => {
     const strip = await localPage(app, "view=tabs");
     // The fake helper's agent takes the computer: written whole, then moved into place.
     const file = NodePath.join(userData, "agent");
@@ -163,11 +175,60 @@ describe.each([
     assert.isFalse(await columnShown());
     await windowShot(app, `adwin61-main-${tag}.png`);
     await screenshot(strip, `adwin61-strip-${tag}.png`);
-    await agent.locator('[data-action="device-open-window"]').click();
+    // "?" opens the bubble "Status" over the page: the strip's view grows, the page keeps its place.
+    const pageTop = () =>
+      app.evaluate(({ BaseWindow }) => {
+        const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+        return main?.contentView.children[1]?.getBounds().y ?? null;
+      });
+    await agent.locator('[data-action="status-bubble"]').click();
+    const bubble = strip.locator("[data-status-bubble]");
+    await bubble.locator('[data-bubble-item="agent"]').waitFor();
+    assert.match(await bubble.innerText(), bubbleSentence);
+    await expect.poll(async () => (await stripBounds(app))?.height ?? 0).toBeGreaterThan(40);
+    assert.strictEqual(await pageTop(), 40);
+    await windowShot(app, `adwin61-bubble-${tag}.png`);
+    await strip.keyboard.press("Escape");
+    await bubble.waitFor({ state: "detached" });
+    await expect.poll(async () => (await stripBounds(app))?.height).toBe(40);
+    // In a low window the bubble fits the room under the strip and scrolls, so its last line, the
+    // way to the app's status, can still be reached.
+    const resize = (width: number, height: number) =>
+      app.evaluate(
+        ({ BaseWindow }, [w, h]) => {
+          const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+          main?.setContentSize(w, h);
+          main?.contentView.emit("bounds-changed");
+        },
+        [width, height] as const,
+      );
+    await resize(760, 140);
+    await agent.locator('[data-action="status-bubble"]').click();
+    await bubble.locator('[data-action="status-show"]').waitFor({ state: "attached" });
+    await expect
+      .poll(() =>
+        bubble.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+          const link = element.querySelector('[data-action="status-show"]');
+          return (link?.getBoundingClientRect().bottom ?? Infinity) <= innerHeight;
+        }),
+      )
+      .toBe(true);
+    assert.isAtMost((await stripBounds(app))?.height ?? Infinity, 140);
+    await strip.keyboard.press("Escape");
+    await bubble.waitFor({ state: "detached" });
+    await resize(1280, 800);
+    // Agent Desktop's window from the View menu, once however often it is asked for.
+    const openAgentDesktop = () =>
+      app.evaluate(({ Menu }) => {
+        const items = Menu.getApplicationMenu()?.items.flatMap((item) => item.submenu?.items ?? []);
+        items?.find((item) => item.label === "Agent Desktop…")?.click();
+      });
+    await openAgentDesktop();
     const panel = await localPage(app, "view=agent-desktop");
     await panel.locator('section[data-device-state="ready"]').waitFor();
     await panel.locator(`[data-device-agent="${ENVIRONMENT}"]`).waitFor();
-    await agent.locator('[data-action="device-open-window"]').click();
+    await openAgentDesktop();
     const titles = await app.evaluate(({ BaseWindow }) =>
       BaseWindow.getAllWindows().map((each) => each.getTitle()),
     );

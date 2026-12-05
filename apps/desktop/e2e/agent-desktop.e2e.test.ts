@@ -15,7 +15,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its fixture on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
@@ -299,6 +299,17 @@ const handedToBrowser = (from: number): Promise<string> =>
   });
 const mark = () => output.join("").length;
 
+// The notices of this launch, as the app keeps them: one at the start may come before the test
+// listens to its output.
+const notices = async (): Promise<string> =>
+  (
+    (await app.evaluate(() => Reflect.get(globalThis, "lazurioAppE2eNotices"))) as Array<string>
+  ).join("\n");
+
+// Resolves once the app has given the notice, which may come a moment after the window shows the
+// state it is about.
+const noticed = (text: string) => expect.poll(notices).toContain(text);
+
 const environmentRow = () => shell.locator(`[data-device-switch="${ENVIRONMENT}"]`);
 const inPhase = (phase: string, state?: string) =>
   shell
@@ -514,13 +525,10 @@ describe("Agent Desktop's switch", () => {
     await shell
       .locator(`[data-device-switch="${ENVIRONMENT}"] [data-switch-problem="signed-out"]`)
       .waitFor();
-    // The notice comes before the window shows the reason. It says the consent stays: the switch
-    // is still on and connects again at the next start, never that it is off.
-    const notice = output.join("").slice(from);
-    assert.include(
-      notice,
-      "lazurio-app-e2e notice Agent Desktop did not connect to the Environment",
-    );
+    // The notice says the consent stays: the switch is still on and connects again at the next
+    // start, never that it is off.
+    await noticed("Agent Desktop did not connect to the Environment");
+    const notice = await notices();
     assert.include(notice, "Its switch stays on until you turn it off");
     assert.notInclude(notice, "switch is off");
     assert.notInclude(output.join("").slice(from), "system-browser");
@@ -535,10 +543,7 @@ describe("Agent Desktop's switch", () => {
     await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:denied,screen:denied" });
     await section().waitFor();
     await permissions().waitFor();
-    assert.include(
-      output.join(""),
-      "lazurio-app-e2e notice Agent Desktop does not connect to the Environment",
-    );
+    await noticed("Agent Desktop does not connect to the Environment");
     assert.strictEqual(await toggle().getAttribute("aria-checked"), "true");
 
     // Without a Device helper (here one that cannot start), the Environment, its consent and the
@@ -546,10 +551,7 @@ describe("Agent Desktop's switch", () => {
     await app.close();
     await launch({ LAZURIO_APP_E2E_DEVICE_HELPER: "/nonexistent/fake-device-helper.ts" });
     await shell.locator('section[data-device-state="failed"]').waitFor();
-    assert.include(
-      output.join(""),
-      "lazurio-app-e2e notice Agent Desktop did not connect to the Environment",
-    );
+    await noticed("Agent Desktop did not connect to the Environment");
     assert.strictEqual(await toggle().getAttribute("aria-checked"), "true");
     await shell.locator('[data-device-account="signed-out"]').waitFor();
     // One click revokes it, with no sign-in and no channel.

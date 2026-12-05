@@ -1252,9 +1252,106 @@ button.tabs__note-text:focus-visible {
   }
 }
 
+/* The strip's page is see-through below the strip, where its bubble lies over the page. */
+html:has(.tabs),
+body:has(.tabs) {
+  background: transparent;
+}
+
+/* The bubble "Status" under the label's "?" (StripLabel.tsx), over the page. */
+.tabs__bubble {
+  position: fixed;
+  top: 46px;
+  right: 8px;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 16px));
+  /* Its height at most comes from the room under the strip (StripLabel.tsx). */
+  max-height: 480px;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.16),
+    0 0 0 1px rgb(0 0 0 / 0.08);
+  font-size: 13px;
+  outline: none;
+  transform-origin: top right;
+  animation: tabs-bubble-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  .tabs__bubble {
+    box-shadow:
+      0 12px 32px rgb(0 0 0 / 0.5),
+      0 0 0 1px rgb(255 255 255 / 0.1);
+  }
+}
+
+@keyframes tabs-bubble-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.tabs__bubble header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tabs__bubble p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.tabs__bubble-items {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tabs__bubble-items li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.tabs__bubble .tabs__bubble-ok {
+  color: var(--ok);
+}
+
+.tabs__link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tabs__link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tabs__action:active {
     transform: none;
+  }
+
+  .tabs__bubble {
+    animation: none;
   }
 }
 

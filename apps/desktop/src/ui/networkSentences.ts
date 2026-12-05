@@ -48,13 +48,14 @@ export const networkHelpOf = (
       detail: text.networkSkippedHelp,
     };
   }
+  if (step === "empty") {
+    return { message: text.networkBarSteps.empty, detail: text.networkEmptyHelp };
+  }
   const message =
     step === "reading"
       ? text.networkBarSteps.reading
-      : step === "empty"
-        ? text.networkBarSteps.empty
-        : (step === "sign-in" || step === "sign-in-again") && status.tailnets.length > 0
-          ? text.networkBarSteps.ownNetworks
-          : text.page.networkTitle;
+      : (step === "sign-in" || step === "sign-in-again") && status.tailnets.length > 0
+        ? text.networkBarSteps.ownNetworks
+        : text.page.networkTitle;
   return { message, detail: text.networkMissing };
 };

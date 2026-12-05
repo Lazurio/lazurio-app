@@ -322,6 +322,8 @@ export interface TabsView {
   readonly canGoForward: boolean;
   // A download a page started, said in one sentence beside the tabs (main/Downloads.ts).
   readonly download?: DownloadNote;
+  // The height under the strip, where its bubble may lie over the page.
+  readonly bubbleRoom?: number;
 }
 
 // A download as the strip says it: its file's name and the name of the folder it goes to, never a
@@ -343,6 +345,8 @@ export type TabCommand =
   | { readonly _tag: "Forward" }
   // Shows the file of the download the strip speaks of in the system's file manager.
   | { readonly _tag: "ShowDownload" }
+  // The bubble "Status" under the strip: the height it takes over the page, 0 once it closed.
+  | { readonly _tag: "Bubble"; readonly height: number }
   | { readonly _tag: "Reload" };
 
 export interface LazurioBridge {

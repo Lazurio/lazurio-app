@@ -41,9 +41,10 @@ describe("networkHelpOf", () => {
       message: text.networkBarSteps.reading,
       detail: text.networkMissing,
     });
+    // A list without a network: the Overview first, where the membership begins, then Try again.
     assert.deepStrictEqual(networkHelpOf(signedIn, text), {
       message: text.networkBarSteps.empty,
-      detail: text.networkMissing,
+      detail: text.networkEmptyHelp,
     });
   });
 

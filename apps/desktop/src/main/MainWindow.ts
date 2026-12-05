@@ -425,7 +425,10 @@ const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Forward", {}),
   Schema.TaggedStruct("Reload", {}),
   Schema.TaggedStruct("ShowDownload", {}),
+  Schema.TaggedStruct("Bubble", { height: Schema.Number }),
 ]);
+// The most the strip's bubble may take over the page.
+const BUBBLE_MAX = 480;
 const decodeTabCommand = Schema.decodeUnknownEffect(TabCommandSchema);
 
 // One tab: its page's view, the scope its page and watch live in, and the app's page that shows
@@ -485,7 +488,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // The strip, also without a page: its label at the end (TabStrip.tsx) says what the person
   // needs to know, and without a page it is the only place for Stop.
   const strip = yield* acquireView(viewOptions({ preload: options.preloadPath }));
-  strip.setBackgroundColor(WINDOW_BACKGROUND);
+  // See-through below its 40 px, where its bubble lies over the page while open.
+  strip.setBackgroundColor("#00000000");
   registerView(strip.webContents, "Local");
   window.contentView.addChildView(strip);
 
@@ -493,6 +497,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // window's first page; its view comes right after the column, the app's page for a page that
   // cannot show after it, then every other tab, and the strip last.
   const tabs = new Map<number, Tab>();
+  // The height the strip's bubble takes over the page while it is open, and the most it has.
+  let bubbleHeight = 0;
+  let bubbleRoom = 0;
   let list: TabList | undefined;
   let nextId = 1;
   let waiting: Electron.WebContentsView | undefined;
@@ -523,6 +530,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
       ...(download === undefined ? {} : { download }),
+      bubbleRoom,
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -563,10 +571,17 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     // Over the page; without a page over the whole window while its label says something, so
     // Stop stays usable without a remote page (review of #62).
     const stripHeight = hasPage || options.labelShown() ? Math.min(STRIP_HEIGHT, height) : 0;
+    // The bubble lies over the page, which keeps its place; the strip learns how much room it has.
+    const stripView = stripHeight === 0 ? 0 : Math.min(height, stripHeight + bubbleHeight);
+    const room = Math.max(0, height - stripHeight);
+    if (room !== bubbleRoom) {
+      bubbleRoom = room;
+      publish();
+    }
     strip.setBounds(
       hasPage
-        ? { x: column, y: 0, width: pageWidth, height: stripHeight }
-        : { x: 0, y: 0, width, height: stripHeight },
+        ? { x: column, y: 0, width: pageWidth, height: stripView }
+        : { x: 0, y: 0, width, height: stripView },
     );
     const columnTop = hasPage ? 0 : stripHeight;
     local.setVisible(shown);
@@ -876,10 +891,16 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         }),
     );
   }
-  // Also without a page, whose strip has no tabs: every command then has nothing to act on.
+  // Also without a page, whose strip has no tabs: every command but the bubble then has nothing
+  // to act on.
   yield* serveTabs({
     view: tabsView,
     command: (command) => {
+      if (command._tag === "Bubble") {
+        const wanted = Number.isFinite(command.height) ? command.height : 0;
+        bubbleHeight = Math.max(0, Math.min(BUBBLE_MAX, Math.round(wanted)));
+        return layout();
+      }
       if (list === undefined) return;
       switch (command._tag) {
         case "Activate":

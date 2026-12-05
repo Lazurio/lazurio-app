@@ -76,7 +76,7 @@ describe("Lazurio App GEN4 with only the built-in network, running", () => {
     await network.waitFor();
     assert.match(await network.innerText(), /Not signed in|Nepřihlášeno/u);
     assert.notMatch(await network.innerText(), /not set up|není nastavená|again|znovu/u);
-    // Its "?": the system's dialog, which the test records instead of showing.
+    // Its "?" and "What to do" there: the system's dialog, which the test records instead of showing.
     await app.evaluate(({ dialog }) => {
       const shown = Promise.withResolvers<unknown>();
       Reflect.set(globalThis, "lazurioE2eDialog", shown.promise);
@@ -85,7 +85,8 @@ describe("Lazurio App GEN4 with only the built-in network, running", () => {
         return { response: 0, checkboxChecked: false };
       });
     });
-    await network.locator('[data-action="network-help"]').click();
+    await network.locator('[data-action="status-bubble"]').click();
+    await strip.locator('[data-status-bubble] [data-action="network-help"]').click();
     const help = (await app.evaluate(() => Reflect.get(globalThis, "lazurioE2eDialog"))) as {
       readonly message?: string;
     };

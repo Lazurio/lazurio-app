@@ -165,7 +165,7 @@ export function TabStrip() {
           </button>
         </div>
         <p className="tabs__none">{text.noPage}</p>
-        <StripLabel text={words} />
+        <StripLabel text={words} room={view.bubbleRoom} />
       </div>
     );
   }
@@ -429,7 +429,7 @@ export function TabStrip() {
       >
         <Icon name="plus" />
       </button>
-      <StripLabel text={words} />
+      <StripLabel text={words} room={view.bubbleRoom} />
     </div>
   );
 }
