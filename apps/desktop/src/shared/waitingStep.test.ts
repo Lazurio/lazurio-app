@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import type { TailnetStatus } from "./bridge.ts";
-import { waitingStep, waitingStepFor } from "./waitingStep.ts";
+import { waitingStep, waitingStepFor, waitsWithoutAction } from "./waitingStep.ts";
 
 const running: TailnetStatus = { tailnet: "a", state: "running", addresses: ["100.64.0.2"] };
 const signIn: TailnetStatus = { tailnet: "b", state: "needs-login", canCopySignIn: true };
@@ -48,5 +48,20 @@ describe("the step the waiting page names", () => {
     // A page no tailnet serves, or a tailnet without status yet, names no step.
     assert.isUndefined(waitingStepFor(all, undefined));
     assert.isUndefined(waitingStepFor(all, "unknown"));
+  });
+});
+
+describe("the waiting page with nothing to press", () => {
+  it("leaves only the way to the Overview while the Environment or an unknown step waits", () => {
+    assert.isTrue(waitsWithoutAction(true, "unreachable"));
+    // A network stopped without a reason the person can act on, or missing from the status.
+    assert.isTrue(waitsWithoutAction(true, undefined));
+  });
+
+  it("keeps the step's own button where the person can act, and every failure's buttons", () => {
+    for (const step of ["sign-in", "connecting", "key", "key-unopened"] as const) {
+      assert.isFalse(waitsWithoutAction(true, step), step);
+    }
+    assert.isFalse(waitsWithoutAction(false, undefined));
   });
 });

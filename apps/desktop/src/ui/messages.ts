@@ -516,7 +516,7 @@ const cs: Text = {
   },
   waiting: {
     title: "Prostředí se zatím nenačetlo",
-    lead: `Toto zařízení nejspíš čeká na schválení v Organizaci, nebo se síť ještě nepřipojila. Jakmile bude Prostředí dostupné, ${APP_NAME} ho načte sama.`,
+    lead: "Síť Organizace, ve které Prostředí běží, se zatím nepřipojila.",
     showStatus: "Zobrazit stav aplikace",
     signInTitle: "Přihlaste se k síti Organizace",
     signInLead:
@@ -945,7 +945,7 @@ const en: Text = {
   },
   waiting: {
     title: "The Environment has not loaded yet",
-    lead: `This device most likely waits for its approval in the Organization, or the network has not connected yet. ${APP_NAME} loads the Environment by itself once it can be reached.`,
+    lead: "The Organization's network the Environment runs in is not connected yet.",
     showStatus: "Show the app's status",
     signInTitle: "Sign in to your Organization's network",
     signInLead:

@@ -30,6 +30,14 @@ export const waitingStep = (tailnet: TailnetStatus | undefined): WaitingStep | u
   }
 };
 
+// Whether the page in an Environment's place waits for its network with nothing for the person to
+// press (variant B of the window's messages): the Environment does not answer, or the network's
+// step is not known. It opens by itself once it answers; the person can only leave for the Overview.
+export const waitsWithoutAction = (
+  waitsForTailnet: boolean,
+  step: WaitingStep | undefined,
+): boolean => waitsForTailnet && (step === undefined || step === "unreachable");
+
 // The step for the page served by `served`, from every tailnet's state: another Organization's
 // network that waits for a sign-in or has a key problem never stands in for the page's own.
 export const waitingStepFor = (
