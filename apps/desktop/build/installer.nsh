@@ -25,7 +25,8 @@
       ; Each line ends with CRLF, which the window does not show.
       StrCpy $1 $1 -2
       StrCpy $2 $2 -2
-      Banner::show /set 76 "$2" "$1"
+      ; Control 76 is the upper line, the last argument the lower one (Windows CI's picture).
+      Banner::show /set 76 "$1" "$2"
     lazurio_no_window:
   ${endIf}
 !macroend
