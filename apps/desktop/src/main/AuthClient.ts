@@ -37,6 +37,9 @@ export const DEVICE_ENTRY_SCOPE = "lazurio-device-entry";
 // The optional scope whose access token Lazurio Auth takes for the person's network directory
 // (Auth, docs/network-directory-read.md).
 export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
+// The optional scope whose access token Lazurio Auth takes to sign the app's window in to the same
+// session (the session hand-over, Matěj 5. 12.); a refresh never adds it, so a sign-in asks.
+export const SESSION_HANDOVER_SCOPE = "lazurio-session-handover";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
 const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
@@ -199,8 +202,8 @@ export interface AuthClientOptions {
   readonly openBrowser: (address: string) => Effect.Effect<void, SignInError>;
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
-  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
-  // lazurio-network-directory, each read then refreshing for exactly its own.
+  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry,
+  // lazurio-network-directory and lazurio-session-handover, each use refreshing for its own.
   readonly scopes?: ReadonlyArray<string>;
   readonly signInTimeout?: Duration.Input;
 }
@@ -227,6 +230,18 @@ export interface AuthClientShape {
     ReadonlyArray<DirectoryNetwork>,
     NetworkDirectoryError | SignedOutError | AuthUnreachableError
   >;
+  // The window's sign-in from the app's: Lazurio Auth's address and a token of exactly its scope,
+  // for one POST in the window's partition (WindowSignIn.ts). None when the sign-in did not grant
+  // the scope, a sign-in from before the app asked for it.
+  readonly sessionHandover: Effect.Effect<
+    Option.Option<SessionHandover>,
+    SignedOutError | AuthUnreachableError
+  >;
+}
+
+export interface SessionHandover {
+  readonly url: string;
+  readonly token: Redacted.Redacted<string>;
 }
 
 export class AuthClient extends Context.Service<AuthClient, AuthClientShape>()(
@@ -447,7 +462,11 @@ export const layer = (options: AuthClientOptions) =>
       const http = yield* HttpClient.HttpClient;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const requestedScopes = options.scopes ?? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const requestedScopes = options.scopes ?? [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        SESSION_HANDOVER_SCOPE,
+      ];
       const signInTimeout = Duration.fromInputUnsafe(
         options.signInTimeout ?? DEFAULT_SIGN_IN_TIMEOUT,
       );
@@ -936,6 +955,15 @@ export const layer = (options: AuthClientOptions) =>
             expiresIn: Duration.seconds(answer.value.expiresIn),
           } satisfies HandOver;
         }),
+        sessionHandover: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE)) return Option.none();
+          const token = yield* scopedToken(SESSION_HANDOVER_SCOPE);
+          return Option.map(token, (value): SessionHandover => ({
+            url: `${issuer}/lazurio-session-handover/session`,
+            token: value,
+          }));
+        }).pipe(Effect.withSpan("AuthClient.sessionHandover")),
         networks: Effect.gen(function* () {
           if (Option.isNone(session)) return yield* new SignedOutError();
           if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {

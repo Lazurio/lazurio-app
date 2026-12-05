@@ -62,6 +62,7 @@ import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
+import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
 import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
@@ -77,6 +78,7 @@ import * as Tray from "./Tray.ts";
 import * as Updates from "./Updates.ts";
 import * as UpdatesIpc from "./UpdatesIpc.ts";
 import * as WindowIpc from "./WindowIpc.ts";
+import * as WindowSignIn from "./WindowSignIn.ts";
 import * as MacLoginItem from "./MacLoginItem.ts";
 
 // Lazurio App GEN4 (decision 0248): the main process. It serves the app's own windows, guards
@@ -825,6 +827,11 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // The window's partition, whose sign-in the app hands over (WindowSignIn.ts), and Lazurio Auth's
+  // origin, whose cookies in it go with the app's sign-out.
+  const windowFetch: WindowSignIn.PartitionFetch = (url, init) =>
+    Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init);
+  const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
@@ -1179,6 +1186,31 @@ const program = Effect.gen(function* () {
   // directory to read the person's networks again (NetworkDirectory.entersOverview).
   const overviewEntered = yield* Queue.sliding<void>(1);
   let frontPage: string | undefined;
+  // After a sign-in, the window takes it too, and a page that waits at Lazurio Auth's sign-in
+  // goes to the window's first page; a sign-out takes Lazurio Auth's cookies out of the window.
+  yield* auth.changes.pipe(
+    Stream.drop(1),
+    Stream.runForEach((state) =>
+      state === "signedIn"
+        ? WindowSignIn.handOver(auth, windowFetch).pipe(
+            Effect.flatMap((handed) => {
+              const controls = windowControls;
+              return handed &&
+                frontPage !== undefined &&
+                URL.parse(frontPage)?.origin === authOrigin &&
+                Option.isSome(controls)
+                ? Effect.promise(() => controls.value.firstPage())
+                : Effect.void;
+            }),
+          )
+        : Effect.promise(() =>
+            Electron.session
+              .fromPartition(MainWindow.REMOTE_PARTITION)
+              .clearStorageData({ origin: authOrigin, storages: ["cookies"] }),
+          ).pipe(Effect.andThen(Effect.logInfo("auth: the window's sign-in taken out"))),
+    ),
+    Effect.forkScoped,
+  );
   // The person's networks after each sign-in and at the start of a signed-in app, then again a few
   // times while the Overview stores a new member's membership, unless IT's policy or the person's
   // setting names them. A new list starts the app again, fixed for its run.
@@ -1461,6 +1493,8 @@ const program = Effect.gen(function* () {
     path.join(Electron.app.getPath("userData"), "tray.json"),
     hooks.notice(text.tray.hiddenNotice),
   );
+  // A signed-in app hands its sign-in to the window before its first page loads.
+  if ((yield* auth.state) === "signedIn") yield* WindowSignIn.handOver(auth, windowFetch);
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({

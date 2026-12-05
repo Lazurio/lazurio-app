@@ -31,6 +31,7 @@ import {
   HandOverError,
   layer,
   NETWORK_DIRECTORY_SCOPE,
+  SESSION_HANDOVER_SCOPE,
   NetworkDirectoryError,
   type InvalidIssuerError,
   SignedOutError,
@@ -244,9 +245,11 @@ const fakeAuth = Effect.acquireRelease(
       const extra = parts.includes(NETWORK_DIRECTORY_SCOPE)
         ? DEVICE_ENTRY_SCOPE
         : NETWORK_DIRECTORY_SCOPE;
-      const audiences = [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE].filter(
-        (audience) => parts.includes(audience) || (extraAudience && audience === extra),
-      );
+      const audiences = [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        SESSION_HANDOVER_SCOPE,
+      ].filter((audience) => parts.includes(audience) || (extraAudience && audience === extra));
       const accessToken = unsignedJwt({
         jti: next("access"),
         iss: fake.issuer,
@@ -586,7 +589,7 @@ describe("AuthClient.signIn", () => {
         assert.strictEqual(url.searchParams.get("response_type"), "code");
         assert.strictEqual(
           url.searchParams.get("scope"),
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
         );
         assert.isFalse(url.searchParams.has("client_secret"));
         const [authorization] = fake.authorizations;
@@ -1489,13 +1492,34 @@ describe("AuthClient.networks", () => {
         yield* signInThroughBrowser(after, opened);
         assert.strictEqual(
           fake.authorizations.at(-1)?.scope,
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
         );
         fake.settings.networksBody = {
           schema: "lazurio.network-directory.v1",
           networks: [NETWORK],
         };
         assert.strictEqual((yield* after.networks).length, 1);
+      }),
+    ),
+  );
+
+  it.effect("hands the window a token of exactly lazurio-session-handover, never without it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const handover = Option.getOrThrow(yield* auth.sessionHandover);
+        assert.strictEqual(handover.url, `${fake.issuer}/lazurio-session-handover/session`);
+        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
+        assert.deepStrictEqual(fake.accessTokens.get(Redacted.value(handover.token)), {
+          scope: SESSION_HANDOVER_SCOPE,
+          audiences: [SESSION_HANDOVER_SCOPE],
+        });
+        // A sign-in from before the app asked for the scope: nothing to hand over, nothing asked.
+        const before = yield* client({ scopes: [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE] });
+        yield* signInThroughBrowser(before, opened);
+        assert.isTrue(Option.isNone(yield* before.sessionHandover));
+        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
       }),
     ),
   );
