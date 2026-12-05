@@ -174,9 +174,13 @@ const testHooks = Effect.gen(function* () {
     helperPids[name] = pid;
   };
   const openBrowser = (address: string) => Effect.sync(() => observer.openExternally(address));
-  // The notice, a second start and the tray's menu, where a test can see and use them.
+  // The notice, a second start and the tray's menu, where a test can see and use them. A notice of
+  // the start may come before the test listens to the output, so it is kept in the process too.
+  const notices: Array<string> = [];
+  Reflect.set(globalThis, "lazurioAppE2eNotices", notices);
   const notice = (body: string) =>
     Effect.sync(() => {
+      notices.push(body);
       process.stdout.write(`lazurio-app-e2e notice ${body}\n`);
     });
   const secondInstance = () => {
