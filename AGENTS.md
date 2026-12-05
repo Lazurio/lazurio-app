@@ -53,6 +53,7 @@ Node 26.12.1, pnpm 12.14.0, Go 1.27.4 and Rust 1.99.1 (`helpers/device/rust-tool
   - Only the app's local windows get the preload.
   - A remote page, and above all a module's application, never gets IPC, a key or a tailnet node.
   - Switching a Device capability on happens only in a native window.
+  - The window is a full browser (ADR 0009): a page's permission is the person's decision at a prompt, and a website outside Lazurio runs in a partition of its own, without the tailnet's proxy and Lazurio's cookies.
   - A change that weakens a boundary needs a decision first, and the end-to-end tests must keep refusing it.
 - **The helper protocol never breaks.**
   - Add fields and messages and never renumber.

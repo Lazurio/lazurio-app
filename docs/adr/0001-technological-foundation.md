@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Decided:** 2026-11-14 by Matěj Suchánek
+- **Amended:** 2026-12-05 by Matěj Suchánek: point 4, by [ADR 0009](0009-window-as-a-browser.md)
 - **Related:** decisions 0240, 0241 and 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md)
 
 ## Context
@@ -29,6 +30,7 @@ Lazurio App GEN4 is a native app on Electron that shows the web Lazurio and carr
    - The TypeScript and Go code is generated and committed, and CI checks that it is up to date. Rust generates its code in `build.rs` with protox, so no `protoc` is needed.
    - A helper listens on nothing for this conversation.
 4. **Pages hold no power.** The tests enforce this:
+   - **Amended on 2026-12-05 by [ADR 0009](0009-window-as-a-browser.md):** Matěj decided that the window becomes a full browser. A page asks for a permission and the person decides at a prompt, kept per origin and revocable; a device is chosen by the person; websites outside Lazurio open in tabs, in a partition of their own without the tailnet's proxy and Lazurio's cookies. The points below that refuse every permission, keep pages from opening windows and send other websites to the system's browser end with the round of ADR 0009 that replaces them; the rest stays.
    - Local windows load from `lazurio-app://shell` with a strict content security policy, and they alone get the preload bridge.
    - Remote pages get no preload and their own session.
    - Every permission is refused and no page opens a window.
