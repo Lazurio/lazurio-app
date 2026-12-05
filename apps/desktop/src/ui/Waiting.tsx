@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { AppStatus } from "../shared/bridge.ts";
 import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import { problemOf, reasonOf, servingTailnetOf, type PageProblem } from "../shared/pageProblem.ts";
-import { waitingStepFor, type WaitingStep } from "../shared/waitingStep.ts";
+import { waitingStepFor, waitsWithoutAction, type WaitingStep } from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
 import { notReadSentence, skippedSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
@@ -57,9 +57,9 @@ export function Waiting() {
       )}
       {words.code === undefined ? null : <p className="waiting__code">{words.code}</p>}
       {signs && network.failed ? <p role="alert">{text.networksSignInFailed}</p> : null}
-      {/* Waiting for the Environment (variant B of the window's messages): it opens by itself once
-          it answers, so the person can only leave for the Overview. */}
-      {step === "unreachable" ? (
+      {/* Waiting for the Environment, or for a network whose step is not known (variant B of the
+          window's messages): the person can only leave for the Overview. */}
+      {waitsWithoutAction(waitsForTailnet, step) ? (
         <div className="waiting__actions">
           <button
             type="button"
