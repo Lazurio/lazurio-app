@@ -70,7 +70,7 @@ const inPage = (code: string, waitMs = 5_000): Promise<string> =>
     .catch((error: unknown) => `probe failed: ${String(error)}`);
 
 const settle = (expression: string) =>
-  `Promise.resolve().then(() => ${expression}).then((value) => "resolved " + (typeof value === "object" && value !== null ? (value.constructor?.name ?? "object") : String(value)), (error) => "rejected " + (error?.name ?? "") + ": " + (error?.message ?? String(error)))`;
+  `Promise.resolve().then(() => ${expression}).then((value) => "resolved " + (Array.isArray(value) ? "array of " + value.length : typeof value === "object" && value !== null ? (value.constructor?.name ?? "object") : String(value)), (error) => "rejected " + (error?.name ?? "") + ": " + (error?.message ?? String(error)))`;
 
 beforeAll(async () => {
   if (REPORT === undefined) return;
@@ -285,7 +285,10 @@ describe.skipIf(REPORT === undefined)("Lazurio App against a browser, measured",
         settle(`navigator.mediaDevices.getDisplayMedia({ video: true })`),
       ],
       ["Notifications (requestPermission)", settle(`Notification.requestPermission()`)],
-      ["Clipboard write after a click", settle(`navigator.clipboard.writeText("parity")`)],
+      [
+        "Clipboard write from a script, without a click",
+        settle(`navigator.clipboard.writeText("parity")`),
+      ],
       ["Clipboard read", settle(`navigator.clipboard.readText()`)],
       [
         "Geolocation",
@@ -335,6 +338,37 @@ describe.skipIf(REPORT === undefined)("Lazurio App against a browser, measured",
       ],
     ];
     for (const [feature, code] of probes) record(feature, await inPage(code, 6000));
+    // A person's click, as the app counts it (Hardening.ts input-event), then a copy button's write.
+    record(
+      "Clipboard write after a click",
+      await app.evaluate(async ({ webContents }, host) => {
+        const page = webContents.getAllWebContents().find((each) => each.getURL().includes(host));
+        if (page === undefined) return "no page";
+        page.focus();
+        const [x, y] = (await page.executeJavaScript(
+          `(() => {
+            const button = document.createElement("button");
+            button.textContent = "Copy";
+            button.style.cssText = "position:fixed;right:20px;bottom:20px;width:120px;height:40px";
+            button.addEventListener("click", () => {
+              window.parityCopied = navigator.clipboard.writeText("parity").then(
+                () => "written", (error) => "rejected " + error.name + ": " + error.message);
+            });
+            document.body.append(button);
+            const box = button.getBoundingClientRect();
+            return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
+          })()`,
+        )) as [number, number];
+        page.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+        page.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+        return page.executeJavaScript(
+          `new Promise((resolve) => {
+            const wait = () => (window.parityCopied ? window.parityCopied.then(resolve) : requestAnimationFrame(wait));
+            wait();
+          })`,
+        ) as Promise<string>;
+      }, HOST),
+    );
   });
 
   // Last: a print dialog may hold the page, so the probe does not wait for its answer.
