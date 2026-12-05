@@ -98,7 +98,8 @@ try {
   # installer opens N+1 by itself (--force-run).
   $startLog = Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n-start.log'
   $startErr = Join-Path ([System.IO.Path]::GetTempPath()) 'lazurio-app-n-start.err'
-  $startN = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $startLog -RedirectStandardError $startErr
+  # In Czech, the language of the people who use it, so the pictures show the Czech sentences.
+  $startN = Start-Process -FilePath $exe -ArgumentList '--lang=cs' -PassThru -RedirectStandardOutput $startLog -RedirectStandardError $startErr
   $started = Get-Date
   Write-Host "Started N again, PID $($startN.Id)"
   # A timeline of what the screen shows until N+1 runs: the app's window "updating", then the
