@@ -10,9 +10,12 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AuthUnreachableError, type SessionHandover } from "./AuthClient.ts";
 import {
+  AGAIN_AFTER_UNAVAILABLE,
   clearPending,
   HANDOVER_WITHIN,
   handOver,
+  handOverAndSettle,
+  type Outcome,
   type PartitionFetch,
   SIGN_OUT_PENDING_FILE,
   takeOut,
@@ -42,7 +45,10 @@ describe("WindowSignIn.handOver", () => {
   it.effect("sends one POST with the bearer only, and is handed over on 204", () =>
     Effect.gen(function* () {
       const partition = recording(204);
-      assert.isTrue(yield* handOver(authWith(Effect.succeedSome(handover)), partition.fetch));
+      assert.strictEqual(
+        yield* handOver(authWith(Effect.succeedSome(handover)), partition.fetch),
+        "handed",
+      );
       assert.lengthOf(partition.requests, 1);
       const [request] = partition.requests;
       assert.strictEqual(request?.url, handover.url);
@@ -53,32 +59,59 @@ describe("WindowSignIn.handOver", () => {
     }),
   );
 
-  it.effect("is not handed over on a refusal, Auth out of reach, or no answer", () =>
+  it.effect("tells a refusal, an unavailable Auth, and nothing to do apart", () =>
     Effect.gen(function* () {
-      assert.isFalse(yield* handOver(authWith(Effect.succeedSome(handover)), recording(401).fetch));
-      assert.isFalse(
+      const once = (status: number) =>
+        handOver(authWith(Effect.succeedSome(handover)), recording(status).fetch);
+      assert.strictEqual(yield* once(401), "refused");
+      assert.strictEqual(yield* once(503), "unavailable");
+      // Before the issuer routes the hand-over, its edge answers 404: only a log.
+      assert.strictEqual(yield* once(404), "not-handed");
+      assert.strictEqual(
         yield* handOver(authWith(Effect.succeedSome(handover)), () =>
           Promise.reject(new Error("offline")),
         ),
+        "not-handed",
       );
       const waiting = yield* handOver(
         authWith(Effect.succeedSome(handover)),
         () => new Promise<Response>(() => {}),
       ).pipe(Effect.forkChild);
       yield* TestClock.adjust(HANDOVER_WITHIN);
-      assert.isFalse(yield* Fiber.join(waiting));
+      assert.strictEqual(yield* Fiber.join(waiting), "not-handed");
     }),
+  );
+
+  it.effect("tries once more a minute after a 503, and never a third time", () =>
+    Effect.gen(function* () {
+      const settled: Array<Outcome> = [];
+      const statuses = [503, 503, 204];
+      let sent = 0;
+      const fetch: PartitionFetch = () =>
+        Promise.resolve(new Response(null, { status: statuses[sent++] ?? 204 }));
+      const settle = (outcome: Outcome) => Effect.sync(() => void settled.push(outcome));
+      yield* handOverAndSettle(authWith(Effect.succeedSome(handover)), fetch, settle);
+      assert.deepStrictEqual(settled, ["unavailable"]);
+      yield* TestClock.adjust(AGAIN_AFTER_UNAVAILABLE);
+      assert.deepStrictEqual(settled, ["unavailable", "unavailable"]);
+      yield* TestClock.adjust(AGAIN_AFTER_UNAVAILABLE);
+      assert.strictEqual(sent, 2);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("sends nothing without the scope or the session, and never fails the app", () =>
     Effect.gen(function* () {
       const partition = recording(204);
-      assert.isFalse(yield* handOver(authWith(Effect.succeedNone), partition.fetch));
-      assert.isFalse(
+      assert.strictEqual(
+        yield* handOver(authWith(Effect.succeedNone), partition.fetch),
+        "not-handed",
+      );
+      assert.strictEqual(
         yield* handOver(
           authWith(Effect.fail(new AuthUnreachableError({ operation: "refresh" }))),
           partition.fetch,
         ),
+        "not-handed",
       );
       assert.lengthOf(partition.requests, 0);
     }),

@@ -1112,6 +1112,9 @@ const program = Effect.gen(function* () {
   let account = yield* auth.state;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
+  // Set when Lazurio Auth refused to hand the app's sign-in to the window (401), until a hand-over
+  // succeeds: the strip's label offers the sign-in (the coordinator of Lazurio App, 5. 12.).
+  let windowSignInRefused = false;
   // Why the latest read of the person's networks was not taken, and which networks of the latest
   // read are routed by their control server's suffix or left out.
   let networksProblem: NetworksProblem | null = null;
@@ -1124,7 +1127,12 @@ const program = Effect.gen(function* () {
     tailnets: tailnets.current(),
     networkMissing: joining.networkMissing,
     tailnetSource: joining.source,
-    account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
+    account:
+      account === "signedOut"
+        ? "signed-out"
+        : needsSignIn || windowSignInRefused
+          ? "needs-sign-in"
+          : "signed-in",
     networksProblem,
     networksByControlServer,
     networksSkipped,
@@ -1199,24 +1207,37 @@ const program = Effect.gen(function* () {
   // directory to read the person's networks again (NetworkDirectory.entersOverview).
   const overviewEntered = yield* Queue.sliding<void>(1);
   let frontPage: string | undefined;
+  const settleWindowSignIn = (outcome: WindowSignIn.Outcome) =>
+    Effect.sync(() => {
+      if (outcome !== "refused" && outcome !== "handed") return;
+      windowSignInRefused = outcome === "refused";
+      broadcastStatus();
+    });
   // After a sign-in, the window takes it too, and a page that waits at Lazurio Auth's sign-in
-  // goes to the window's first page; a sign-out takes Lazurio Auth's cookies out of the window.
+  // goes to the window's first page; a sign-out takes every cookie out of the window.
   yield* auth.changes.pipe(
     Stream.drop(1),
     Stream.runForEach((state) =>
-      state === "signedIn"
-        ? WindowSignIn.handOver(auth, windowFetch).pipe(
-            Effect.flatMap((handed) => {
-              const controls = windowControls;
-              return handed &&
-                frontPage !== undefined &&
-                URL.parse(frontPage)?.origin === authOrigin &&
-                Option.isSome(controls)
-                ? Effect.promise(() => controls.value.firstPage())
-                : Effect.void;
-            }),
-          )
-        : WindowSignIn.takeOut(windowStorage, signOutPendingPath),
+      Effect.gen(function* () {
+        if (state !== "signedIn") {
+          yield* WindowSignIn.takeOut(windowStorage, signOutPendingPath);
+          return;
+        }
+        const outcome = yield* WindowSignIn.handOverAndSettle(
+          auth,
+          windowFetch,
+          settleWindowSignIn,
+        );
+        const controls = windowControls;
+        if (
+          outcome === "handed" &&
+          frontPage !== undefined &&
+          URL.parse(frontPage)?.origin === authOrigin &&
+          Option.isSome(controls)
+        ) {
+          yield* Effect.promise(() => controls.value.firstPage());
+        }
+      }),
     ),
     Effect.forkScoped,
   );
@@ -1505,7 +1526,9 @@ const program = Effect.gen(function* () {
   // A signed-in app hands its sign-in to the window before its first page loads.
   yield* WindowSignIn.clearPending(windowStorage, signOutPendingPath);
   yield* auth.retryRevocation.pipe(Effect.forkScoped);
-  if ((yield* auth.state) === "signedIn") yield* WindowSignIn.handOver(auth, windowFetch);
+  if ((yield* auth.state) === "signedIn") {
+    yield* WindowSignIn.handOverAndSettle(auth, windowFetch, settleWindowSignIn);
+  }
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({

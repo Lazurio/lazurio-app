@@ -18,8 +18,18 @@ export const HANDOVER_WITHIN = Duration.seconds(5);
 // The window partition's fetch (Electron's session.fetch): its cookies go and come with the request.
 export type PartitionFetch = (url: string, init: RequestInit) => Promise<Response>;
 
-// One hand-over; whether Lazurio Auth signed the window in (204). Nothing is sent without the scope,
-// and no failure stops the app: the window's pages then sign in as before.
+// What one hand-over came to: the window signed in (204); Auth refused the app's token (401), so the
+// person signs in again; Auth could not sign the cookie (503), worth one more try; or nothing to
+// do, as without the scope, without an answer, or before the issuer routes the hand-over (404).
+export type Outcome = "handed" | "refused" | "unavailable" | "not-handed";
+
+const outcome = (value: Outcome): Outcome => value;
+
+// The one more try after a 503 (Auth's contract: try again later).
+export const AGAIN_AFTER_UNAVAILABLE = Duration.minutes(1);
+
+// One hand-over. Nothing is sent without the scope, and no failure stops the app: the window's
+// pages then sign in as before.
 export const handOver = Effect.fn("WindowSignIn.handOver")(function* (
   auth: Pick<AuthClientShape, "sessionHandover">,
   fetch: PartitionFetch,
@@ -29,7 +39,7 @@ export const handOver = Effect.fn("WindowSignIn.handOver")(function* (
   );
   if (Option.isNone(handover)) {
     yield* Effect.logInfo("auth: no sign-in to hand over to the window");
-    return false;
+    return outcome("not-handed");
   }
   const { url, token } = handover.value;
   // No body, no query, no Origin: the main process sends none (Lazurio Auth refuses a page's).
@@ -45,16 +55,39 @@ export const handOver = Effect.fn("WindowSignIn.handOver")(function* (
   }).pipe(Effect.timeoutOption(HANDOVER_WITHIN), Effect.option, Effect.map(Option.flatten));
   if (Option.isNone(status)) {
     yield* Effect.logWarning("auth: the window's sign-in was not handed over: no answer");
-    return false;
+    return outcome("not-handed");
   }
   if (status.value !== 204) {
     yield* Effect.logWarning("auth: the window's sign-in was not handed over", {
       status: status.value,
     });
-    return false;
+    return status.value === 401
+      ? outcome("refused")
+      : status.value === 503
+        ? outcome("unavailable")
+        : outcome("not-handed");
   }
   yield* Effect.logInfo("auth: the window's sign-in handed over");
-  return true;
+  return outcome("handed");
+});
+
+// A hand-over whose outcome `settle` takes, and after a 503 one more a minute later, in the
+// background of the scope; never a third.
+export const handOverAndSettle = Effect.fn("WindowSignIn.handOverAndSettle")(function* (
+  auth: Pick<AuthClientShape, "sessionHandover">,
+  fetch: PartitionFetch,
+  settle: (outcome: Outcome) => Effect.Effect<void>,
+) {
+  const first = yield* handOver(auth, fetch);
+  yield* settle(first);
+  if (first === "unavailable") {
+    yield* Effect.sleep(AGAIN_AFTER_UNAVAILABLE).pipe(
+      Effect.andThen(handOver(auth, fetch)),
+      Effect.flatMap(settle),
+      Effect.forkScoped,
+    );
+  }
+  return first;
 });
 
 // The window's partition at a sign-out: its cookies removed and counted, or its whole storage

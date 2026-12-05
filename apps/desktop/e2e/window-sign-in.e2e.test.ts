@@ -37,7 +37,7 @@ const handovers: Array<{
 // Each refresh token the app revoked.
 const revoked: Array<string> = [];
 // How Auth answers the next hand-overs: 204 with the session's cookies, or 401.
-let handoverAnswer: 204 | 401 = 204;
+let handoverAnswer: 204 | 401 | 404 = 204;
 
 const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const claimsOf = (token: string): Record<string, unknown> =>
@@ -156,6 +156,12 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
         search: url.search,
       });
       if (handoverAnswer === 401) return json(response, 401, { error: "unauthorized" });
+      // The issuer's edge before it routes the hand-over: its own page, no cookie.
+      if (handoverAnswer === 404) {
+        response.writeHead(404, { "content-type": "text/html" });
+        response.end("<!doctype html><title>Not found</title>");
+        return;
+      }
       const realm = new URL(issuer).pathname;
       response.writeHead(204, {
         "cache-control": "no-store",
@@ -323,6 +329,25 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     await launch();
     await printed("auth: the window's sign-in was not handed over");
     assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_SESSION"]);
+    // The strip's label offers the account's sign-in again; nothing opens by itself.
+    const strip = await localPage(app, "view=tabs");
+    await strip
+      .locator('[data-strip-label="network"][data-network-step="sign-in-again"]')
+      .waitFor();
+    assert.notInclude(output.join(""), "lazurio-app-e2e system-browser ");
+    await app.close();
+    // Before the issuer routes the hand-over (404): only a log, and no label.
+    handoverAnswer = 404;
+    await launch();
+    await printed("auth: the window's sign-in was not handed over");
+    assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_SESSION"]);
+    const quiet = await localPage(app, "view=tabs");
+    assert.strictEqual(
+      await quiet
+        .locator('[data-strip-label="network"][data-network-step="sign-in-again"]')
+        .count(),
+      0,
+    );
     await app.close();
     handoverAnswer = 204;
     await launch();
