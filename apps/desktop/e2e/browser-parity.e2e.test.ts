@@ -131,11 +131,16 @@ afterAll(async () => {
   ].join("\n");
   NodeFS.writeFileSync(REPORT, `${table}\n`);
   NodeFS.writeFileSync(`${REPORT}.json`, JSON.stringify({ platform: SYSTEM, rows }, null, 2));
-  // The page that printed holds its renderer, and a quit waits for its unload: exit without it.
+  // On macOS the print dialog of the last measurement holds the main process too, so neither a quit
+  // nor app.exit answers: the measured app ends by a kill, and its folder goes when it can.
   const exited = new Promise((resolve) => app?.process().once("exit", resolve));
-  await app?.evaluate(({ app: electron }) => electron.exit(0)).catch(() => undefined);
+  app?.process().kill("SIGKILL");
   await exited;
-  removeUserData(userData);
+  try {
+    removeUserData(userData);
+  } catch {
+    // A child process of the killed app may still hold a file on Windows: a runner's temp folder.
+  }
   server?.closeAllConnections();
   await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
