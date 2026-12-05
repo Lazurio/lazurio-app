@@ -1268,6 +1268,7 @@ body:has(.tabs) {
   gap: 8px;
   box-sizing: border-box;
   width: min(320px, calc(100vw - 16px));
+  /* Its height at most comes from the room under the strip (StripLabel.tsx). */
   max-height: 480px;
   padding: 10px 12px 12px;
   overflow: auto;

@@ -191,6 +191,33 @@ describe.each([
     await strip.keyboard.press("Escape");
     await bubble.waitFor({ state: "detached" });
     await expect.poll(async () => (await stripBounds(app))?.height).toBe(40);
+    // In a low window the bubble fits the room under the strip and scrolls, so its last line, the
+    // way to the app's status, can still be reached.
+    const resize = (width: number, height: number) =>
+      app.evaluate(
+        ({ BaseWindow }, [w, h]) => {
+          const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+          main?.setContentSize(w, h);
+          main?.contentView.emit("bounds-changed");
+        },
+        [width, height] as const,
+      );
+    await resize(760, 140);
+    await agent.locator('[data-action="status-bubble"]').click();
+    await bubble.locator('[data-action="status-show"]').waitFor({ state: "attached" });
+    await expect
+      .poll(() =>
+        bubble.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+          const link = element.querySelector('[data-action="status-show"]');
+          return (link?.getBoundingClientRect().bottom ?? Infinity) <= innerHeight;
+        }),
+      )
+      .toBe(true);
+    assert.isAtMost((await stripBounds(app))?.height ?? Infinity, 140);
+    await strip.keyboard.press("Escape");
+    await bubble.waitFor({ state: "detached" });
+    await resize(1280, 800);
     // Agent Desktop's window from the View menu, once however often it is asked for.
     const openAgentDesktop = () =>
       app.evaluate(({ Menu }) => {

@@ -322,6 +322,8 @@ export interface TabsView {
   readonly canGoForward: boolean;
   // A download a page started, said in one sentence beside the tabs (main/Downloads.ts).
   readonly download?: DownloadNote;
+  // The height under the strip, where its bubble may lie over the page.
+  readonly bubbleRoom?: number;
 }
 
 // A download as the strip says it: its file's name and the name of the folder it goes to, never a

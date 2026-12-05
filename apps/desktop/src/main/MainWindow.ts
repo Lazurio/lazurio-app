@@ -497,8 +497,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // window's first page; its view comes right after the column, the app's page for a page that
   // cannot show after it, then every other tab, and the strip last.
   const tabs = new Map<number, Tab>();
-  // The height the strip's bubble takes over the page while it is open.
+  // The height the strip's bubble takes over the page while it is open, and the most it has.
   let bubbleHeight = 0;
+  let bubbleRoom = 0;
   let list: TabList | undefined;
   let nextId = 1;
   let waiting: Electron.WebContentsView | undefined;
@@ -529,6 +530,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       canGoBack: shown?.navigationHistory.canGoBack() ?? false,
       canGoForward: shown?.navigationHistory.canGoForward() ?? false,
       ...(download === undefined ? {} : { download }),
+      bubbleRoom,
     };
   };
   // The strip learns every change of the tabs, their pages and the front tab's history.
@@ -569,8 +571,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     // Over the page; without a page over the whole window while its label says something, so
     // Stop stays usable without a remote page (review of #62).
     const stripHeight = hasPage || options.labelShown() ? Math.min(STRIP_HEIGHT, height) : 0;
-    // The bubble lies over the page, which keeps its place.
+    // The bubble lies over the page, which keeps its place; the strip learns how much room it has.
     const stripView = stripHeight === 0 ? 0 : Math.min(height, stripHeight + bubbleHeight);
+    const room = Math.max(0, height - stripHeight);
+    if (room !== bubbleRoom) {
+      bubbleRoom = room;
+      publish();
+    }
     strip.setBounds(
       hasPage
         ? { x: column, y: 0, width: pageWidth, height: stripView }

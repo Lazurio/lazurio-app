@@ -13,8 +13,11 @@ import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 
 // The strip's own height (MainWindow.STRIP_HEIGHT); the bubble lies under it, over the page.
 const STRIP_HEIGHT = 40;
-// Room for the bubble's shadow below it.
+// Room for the bubble's shadow below it, and its gap under the strip (styles.css, top: 46px).
 const SHADOW = 24;
+const GAP = 6;
+// The bubble's height at most, however tall the window.
+const BUBBLE_MAX = 480;
 
 const help = (text: Text, open: boolean, onClick: () => void) => (
   <button
@@ -64,13 +67,18 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
 // "Bubble"); a press elsewhere, Escape or leaving the strip closes it.
 function StatusBubble({
   text,
+  room,
   onClose,
   children,
 }: {
   readonly text: Text;
+  // The height under the strip (TabsView.bubbleRoom): the bubble scrolls within what is left of it.
+  readonly room: number | undefined;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }) {
+  const maxHeight =
+    room === undefined ? BUBBLE_MAX : Math.max(0, Math.min(BUBBLE_MAX, room - GAP - SHADOW));
   const bubble = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = bubble.current;
@@ -117,6 +125,7 @@ function StatusBubble({
       aria-label={words.title}
       tabIndex={-1}
       data-status-bubble=""
+      style={{ maxHeight }}
     >
       <header>
         <strong>{words.title}</strong>
@@ -143,7 +152,13 @@ function StatusBubble({
   );
 }
 
-export function StripLabel({ text }: { readonly text: Text }) {
+export function StripLabel({
+  text,
+  room,
+}: {
+  readonly text: Text;
+  readonly room?: number | undefined;
+}) {
   const [device, setDevice] = useState<DeviceStatus | null>(null);
   const network = useNetworkSignIn();
   const [stopping, setStopping] = useState(false);
@@ -219,7 +234,7 @@ export function StripLabel({ text }: { readonly text: Text }) {
     <>
       {label}
       {open ? (
-        <StatusBubble text={text} onClose={close}>
+        <StatusBubble text={text} room={room} onClose={close}>
           {bubbleItems()}
         </StatusBubble>
       ) : null}
