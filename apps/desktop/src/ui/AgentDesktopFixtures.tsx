@@ -99,7 +99,7 @@ const AGENT_DESKTOP_FIXTURES: Readonly<Record<string, DeviceStatus>> = {
   "error-unknown-environment": named([
     row(BOB, failed({ from: "auth", reason: "unknown-environment" })),
   ]),
-  "error-not-yours": named([row(BOB, failed({ from: "auth", reason: "not-permitted" }))]),
+  "not-turned-on": named([row(BOB, failed({ from: "auth", reason: "not-permitted" }))]),
   "error-device-not-approved": named([
     row(BOB, failed({ from: "helper", reason: "not_permitted", httpStatus: 403 })),
   ]),

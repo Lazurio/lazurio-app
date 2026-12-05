@@ -120,11 +120,21 @@ function Problem({
   const key = problemKey(problem);
   const code = problemCode(problem);
   const paired = key === "agentDesktopPaired";
+  // Not turned on for this Environment is no error: the Admin turns it on, so it says that
+  // quietly, without a time, as nothing on this computer changes it.
+  const notOn = key === "notPermitted";
   return (
-    <div className="ad__problem" role="alert" data-switch-problem={code}>
-      <p className="ad__problem-text">{text.problems[key]}</p>
+    <div
+      className="ad__problem"
+      role={notOn ? "status" : "alert"}
+      data-switch-problem={code}
+      data-quiet={notOn}
+    >
+      <p className="ad__problem-text">
+        {notOn ? `${text.problems[key]} ${text.notOnWho}` : text.problems[key]}
+      </p>
       {/* The outcome of the last attempt: its cause may be gone since, until the next one. */}
-      {at === undefined ? null : (
+      {at === undefined || notOn ? null : (
         <p className="ad__problem-when" data-switch-problem-at={at}>
           <time dateTime={DateTime.formatIso(DateTime.makeUnsafe(at))}>
             {text.asOf.replace("{time}", problemTime(at, now, locale))}

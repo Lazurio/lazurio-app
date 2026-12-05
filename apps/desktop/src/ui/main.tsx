@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 
 import type { AppStatus } from "../shared/bridge.ts";
 
-import { AgentBar } from "./AgentBar.tsx";
 import { AgentDesktopFixtures } from "./AgentDesktopFixtures.tsx";
 import { AgentDesktopWindow } from "./AgentDesktopWindow.tsx";
 import { App } from "./App.tsx";
@@ -23,8 +22,6 @@ function LocalPage() {
     // In the remote page's place while it cannot show: waiting for its tailnet, or why it failed.
     case "waiting":
       return <Waiting />;
-    case "agent-bar":
-      return <AgentBar />;
     case "agent-desktop":
       return <AgentDesktopWindow />;
     case "agent-desktop-fixtures":

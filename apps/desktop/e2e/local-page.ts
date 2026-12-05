@@ -1,4 +1,4 @@
-// End-to-end tests only: a local page of the app by a part of its address (?view=agent-bar,
+// End-to-end tests only: a local page of the app by a part of its address (?view=tabs,
 // ?view=agent-desktop), once it has loaded. The main process waits for it, so no test waits for time.
 // The status column is the page at exactly COLUMN_PAGE.
 import type { ElectronApplication, Page } from "playwright-core";

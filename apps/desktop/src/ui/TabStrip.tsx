@@ -11,6 +11,7 @@ import type { TabsView } from "../shared/bridge.ts";
 import type { TabTitle } from "../shared/tabTitle.ts";
 import { downloadSentence } from "./downloadSentence.ts";
 import { localeOf, messages, type TabsText } from "./messages.ts";
+import { StripLabel } from "./StripLabel.tsx";
 import {
   clampedOffset,
   dropIndex,
@@ -20,10 +21,10 @@ import {
   type Slot,
 } from "./tabDrag.ts";
 
-// The strip of the main window's tabs (?view=tabs; #82, variant A, after the window's prototype
-// #/lab/okno-gen4): Back, Forward and Reload of the tab in front, the tabs, and a new tab. The
-// main process names each tab from its address, never its page's title. Only a drag moves a tab
-// (people switch tabs all day): the others make room, and the dropped tab comes to the front.
+// The strip of the main window's tabs (?view=tabs, #82 variant A): Back, Forward, Reload, the tabs,
+// a new tab and at the end the label with what the person needs to know (StripLabel.tsx). Tabs
+// are named from their address, never their page's title, and only a drag moves one. Without a
+// page the strip says so and keeps its label.
 
 const nameParts = (
   title: TabTitle,
@@ -144,9 +145,30 @@ export function TabStrip() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [view]);
-  const text = messages[localeOf(navigator.language)].tabs;
+  const words = messages[localeOf(navigator.language)];
+  const text = words.tabs;
   const command = window.lazurio.tabs.command;
   if (view === null) return <div className="tabs" />;
+  if (view.tabs.length === 0) {
+    return (
+      <div className="tabs" data-page="none">
+        {/* As with a page, but with nothing to go to; no new tab either, which needs a page. */}
+        <div className="tabs__nav">
+          <button type="button" className="tabs__icon" aria-label={text.back} disabled>
+            <Icon name="back" />
+          </button>
+          <button type="button" className="tabs__icon" aria-label={text.forward} disabled>
+            <Icon name="forward" />
+          </button>
+          <button type="button" className="tabs__icon" aria-label={text.reload} disabled>
+            <Icon name="reload" />
+          </button>
+        </div>
+        <p className="tabs__none">{text.noPage}</p>
+        <StripLabel text={words} />
+      </div>
+    );
+  }
   // Each tab back in its place, the strip as before the drag.
   const endDrag = () => {
     const current = drag.current;
@@ -407,6 +429,7 @@ export function TabStrip() {
       >
         <Icon name="plus" />
       </button>
+      <StripLabel text={words} />
     </div>
   );
 }

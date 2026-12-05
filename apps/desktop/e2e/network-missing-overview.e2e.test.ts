@@ -1,6 +1,6 @@
 // End-to-end: without the Organization's network (a stable build with no setting), the first page
-// outside it, the public Overview and its sign-in for one, loads as usual; the bar over every page
-// says that the network is missing, with a button for what to do, and the status column stays
+// outside it, the public Overview and its sign-in for one, loads as usual; the label at the end of
+// the tab strip says that the network is missing, with "?" for what to do, and the status column stays
 // hidden. A page of the network says it in the page's place as well (network-missing.e2e.test.ts).
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server serves the pages.
 import * as NodeHttp from "node:http";
@@ -50,33 +50,26 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
 
-// The main window as the screen shows it: the bar's height, the status column, the window.
+// The main window as the screen shows it: the window and the status column.
 const shown = () =>
-  app.evaluate(({ BaseWindow, WebContentsView }) => {
+  app.evaluate(({ BaseWindow }) => {
     const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
-    const bar = main?.contentView.children.find(
-      (child): child is Electron.WebContentsView =>
-        child instanceof WebContentsView && child.webContents.getURL().includes("view=agent-bar"),
-    );
     return {
       window: main?.isVisible() === true,
       column: main?.contentView.children[0]?.getVisible() === true,
-      bar: bar?.getBounds().height ?? 0,
     };
   });
 
 describe("Lazurio App GEN4 without the Organization's network, on a page outside it", () => {
-  it("says in the bar over the page that the network is missing, without the status column", async () => {
-    const bar = await localPage(app, "view=agent-bar");
-    await bar.locator('[data-agent-bar="network"]').waitFor();
-    assert.match(
-      await bar.locator(".agent-bar__text").innerText(),
-      /not set up yet|zatím není nastavená/u,
-    );
-    assert.deepStrictEqual(await shown(), { window: true, column: false, bar: 36 });
+  it("says in the strip's label that the network is missing, without the status column", async () => {
+    const strip = await localPage(app, "view=tabs");
+    const label = strip.locator('[data-strip-label="network"]');
+    await label.waitFor();
+    assert.match(await label.locator(".tabs__state").innerText(), /Not signed in|Nepřihlášeno/u);
+    assert.deepStrictEqual(await shown(), { window: true, column: false });
     const directory = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
     if (directory !== undefined && directory !== "") {
-      await bar.screenshot({ path: NodePath.join(directory, "network-bar.png") });
+      await strip.screenshot({ path: NodePath.join(directory, "network-label.png") });
     }
   });
 
@@ -106,9 +99,9 @@ describe("Lazurio App GEN4 without the Organization's network, on a page outside
       return page.getURL();
     }, overview);
     assert.strictEqual(moved, `${overview}signed-in`);
-    const bar = await localPage(app, "view=agent-bar");
-    await bar.locator('[data-agent-bar="network"]').waitFor();
-    assert.deepStrictEqual(await shown(), { window: true, column: false, bar: 36 });
+    const strip = await localPage(app, "view=tabs");
+    await strip.locator('[data-strip-label="network"]').waitFor();
+    assert.deepStrictEqual(await shown(), { window: true, column: false });
   });
 
   it("says what to do in a dialog of the system", async () => {
@@ -122,8 +115,8 @@ describe("Lazurio App GEN4 without the Organization's network, on a page outside
       };
       Reflect.set(dialog, "showMessageBox", record);
     });
-    const bar = await localPage(app, "view=agent-bar");
-    await bar.locator('[data-action="network-help"]').click();
+    const strip = await localPage(app, "view=tabs");
+    await strip.locator('[data-action="network-help"]').click();
     const dialogs = [
       (await app.evaluate(() => Reflect.get(globalThis, "lazurioE2eDialog"))) as {
         readonly message?: string;

@@ -1,24 +1,38 @@
 import type { AppStatus, DeviceStatus } from "./bridge.ts";
+import { networkBarShown } from "./networkBar.ts";
 
-// The bar at the top of the main window while an agent holds the computer: who works, Stop, and
-// the Agent Desktop window. Without a working agent it says that the Organization's network is
-// missing, when it is, on every page; otherwise it takes no height.
-export const AGENT_BAR_HEIGHT = 36;
-
+// The agent that holds the computer now; none while nobody knows (the helper was lost
+// unconfirmed: its warning lives in the Agent Desktop window).
 export const workingAgent = (
   status: DeviceStatus | null,
 ): { readonly environmentId: string; readonly label: string } | null =>
   status === null || status.agent === null || status.agent === "unknown" ? null : status.agent;
 
-export const agentBarHeight = (status: DeviceStatus | null, networkMissing = false): number =>
-  workingAgent(status) === null && !networkMissing ? 0 : AGENT_BAR_HEIGHT;
+// What the label at the end of the tab strip says (TabStrip.tsx, variant B of the window's
+// messages): one thing at a time, an agent at work before the networks before an update.
+export type StripLabelKind = "agent" | "network" | "update" | "none";
 
-// The bar says that an update waits, once per version that could not install, at the start after
-// it, until the person closes it; a Mac's notice may never show (notifications off).
+export const stripLabelOf = (
+  device: DeviceStatus | null,
+  status:
+    | Pick<
+        AppStatus,
+        "networkMissing" | "account" | "networksProblem" | "networksSkipped" | "updateWaits"
+      >
+    | undefined,
+): StripLabelKind => {
+  if (workingAgent(device) !== null) return "agent";
+  if (status === undefined) return "none";
+  if (networkBarShown(status)) return "network";
+  return updateBarShown(status) ? "update" : "none";
+};
+
+// The label says that an update waits, once per version that could not install, at the start
+// after it, until its "?" opened the app's status; a Mac's notice may never show.
 export const updateBarShown = (status: Pick<AppStatus, "updateWaits">): boolean =>
   status.updateWaits !== null;
 
-// What the update bar offers: the install once an update is ready, and until then the app's status,
-// where the Updates section says whether it is still being checked, downloaded, or failed.
+// What the update's label offers: the install once an update is ready; until then "?" opens the
+// app's status, where Updates says whether it is still being checked, downloaded, or failed.
 export const updateBarAction = (status: Pick<AppStatus, "updates">): "install" | "status" =>
   status.updates.state.phase === "ready" ? "install" : "status";

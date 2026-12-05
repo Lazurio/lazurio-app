@@ -604,11 +604,14 @@ describe("Agent Desktop's switch", () => {
     // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
     await fetch(await handedToBrowser(from));
     await inPhase("channel", "working");
-    const bar = await localPage(app, "view=agent-bar");
-    await bar.locator('[data-action="device-stop"]').waitFor();
-    // The bar and the window name the Environment as its Lazurio does; the row says nothing of the
-    // work, which the window's head says with Stop.
-    assert.include(await bar.locator("body").innerText(), ENVIRONMENT_NAME);
+    const bar = await localPage(app, "view=tabs");
+    await bar.locator('[data-strip-label="agent"] [data-action="device-stop"]').waitFor();
+    // The strip's label says that an agent works; the window names the Environment as its Lazurio
+    // does, and the row says nothing of the work, which the window's head says with Stop.
+    assert.match(
+      await bar.locator('[data-strip-label="agent"]').innerText(),
+      /Agent working|Agent pracuje/u,
+    );
     assert.strictEqual(await shell.locator(".ad__working small").innerText(), ENVIRONMENT_NAME);
     assert.strictEqual(await environmentRow().locator("[data-row-state]").count(), 0);
     const columnShown = () =>
@@ -617,7 +620,7 @@ describe("Agent Desktop's switch", () => {
           ?.contentView.children[0];
         return local?.getVisible() === true && (local?.getBounds().width ?? 0) > 0;
       });
-    // The bar says that an agent works, with Stop; the column stays hidden.
+    // The label says that an agent works, with Stop; the column stays hidden.
     await column.evaluate(() => window.lazurio.status());
     assert.isFalse(await columnShown());
     // The person may still open it from View → App status, and hide it again, while the agent works.
@@ -644,10 +647,10 @@ describe("Agent Desktop's switch", () => {
     assert.isTrue(await backInView("hide"));
     const linux = (await shell.evaluate(() => navigator.platform)).startsWith("Linux");
     if (!linux) assert.isTrue(await backInView("minimize"));
-    // Once the work ends, the bar goes and Hide works again.
+    // Once the work ends, the label goes and Hide works again.
     await environmentRow().locator('[data-action="device-switch"]').click();
     await inPhase("off");
-    await bar.locator('[data-agent-bar="none"]').waitFor();
+    await bar.locator('[data-strip-label="agent"]').waitFor({ state: "detached" });
     assert.isFalse(await columnShown());
     await environmentRow().locator('[data-action="device-more"]').click();
     await environmentRow().locator('[data-action="device-remove"]').click();

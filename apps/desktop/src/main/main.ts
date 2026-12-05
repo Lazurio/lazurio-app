@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 
 import * as Electron from "electron";
 
-import { agentBarHeight, updateBarShown, workingAgent } from "../shared/agentBar.ts";
+import { stripLabelOf, workingAgent } from "../shared/agentBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import { namedEnvironment } from "../shared/environmentName.ts";
 import {
@@ -34,7 +34,7 @@ import {
   type PageOutcome,
   type UpdatesOffReason,
 } from "../shared/bridge.ts";
-import { networkBarShown, type NetworksProblem } from "../shared/networkBar.ts";
+import type { NetworksProblem } from "../shared/networkBar.ts";
 import { networkHelpOf } from "../ui/networkSentences.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
@@ -648,8 +648,8 @@ const program = Effect.gen(function* () {
     window.focus();
   };
   // The app's status column beside the page: hidden by default (Matěj, 2026-11-18), shown from
-  // the menu, the tray, --show-status or the waiting page. An agent at work shows in the bar over
-  // the page (AgentBar), not by opening the column.
+  // the menu, the tray, --show-status or the waiting page. An agent at work shows in the strip's
+  // label (TabStrip.tsx), not by opening the column.
   let statusShown = Lifecycle.showsStatus(process.argv);
   let windowControls = Option.none<MainWindow.MainWindowControls>();
   // How the window's page last ended, for Copy status (MainWindow.pageOutcome).
@@ -1111,15 +1111,15 @@ const program = Effect.gen(function* () {
   });
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
-  let barShown = false;
+  let labelShown = false;
   const broadcastStatus = () => {
     const current = status();
     for (const contents of Hardening.localViews()) {
       contents.send(STATUS_CHANGED_CHANNEL, current);
     }
-    // The bar takes height only while it says something (networkBarShown, updateBarShown).
-    if ((networkBarShown(current) || updateBarShown(current)) !== barShown) {
-      barShown = !barShown;
+    // Without a page the strip takes height only while its label says something.
+    if ((stripLabelOf(null, current) !== "none") !== labelShown) {
+      labelShown = !labelShown;
       if (Option.isSome(windowControls)) windowControls.value.relayout();
     }
   };
@@ -1436,33 +1436,6 @@ const program = Effect.gen(function* () {
     } else if (agent !== null) keepWindowInView();
     agentBefore = agent;
   };
-  // Agent Desktop's bar over the page while an agent holds the computer (src/ui/AgentBar.tsx): a
-  // local view with the bridge, laid out again whenever Agent Desktop's state changes. It is made
-  // when the main window first takes it, after its status column, and loads once the column's page
-  // has loaded (showOnLoad), so the column stays the window's first page; it closes with the scope.
-  let agentBarView = Option.none<Electron.WebContentsView>();
-  const agentBar = (): Electron.WebContentsView => {
-    if (Option.isSome(agentBarView)) return agentBarView.value;
-    const view = new Electron.WebContentsView(
-      MainWindow.localViewOptions(path.join(appPath, "dist-electron", "preload.cjs")),
-    );
-    Hardening.registerView(view.webContents, "Local");
-    agentBarView = Option.some(view);
-    return view;
-  };
-  const loadAgentBar = () => {
-    const view = agentBar();
-    if (view.webContents.getURL() === "") {
-      void view.webContents.loadURL(`${LocalScheme.LOCAL_ENTRY}?view=agent-bar`);
-    }
-  };
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      if (Option.isSome(agentBarView) && !agentBarView.value.webContents.isDestroyed()) {
-        agentBarView.value.webContents.close();
-      }
-    }),
-  );
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       deviceControls.subscribe(() => {
@@ -1525,22 +1498,8 @@ const program = Effect.gen(function* () {
           openAgentDesktop();
         }
       },
-      // Agent Desktop's bar while an agent holds the computer (src/ui/AgentBar.tsx).
-      topBar: {
-        get view() {
-          return agentBar();
-        },
-        height: () =>
-          agentBarHeight(
-            deviceControls.current(),
-            networkBarShown(status()) || updateBarShown(status()),
-          ),
-      },
-      // Called once the column's page has loaded: the bar's page follows it.
-      showOnLoad: () => {
-        loadAgentBar();
-        return showWanted;
-      },
+      labelShown: () => stripLabelOf(deviceControls.current(), status()) !== "none",
+      showOnLoad: () => showWanted,
       closeStep: () => Lifecycle.closeStep(quitting, agentWorksNow()),
       hidden: () => {
         showWanted = false;

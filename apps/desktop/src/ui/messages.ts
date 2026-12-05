@@ -167,6 +167,28 @@ export interface TabsText {
     // The saved file's sentence is a button that shows the file in its folder.
     readonly show: string;
   };
+  // The strip without a page (no tab): its place says so, and the label stays.
+  readonly noPage: string;
+  // The label at the end of the strip (variant B of the window's messages): one state, one action
+  // and "?" for the whole explanation.
+  readonly label: {
+    readonly help: string;
+    readonly agent: string;
+    readonly stop: string;
+    // Stop in a narrow window, where the label's state does not show.
+    readonly stopAgent: string;
+    readonly notSignedIn: string;
+    readonly signingIn: string;
+    readonly signInFailed: string;
+    readonly reading: string;
+    readonly notRead: string;
+    readonly skipped: string;
+    readonly empty: string;
+    readonly notSetUp: string;
+    // {version} is the update's version.
+    readonly version: string;
+    readonly install: string;
+  };
 }
 
 export interface MenuText {
@@ -254,6 +276,7 @@ export interface DeviceText {
     readonly working: string;
     readonly stopping: string;
     readonly error: string;
+    readonly notOn: string;
     readonly unknown: string;
   };
   // The row of an agent at work, with the application when the helper names one.
@@ -287,6 +310,8 @@ export interface DeviceText {
   // Under a switch's problem: the problem is the outcome of the last attempt, from "{time}" (the
   // time of day, with the date when it was another day).
   readonly asOf: string;
+  // After the sentence of an Environment Agent Desktop is not turned on for: who turns it on.
+  readonly notOnWho: string;
   // The column's way into the Agent Desktop window, the bar's button, and the label of "?".
   readonly openWindow: string;
   readonly barOpen: string;
@@ -572,6 +597,7 @@ const cs: Text = {
       working: "Agent pracuje",
       stopping: "Vypíná se",
       error: "Chyba",
+      notOn: "Nezapnuto",
       unknown: "Neznámý stav",
     },
     workingTitle: "Agent pracuje",
@@ -600,6 +626,7 @@ const cs: Text = {
     copied: "Zkopírováno",
     code: "Kód: {code}",
     asOf: "Stav z {time}",
+    notOnWho: "Zapíná ho Admin Organizace.",
     openWindow: "Otevřít Agent Desktop",
     barOpen: "Agent Desktop",
     help: "Nápověda",
@@ -608,7 +635,7 @@ const cs: Text = {
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
       unknownEnvironment:
         "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních to zatím nejde.",
-      notPermitted: "Toto Prostředí není přiřazené vám.",
+      notPermitted: "Agent Desktop pro toto Prostředí zatím není zapnutý.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
       helperUnavailable: `Agent Desktop neodpovídá. Spusťte ${APP_NAME} znovu.`,
@@ -634,7 +661,7 @@ const cs: Text = {
       unknownEnvironment:
         "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
       notPermitted:
-        "Lazurio toto Prostředí vede jako přiřazené někomu jinému, a proto s ním tento počítač propojit nejde. Agent Desktop jde zapnout jen pro vaše Prostředí.",
+        "Lazurio pro toto Prostředí a váš účet Agent Desktop zatím nezapnulo. Zapíná ho Admin Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
       environmentStateConflict:
         "Prostředí teď počítač připojit nemůže, například proto, že se zrovna mění nebo aktualizuje. Zapněte vypínač znovu později.",
       rejected:
@@ -747,6 +774,23 @@ const cs: Text = {
       saved: "Staženo do složky {folder}: {name}",
       failed: "Nepodařilo se stáhnout: {name}",
       show: "Zobrazit ve složce",
+    },
+    noPage: "Žádná otevřená stránka",
+    label: {
+      help: "Nápověda",
+      agent: "Agent pracuje",
+      stop: "Zastavit",
+      stopAgent: "Zastavit agenta",
+      notSignedIn: "Nepřihlášeno",
+      signingIn: "Přihlášení v prohlížeči",
+      signInFailed: "Přihlášení se nedokončilo",
+      reading: "Načítají se sítě",
+      notRead: "Sítě se nenačetly",
+      skipped: "Některé sítě chybí",
+      empty: "Žádná síť",
+      notSetUp: "Síť není nastavená",
+      version: "Verze {version}",
+      install: "Aktualizovat",
     },
     apps: {
       apps: "Aplikace",
@@ -965,6 +1009,7 @@ const en: Text = {
       working: "Agent working",
       stopping: "Turning off",
       error: "Error",
+      notOn: "Not turned on",
       unknown: "State unknown",
     },
     workingTitle: "An agent is working",
@@ -993,6 +1038,7 @@ const en: Text = {
     copied: "Copied",
     code: "Code: {code}",
     asOf: "As of {time}",
+    notOnWho: "Your Organization's Admin turns it on.",
     openWindow: "Open Agent Desktop",
     barOpen: "Agent Desktop",
     help: "Help",
@@ -1001,7 +1047,7 @@ const en: Text = {
       signedOut: "Your sign-in to your Lazurio account ended.",
       unknownEnvironment:
         "Lazurio does not know this Environment. Personal ones cannot do this yet.",
-      notPermitted: "This Environment is not assigned to you.",
+      notPermitted: "Agent Desktop is not turned on for this Environment yet.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
       helperUnavailable: `Agent Desktop is not answering. Start ${APP_NAME} again.`,
@@ -1025,7 +1071,7 @@ const en: Text = {
       unknownEnvironment:
         "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
-        "Lazurio has this Environment assigned to someone else, so this computer cannot be connected to it. Agent Desktop can be turned on only for your own Environments.",
+        "Lazurio has not turned Agent Desktop on for this Environment and your account yet. Your Organization's Admin turns it on. The Environment itself opens in the app as usual.",
       environmentStateConflict:
         "The Environment cannot connect a computer right now, for example because it is changing or updating. Turn the switch on again later.",
       rejected:
@@ -1139,6 +1185,23 @@ const en: Text = {
       saved: "Downloaded to {folder}: {name}",
       failed: "Could not download: {name}",
       show: "Show in folder",
+    },
+    noPage: "No page open",
+    label: {
+      help: "Help",
+      agent: "Agent working",
+      stop: "Stop",
+      stopAgent: "Stop the agent",
+      notSignedIn: "Not signed in",
+      signingIn: "Signing in in your browser",
+      signInFailed: "The sign-in did not finish",
+      reading: "Reading networks",
+      notRead: "Networks not read",
+      skipped: "Some networks missing",
+      empty: "No network",
+      notSetUp: "No network set up",
+      version: "Version {version}",
+      install: "Update",
     },
     apps: {
       apps: "Apps",

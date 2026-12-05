@@ -1,8 +1,8 @@
 import type { AppStatus } from "../shared/bridge.ts";
-import type { NetworksProblem } from "../shared/networkBar.ts";
+import { networkBarStep, type NetworksProblem } from "../shared/networkBar.ts";
 import type { Text } from "./messages.ts";
 
-// The sentences about the latest read of the person's networks, for the bar, the "network" page,
+// The sentences about the latest read of the person's networks, for the "network" page,
 // the status column and the main process's "What to do" dialog.
 const namesOf = (names: ReadonlyArray<string>): string => names.join(", ");
 
@@ -24,23 +24,37 @@ export const skippedSentence = (skipped: ReadonlyArray<string>, words: Text): st
 export const byControlServerSentence = (names: ReadonlyArray<string>, words: Text): string =>
   words.networksByControlServer.replace("{names}", namesOf(names));
 
-// "What to do" for the networks: for a read not taken its reason and what to do, for networks left
-// out which ones and why, otherwise the Organization's network that is not set up.
+// "What to do" for the networks, the explanation under the strip label's "?": for a read not taken
+// its reason, for networks left out which ones, for a read under way or a list without a network
+// that, before the sign-in with the built-in network joined that it brings the person's own, and
+// otherwise the Organization's network that is not set up.
 export const networkHelpOf = (
-  status: Pick<AppStatus, "account" | "networksProblem" | "networksSkipped">,
+  status: Pick<
+    AppStatus,
+    "tailnetSource" | "account" | "networksProblem" | "networksSkipped" | "tailnets"
+  >,
   text: Text,
 ): { readonly message: string; readonly detail: string } => {
-  if (status.account === "signed-in" && status.networksProblem !== null) {
+  const step = networkBarStep(status);
+  if (step === "not-read" && status.networksProblem !== null) {
     return {
       message: notReadSentence(status.networksProblem, text),
       detail: text.networkNotReadHelp,
     };
   }
-  if (status.account === "signed-in" && status.networksSkipped.length > 0) {
+  if (step === "skipped") {
     return {
       message: skippedSentence(status.networksSkipped, text),
       detail: text.networkSkippedHelp,
     };
   }
-  return { message: text.page.networkTitle, detail: text.networkMissing };
+  const message =
+    step === "reading"
+      ? text.networkBarSteps.reading
+      : step === "empty"
+        ? text.networkBarSteps.empty
+        : (step === "sign-in" || step === "sign-in-again") && status.tailnets.length > 0
+          ? text.networkBarSteps.ownNetworks
+          : text.page.networkTitle;
+  return { message, detail: text.networkMissing };
 };
