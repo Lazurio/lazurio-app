@@ -255,7 +255,9 @@ export function StripLabel({ text }: { readonly text: Text }) {
               ? text.networkBarSteps.signingIn
               : signIn && !network.failed
                 ? bubble.networkSignIn
-                : networkHelpOf(status, text).message}
+                : step === "empty"
+                  ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
+                  : networkHelpOf(status, text).message}
           </p>
           {networkAction}
           <button

@@ -53,6 +53,8 @@ export interface Text {
   // The whole explanation ("What to do") for a read that failed, and for left-out networks.
   readonly networkNotReadHelp: string;
   readonly networkSkippedHelp: string;
+  // What to do when the account's list names no network yet: the Overview first, then Try again.
+  readonly networkEmptyHelp: string;
   // Networks routed by their control server's suffix, under the networks; {names} names them.
   readonly networksByControlServer: string;
   // Signing in for the person's networks, while the app has none from their account yet.
@@ -448,6 +450,8 @@ const cs: Text = {
   addresses: "Adresy v síti",
   networkNotReadHelp: `${APP_NAME} nenačetla sítě vašeho účtu Lazurio a dál používá ty, které znala. Zkuste to znovu. Když se to opakuje, otevřete stav aplikace, zkopírujte ho a pošlete Adminovi své Organizace.`,
   networkSkippedHelp: `Lazurio zatím nezná adresy některých vašich sítí, takže je ${APP_NAME} nepřipojí. Ostatní sítě používá. Až adresy doplní Lazurio nebo Admin vaší Organizace, ${APP_NAME} je připojí po dalším přihlášení nebo spuštění.`,
+  networkEmptyHelp:
+    "Otevřete Přehled Organizace tady v okně a přihlaste se do něj. Pak zmáčkněte Zkusit znovu.",
   networksByControlServer:
     "Adresy sítě {names} vzala aplikace z jejího řídicího serveru, protože je Lazurio zatím nezná.",
   networkMissing: `Síť vaší Organizace zatím není nastavená. Přihlaste se účtem Lazurio, se kterým vás Admin přidal do Organizace; ${APP_NAME} pak síť načte a sama se spustí znovu. Když k účtu žádná síť nepatří, požádejte Admina své Organizace, aby vás přidal, a ${APP_NAME} spusťte znovu.`,
@@ -864,6 +868,8 @@ const en: Text = {
   addresses: "Addresses in the network",
   networkNotReadHelp: `${APP_NAME} could not read the networks of your Lazurio account and keeps using the ones it knew. Try again. If it keeps happening, open the app's status, copy it and send it to your Organization's Admin.`,
   networkSkippedHelp: `Lazurio does not know the addresses of some of your networks yet, so ${APP_NAME} does not join them. It uses your other networks. Once Lazurio or your Organization's Admin adds the addresses, ${APP_NAME} joins them after the next sign-in or start.`,
+  networkEmptyHelp:
+    "Open the Organization's Overview here in the window and sign in to it. Then press Try again.",
   networksByControlServer:
     "The app took the addresses of the network {names} from its control server, because Lazurio does not know them yet.",
   networkMissing: `Your Organization's network is not set up yet. Sign in with the Lazurio account your Admin added to the Organization; ${APP_NAME} then reads the network and starts again by itself. If no network belongs to the account, ask your Organization's Admin to add you, then start ${APP_NAME} again.`,

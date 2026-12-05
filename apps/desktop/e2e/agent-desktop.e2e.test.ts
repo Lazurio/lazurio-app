@@ -299,6 +299,19 @@ const handedToBrowser = (from: number): Promise<string> =>
   });
 const mark = () => output.join("").length;
 
+// Resolves once the app's output has the line: a notice may come a moment after the window shows
+// the state it is about.
+const printed = (line: string): Promise<void> =>
+  new Promise((resolve) => {
+    const check = () => {
+      if (!output.join("").includes(line)) return;
+      app.process().stdout?.off("data", check);
+      resolve();
+    };
+    app.process().stdout?.on("data", check);
+    check();
+  });
+
 const environmentRow = () => shell.locator(`[data-device-switch="${ENVIRONMENT}"]`);
 const inPhase = (phase: string, state?: string) =>
   shell
@@ -535,10 +548,7 @@ describe("Agent Desktop's switch", () => {
     await launch({ LAZURIO_APP_E2E_MAC_PERMISSIONS: "accessibility:denied,screen:denied" });
     await section().waitFor();
     await permissions().waitFor();
-    assert.include(
-      output.join(""),
-      "lazurio-app-e2e notice Agent Desktop does not connect to the Environment",
-    );
+    await printed("lazurio-app-e2e notice Agent Desktop does not connect to the Environment");
     assert.strictEqual(await toggle().getAttribute("aria-checked"), "true");
 
     // Without a Device helper (here one that cannot start), the Environment, its consent and the
@@ -546,10 +556,7 @@ describe("Agent Desktop's switch", () => {
     await app.close();
     await launch({ LAZURIO_APP_E2E_DEVICE_HELPER: "/nonexistent/fake-device-helper.ts" });
     await shell.locator('section[data-device-state="failed"]').waitFor();
-    assert.include(
-      output.join(""),
-      "lazurio-app-e2e notice Agent Desktop did not connect to the Environment",
-    );
+    await printed("lazurio-app-e2e notice Agent Desktop did not connect to the Environment");
     assert.strictEqual(await toggle().getAttribute("aria-checked"), "true");
     await shell.locator('[data-device-account="signed-out"]').waitFor();
     // One click revokes it, with no sign-in and no channel.
