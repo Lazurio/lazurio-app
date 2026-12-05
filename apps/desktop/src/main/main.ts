@@ -952,6 +952,19 @@ const program = Effect.gen(function* () {
   // Set once the person quits or closes the last window: a failed install then lets the app end
   // instead of starting it again.
   let quitting = false;
+  // Squirrel.Mac's quitAndInstall (the window's Restart on a Mac) emits this, then closes every
+  // window and quits once none is left; no before-quit comes first. A window that only hid would
+  // keep the app running and the installer waiting, so the quit counts from here.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const forUpdate = () => {
+        quitting = true;
+      };
+      Electron.autoUpdater.on("before-quit-for-update", forUpdate);
+      return forUpdate;
+    }),
+    (forUpdate) => Effect.sync(() => Electron.autoUpdater.off("before-quit-for-update", forUpdate)),
+  );
   // The update feed's GitHub repository, from the packaged app's own app-update.yml; none in
   // development or with a trial build's local feed, whose failures then stay failures.
   const feedRepository = Electron.app.isPackaged
