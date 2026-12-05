@@ -57,9 +57,21 @@ export function Waiting() {
       )}
       {words.code === undefined ? null : <p className="waiting__code">{words.code}</p>}
       {signs && network.failed ? <p role="alert">{text.networksSignInFailed}</p> : null}
-      {/* Waiting for the Environment (variant B of prototypes-lazurio#179): it opens by itself
-          once it answers, and nothing the person presses changes that. */}
-      {step === "unreachable" ? null : (
+      {/* Waiting for the Environment (variant B of the window's messages): it opens by itself once
+          it answers, so the person can only leave for the Overview. */}
+      {step === "unreachable" ? (
+        <div className="waiting__actions">
+          <button
+            type="button"
+            className="waiting__secondary"
+            data-action="page-first"
+            disabled={retrying}
+            onClick={back}
+          >
+            {text.page.back}
+          </button>
+        </div>
+      ) : (
         <div className="waiting__actions">
           {step === "sign-in" && served !== undefined ? (
             <button

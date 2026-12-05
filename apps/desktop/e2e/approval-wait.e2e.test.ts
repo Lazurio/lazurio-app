@@ -194,7 +194,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     assert.strictEqual(signInsOpened(), opened + 1, "the button opened the sign-in again");
 
     // Signed in, the node runs while its tunnels still fail: the page names approval as one
-    // possibility, not as the cause, and offers nothing to press, as the page opens by itself.
+    // possibility, not as the cause; it opens by itself, so the only button leaves for the Overview.
     letRun();
     await page.locator('main.waiting[data-waiting-step="unreachable"]').waitFor();
     assert.match(
@@ -205,7 +205,12 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
       await page.locator("main.waiting").innerText(),
       /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
     );
-    assert.strictEqual(await page.locator("main.waiting button").count(), 0);
+    assert.deepStrictEqual(
+      await page
+        .locator("main.waiting button")
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-action"))),
+      ["page-first"],
+    );
     await shot(page, "waiting-approval.png");
 
     // The Organization approves the Device: the tunnel works, and the page loads by itself.
