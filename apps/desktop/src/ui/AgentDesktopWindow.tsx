@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import { AgentDesktopView, type AgentDesktopActions } from "./AgentDesktopView.tsx";
 import { localeOf, messages, type DeviceText, type Locale } from "./messages.ts";
+import { followState } from "./followState.ts";
 
 // The bridge's calls for Agent Desktop's panel: only the app's local windows have them.
 const bridgeActions: AgentDesktopActions = {
@@ -19,13 +20,11 @@ const bridgeActions: AgentDesktopActions = {
 };
 
 // The Agent Desktop window's page (?view=agent-desktop, DevicePanel.ts): it follows Agent Desktop's
-// state, and reads it once more after subscribing to cover a change between.
+// state, and reads it once more after subscribing to cover a change between (followState).
 export function AgentDesktopWindow() {
   const [status, setStatus] = useState<DeviceStatus | null>(null);
   useEffect(() => {
-    const stop = window.lazurio.device.subscribe(setStatus);
-    void window.lazurio.device.getState().then(setStatus);
-    return stop;
+    return followState(window.lazurio.device.subscribe, window.lazurio.device.getState, setStatus);
   }, []);
   const locale = localeOf(navigator.language);
   return (

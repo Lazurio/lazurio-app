@@ -13,6 +13,7 @@ import type { Text } from "./messages.ts";
 import { networkHelpOf } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 import { updateNoteOf } from "./updateNote.ts";
+import { followState } from "./followState.ts";
 
 // The label at the end of the tab strip (variant B of the window's messages, prototypes-lazurio#179):
 // one state, its one action and "?" for the bubble "Status" with every message, one thing at a
@@ -74,9 +75,7 @@ export function StripLabel({
   const [stopFailed, setStopFailed] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    const stop = window.lazurio.device.subscribe(setDevice);
-    void window.lazurio.device.getState().then(setDevice);
-    return stop;
+    return followState(window.lazurio.device.subscribe, window.lazurio.device.getState, setDevice);
   }, []);
   const words = text.tabs.label;
   const kind = stripLabelOf(device, network.status);

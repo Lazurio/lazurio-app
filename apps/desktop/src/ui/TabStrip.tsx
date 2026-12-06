@@ -22,6 +22,7 @@ import {
   stepAside,
   type Slot,
 } from "./tabDrag.ts";
+import { followState } from "./followState.ts";
 
 // The strip of the main window's tabs (?view=tabs, #82 variant A): Back, Forward, Reload, the tabs,
 // a new tab and at the end the label with what the person needs to know (StripLabel.tsx). Tabs
@@ -142,9 +143,7 @@ export function TabStrip() {
   // The click that ends a drag does not also act on the tab's button.
   const swallowClick = useRef(false);
   useEffect(() => {
-    const stop = window.lazurio.tabs.subscribe(setView);
-    void window.lazurio.tabs.getState().then(setView);
-    return stop;
+    return followState(window.lazurio.tabs.subscribe, window.lazurio.tabs.getState, setView);
   }, []);
   // The tab in front stays in view, however many tabs there are and however narrow the window.
   useEffect(() => {
