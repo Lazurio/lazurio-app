@@ -8,6 +8,7 @@ import { localeOf, messages } from "./messages.ts";
 import { byControlServerSentence, notReadSentence, skippedSentence } from "./networkSentences.ts";
 import { tailnetLabel } from "./tailnetLabel.ts";
 import { UpdatesSection } from "./UpdatesSection.tsx";
+import { followState } from "./followState.ts";
 
 export function App({ status }: { readonly status: Promise<AppStatus> }) {
   const [current, setCurrent] = useState(use(status));
@@ -38,9 +39,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
   // from the main process, and reading it once more after subscribing covers a change between.
   const [device, setDevice] = useState<DeviceStatus | null>(null);
   useEffect(() => {
-    const stop = window.lazurio.device.subscribe(setDevice);
-    void window.lazurio.device.getState().then(setDevice);
-    return stop;
+    return followState(window.lazurio.device.subscribe, window.lazurio.device.getState, setDevice);
   }, []);
   const text = messages[localeOf(navigator.language)];
   // Whether an agent holds the computer now, or may (the helper was lost unconfirmed): Agent

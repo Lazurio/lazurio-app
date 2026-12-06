@@ -70,10 +70,11 @@ const agentFile = process.env["LAZURIO_FAKE_DEVICE_AGENT_FILE"];
 const holdWhenTold = () => {
   if (agentFile === undefined) return;
   let held = false;
+  let stopLooking = () => {};
   const hold = () => {
     if (held || !NodeFS.existsSync(agentFile)) return;
     held = true;
-    watcher.close();
+    stopLooking();
     const [holderEnvironmentId = "", holderEnvironmentLabel = ""] = NodeFS.readFileSync(
       agentFile,
       "utf8",
@@ -87,7 +88,22 @@ const holdWhenTold = () => {
       },
     });
   };
-  const watcher = NodeFS.watch(NodePath.dirname(agentFile), hold);
+  // A runner out of inotify watches cannot watch the folder; the fixture then looks every 50 ms.
+  try {
+    const watcher = NodeFS.watch(NodePath.dirname(agentFile), hold);
+    stopLooking = () => watcher.close();
+    watcher.on("error", () => {
+      watcher.close();
+      lookEvery50Ms();
+    });
+  } catch {
+    lookEvery50Ms();
+  }
+  function lookEvery50Ms() {
+    // @effect-diagnostics-next-line globalTimers:off - A fixture outside Effect, as small as it can be.
+    const timer = setInterval(hold, 50);
+    stopLooking = () => clearInterval(timer);
+  }
   hold();
 };
 const v3 = (requestId: bigint, request: AppKind): boolean => {
