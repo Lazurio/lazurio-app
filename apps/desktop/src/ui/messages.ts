@@ -429,6 +429,10 @@ export interface UpdatesText {
   readonly ready: string;
   // Windows, where a ready update installs at the next start (StartInstall.ts).
   readonly readyAtStart: string;
+  // The window while a start installs an update on Windows (main/UpdatingWindow.ts), and the
+  // installer's own window after it, with the same two sentences.
+  readonly updatingTitle: string;
+  readonly updatingText: string;
   readonly install: string;
   readonly installing: string;
   // While the app cannot reach the Device helper (its connection was lost).
@@ -570,6 +574,8 @@ const cs: Text = {
     downloading: "Stahuje verzi {version}…",
     ready: `Verze {version} je připravená. Nainstaluje se, až ${APP_NAME} ukončíte, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
     readyAtStart: `Verze {version} je připravená. Nainstaluje se při příštím spuštění ${APP_NAME}, nebo hned tlačítkem. Zavřením okna se aplikace neukončí.`,
+    updatingTitle: `${APP_NAME} se aktualizuje`,
+    updatingText: "Za chvíli se otevře sama.",
     install: "Restartovat a aktualizovat",
     installing:
       "Instaluje verzi {version}. Pokud na počítači zrovna pracuje agent, počká, až skončí.",
@@ -999,6 +1005,8 @@ const en: Text = {
     downloading: "Downloading version {version}…",
     ready: `Version {version} is ready. It installs when you quit ${APP_NAME}, or now with the button. Closing the window does not quit the app.`,
     readyAtStart: `Version {version} is ready. It installs the next time ${APP_NAME} starts, or now with the button. Closing the window does not quit the app.`,
+    updatingTitle: `${APP_NAME} is updating`,
+    updatingText: "It opens again by itself in a moment.",
     install: "Restart and update",
     installing:
       "Installing version {version}. If an agent is working on the computer, it waits until the agent is done.",
