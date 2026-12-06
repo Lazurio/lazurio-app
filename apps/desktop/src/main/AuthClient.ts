@@ -37,6 +37,9 @@ export const DEVICE_ENTRY_SCOPE = "lazurio-device-entry";
 // The optional scope whose access token Lazurio Auth takes for the person's network directory
 // (Auth, docs/network-directory-read.md).
 export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
+// The optional scope whose access token Lazurio Auth takes to sign the app's window in to the same
+// session (the session hand-over, Matěj 5. 12.); a refresh never adds it, so a sign-in asks.
+export const SESSION_HANDOVER_SCOPE = "lazurio-session-handover";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
 const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
@@ -199,8 +202,8 @@ export interface AuthClientOptions {
   readonly openBrowser: (address: string) => Effect.Effect<void, SignInError>;
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
-  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
-  // lazurio-network-directory, each read then refreshing for exactly its own.
+  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry,
+  // lazurio-network-directory and lazurio-session-handover, each use refreshing for its own.
   readonly scopes?: ReadonlyArray<string>;
   readonly signInTimeout?: Duration.Input;
 }
@@ -217,6 +220,12 @@ export interface AuthClientShape {
   // Ends the session in the app and revokes it at Lazurio Auth. Fails when the sealed session
   // stays on disk, since the next start would open it again.
   readonly signOut: Effect.Effect<void, SignOutError>;
+  // At a start: revokes the refresh token of an earlier sign-out whose revocation failed, and
+  // forgets it once Lazurio Auth answered. The token serves nothing else.
+  readonly retryRevocation: Effect.Effect<void>;
+  // Lazurio Auth's authorization endpoint from its discovery, where a page of the window would meet
+  // Auth's sign-in (WindowSignIn.isSignInVisit); none while Auth cannot be reached.
+  readonly authorizationEndpoint: Effect.Effect<Option.Option<string>>;
   // `origin` is `https://<the host of the Environment's Launchpad>`.
   readonly handOver: (
     origin: string,
@@ -227,6 +236,18 @@ export interface AuthClientShape {
     ReadonlyArray<DirectoryNetwork>,
     NetworkDirectoryError | SignedOutError | AuthUnreachableError
   >;
+  // The window's sign-in from the app's: Lazurio Auth's address and a token of exactly its scope,
+  // for one POST in the window's partition (WindowSignIn.ts). None when the sign-in did not grant
+  // the scope, a sign-in from before the app asked for it.
+  readonly sessionHandover: Effect.Effect<
+    Option.Option<SessionHandover>,
+    SignedOutError | AuthUnreachableError
+  >;
+}
+
+export interface SessionHandover {
+  readonly url: string;
+  readonly token: Redacted.Redacted<string>;
 }
 
 export class AuthClient extends Context.Service<AuthClient, AuthClientShape>()(
@@ -316,6 +337,15 @@ const SessionRecord = Schema.Struct({
 });
 const encodeSessionRecord = Schema.encodeOption(Schema.fromJsonString(SessionRecord));
 const decodeSessionRecord = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRecord));
+
+// A refresh token whose revocation failed at a sign-out, sealed only to revoke it at a later start.
+const RevocationRecord = Schema.Struct({
+  issuer: Schema.String,
+  clientId: Schema.String,
+  refreshToken: Schema.String,
+});
+const encodeRevocationRecord = Schema.encodeOption(Schema.fromJsonString(RevocationRecord));
+const decodeRevocationRecord = Schema.decodeUnknownOption(Schema.fromJsonString(RevocationRecord));
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -447,7 +477,11 @@ export const layer = (options: AuthClientOptions) =>
       const http = yield* HttpClient.HttpClient;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const requestedScopes = options.scopes ?? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const requestedScopes = options.scopes ?? [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        SESSION_HANDOVER_SCOPE,
+      ];
       const signInTimeout = Duration.fromInputUnsafe(
         options.signInTimeout ?? DEFAULT_SIGN_IN_TIMEOUT,
       );
@@ -840,6 +874,52 @@ export const layer = (options: AuthClientOptions) =>
         return response;
       });
 
+      // Revokes a refresh token at Lazurio Auth; whether Auth answered 200 (RFC 7009) in time.
+      const revoke = Effect.fn("AuthClient.revoke")(
+        function* (refreshToken: string) {
+          const found = yield* discover();
+          if (found.revocation === undefined) return false;
+          const response = yield* send(
+            HttpClientRequest.post(found.revocation).pipe(
+              HttpClientRequest.bodyUrlParams({
+                token: refreshToken,
+                token_type_hint: "refresh_token",
+                client_id: CLIENT_ID,
+              }),
+            ),
+          );
+          return response.status === 200;
+        },
+        Effect.timeoutOption(REVOCATION_WITHIN),
+        Effect.map(Option.getOrElse(() => false)),
+        Effect.orElseSucceed(() => false),
+      );
+
+      // A sign-out whose revocation failed keeps the token sealed, and for nothing but a revocation
+      // at a later start (the coordinator of Lazurio App, 5. 12.): the person is signed out at once.
+      const revocationPath = `${options.sessionPath}.revoke`;
+      const keepForRevocation = Effect.fn("AuthClient.keepForRevocation")(
+        function* (refreshToken: string) {
+          if (!persists) return yield* Effect.fail("no keystore");
+          const text = encodeRevocationRecord({ issuer, clientId: CLIENT_ID, refreshToken });
+          if (Option.isNone(text)) return yield* Effect.fail("not encoded");
+          const sealed = yield* Effect.try({
+            try: () => options.keystore.seal(text.value),
+            catch: () => "not sealed",
+          });
+          yield* fileSystem.makeDirectory(path.dirname(revocationPath), { recursive: true });
+          yield* fileSystem.writeFile(revocationPath, sealed, { mode: 0o600 });
+          yield* Effect.logError(
+            "auth: the sign-out was not revoked at Lazurio Auth; tried at the next start",
+          );
+        },
+        Effect.catch(() =>
+          Effect.logError(
+            "auth: the sign-out was not revoked at Lazurio Auth, and not kept to try again",
+          ),
+        ),
+      );
+
       return AuthClient.of({
         state: SubscriptionRef.get(state),
         accountName: Effect.sync(() =>
@@ -857,6 +937,32 @@ export const layer = (options: AuthClientOptions) =>
             ),
           );
         }),
+        retryRevocation: Effect.gen(function* () {
+          if (!(yield* fileSystem.exists(revocationPath).pipe(Effect.orElseSucceed(() => false)))) {
+            return;
+          }
+          const record = yield* fileSystem.readFile(revocationPath).pipe(
+            Effect.flatMap((sealed) =>
+              Effect.try({ try: () => options.keystore.open(sealed), catch: () => "not opened" }),
+            ),
+            Effect.map(decodeRevocationRecord),
+            Effect.orElseSucceed(() => Option.none<typeof RevocationRecord.Type>()),
+          );
+          const revoked =
+            Option.isSome(record) &&
+            record.value.issuer === issuer &&
+            record.value.clientId === CLIENT_ID &&
+            (yield* revoke(record.value.refreshToken));
+          if (!revoked && Option.isSome(record) && record.value.issuer === issuer) {
+            return yield* Effect.logError("auth: the earlier sign-out is still not revoked");
+          }
+          yield* fileSystem.remove(revocationPath, { force: true }).pipe(Effect.ignore);
+          if (revoked) yield* Effect.logInfo("auth: the earlier sign-out revoked at Lazurio Auth");
+        }).pipe(Effect.withSpan("AuthClient.retryRevocation")),
+        authorizationEndpoint: discover().pipe(
+          Effect.map((found) => Option.some(found.authorization)),
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
         signOut: Effect.gen(function* () {
           const { ended, removed } = yield* lock.withPermits(1)(
             Effect.gen(function* () {
@@ -868,21 +974,9 @@ export const layer = (options: AuthClientOptions) =>
           );
           if (Option.isSome(ended)) {
             yield* Effect.logInfo("auth: signed out");
-            // Best effort: the session at Lazurio Auth ends on its own when this fails. After a
-            // restart the app has not discovered the endpoints yet, so it does here.
-            yield* Effect.gen(function* () {
-              const found = yield* discover();
-              if (found.revocation === undefined) return;
-              yield* send(
-                HttpClientRequest.post(found.revocation).pipe(
-                  HttpClientRequest.bodyUrlParams({
-                    token: Redacted.value(ended.value.refreshToken),
-                    token_type_hint: "refresh_token",
-                    client_id: CLIENT_ID,
-                  }),
-                ),
-              );
-            }).pipe(Effect.timeoutOption(REVOCATION_WITHIN), Effect.ignore);
+            // The person is signed out already; a failed revocation is kept to try again.
+            const refreshToken = Redacted.value(ended.value.refreshToken);
+            if (!(yield* revoke(refreshToken))) yield* keepForRevocation(refreshToken);
           }
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
         }).pipe(Effect.withSpan("AuthClient.signOut")),
@@ -936,6 +1030,15 @@ export const layer = (options: AuthClientOptions) =>
             expiresIn: Duration.seconds(answer.value.expiresIn),
           } satisfies HandOver;
         }),
+        sessionHandover: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE)) return Option.none();
+          const token = yield* scopedToken(SESSION_HANDOVER_SCOPE);
+          return Option.map(token, (value): SessionHandover => ({
+            url: `${issuer}/lazurio-session-handover/session`,
+            token: value,
+          }));
+        }).pipe(Effect.withSpan("AuthClient.sessionHandover")),
         networks: Effect.gen(function* () {
           if (Option.isNone(session)) return yield* new SignedOutError();
           if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {
