@@ -43,6 +43,7 @@ Lazurio App GEN4 is a native app on Electron that shows the web Lazurio and carr
    - Only exact versions are used, the lockfiles are committed and installs run with `--frozen-lockfile`.
    - Only listed packages may run install scripts (`allowBuilds`).
    - A package release younger than seven days is not installed (`minimumReleaseAge`). For Go and Rust, versions change only by deliberate update, with the same age rule checked by hand.
+     - One exception, for one fix only: `serde_json` `=1.0.157` in `helpers/device` came in before its seventh day (released 2026-12-07 03:08Z), because RUSTSEC-2026-0649, -0650 and -0659 on 1.0.154 failed Rust's required check. Decided on 2026-12-08 by Matěj: „Lazurio App, knihovna: výjimka jen pro tuto opravu.“ Passed on by Buddy in HumanAndMachine-ai/Machines#1870, issuecomment-7530560678 (20:39:30Z); Lazurio/lazurio-app#252. Its conditions: the same publishing account on crates.io as for 1.0.154 (`dtolnay`), the registry's checksum in the lockfile, the lockfile changed for `serde_json` only, and Pablo's review of the full diff of the package's contents, build script included. It sets no rule for other fixes.
    - GitHub Actions are pinned to commits.
 6. **Licenses.** The repository is under the Elastic License 2.0, like Lazurio Platform and Lazurio Agent Desktop. Code taken from T3 Code keeps its MIT license and notice ([THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)).
 7. **CI.**
