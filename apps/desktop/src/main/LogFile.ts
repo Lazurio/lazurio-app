@@ -14,7 +14,7 @@ const KEPT = 3;
 const TRUNCATED = " <truncated>\n";
 
 const KEYS =
-  "code|state|session_state|token|access_token|refresh_token|id_token|handOver|hand_over|password|secret";
+  "code|state|session_state|token|access_token|refresh_token|id_token|handOver|hand_over|password|secret|wsTicket|ws_ticket|dpop";
 
 // What looks like a secret or a sign-in's return: a bearer token, a JWT, the code, state, token,
 // hand-over, password or secret of a query or a JSON or quoted field (its whole value), and any

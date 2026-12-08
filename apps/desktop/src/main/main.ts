@@ -61,6 +61,7 @@ import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
+import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
 import type * as Tabs from "./Tabs.ts";
 import * as NodeKeys from "./NodeKeys.ts";
@@ -781,6 +782,10 @@ const program = Effect.gen(function* () {
   );
   yield* Hardening.guardAllWebContents(hooks.observer);
   yield* Hardening.hardenSession(Electron.session.defaultSession);
+  yield* NativeChatView.hardenChatSession(
+    Electron.session.fromPartition(NativeChatView.CHAT_PARTITION),
+    Electron.session.fromPartition(MainWindow.REMOTE_PARTITION),
+  );
   yield* LocalScheme.serve(path.join(appPath, "dist-ui"), { fixtures: hooks.fixtures });
 
   // The helpers live in a scope of their own, which the updater closes before it installs: on

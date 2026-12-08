@@ -30,6 +30,8 @@ import {
   DEVICE_ENTRY_SCOPE,
   HandOverError,
   layer,
+  NATIVE_CHAT_PAIRING_SCOPE,
+  NativeChatPairingAuthError,
   NETWORK_DIRECTORY_SCOPE,
   NetworkDirectoryError,
   type InvalidIssuerError,
@@ -51,6 +53,7 @@ const isUnreachable = Schema.is(AuthUnreachableError);
 const isSignOutError = Schema.is(SignOutError);
 const isHandOverError = Schema.is(HandOverError);
 const isNetworkDirectoryError = Schema.is(NetworkDirectoryError);
+const isNativeChatPairingAuthError = Schema.is(NativeChatPairingAuthError);
 // A sign-in's failure as its reason, or the tag of another error.
 const signInReason = (error: { readonly _tag: string }): string =>
   isSignInError(error) ? error.reason : error._tag;
@@ -239,12 +242,16 @@ const fakeAuth = Effect.acquireRelease(
       nonce: string | undefined,
       extraAudience = false,
     ) => {
-      // Each read's scope brings its own audience; the extra one is the other read's.
+      // Each read's scope brings its own audience; the extra one is another read's.
       const parts = scope.split(" ");
-      const extra = parts.includes(NETWORK_DIRECTORY_SCOPE)
-        ? DEVICE_ENTRY_SCOPE
-        : NETWORK_DIRECTORY_SCOPE;
-      const audiences = [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE].filter(
+      const scopedAudiences = [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        NATIVE_CHAT_PAIRING_SCOPE,
+      ];
+      const extra =
+        scopedAudiences.find((audience) => !parts.includes(audience)) ?? DEVICE_ENTRY_SCOPE;
+      const audiences = scopedAudiences.filter(
         (audience) => parts.includes(audience) || (extraAudience && audience === extra),
       );
       const accessToken = unsignedJwt({
@@ -586,7 +593,7 @@ describe("AuthClient.signIn", () => {
         assert.strictEqual(url.searchParams.get("response_type"), "code");
         assert.strictEqual(
           url.searchParams.get("scope"),
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${NATIVE_CHAT_PAIRING_SCOPE}`,
         );
         assert.isFalse(url.searchParams.has("client_secret"));
         const [authorization] = fake.authorizations;
@@ -1485,11 +1492,11 @@ describe("AuthClient.networks", () => {
           "scope-not-granted",
         );
         assert.deepStrictEqual(fake.networksRequests, []);
-        // A new sign-in while signed in asks for both scopes and the read then works.
+        // A new sign-in while signed in asks for all default scopes and the read then works.
         yield* signInThroughBrowser(after, opened);
         assert.strictEqual(
           fake.authorizations.at(-1)?.scope,
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${NATIVE_CHAT_PAIRING_SCOPE}`,
         );
         fake.settings.networksBody = {
           schema: "lazurio.network-directory.v1",
@@ -1526,6 +1533,106 @@ describe("AuthClient.networks", () => {
   );
 });
 
+describe("AuthClient.nativeChatPairingToken", () => {
+  it.effect("refreshes a single-scope redacted token with exact audience and scope", () =>
+    withHarness(({ fake, opened, logs, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const token = yield* auth.nativeChatPairingToken;
+        const raw = Redacted.value(token);
+        assert.notInclude(String(token), raw);
+        assert.notInclude(JSON.stringify(token), raw);
+        assert.deepStrictEqual(fake.refreshScopes, [NATIVE_CHAT_PAIRING_SCOPE]);
+        assert.deepStrictEqual(fake.accessTokens.get(raw), {
+          scope: NATIVE_CHAT_PAIRING_SCOPE,
+          audiences: [NATIVE_CHAT_PAIRING_SCOPE],
+        });
+        // A second call rotates and issues a distinct single-scope token.
+        const second = yield* auth.nativeChatPairingToken;
+        assert.notStrictEqual(Redacted.value(second), raw);
+        const written = logs.join("\n");
+        assert.notInclude(written, raw);
+        assert.notInclude(written, Redacted.value(second));
+      }),
+    ),
+  );
+
+  it.effect("signals scope-not-granted for a pre-existing session without the pairing scope", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        // A sealed session created before native chat pairing existed lacks the optional scope.
+        const before = yield* client({ scopes: [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE] });
+        yield* signInThroughBrowser(before, opened);
+        const after = yield* client();
+        assert.strictEqual(yield* after.state, "signedIn");
+        const error = yield* Effect.flip(after.nativeChatPairingToken);
+        assert.strictEqual(
+          isNativeChatPairingAuthError(error) ? error.reason : error._tag,
+          "scope-not-granted",
+        );
+        // Existing device hand-over keeps working, and no refresh was spent for the missing scope.
+        assert.deepStrictEqual(fake.refreshScopes, []);
+        yield* after.handOver(ENVIRONMENT_ORIGIN);
+        assert.deepStrictEqual(fake.refreshScopes, [DEVICE_ENTRY_SCOPE]);
+        // Re-signing in grants lazurio-native-chat-pairing and unblocks token issuance.
+        yield* signInThroughBrowser(after, opened);
+        const token = yield* after.nativeChatPairingToken;
+        assert.deepStrictEqual(fake.accessTokens.get(Redacted.value(token)), {
+          scope: NATIVE_CHAT_PAIRING_SCOPE,
+          audiences: [NATIVE_CHAT_PAIRING_SCOPE],
+        });
+      }),
+    ),
+  );
+
+  it.effect("refuses tokens with extra audiences, dropped scope, or openid alongside it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({ scopes: [NATIVE_CHAT_PAIRING_SCOPE] });
+        yield* signInThroughBrowser(auth, opened);
+        const reasons: Array<string> = [];
+        for (const mode of ["two-audiences", "drops-scope", "keeps-openid"] as const) {
+          fake.settings.scopedRefresh = mode;
+          const error = yield* Effect.flip(auth.nativeChatPairingToken);
+          reasons.push(isNativeChatPairingAuthError(error) ? error.reason : error._tag);
+        }
+        assert.deepStrictEqual(reasons, [
+          "scope-not-granted",
+          "scope-not-granted",
+          "scope-not-granted",
+        ]);
+        assert.strictEqual(yield* auth.state, "signedIn");
+      }),
+    ),
+  );
+
+  it.effect("fails with SignedOutError when signed out or refresh is rejected", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        assert.isTrue(isSignedOut(yield* Effect.flip(auth.nativeChatPairingToken)));
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.refresh = "reject";
+        assert.isTrue(isSignedOut(yield* Effect.flip(auth.nativeChatPairingToken)));
+        assert.strictEqual(yield* auth.state, "signedOut");
+      }),
+    ),
+  );
+
+  it.effect("stays signed in with AuthUnreachableError during Auth outage", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.refresh = "unavailable";
+        assert.isTrue(isUnreachable(yield* Effect.flip(auth.nativeChatPairingToken)));
+        assert.strictEqual(yield* auth.state, "signedIn");
+      }),
+    ),
+  );
+});
+
 describe("AuthClient's secrets", () => {
   it.effect("never reach a log or an error's message", () =>
     withHarness(({ fake, opened, logs, client }) =>
@@ -1534,6 +1641,7 @@ describe("AuthClient's secrets", () => {
         yield* signInThroughBrowser(auth, opened);
         yield* auth.handOver(ENVIRONMENT_ORIGIN);
         yield* auth.handOver(ENVIRONMENT_ORIGIN);
+        yield* auth.nativeChatPairingToken;
         const messages: Array<string> = [];
         fake.settings.handOverStatus = 409;
         messages.push((yield* Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN))).message);
