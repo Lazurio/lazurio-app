@@ -58,7 +58,7 @@ Node 26.12.1, pnpm 12.14.0, Go 1.27.4 and Rust 1.99.1 (`helpers/device/rust-tool
   - Add fields and messages and never renumber.
   - `buf breaking` against `main` must pass.
   - A helper listens on nothing.
-- **Versions follow the fork.** Bump a catalog version only after Lazurio/t3code bumps it, never to a release younger than seven days. The same age rule applies to Go modules and crates.
+- **Versions follow the fork.** Bump a catalog version only after Lazurio/t3code bumps it, never to a release younger than seven days. The same age rule applies to Go modules and crates. A security advisory that fails a required check takes only the narrow paths of ADR 0001 point 5.
 - **Tests first.** Before a change of behavior, a test fails for the right reason.
   - Flaky tests are fixed, not retried.
   - Tests wait for events, never for time.
