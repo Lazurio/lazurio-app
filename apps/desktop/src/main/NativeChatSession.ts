@@ -1,0 +1,1434 @@
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import type {
+  AuthClientShape,
+  AuthUnreachableError,
+  NativeChatPairingAuthError,
+  SignedOutError,
+} from "./AuthClient.ts";
+import {
+  generateDpopKeyPair,
+  importDpopKeyPair,
+  MAX_CHAT_SESSION_TTL_MS,
+  NativeChatTransportError,
+  PersistedDpopJwkSchema,
+  type DpopKeyPair,
+  type EnvironmentChatTarget,
+  type NativeChatTransportShape,
+  type NativeChatWebSocket,
+  type NativeChatWebSocketClose,
+} from "./NativeChatTransport.ts";
+import { NO_KEYSTORE, type Keystore } from "./NodeKeys.ts";
+
+// Serialized, generation-checked Native Chat session manager: one monotonic credentialGeneration
+// and Semaphore(1) per Environment shared between DPoP renewal and <8h silent re-pair, sealed
+// keystore persistence, hard refusal wipes, and bounded outage backoff (15s->30s->60s->120s)
+// under server-enforced <= 300s lease revocation (decision 0252).
+
+const SESSION_SCHEMA = "lazurio.native-chat-session.v1";
+
+// Silent re-pair begins 30 minutes before the 8-hour ceiling (strictly <8h).
+export const DEFAULT_REPAIR_LEAD_MS = 30 * 60 * 1000;
+const DEFAULT_RENEW_LEAD_MS = 60 * 1000;
+const CLOCK_BACKWARD_TOLERANCE_MS = 5 * 1000;
+const CLOCK_SKEW_MS = 60 * 1000;
+
+// Bounded exponential backoff for retryable outages: 15s -> 30s -> 60s -> 120s.
+export const RETRY_BACKOFF_MS: ReadonlyArray<number> = [15_000, 30_000, 60_000, 120_000];
+
+const WS_CLOSE_UNAUTHORIZED = 4401;
+const WS_CLOSE_FORBIDDEN = 4403;
+const WS_CLOSE_CONFLICT = 4409;
+
+const PersistedChatSessionSchema = Schema.Struct({
+  schema: Schema.Literal(SESSION_SCHEMA),
+  environmentId: Schema.String,
+  launchpadOrigin: Schema.String,
+  chatOrigin: Schema.String,
+  credentialGeneration: Schema.Number,
+  sessionId: Schema.String,
+  accessToken: Schema.String,
+  refreshToken: Schema.String,
+  accessTokenExpiresAtMs: Schema.Number,
+  sessionExpiresAtMs: Schema.Number,
+  dpopPrivateJwk: PersistedDpopJwkSchema,
+});
+type PersistedChatSession = typeof PersistedChatSessionSchema.Type;
+const encodePersistedSession = Schema.encodeOption(
+  Schema.fromJsonString(PersistedChatSessionSchema),
+);
+const decodePersistedSession = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PersistedChatSessionSchema),
+);
+
+const ThreadSubscribeFrameSchema = Schema.Struct({
+  type: Schema.Literal("subscribe"),
+  threadId: Schema.String,
+});
+const encodeThreadSubscribeFrame = Schema.encodeOption(
+  Schema.fromJsonString(ThreadSubscribeFrameSchema),
+);
+
+const ThreadMessageFrameSchema = Schema.Struct({
+  type: Schema.Literal("message"),
+  threadId: Schema.String,
+  payload: Schema.String,
+});
+const encodeThreadMessageFrame = Schema.encodeOption(
+  Schema.fromJsonString(ThreadMessageFrameSchema),
+);
+
+export class NativeChatSessionError extends Schema.TaggedError<NativeChatSessionError>()(
+  "NativeChatSessionError",
+  {
+    reason: Schema.Literals([
+      "duplicate-environment",
+      "unknown-environment",
+      "not-connected",
+      "persist-failed",
+      "signed-out",
+      "scope-not-granted",
+      "refused",
+      "outage",
+    ]),
+    environmentId: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.Number),
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    const env = this.environmentId === undefined ? "" : ` (${this.environmentId})`;
+    const status = this.status === undefined ? "" : ` [HTTP ${this.status}]`;
+    const detail = this.detail === undefined ? "" : `: ${this.detail}`;
+    return `native chat session: ${this.reason}${env}${status}${detail}`;
+  }
+}
+
+export type NativeChatState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "pairing"; readonly generation: number }
+  | {
+      readonly phase: "connected";
+      readonly generation: number;
+      readonly sessionId: string;
+      readonly activeThreads: ReadonlyArray<string>;
+    }
+  | {
+      readonly phase: "re-pairing";
+      readonly generation: number;
+      readonly activeThreads: ReadonlyArray<string>;
+    }
+  | {
+      readonly phase: "outage";
+      readonly generation: number;
+      readonly attempt: number;
+      readonly retryInMs: number;
+      readonly reason: string;
+    }
+  | {
+      readonly phase: "needs-sign-in";
+      readonly reason: "scope-not-granted" | "signed-out";
+    }
+  | {
+      readonly phase: "refused";
+      readonly status?: number;
+      readonly reason: "unauthorized" | "forbidden" | "conflict" | "lease-revoked";
+    };
+
+export interface NativeChatEnvironmentSnapshot {
+  readonly environmentId: string;
+  readonly launchpadOrigin: string;
+  readonly chatOrigin: string;
+  readonly state: NativeChatState;
+  readonly credentialGeneration: number;
+}
+
+interface ActiveCredential {
+  readonly generation: number;
+  readonly sessionId: string;
+  readonly accessToken: Redacted.Redacted<string>;
+  readonly refreshToken: Redacted.Redacted<string>;
+  readonly accessTokenExpiresAtMs: number;
+  readonly sessionExpiresAtMs: number;
+  readonly keyPair: DpopKeyPair;
+}
+
+interface EnvironmentSlot {
+  readonly target: EnvironmentChatTarget;
+  readonly sessionPath: string;
+  readonly swapLock: Semaphore.Semaphore;
+  readonly stateRef: SubscriptionRef.SubscriptionRef<NativeChatState>;
+  readonly activeThreads: Set<string>;
+  credentialGeneration: number;
+  renewalFence: number;
+  wipeEpoch: number;
+  outageAttempt: number;
+  lastObservedWallMs: number;
+  activeCredential: Option.Option<ActiveCredential>;
+  activeWs: Option.Option<{ readonly generation: number; readonly ws: NativeChatWebSocket }>;
+  inFlightRenewal: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  inFlightSwap: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  schedulerFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  wsWatcherFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  staleRenewalsDiscarded: number;
+  revokedSessions: Array<string>;
+}
+
+export interface NativeChatSessionOptions {
+  readonly auth: Pick<AuthClientShape, "state" | "changes" | "nativeChatPairingToken">;
+  readonly transport: NativeChatTransportShape;
+  readonly keystore: Keystore;
+  readonly storageDir: string;
+  readonly allowWithoutKeystore: boolean;
+  readonly rePairLeadMs?: number;
+  readonly renewLeadMs?: number;
+  // Injectable clock for deterministic wall-clock jump tests (defaults to Clock.currentTimeMillis).
+  readonly nowMs?: Effect.Effect<number>;
+  // Optional hooks for diagnostics and tests (never receive secrets).
+  readonly onStaleRenewalDiscarded?: (environmentId: string, staleGeneration: number) => void;
+  readonly onSessionRevoked?: (environmentId: string, revokedSessionId: string) => void;
+}
+
+export interface NativeChatSessionShape {
+  readonly registerEnvironment: (
+    target: EnvironmentChatTarget,
+  ) => Effect.Effect<void, NativeChatSessionError>;
+  readonly connect: (
+    target: EnvironmentChatTarget,
+  ) => Effect.Effect<NativeChatEnvironmentSnapshot, NativeChatSessionError>;
+  readonly silentRePair: (
+    environmentId: string,
+  ) => Effect.Effect<NativeChatEnvironmentSnapshot, NativeChatSessionError>;
+  readonly renewAccessToken: (
+    environmentId: string,
+  ) => Effect.Effect<boolean, NativeChatSessionError>;
+  readonly subscribeThread: (
+    environmentId: string,
+    threadId: string,
+  ) => Effect.Effect<void, NativeChatSessionError>;
+  readonly sendThreadMessage: (
+    environmentId: string,
+    threadId: string,
+    payload: string,
+  ) => Effect.Effect<void, NativeChatSessionError>;
+  readonly disconnect: (environmentId: string) => Effect.Effect<void, NativeChatSessionError>;
+  readonly handleSystemWake: (environmentId: string) => Effect.Effect<void, NativeChatSessionError>;
+  readonly handleSignOut: Effect.Effect<void>;
+  readonly snapshot: (
+    environmentId: string,
+  ) => Effect.Effect<NativeChatEnvironmentSnapshot, NativeChatSessionError>;
+  readonly listSnapshots: Effect.Effect<ReadonlyArray<NativeChatEnvironmentSnapshot>>;
+  readonly changes: (
+    environmentId: string,
+  ) => Effect.Effect<Stream.Stream<NativeChatState>, NativeChatSessionError>;
+  readonly diagnostics: (environmentId: string) => Effect.Effect<
+    {
+      readonly credentialGeneration: number;
+      readonly staleRenewalsDiscarded: number;
+      readonly revokedSessions: ReadonlyArray<string>;
+      readonly activeKeyDestroyed: boolean | undefined;
+    },
+    NativeChatSessionError
+  >;
+}
+
+export class NativeChatSession extends Context.Service<NativeChatSession, NativeChatSessionShape>()(
+  "@lazurio/app-desktop/main/NativeChatSession",
+) {}
+
+type PairingAuthFailure = NativeChatPairingAuthError | SignedOutError | AuthUnreachableError;
+
+type FailureClassification =
+  | { readonly kind: "signed-out" }
+  | { readonly kind: "scope-not-granted" }
+  | {
+      readonly kind: "hard-refusal";
+      readonly status?: number;
+      readonly reason: "unauthorized" | "forbidden" | "conflict";
+    }
+  | { readonly kind: "retryable"; readonly detail: string };
+
+const classifyHttpStatus = (status: number): FailureClassification => {
+  if (status === 401) return { kind: "hard-refusal", status, reason: "unauthorized" };
+  if (status === 403) return { kind: "hard-refusal", status, reason: "forbidden" };
+  if (status === 409) return { kind: "hard-refusal", status, reason: "conflict" };
+  return { kind: "retryable", detail: `HTTP ${status}` };
+};
+
+const classifyAuthFailure = (error: PairingAuthFailure): FailureClassification => {
+  switch (error._tag) {
+    case "SignedOutError":
+      return { kind: "signed-out" };
+    case "AuthUnreachableError":
+      return { kind: "retryable", detail: error.message };
+    case "NativeChatPairingAuthError":
+      if (error.reason === "scope-not-granted") return { kind: "scope-not-granted" };
+      if (error.reason === "unauthorized") {
+        return {
+          kind: "hard-refusal",
+          ...(error.status === undefined ? {} : { status: error.status }),
+          reason: "unauthorized",
+        };
+      }
+      return { kind: "retryable", detail: error.message };
+  }
+};
+
+const classifyTransportFailure = (error: NativeChatTransportError): FailureClassification => {
+  if (error.reason === "http-status" || error.reason === "websocket-upgrade-refused") {
+    return error.status === undefined
+      ? { kind: "retryable", detail: error.message }
+      : classifyHttpStatus(error.status);
+  }
+  if (error.reason === "invalid-target" || error.reason === "environment-mismatch") {
+    return { kind: "hard-refusal", reason: "conflict" };
+  }
+  return { kind: "retryable", detail: error.message };
+};
+
+const backoffDelayMs = (attempt: number): number => {
+  const index = Math.max(0, Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1));
+  return RETRY_BACKOFF_MS[index] ?? 120_000;
+};
+
+const sessionFilePath = (path: Path.Path, storageDir: string, environmentId: string): string =>
+  path.join(storageDir, `${Base64Url.encode(environmentId)}.chat.sealed`);
+
+export const make = Effect.fn("NativeChatSession.make")(function* (
+  options: NativeChatSessionOptions,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const managerScope = yield* Scope.Scope;
+  const nowMs = options.nowMs ?? Clock.currentTimeMillis;
+  const rePairLeadMs = options.rePairLeadMs ?? DEFAULT_REPAIR_LEAD_MS;
+  const renewLeadMs = options.renewLeadMs ?? DEFAULT_RENEW_LEAD_MS;
+
+  const backend = options.keystore.backend();
+  const persists =
+    options.keystore.available() &&
+    (backend === undefined || !NO_KEYSTORE.has(backend) || options.allowWithoutKeystore);
+
+  const slots = new Map<string, EnvironmentSlot>();
+  let globalSignOutEpoch = 0;
+  let signedOut = (yield* options.auth.state) === "signedOut";
+
+  const snapshotOf = (slot: EnvironmentSlot) =>
+    SubscriptionRef.get(slot.stateRef).pipe(
+      Effect.map((state): NativeChatEnvironmentSnapshot => ({
+        environmentId: slot.target.environmentId,
+        launchpadOrigin: slot.target.launchpadOrigin,
+        chatOrigin: slot.target.chatOrigin,
+        state,
+        credentialGeneration: slot.credentialGeneration,
+      })),
+    );
+
+  const requireSlot = (environmentId: string) =>
+    Effect.suspend(() => {
+      const slot = slots.get(environmentId);
+      return slot === undefined
+        ? Effect.fail(new NativeChatSessionError({ reason: "unknown-environment", environmentId }))
+        : Effect.succeed(slot);
+    });
+
+  const cancelFiber = (fiber: Option.Option<Fiber.Fiber<unknown, unknown>>) =>
+    Effect.suspend(() =>
+      Option.isSome(fiber) && Fiber.getCurrent() !== fiber.value
+        ? Fiber.interrupt(fiber.value).pipe(Effect.ignore)
+        : Effect.void,
+    );
+
+  const cancelFiberNonBlocking = (fiber: Option.Option<Fiber.Fiber<unknown, unknown>>) =>
+    Effect.suspend(() =>
+      Option.isSome(fiber) && Fiber.getCurrent() !== fiber.value
+        ? Fiber.interrupt(fiber.value).pipe(Effect.forkIn(managerScope), Effect.asVoid)
+        : Effect.void,
+    );
+
+  const closeActiveWs = Effect.fn("NativeChatSession.closeActiveWs")(function* (
+    slot: EnvironmentSlot,
+    code = 1000,
+    reason = "",
+  ) {
+    const watcher = slot.wsWatcherFiber;
+    slot.wsWatcherFiber = Option.none();
+    yield* cancelFiber(watcher);
+    const current = slot.activeWs;
+    slot.activeWs = Option.none();
+    if (Option.isSome(current)) {
+      yield* current.value.ws.close(code, reason);
+    }
+  });
+
+  const persistCredential = Effect.fn("NativeChatSession.persistCredential")(function* (
+    slot: EnvironmentSlot,
+    credential: ActiveCredential,
+  ) {
+    if (!persists) return;
+    const privateJwk = yield* credential.keyPair.exportPrivateJwk().pipe(
+      Effect.mapError(
+        (error) =>
+          new NativeChatSessionError({
+            reason: "persist-failed",
+            environmentId: slot.target.environmentId,
+            detail: error.message,
+          }),
+      ),
+    );
+    const encoded = encodePersistedSession({
+      schema: SESSION_SCHEMA,
+      environmentId: slot.target.environmentId,
+      launchpadOrigin: slot.target.launchpadOrigin,
+      chatOrigin: slot.target.chatOrigin,
+      credentialGeneration: credential.generation,
+      sessionId: credential.sessionId,
+      accessToken: Redacted.value(credential.accessToken),
+      refreshToken: Redacted.value(credential.refreshToken),
+      accessTokenExpiresAtMs: credential.accessTokenExpiresAtMs,
+      sessionExpiresAtMs: credential.sessionExpiresAtMs,
+      dpopPrivateJwk: privateJwk,
+    });
+    if (Option.isNone(encoded)) {
+      return yield* new NativeChatSessionError({
+        reason: "persist-failed",
+        environmentId: slot.target.environmentId,
+        detail: "failed to encode Chat session record",
+      });
+    }
+    const sealed = yield* Effect.try({
+      try: () => options.keystore.seal(encoded.value),
+      catch: () =>
+        new NativeChatSessionError({
+          reason: "persist-failed",
+          environmentId: slot.target.environmentId,
+          detail: "keystore failed to seal Chat credential",
+        }),
+    });
+    const tempPath = `${slot.sessionPath}.new`;
+    yield* Effect.gen(function* () {
+      yield* fileSystem.makeDirectory(path.dirname(slot.sessionPath), {
+        recursive: true,
+        mode: 0o700,
+      });
+      yield* fileSystem.remove(tempPath, { force: true });
+      yield* fileSystem.writeFile(tempPath, sealed, { mode: 0o600 });
+      yield* fileSystem.rename(tempPath, slot.sessionPath);
+    }).pipe(
+      Effect.tapError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      Effect.mapError(
+        () =>
+          new NativeChatSessionError({
+            reason: "persist-failed",
+            environmentId: slot.target.environmentId,
+            detail: "atomic write of sealed Chat credential failed",
+          }),
+      ),
+    );
+  });
+
+  const removePersistedCredential = (slot: EnvironmentSlot) =>
+    fileSystem.remove(slot.sessionPath, { force: true }).pipe(Effect.ignore);
+
+  const loadPersistedCredential = Effect.fn("NativeChatSession.loadPersistedCredential")(function* (
+    slot: EnvironmentSlot,
+  ) {
+    if (!persists) return Option.none<ActiveCredential>();
+    const exists = yield* fileSystem
+      .exists(slot.sessionPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!exists) return Option.none<ActiveCredential>();
+    const decoded = yield* fileSystem.readFile(slot.sessionPath).pipe(
+      Effect.flatMap((sealed) =>
+        Effect.try({ try: () => options.keystore.open(sealed), catch: () => "unreadable" }),
+      ),
+      Effect.map(decodePersistedSession),
+      Effect.orElseSucceed(() => Option.none<PersistedChatSession>()),
+    );
+    if (
+      Option.isNone(decoded) ||
+      decoded.value.environmentId !== slot.target.environmentId ||
+      decoded.value.launchpadOrigin !== slot.target.launchpadOrigin ||
+      decoded.value.chatOrigin !== slot.target.chatOrigin ||
+      !(decoded.value.credentialGeneration > 0)
+    ) {
+      return Option.none<ActiveCredential>();
+    }
+    const keyPair = yield* importDpopKeyPair(decoded.value.dpopPrivateJwk).pipe(Effect.option);
+    if (Option.isNone(keyPair)) return Option.none<ActiveCredential>();
+    return Option.some<ActiveCredential>({
+      generation: decoded.value.credentialGeneration,
+      sessionId: decoded.value.sessionId,
+      accessToken: Redacted.make(decoded.value.accessToken, { label: "chatAccessToken" }),
+      refreshToken: Redacted.make(decoded.value.refreshToken, { label: "chatRefreshToken" }),
+      accessTokenExpiresAtMs: decoded.value.accessTokenExpiresAtMs,
+      sessionExpiresAtMs: decoded.value.sessionExpiresAtMs,
+      keyPair: keyPair.value,
+    });
+  });
+
+  // Tears down WS, cancels timers & in-flight ops, wipes disk & destroys key material in memory.
+  const wipeSlotCredentials = Effect.fn("NativeChatSession.wipeSlotCredentials")(function* (
+    slot: EnvironmentSlot,
+    nextState: NativeChatState,
+  ) {
+    slot.wipeEpoch += 1;
+    slot.renewalFence += 1;
+    slot.outageAttempt = 0;
+
+    const renewal = slot.inFlightRenewal;
+    slot.inFlightRenewal = Option.none();
+    const swap = slot.inFlightSwap;
+    slot.inFlightSwap = Option.none();
+    const scheduler = slot.schedulerFiber;
+    slot.schedulerFiber = Option.none();
+
+    yield* cancelFiber(scheduler);
+    yield* cancelFiberNonBlocking(renewal);
+    yield* cancelFiberNonBlocking(swap);
+    yield* closeActiveWs(slot, 1000, "session cleared");
+
+    yield* slot.swapLock.withPermits(1)(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const previous = slot.activeCredential;
+          slot.activeCredential = Option.none();
+          if (Option.isSome(previous)) {
+            previous.value.keyPair.destroy();
+          }
+          yield* removePersistedCredential(slot);
+          yield* SubscriptionRef.set(slot.stateRef, nextState);
+        }),
+      ),
+    );
+  });
+
+  const revokeSuperseded = Effect.fn("NativeChatSession.revokeSuperseded")(function* (
+    slot: EnvironmentSlot,
+    superseded: ActiveCredential,
+  ) {
+    let revoked = false;
+    yield* options.transport
+      .revokeSession(slot.target, superseded.sessionId, superseded.keyPair, superseded.accessToken)
+      .pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            revoked = true;
+            slot.revokedSessions.push(superseded.sessionId);
+          }),
+        ),
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.sync(() => {
+            superseded.keyPair.destroy();
+            if (revoked) {
+              options.onSessionRevoked?.(slot.target.environmentId, superseded.sessionId);
+            }
+          }),
+        ),
+      );
+  });
+
+  const resubscribeThreads = Effect.fn("NativeChatSession.resubscribeThreads")(function* (
+    slot: EnvironmentSlot,
+    ws: NativeChatWebSocket,
+  ) {
+    for (const threadId of slot.activeThreads) {
+      const encoded = encodeThreadSubscribeFrame({ type: "subscribe", threadId });
+      if (Option.isSome(encoded)) {
+        yield* ws.send(encoded.value);
+      }
+    }
+  });
+
+  const scheduleNextMaintenance: (slot: EnvironmentSlot) => Effect.Effect<void> = Effect.fn(
+    "NativeChatSession.scheduleNextMaintenance",
+  )(function* (slot: EnvironmentSlot) {
+    const previousScheduler = slot.schedulerFiber;
+    slot.schedulerFiber = Option.none();
+    yield* cancelFiber(previousScheduler);
+
+    if (Option.isNone(slot.activeCredential)) return;
+    const credential = slot.activeCredential.value;
+    const currentMs = yield* nowMs;
+    // Detect backward wall-clock jump or unbounded remaining time: re-pair immediately.
+    if (
+      currentMs < slot.lastObservedWallMs - CLOCK_BACKWARD_TOLERANCE_MS ||
+      credential.sessionExpiresAtMs - currentMs > MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS
+    ) {
+      const fiber = yield* performSilentRePair(slot, true).pipe(
+        Effect.ignore,
+        Effect.forkIn(managerScope),
+      );
+      slot.schedulerFiber = Option.some(fiber);
+      return;
+    }
+    slot.lastObservedWallMs = Math.max(slot.lastObservedWallMs, currentMs);
+
+    const msUntilRePair = Math.max(0, credential.sessionExpiresAtMs - rePairLeadMs - currentMs);
+    const msUntilRenew = Math.max(0, credential.accessTokenExpiresAtMs - renewLeadMs - currentMs);
+    const maxWaitMs = Math.max(0, MAX_CHAT_SESSION_TTL_MS - rePairLeadMs);
+    const needsRePairFirst = msUntilRePair <= msUntilRenew;
+    const delayMs = Math.min(needsRePairFirst ? msUntilRePair : msUntilRenew, maxWaitMs);
+    const generationAtSchedule = credential.generation;
+
+    let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
+    const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (Option.isSome(slot.schedulerFiber) && slot.schedulerFiber.value === selfFiber) {
+            slot.schedulerFiber = Option.none();
+          }
+          if (
+            Option.isNone(slot.activeCredential) ||
+            slot.activeCredential.value.generation !== generationAtSchedule
+          ) {
+            return Effect.void;
+          }
+          return needsRePairFirst
+            ? performSilentRePair(slot, true).pipe(Effect.ignore)
+            : performAccessTokenRenewal(slot).pipe(Effect.ignore);
+        }),
+      ),
+      Effect.forkIn(managerScope),
+    );
+    selfFiber = fiber;
+    slot.schedulerFiber = Option.some(fiber);
+  });
+
+  const scheduleOutageRetry: (slot: EnvironmentSlot, detail: string) => Effect.Effect<number> =
+    Effect.fn("NativeChatSession.scheduleOutageRetry")(function* (
+      slot: EnvironmentSlot,
+      detail: string,
+    ) {
+      slot.outageAttempt += 1;
+      const retryInMs = backoffDelayMs(slot.outageAttempt);
+      yield* SubscriptionRef.set(slot.stateRef, {
+        phase: "outage",
+        generation: slot.credentialGeneration,
+        attempt: slot.outageAttempt,
+        retryInMs,
+        reason: detail,
+      });
+      const previousScheduler = slot.schedulerFiber;
+      slot.schedulerFiber = Option.none();
+      yield* cancelFiber(previousScheduler);
+      const epochAtSchedule = slot.wipeEpoch;
+      const signOutEpochAtSchedule = globalSignOutEpoch;
+      let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
+      const fiber = yield* Effect.sleep(Duration.millis(retryInMs)).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (Option.isSome(slot.schedulerFiber) && slot.schedulerFiber.value === selfFiber) {
+              slot.schedulerFiber = Option.none();
+            }
+            if (
+              signedOut ||
+              slot.wipeEpoch !== epochAtSchedule ||
+              globalSignOutEpoch !== signOutEpochAtSchedule
+            ) {
+              return Effect.void;
+            }
+            return performSilentRePair(slot, true).pipe(Effect.ignore);
+          }),
+        ),
+        Effect.forkIn(managerScope),
+      );
+      selfFiber = fiber;
+      slot.schedulerFiber = Option.some(fiber);
+      return retryInMs;
+    });
+
+  const applyClassification = Effect.fn("NativeChatSession.applyClassification")(function* (
+    slot: EnvironmentSlot,
+    classification: FailureClassification,
+    scheduleRetry: boolean,
+  ) {
+    switch (classification.kind) {
+      case "signed-out":
+        yield* wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "signed-out" });
+        return yield* new NativeChatSessionError({
+          reason: "signed-out",
+          environmentId: slot.target.environmentId,
+        });
+      case "scope-not-granted":
+        yield* wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "scope-not-granted" });
+        return yield* new NativeChatSessionError({
+          reason: "scope-not-granted",
+          environmentId: slot.target.environmentId,
+        });
+      case "hard-refusal":
+        yield* wipeSlotCredentials(slot, {
+          phase: "refused",
+          ...(classification.status === undefined ? {} : { status: classification.status }),
+          reason: classification.reason,
+        });
+        return yield* new NativeChatSessionError({
+          reason: "refused",
+          environmentId: slot.target.environmentId,
+          ...(classification.status === undefined ? {} : { status: classification.status }),
+          detail: classification.reason,
+        });
+      case "retryable":
+        if (scheduleRetry) {
+          yield* scheduleOutageRetry(slot, classification.detail);
+        } else {
+          slot.outageAttempt += 1;
+          yield* SubscriptionRef.set(slot.stateRef, {
+            phase: "outage",
+            generation: slot.credentialGeneration,
+            attempt: slot.outageAttempt,
+            retryInMs: backoffDelayMs(slot.outageAttempt),
+            reason: classification.detail,
+          });
+        }
+        return yield* new NativeChatSessionError({
+          reason: "outage",
+          environmentId: slot.target.environmentId,
+          detail: classification.detail,
+        });
+    }
+  });
+
+  const handleWsClose: (
+    slot: EnvironmentSlot,
+    wsGeneration: number,
+    closedWs: NativeChatWebSocket,
+    closeInfo: NativeChatWebSocketClose,
+  ) => Effect.Effect<void> = Effect.fn("NativeChatSession.handleWsClose")(function* (
+    slot: EnvironmentSlot,
+    wsGeneration: number,
+    closedWs: NativeChatWebSocket,
+    closeInfo: NativeChatWebSocketClose,
+  ) {
+    // Ignore stale close events from a superseded or already-closed socket.
+    if (
+      Option.isNone(slot.activeWs) ||
+      slot.activeWs.value.ws !== closedWs ||
+      slot.credentialGeneration !== wsGeneration
+    ) {
+      return;
+    }
+    slot.activeWs = Option.none();
+    if (closeInfo.code === WS_CLOSE_FORBIDDEN || closeInfo.code === WS_CLOSE_CONFLICT) {
+      yield* wipeSlotCredentials(slot, {
+        phase: "refused",
+        status: closeInfo.code === WS_CLOSE_CONFLICT ? 409 : 403,
+        reason: closeInfo.code === WS_CLOSE_CONFLICT ? "conflict" : "lease-revoked",
+      });
+      return;
+    }
+    if (closeInfo.code === WS_CLOSE_UNAUTHORIZED) {
+      // Server terminated WS on lease revocation or expiry (decision 0252): fail closed and
+      // re-pair only if live authorization still succeeds; immediately wipe on 401/403.
+      yield* performSilentRePair(slot, true).pipe(Effect.ignore);
+      return;
+    }
+    // Transient close: reconnect with current credential if still valid, else re-pair.
+    if (Option.isSome(slot.activeCredential)) {
+      const currentMs = yield* nowMs;
+      const credential = slot.activeCredential.value;
+      if (currentMs < credential.sessionExpiresAtMs - rePairLeadMs) {
+        const result = yield* connectWebSocketForActive(slot, credential, true).pipe(Effect.result);
+        if (result._tag === "Success") return;
+        const afterState = yield* SubscriptionRef.get(slot.stateRef);
+        // Only fall through to re-pair on 401 unauthorized; never retry 403/409 or double-schedule outage.
+        if (afterState.phase !== "refused" || afterState.reason !== "unauthorized") {
+          return;
+        }
+      }
+    }
+    yield* performSilentRePair(slot, true).pipe(Effect.ignore);
+  });
+
+  const connectWebSocketForActive: (
+    slot: EnvironmentSlot,
+    credential: ActiveCredential,
+    scheduleRetryOnOutage: boolean,
+  ) => Effect.Effect<void, NativeChatSessionError> = Effect.fn(
+    "NativeChatSession.connectWebSocketForActive",
+  )(function* (
+    slot: EnvironmentSlot,
+    credential: ActiveCredential,
+    scheduleRetryOnOutage: boolean,
+  ) {
+    const ticketResult = yield* options.transport
+      .issueWebSocketTicket(slot.target, credential.accessToken, credential.keyPair)
+      .pipe(Effect.result);
+    if (ticketResult._tag === "Failure") {
+      return yield* applyClassification(
+        slot,
+        classifyTransportFailure(ticketResult.failure),
+        scheduleRetryOnOutage,
+      );
+    }
+    const wsResult = yield* options.transport
+      .connectWebSocket(slot.target, ticketResult.success, credential.keyPair)
+      .pipe(Effect.result);
+    if (wsResult._tag === "Failure") {
+      return yield* applyClassification(
+        slot,
+        classifyTransportFailure(wsResult.failure),
+        scheduleRetryOnOutage,
+      );
+    }
+    const ws = wsResult.success;
+    const previousWs = slot.activeWs;
+    const previousWatcher = slot.wsWatcherFiber;
+    slot.wsWatcherFiber = Option.none();
+    yield* cancelFiber(previousWatcher);
+
+    slot.activeWs = Option.some({ generation: credential.generation, ws });
+    const subscribeResult = yield* resubscribeThreads(slot, ws).pipe(Effect.result);
+    if (subscribeResult._tag === "Failure") {
+      slot.activeWs = Option.none();
+      yield* ws.close(1011, "resubscribe failed");
+      return yield* applyClassification(
+        slot,
+        classifyTransportFailure(subscribeResult.failure),
+        scheduleRetryOnOutage,
+      );
+    }
+    if (Option.isSome(previousWs)) {
+      yield* previousWs.value.ws.close(1000, "superseded generation");
+    }
+    const watcher = yield* ws.awaitClose.pipe(
+      Effect.flatMap((info) => handleWsClose(slot, credential.generation, ws, info)),
+      Effect.forkIn(managerScope),
+    );
+    slot.wsWatcherFiber = Option.some(watcher);
+    slot.outageAttempt = 0;
+    yield* SubscriptionRef.set(slot.stateRef, {
+      phase: "connected",
+      generation: credential.generation,
+      sessionId: credential.sessionId,
+      activeThreads: [...slot.activeThreads],
+    });
+    yield* scheduleNextMaintenance(slot);
+  });
+
+  // Atomic generation-checked <8h silent re-pair (steps 1-8).
+  const performSilentRePair: (
+    slot: EnvironmentSlot,
+    scheduleRetryOnOutage: boolean,
+  ) => Effect.Effect<NativeChatEnvironmentSnapshot, NativeChatSessionError> = Effect.fn(
+    "NativeChatSession.performSilentRePair",
+  )(function* (slot: EnvironmentSlot, scheduleRetryOnOutage: boolean) {
+    const startedSignOutEpoch = globalSignOutEpoch;
+    const startedWipeEpoch = slot.wipeEpoch;
+
+    // Step 1: Acquire per-Environment swap lock, cancel/fence any in-flight gen-N renewal.
+    yield* slot.swapLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (signedOut || globalSignOutEpoch !== startedSignOutEpoch) {
+          return yield* new NativeChatSessionError({
+            reason: "signed-out",
+            environmentId: slot.target.environmentId,
+          });
+        }
+        slot.renewalFence += 1;
+        const renewal = slot.inFlightRenewal;
+        slot.inFlightRenewal = Option.none();
+        yield* cancelFiberNonBlocking(renewal);
+        const currentGen = slot.credentialGeneration;
+        yield* SubscriptionRef.set(
+          slot.stateRef,
+          currentGen > 0
+            ? {
+                phase: "re-pairing",
+                generation: currentGen,
+                activeThreads: [...slot.activeThreads],
+              }
+            : { phase: "pairing", generation: currentGen },
+        );
+      }),
+    );
+
+    const swapWork = Effect.gen(function* () {
+      // Step 2: Request fresh single-scope lazurio-native-chat-pairing token from AuthClient.
+      const tokenResult = yield* options.auth.nativeChatPairingToken.pipe(Effect.result);
+      if (tokenResult._tag === "Failure") {
+        return yield* applyClassification(
+          slot,
+          classifyAuthFailure(tokenResult.failure),
+          scheduleRetryOnOutage,
+        );
+      }
+
+      // Step 3: POST /.lazurio/native/chat/pairing over helper-backed tailnet transport.
+      const pairResult = yield* options.transport
+        .pair(slot.target, tokenResult.success)
+        .pipe(Effect.result);
+      if (pairResult._tag === "Failure") {
+        return yield* applyClassification(
+          slot,
+          classifyTransportFailure(pairResult.failure),
+          scheduleRetryOnOutage,
+        );
+      }
+
+      // Step 4: Generate fresh ES256 DPoP keypair and exchange bootstrap credential.
+      const nextKeyPair = yield* generateDpopKeyPair().pipe(
+        Effect.mapError(
+          (error) =>
+            new NativeChatSessionError({
+              reason: "outage",
+              environmentId: slot.target.environmentId,
+              detail: error.message,
+            }),
+        ),
+      );
+
+      let keyCommitted = false;
+      return yield* Effect.gen(function* () {
+        const grantResult = yield* options.transport
+          .exchangeBootstrap(slot.target, pairResult.success, nextKeyPair)
+          .pipe(Effect.result);
+        if (grantResult._tag === "Failure") {
+          nextKeyPair.destroy();
+          return yield* applyClassification(
+            slot,
+            classifyTransportFailure(grantResult.failure),
+            scheduleRetryOnOutage,
+          );
+        }
+        const grant = grantResult.success;
+
+        // Step 5: Atomically persist generation N+1 and commit under swapLock, honoring sign-out fence.
+        const committed = yield* slot.swapLock.withPermits(1)(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (
+                signedOut ||
+                globalSignOutEpoch !== startedSignOutEpoch ||
+                slot.wipeEpoch !== startedWipeEpoch
+              ) {
+                return { _tag: "Aborted" as const };
+              }
+              const nextGeneration = slot.credentialGeneration + 1;
+              const nextCredential: ActiveCredential = {
+                generation: nextGeneration,
+                sessionId: grant.sessionId,
+                accessToken: grant.accessToken,
+                refreshToken: grant.refreshToken,
+                accessTokenExpiresAtMs: grant.accessTokenExpiresAtMs,
+                sessionExpiresAtMs: grant.sessionExpiresAtMs,
+                keyPair: nextKeyPair,
+              };
+              const persisted = yield* persistCredential(slot, nextCredential).pipe(Effect.result);
+              if (persisted._tag === "Failure") {
+                return { _tag: "PersistFailed" as const, error: persisted.failure, nextCredential };
+              }
+              const superseded = slot.activeCredential;
+              slot.credentialGeneration = nextGeneration;
+              slot.renewalFence += 1;
+              slot.activeCredential = Option.some(nextCredential);
+              keyCommitted = true;
+              slot.lastObservedWallMs = yield* nowMs;
+              return { _tag: "Committed" as const, nextCredential, superseded };
+            }),
+          ),
+        );
+
+        if (committed._tag === "Aborted") {
+          yield* revokeSuperseded(slot, {
+            generation: slot.credentialGeneration + 1,
+            sessionId: grant.sessionId,
+            accessToken: grant.accessToken,
+            refreshToken: grant.refreshToken,
+            accessTokenExpiresAtMs: grant.accessTokenExpiresAtMs,
+            sessionExpiresAtMs: grant.sessionExpiresAtMs,
+            keyPair: nextKeyPair,
+          });
+          return yield* new NativeChatSessionError({
+            reason: "signed-out",
+            environmentId: slot.target.environmentId,
+          });
+        }
+
+        if (committed._tag === "PersistFailed") {
+          // Partial swap failure: revoke orphan candidate session, destroy candidate key, keep gen N intact.
+          yield* revokeSuperseded(slot, committed.nextCredential);
+          return yield* committed.error;
+        }
+
+        // Step 6: Reconnect Chat WS over helper-backed tailnet transport using generation N+1,
+        // resubscribing active threads.
+        const wsConnectResult = yield* connectWebSocketForActive(
+          slot,
+          committed.nextCredential,
+          scheduleRetryOnOutage,
+        ).pipe(Effect.result);
+
+        // Step 7: Explicitly revoke superseded generation N server session and destroy old key material.
+        if (Option.isSome(committed.superseded)) {
+          yield* revokeSuperseded(slot, committed.superseded.value);
+        }
+
+        if (wsConnectResult._tag === "Failure") {
+          return yield* wsConnectResult.failure;
+        }
+
+        return yield* snapshotOf(slot);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (!keyCommitted) nextKeyPair.destroy();
+          }),
+        ),
+      );
+    });
+
+    const fiber = yield* Effect.forkChild(swapWork);
+    slot.inFlightSwap = Option.some(fiber);
+    return yield* Fiber.join(fiber).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (Option.isSome(slot.inFlightSwap) && slot.inFlightSwap.value === fiber) {
+            slot.inFlightSwap = Option.none();
+          }
+        }),
+      ),
+    );
+  });
+
+  // Serialized, generation-checked DPoP access-token renewal (Step 8 discards stale responses).
+  const performAccessTokenRenewal: (slot: EnvironmentSlot) => Effect.Effect<boolean> = Effect.fn(
+    "NativeChatSession.performAccessTokenRenewal",
+  )(function* (slot: EnvironmentSlot) {
+    const started = yield* slot.swapLock.withPermits(1)(
+      Effect.sync(() => {
+        if (Option.isNone(slot.activeCredential) || signedOut) return Option.none();
+        return Option.some({
+          credential: slot.activeCredential.value,
+          generation: slot.activeCredential.value.generation,
+          fence: slot.renewalFence,
+          signOutEpoch: globalSignOutEpoch,
+          wipeEpoch: slot.wipeEpoch,
+        });
+      }),
+    );
+    if (Option.isNone(started)) {
+      return false;
+    }
+    const snapshot = started.value;
+    const renewalWork = Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const renewed = yield* restore(
+          options.transport.renewAccessToken(
+            slot.target,
+            snapshot.credential.refreshToken,
+            snapshot.credential.sessionId,
+            snapshot.credential.keyPair,
+          ),
+        ).pipe(Effect.result);
+
+        if (renewed._tag === "Failure") {
+          const isStale = yield* slot.swapLock.withPermits(1)(
+            Effect.sync(
+              () =>
+                slot.credentialGeneration !== snapshot.generation ||
+                slot.renewalFence !== snapshot.fence ||
+                globalSignOutEpoch !== snapshot.signOutEpoch ||
+                slot.wipeEpoch !== snapshot.wipeEpoch,
+            ),
+          );
+          if (isStale) {
+            slot.staleRenewalsDiscarded += 1;
+            options.onStaleRenewalDiscarded?.(slot.target.environmentId, snapshot.generation);
+            return false;
+          }
+          const classification = classifyTransportFailure(renewed.failure);
+          if (classification.kind === "hard-refusal" && classification.reason === "unauthorized") {
+            // Renewal refused with 401 (e.g. lease revoked or ceiling reached): tear down WS and
+            // attempt silent re-pair, which immediately wipes on 401/403.
+            yield* closeActiveWs(slot, WS_CLOSE_UNAUTHORIZED, "renewal unauthorized");
+            yield* performSilentRePair(slot, true).pipe(Effect.ignore);
+            return false;
+          }
+          yield* applyClassification(slot, classification, true).pipe(Effect.ignore);
+          return false;
+        }
+
+        const applied = yield* slot.swapLock.withPermits(1)(
+          Effect.gen(function* () {
+            // Step 8: Discard any stale renewal completing for generation <= N or after sign-out.
+            if (
+              signedOut ||
+              slot.credentialGeneration !== snapshot.generation ||
+              slot.renewalFence !== snapshot.fence ||
+              globalSignOutEpoch !== snapshot.signOutEpoch ||
+              slot.wipeEpoch !== snapshot.wipeEpoch ||
+              Option.isNone(slot.activeCredential) ||
+              slot.activeCredential.value.generation !== snapshot.generation
+            ) {
+              slot.staleRenewalsDiscarded += 1;
+              options.onStaleRenewalDiscarded?.(slot.target.environmentId, snapshot.generation);
+              return false;
+            }
+            const updated: ActiveCredential = {
+              ...slot.activeCredential.value,
+              sessionId: renewed.success.sessionId,
+              accessToken: renewed.success.accessToken,
+              refreshToken: renewed.success.refreshToken,
+              accessTokenExpiresAtMs: renewed.success.accessTokenExpiresAtMs,
+              sessionExpiresAtMs: renewed.success.sessionExpiresAtMs,
+            };
+            const saved = yield* persistCredential(slot, updated).pipe(Effect.result);
+            if (saved._tag === "Failure") return false;
+            slot.activeCredential = Option.some(updated);
+            slot.lastObservedWallMs = yield* nowMs;
+            return true;
+          }),
+        );
+        if (applied) {
+          yield* scheduleNextMaintenance(slot);
+        }
+        return applied;
+      }),
+    );
+
+    const fiber = yield* Effect.forkChild(renewalWork);
+    slot.inFlightRenewal = Option.some(fiber);
+    return yield* Fiber.await(fiber).pipe(
+      Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : false)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (Option.isSome(slot.inFlightRenewal) && slot.inFlightRenewal.value === fiber) {
+            slot.inFlightRenewal = Option.none();
+          }
+        }),
+      ),
+    );
+  });
+
+  const createSlot = Effect.fn("NativeChatSession.createSlot")(function* (
+    target: EnvironmentChatTarget,
+  ) {
+    const existing = slots.get(target.environmentId);
+    if (existing !== undefined) {
+      return yield* new NativeChatSessionError({
+        reason: "duplicate-environment",
+        environmentId: target.environmentId,
+      });
+    }
+    for (const candidate of slots.values()) {
+      if (
+        candidate.target.chatOrigin === target.chatOrigin ||
+        candidate.target.launchpadOrigin === target.launchpadOrigin
+      ) {
+        return yield* new NativeChatSessionError({
+          reason: "duplicate-environment",
+          environmentId: target.environmentId,
+          detail: "an Environment with the same origin is already registered",
+        });
+      }
+    }
+    const swapLock = yield* Semaphore.make(1);
+    const stateRef = yield* SubscriptionRef.make<NativeChatState>({ phase: "idle" });
+    const slot: EnvironmentSlot = {
+      target,
+      sessionPath: sessionFilePath(path, options.storageDir, target.environmentId),
+      swapLock,
+      stateRef,
+      activeThreads: new Set(),
+      credentialGeneration: 0,
+      renewalFence: 0,
+      wipeEpoch: 0,
+      outageAttempt: 0,
+      lastObservedWallMs: yield* nowMs,
+      activeCredential: Option.none(),
+      activeWs: Option.none(),
+      inFlightRenewal: Option.none(),
+      inFlightSwap: Option.none(),
+      schedulerFiber: Option.none(),
+      wsWatcherFiber: Option.none(),
+      staleRenewalsDiscarded: 0,
+      revokedSessions: [],
+    };
+    slots.set(target.environmentId, slot);
+    return slot;
+  });
+
+  const handleSignOut = Effect.gen(function* () {
+    signedOut = true;
+    globalSignOutEpoch += 1;
+    yield* Effect.forEach(
+      [...slots.values()],
+      (slot) => wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "signed-out" }),
+      { concurrency: "unbounded" },
+    );
+  }).pipe(Effect.withSpan("NativeChatSession.handleSignOut"));
+
+  // React to AuthClient sign-out events automatically across all Environments.
+  let observedAuthState = yield* options.auth.state;
+  yield* options.auth.changes.pipe(
+    Stream.runForEach((nextState) =>
+      Effect.suspend(() => {
+        const previous = observedAuthState;
+        observedAuthState = nextState;
+        if (nextState === "signedOut") {
+          signedOut = true;
+          return previous === "signedIn" ? handleSignOut : Effect.void;
+        }
+        signedOut = false;
+        return Effect.void;
+      }),
+    ),
+    Effect.forkIn(managerScope),
+  );
+
+  // Clean up all active sockets, timers and in-memory keys when the manager scope closes.
+  yield* Scope.addFinalizer(
+    managerScope,
+    Effect.suspend(() =>
+      Effect.forEach(
+        [...slots.values()],
+        (slot) =>
+          Effect.gen(function* () {
+            yield* cancelFiber(slot.schedulerFiber);
+            yield* cancelFiberNonBlocking(slot.inFlightRenewal);
+            yield* cancelFiberNonBlocking(slot.inFlightSwap);
+            yield* closeActiveWs(slot, 1000, "manager closed");
+            if (Option.isSome(slot.activeCredential)) {
+              slot.activeCredential.value.keyPair.destroy();
+            }
+          }),
+        { concurrency: "unbounded" },
+      ),
+    ),
+  );
+
+  const registerEnvironment = Effect.fn("NativeChatSession.registerEnvironment")(function* (
+    target: EnvironmentChatTarget,
+  ) {
+    yield* createSlot(target);
+  });
+
+  const connect = Effect.fn("NativeChatSession.connect")(function* (target: EnvironmentChatTarget) {
+    const existing = slots.get(target.environmentId);
+    let slot: EnvironmentSlot;
+    if (existing !== undefined) {
+      if (
+        existing.target.launchpadOrigin !== target.launchpadOrigin ||
+        existing.target.chatOrigin !== target.chatOrigin
+      ) {
+        return yield* new NativeChatSessionError({
+          reason: "duplicate-environment",
+          environmentId: target.environmentId,
+          detail: "duplicate Environment entry with conflicting origins",
+        });
+      }
+      slot = existing;
+      const currentState = yield* SubscriptionRef.get(slot.stateRef);
+      if (currentState.phase === "connected" && Option.isSome(slot.activeWs)) {
+        return yield* snapshotOf(slot);
+      }
+    } else {
+      slot = yield* createSlot(target);
+    }
+
+    if (signedOut) {
+      yield* wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "signed-out" });
+      return yield* new NativeChatSessionError({
+        reason: "signed-out",
+        environmentId: target.environmentId,
+      });
+    }
+
+    // Attempt to restore a sealed persisted session if still well inside its <8h lifetime.
+    if (Option.isNone(slot.activeCredential)) {
+      const loaded = yield* loadPersistedCredential(slot);
+      if (Option.isSome(loaded)) {
+        const currentMs = yield* nowMs;
+        const candidate = loaded.value;
+        slot.credentialGeneration = Math.max(slot.credentialGeneration, candidate.generation);
+        if (
+          currentMs < candidate.sessionExpiresAtMs - rePairLeadMs &&
+          candidate.sessionExpiresAtMs - currentMs <= MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS
+        ) {
+          slot.activeCredential = Option.some(candidate);
+          slot.lastObservedWallMs = currentMs;
+          const wsResult = yield* connectWebSocketForActive(slot, candidate, false).pipe(
+            Effect.result,
+          );
+          if (wsResult._tag === "Success") {
+            return yield* snapshotOf(slot);
+          }
+          // If the restored credential was refused with 403/409, do not re-pair in a loop.
+          const afterState = yield* SubscriptionRef.get(slot.stateRef);
+          if (afterState.phase === "refused" && afterState.reason !== "unauthorized") {
+            return yield* wsResult.failure;
+          }
+          // Otherwise fall through to a fresh silent re-pair.
+          if (Option.isSome(slot.activeCredential)) {
+            slot.activeCredential.value.keyPair.destroy();
+            slot.activeCredential = Option.none();
+          }
+        } else {
+          // Restored session expired while offline/asleep: destroy key and re-pair cleanly.
+          candidate.keyPair.destroy();
+        }
+      }
+    }
+
+    return yield* performSilentRePair(slot, true);
+  });
+
+  const silentRePair = Effect.fn("NativeChatSession.silentRePair")(function* (
+    environmentId: string,
+  ) {
+    const slot = yield* requireSlot(environmentId);
+    return yield* performSilentRePair(slot, true);
+  });
+
+  const renewAccessToken = Effect.fn("NativeChatSession.renewAccessToken")(function* (
+    environmentId: string,
+  ) {
+    const slot = yield* requireSlot(environmentId);
+    return yield* performAccessTokenRenewal(slot);
+  });
+
+  const subscribeThread = Effect.fn("NativeChatSession.subscribeThread")(function* (
+    environmentId: string,
+    threadId: string,
+  ) {
+    const slot = yield* requireSlot(environmentId);
+    slot.activeThreads.add(threadId);
+    if (Option.isSome(slot.activeWs)) {
+      const encoded = encodeThreadSubscribeFrame({ type: "subscribe", threadId });
+      if (Option.isSome(encoded)) {
+        yield* slot.activeWs.value.ws.send(encoded.value).pipe(
+          Effect.mapError(
+            (error) =>
+              new NativeChatSessionError({
+                reason: "outage",
+                environmentId,
+                detail: error.message,
+              }),
+          ),
+        );
+      }
+      const currentState = yield* SubscriptionRef.get(slot.stateRef);
+      if (currentState.phase === "connected") {
+        yield* SubscriptionRef.set(slot.stateRef, {
+          ...currentState,
+          activeThreads: [...slot.activeThreads],
+        });
+      }
+    }
+  });
+
+  const sendThreadMessage = Effect.fn("NativeChatSession.sendThreadMessage")(function* (
+    environmentId: string,
+    threadId: string,
+    payload: string,
+  ) {
+    const slot = yield* requireSlot(environmentId);
+    if (Option.isNone(slot.activeWs)) {
+      return yield* new NativeChatSessionError({ reason: "not-connected", environmentId });
+    }
+    const encoded = encodeThreadMessageFrame({ type: "message", threadId, payload });
+    if (Option.isNone(encoded)) {
+      return yield* new NativeChatSessionError({ reason: "outage", environmentId });
+    }
+    yield* slot.activeWs.value.ws.send(encoded.value).pipe(
+      Effect.mapError(
+        (error) =>
+          new NativeChatSessionError({
+            reason: "outage",
+            environmentId,
+            detail: error.message,
+          }),
+      ),
+    );
+  });
+
+  const disconnect = Effect.fn("NativeChatSession.disconnect")(function* (environmentId: string) {
+    const slot = yield* requireSlot(environmentId);
+    const active = slot.activeCredential;
+    yield* wipeSlotCredentials(slot, { phase: "idle" });
+    if (Option.isSome(active)) {
+      active.value.keyPair.destroy();
+    }
+  });
+
+  const handleSystemWake = Effect.fn("NativeChatSession.handleSystemWake")(function* (
+    environmentId: string,
+  ) {
+    const slot = yield* requireSlot(environmentId);
+    if (Option.isNone(slot.activeCredential)) return;
+    const credential = slot.activeCredential.value;
+    const currentMs = yield* nowMs;
+    const backwardJump = currentMs < slot.lastObservedWallMs - CLOCK_BACKWARD_TOLERANCE_MS;
+    const unboundedRemaining =
+      credential.sessionExpiresAtMs - currentMs > MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS;
+    const pastRePairWindow = currentMs >= credential.sessionExpiresAtMs - rePairLeadMs;
+    if (backwardJump || unboundedRemaining || pastRePairWindow) {
+      yield* performSilentRePair(slot, true).pipe(Effect.ignore);
+      return;
+    }
+    slot.lastObservedWallMs = Math.max(slot.lastObservedWallMs, currentMs);
+    if (currentMs >= credential.accessTokenExpiresAtMs - renewLeadMs) {
+      yield* performAccessTokenRenewal(slot).pipe(Effect.ignore);
+      return;
+    }
+    yield* scheduleNextMaintenance(slot);
+  });
+
+  const snapshot = Effect.fn("NativeChatSession.snapshot")(function* (environmentId: string) {
+    const slot = yield* requireSlot(environmentId);
+    return yield* snapshotOf(slot);
+  });
+
+  const listSnapshots = Effect.suspend(() => Effect.forEach([...slots.values()], snapshotOf));
+
+  const changes = Effect.fn("NativeChatSession.changes")(function* (environmentId: string) {
+    const slot = yield* requireSlot(environmentId);
+    return SubscriptionRef.changes(slot.stateRef);
+  });
+
+  const diagnostics = Effect.fn("NativeChatSession.diagnostics")(function* (environmentId: string) {
+    const slot = yield* requireSlot(environmentId);
+    return {
+      credentialGeneration: slot.credentialGeneration,
+      staleRenewalsDiscarded: slot.staleRenewalsDiscarded,
+      revokedSessions: [...slot.revokedSessions],
+      activeKeyDestroyed: Option.match(slot.activeCredential, {
+        onNone: () => undefined,
+        onSome: (credential) => credential.keyPair.isDestroyed(),
+      }),
+    };
+  });
+
+  return {
+    registerEnvironment,
+    connect,
+    silentRePair,
+    renewAccessToken,
+    subscribeThread,
+    sendThreadMessage,
+    disconnect,
+    handleSystemWake,
+    handleSignOut,
+    snapshot,
+    listSnapshots,
+    changes,
+    diagnostics,
+  } satisfies NativeChatSessionShape;
+});

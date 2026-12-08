@@ -18,6 +18,7 @@ import type { EnvironmentNames } from "../shared/environmentName.ts";
 import {
   AuthUnreachableError,
   HandOverError,
+  NativeChatPairingAuthError,
   SignedOutError,
   SignOutError,
   type AuthClientShape,
@@ -66,6 +67,9 @@ const fakeAuth = (initial: AuthState) =>
         yield* SubscriptionRef.set(state, "signedIn");
       }),
       networks: Effect.succeed([]),
+      nativeChatPairingToken: Effect.fail(
+        new NativeChatPairingAuthError({ reason: "scope-not-granted" }),
+      ),
       signOut: Effect.gen(function* () {
         calls.signOut += 1;
         yield* SubscriptionRef.set(state, "signedOut");

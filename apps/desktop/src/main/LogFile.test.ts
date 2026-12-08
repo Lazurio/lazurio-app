@@ -18,6 +18,7 @@ describe("LogFile.redact", () => {
       "GET /callback/abc?code=0f9c-secret-code&state=s1t2a3t4e5&session_state=xyz&iss=https%3A%2F%2Fauth",
       `{"handOver":"${handOver}","expiresIn":60}`,
       `refresh_token=${"r".repeat(20)}`,
+      `wss://t3code.spike-env.example.lazurio.io/ws?wsTicket=short-ticket-123&dpop=proof-abc`,
       `a value ${"Zz09_-".repeat(8)} alone`,
     ];
     for (const line of lines) {
@@ -27,6 +28,8 @@ describe("LogFile.redact", () => {
       assert.notInclude(clean, "0f9c-secret-code", line);
       assert.notInclude(clean, "s1t2a3t4e5", line);
       assert.notInclude(clean, "r".repeat(20), line);
+      assert.notInclude(clean, "short-ticket-123", line);
+      assert.notInclude(clean, "proof-abc", line);
       assert.notInclude(clean, "Zz09_-".repeat(8), line);
       assert.include(clean, "redacted", line);
     }

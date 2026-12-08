@@ -37,6 +37,9 @@ export const DEVICE_ENTRY_SCOPE = "lazurio-device-entry";
 // The optional scope whose access token Lazurio Auth takes for the person's network directory
 // (Auth, docs/network-directory-read.md).
 export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
+// The optional scope whose access token Lazurio Auth issues for native Chat pairing with an
+// Environment's Launchpad. Kept strictly in the main process.
+export const NATIVE_CHAT_PAIRING_SCOPE = "lazurio-native-chat-pairing";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
 const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
@@ -167,6 +170,21 @@ export class NetworkDirectoryError extends Schema.TaggedError<NetworkDirectoryEr
   }
 }
 
+export class NativeChatPairingAuthError extends Schema.TaggedError<NativeChatPairingAuthError>()(
+  "NativeChatPairingAuthError",
+  {
+    // scope-not-granted: the session or refreshed token lacks lazurio-native-chat-pairing and
+    // its single audience; then Auth's 401, 503 or any other refusal.
+    reason: Schema.Literals(["scope-not-granted", "unauthorized", "unavailable", "unexpected"]),
+    status: Schema.optional(Schema.Number),
+  },
+) {
+  override get message(): string {
+    const status = this.status === undefined ? "" : ` (HTTP ${this.status})`;
+    return `native chat pairing auth: ${this.reason}${status}`;
+  }
+}
+
 // One network of the person's directory as Auth answers it: its name, its control server and,
 // when Auth knows them all, the DNS suffixes of the person's Organizations it serves, or, for a
 // personal network, of the person's own Personal Environments in it.
@@ -199,8 +217,9 @@ export interface AuthClientOptions {
   readonly openBrowser: (address: string) => Effect.Effect<void, SignInError>;
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
-  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
-  // lazurio-network-directory, each read then refreshing for exactly its own.
+  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry,
+  // lazurio-network-directory and lazurio-native-chat-pairing, each read then refreshing for
+  // exactly its own.
   readonly scopes?: ReadonlyArray<string>;
   readonly signInTimeout?: Duration.Input;
 }
@@ -226,6 +245,13 @@ export interface AuthClientShape {
   readonly networks: Effect.Effect<
     ReadonlyArray<DirectoryNetwork>,
     NetworkDirectoryError | SignedOutError | AuthUnreachableError
+  >;
+  // Refreshes a single-scope access token for native Chat pairing, kept strictly in the main
+  // process. Fails with NativeChatPairingAuthError ("scope-not-granted") when a pre-existing
+  // session lacks the scope.
+  readonly nativeChatPairingToken: Effect.Effect<
+    Redacted.Redacted<string>,
+    NativeChatPairingAuthError | SignedOutError | AuthUnreachableError
   >;
 }
 
@@ -447,7 +473,11 @@ export const layer = (options: AuthClientOptions) =>
       const http = yield* HttpClient.HttpClient;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const requestedScopes = options.scopes ?? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const requestedScopes = options.scopes ?? [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        NATIVE_CHAT_PAIRING_SCOPE,
+      ];
       const signInTimeout = Duration.fromInputUnsafe(
         options.signInTimeout ?? DEFAULT_SIGN_IN_TIMEOUT,
       );
@@ -984,6 +1014,36 @@ export const layer = (options: AuthClientOptions) =>
             ),
           ];
         }).pipe(Effect.withSpan("AuthClient.networks")),
+        nativeChatPairingToken: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {
+            return yield* new NativeChatPairingAuthError({ reason: "scope-not-granted" });
+          }
+          const token = yield* lock.withPermits(1)(
+            Effect.gen(function* () {
+              if (Option.isNone(session)) return yield* new SignedOutError();
+              if (!scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {
+                return Option.none<Redacted.Redacted<string>>();
+              }
+              const scoped = yield* refresh(session.value, NATIVE_CHAT_PAIRING_SCOPE);
+              const grantedScopes = scopesOf(scoped.scope ?? "");
+              return grantedScopes.size === 1 &&
+                grantedScopes.has(NATIVE_CHAT_PAIRING_SCOPE) &&
+                scoped.audiences.length === 1 &&
+                scoped.audiences[0] === NATIVE_CHAT_PAIRING_SCOPE
+                ? Option.some(
+                    Redacted.make(Redacted.value(scoped.token), {
+                      label: "nativeChatPairingToken",
+                    }),
+                  )
+                : Option.none<Redacted.Redacted<string>>();
+            }),
+          );
+          if (Option.isNone(token)) {
+            return yield* new NativeChatPairingAuthError({ reason: "scope-not-granted" });
+          }
+          return token.value;
+        }).pipe(Effect.withSpan("AuthClient.nativeChatPairingToken")),
       });
     }),
   );
