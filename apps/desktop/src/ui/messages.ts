@@ -812,7 +812,7 @@ const cs: Text = {
       skipped: "Některé sítě chybí",
       empty: "Žádná síť",
       notSetUp: "Síť není nastavená",
-      version: "Verze {version}",
+      version: "Lazurio App {version}",
       install: "Aktualizovat",
     },
     bubble: {
@@ -828,10 +828,10 @@ const cs: Text = {
       whatToDo: "Co dělat",
       updateTitle: "Aktualizace",
       updateAdministrator:
-        "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
-      updateFailed: "Verze {version} se nenainstalovala.",
-      updateReady: "Verze {version} se nainstaluje, až aplikaci ukončíte.",
-      updateReadyAtStart: `Verze {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
+        "Lazurio App {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
+      updateFailed: "Lazurio App {version} se nenainstalovala.",
+      updateReady: "Lazurio App {version} se nainstaluje, až aplikaci ukončíte.",
+      updateReadyAtStart: `Lazurio App {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
     },
     apps: {
       apps: "Aplikace",
@@ -1240,7 +1240,7 @@ const en: Text = {
       skipped: "Some networks missing",
       empty: "No network",
       notSetUp: "No network set up",
-      version: "Version {version}",
+      version: "Lazurio App {version}",
       install: "Update",
     },
     bubble: {
@@ -1256,10 +1256,10 @@ const en: Text = {
       whatToDo: "What to do",
       updateTitle: "Update",
       updateAdministrator:
-        "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
-      updateFailed: "Version {version} did not install.",
-      updateReady: "Version {version} installs when you quit the app.",
-      updateReadyAtStart: `Version {version} installs the next time ${APP_NAME} starts.`,
+        "Lazurio App {version} is waiting to install: on this Mac an administrator has to allow it.",
+      updateFailed: "Lazurio App {version} did not install.",
+      updateReady: "Lazurio App {version} installs when you quit the app.",
+      updateReadyAtStart: `Lazurio App {version} installs the next time ${APP_NAME} starts.`,
     },
     apps: {
       apps: "Apps",
