@@ -64,10 +64,7 @@ describe("Lazurio App GEN4's label after an update that could not install", () =
     const bar = await localPage(app, "view=tabs");
     const update = bar.locator('[data-strip-label="update"][data-update-reason="administrator"]');
     await update.waitFor();
-    assert.match(
-      await update.locator(".tabs__state").innerText(),
-      /Version 99\.0\.0|Verze 99\.0\.0/u,
-    );
+    assert.match(await update.locator(".tabs__state").innerText(), /Lazurio App 99\.0\.0/u);
     // An unpackaged app never has an update ready: no Update, only "?" with the sentence and the
     // way to the app's status.
     assert.strictEqual(await update.locator('[data-action="update-install"]').count(), 0);
@@ -80,7 +77,7 @@ describe("Lazurio App GEN4's label after an update that could not install", () =
     const bubble = bar.locator("[data-status-bubble]");
     assert.match(
       await bubble.locator('[data-bubble-item="update"]').innerText(),
-      /Version 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Verze 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
+      /Lazurio App 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Lazurio App 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
     );
     await bubble.locator('[data-action="status-show"]').click();
     await expect.poll(columnVisible).toBe(true);
