@@ -8,6 +8,7 @@ import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -62,6 +63,7 @@ import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
+import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
 import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
@@ -77,6 +79,7 @@ import * as Tray from "./Tray.ts";
 import * as Updates from "./Updates.ts";
 import * as UpdatesIpc from "./UpdatesIpc.ts";
 import * as WindowIpc from "./WindowIpc.ts";
+import * as WindowSignIn from "./WindowSignIn.ts";
 import * as MacLoginItem from "./MacLoginItem.ts";
 
 // Lazurio App GEN4 (decision 0248): the main process. It serves the app's own windows, guards
@@ -825,6 +828,24 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // The window's partition, whose sign-in the app hands over (WindowSignIn.ts) and whose cookies go
+  // with the app's sign-out, and Lazurio Auth's origin.
+  const windowFetch: WindowSignIn.PartitionFetch = (url, init) =>
+    Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init);
+  const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
+  const windowPartition = () => Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
+  const windowStorage: WindowSignIn.WindowPartition = {
+    clearCookies: () => windowPartition().clearStorageData({ storages: ["cookies"] }),
+    cookiesLeft: () =>
+      windowPartition()
+        .cookies.get({})
+        .then((cookies) => cookies.length),
+    clearAll: () => windowPartition().clearStorageData(),
+  };
+  const signOutPendingPath = path.join(
+    Electron.app.getPath("userData"),
+    WindowSignIn.SIGN_OUT_PENDING_FILE,
+  );
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
@@ -1105,6 +1126,9 @@ const program = Effect.gen(function* () {
   let account = yield* auth.state;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
+  // Set when Lazurio Auth refused to hand the app's sign-in to the window (401), until a hand-over
+  // succeeds: the strip's label offers the sign-in (the coordinator of Lazurio App, 5. 12.).
+  let windowSignInRefused = false;
   // Why the latest read of the person's networks was not taken, and which networks of the latest
   // read are routed by their control server's suffix or left out.
   let networksProblem: NetworksProblem | null = null;
@@ -1117,7 +1141,12 @@ const program = Effect.gen(function* () {
     tailnets: tailnets.current(),
     networkMissing: joining.networkMissing,
     tailnetSource: joining.source,
-    account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
+    account:
+      account === "signedOut"
+        ? "signed-out"
+        : needsSignIn || windowSignInRefused
+          ? "needs-sign-in"
+          : "signed-in",
     networksProblem,
     networksByControlServer,
     networksSkipped,
@@ -1192,6 +1221,88 @@ const program = Effect.gen(function* () {
   // directory to read the person's networks again (NetworkDirectory.entersOverview).
   const overviewEntered = yield* Queue.sliding<void>(1);
   let frontPage: string | undefined;
+  const settleWindowSignIn = (outcome: WindowSignIn.Outcome) =>
+    Effect.sync(() => {
+      if (outcome !== "refused" && outcome !== "handed") return;
+      windowSignInRefused = outcome === "refused";
+      broadcastStatus();
+    });
+  // A visit of Lazurio Auth's sign-in in the window, while the app is signed in and the window has
+  // no cookie of its session, waits for one hand-over and then goes on (WindowSignIn.isSignInVisit).
+  const signInVisitServices = yield* Effect.context<never>();
+  // Auth's authorization endpoint, once its discovery answered.
+  let authorizationEndpoint: string | undefined;
+  yield* auth.authorizationEndpoint.pipe(
+    Effect.tap((found) =>
+      Effect.sync(() => {
+        authorizationEndpoint = Option.getOrUndefined(found);
+      }),
+    ),
+    Effect.repeat({
+      schedule: Schedule.spaced(Duration.minutes(1)),
+      until: (found) => Option.isSome(found),
+    }),
+    Effect.forkScoped,
+  );
+  windowPartition().webRequest.onBeforeRequest(
+    { urls: [`${authOrigin}/*`] },
+    (details, callback) => {
+      if (
+        account !== "signedIn" ||
+        windowSignInRefused ||
+        authorizationEndpoint === undefined ||
+        !WindowSignIn.isSignInVisit(details, authorizationEndpoint)
+      ) {
+        callback({});
+        return;
+      }
+      Effect.runForkWith(signInVisitServices)(
+        Effect.gen(function* () {
+          const identity = yield* Effect.tryPromise({
+            try: () =>
+              windowPartition().cookies.get({
+                domain: new URL(authOrigin).hostname,
+                name: "KEYCLOAK_IDENTITY",
+              }),
+            catch: () => "not read" as const,
+          }).pipe(Effect.orElseSucceed(() => []));
+          if (identity.length > 0) return;
+          yield* Effect.logInfo(
+            "auth: the window visits Lazurio Auth's sign-in, so it takes the app's",
+          );
+          yield* WindowSignIn.handOver(auth, windowFetch).pipe(Effect.flatMap(settleWindowSignIn));
+        }).pipe(Effect.ensuring(Effect.sync(() => callback({})))),
+      );
+    },
+  );
+  // After a sign-in, the window takes it too, and a page that waits at Lazurio Auth's sign-in
+  // goes to the window's first page; a sign-out takes every cookie out of the window.
+  yield* auth.changes.pipe(
+    Stream.drop(1),
+    Stream.runForEach((state) =>
+      Effect.gen(function* () {
+        if (state !== "signedIn") {
+          yield* WindowSignIn.takeOut(windowStorage, signOutPendingPath);
+          return;
+        }
+        const outcome = yield* WindowSignIn.handOverAndSettle(
+          auth,
+          windowFetch,
+          settleWindowSignIn,
+        );
+        const controls = windowControls;
+        if (
+          outcome === "handed" &&
+          frontPage !== undefined &&
+          URL.parse(frontPage)?.origin === authOrigin &&
+          Option.isSome(controls)
+        ) {
+          yield* Effect.promise(() => controls.value.firstPage());
+        }
+      }),
+    ),
+    Effect.forkScoped,
+  );
   // The person's networks after each sign-in and at the start of a signed-in app, then again a few
   // times while the Overview stores a new member's membership, unless IT's policy or the person's
   // setting names them. A new list starts the app again, fixed for its run.
@@ -1474,6 +1585,12 @@ const program = Effect.gen(function* () {
     path.join(Electron.app.getPath("userData"), "tray.json"),
     hooks.notice(text.tray.hiddenNotice),
   );
+  // A signed-in app hands its sign-in to the window before its first page loads.
+  yield* WindowSignIn.clearPending(windowStorage, signOutPendingPath);
+  yield* auth.retryRevocation.pipe(Effect.forkScoped);
+  if ((yield* auth.state) === "signedIn") {
+    yield* WindowSignIn.handOverAndSettle(auth, windowFetch, settleWindowSignIn);
+  }
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({

@@ -31,6 +31,7 @@ import {
   HandOverError,
   layer,
   NETWORK_DIRECTORY_SCOPE,
+  SESSION_HANDOVER_SCOPE,
   NetworkDirectoryError,
   type InvalidIssuerError,
   SignedOutError,
@@ -145,6 +146,8 @@ interface FakeAuth {
     // The code of a refused hand-over, instead of the table's.
     handOverCode: string | undefined;
     refresh: "ok" | "reject" | "unavailable";
+    // The revocation endpoint's status: 200, or another, as when the issuer's edge does not route it.
+    revokeStatus: number;
     handOverStatus: number;
     // The network directory's status and body.
     networksStatus: number;
@@ -204,6 +207,7 @@ const fakeAuth = Effect.acquireRelease(
         rejectHandOvers: 0,
         handOverCode: undefined,
         refresh: "ok",
+        revokeStatus: 200,
         handOverStatus: 200,
         networksStatus: 200,
         networksBody: { schema: "lazurio.network-directory.v1", networks: [] },
@@ -244,9 +248,11 @@ const fakeAuth = Effect.acquireRelease(
       const extra = parts.includes(NETWORK_DIRECTORY_SCOPE)
         ? DEVICE_ENTRY_SCOPE
         : NETWORK_DIRECTORY_SCOPE;
-      const audiences = [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE].filter(
-        (audience) => parts.includes(audience) || (extraAudience && audience === extra),
-      );
+      const audiences = [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        SESSION_HANDOVER_SCOPE,
+      ].filter((audience) => parts.includes(audience) || (extraAudience && audience === extra));
       const accessToken = unsignedJwt({
         jti: next("access"),
         iss: fake.issuer,
@@ -377,6 +383,10 @@ const fakeAuth = Effect.acquireRelease(
         return json(response, 400, { error: "unsupported_grant_type" });
       }
       if (request.method === "POST" && path === "/protocol/revoke") {
+        if (fake.settings.revokeStatus !== 200) {
+          response.writeHead(fake.settings.revokeStatus);
+          return response.end();
+        }
         const form = new URLSearchParams(body);
         fake.revoked.push(form.get("token") ?? "");
         refreshTokens.delete(form.get("token") ?? "");
@@ -586,7 +596,7 @@ describe("AuthClient.signIn", () => {
         assert.strictEqual(url.searchParams.get("response_type"), "code");
         assert.strictEqual(
           url.searchParams.get("scope"),
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
         );
         assert.isFalse(url.searchParams.has("client_secret"));
         const [authorization] = fake.authorizations;
@@ -1043,6 +1053,53 @@ describe("AuthClient session", () => {
   );
 });
 
+describe("AuthClient sign-out without a revocation", () => {
+  it.effect(
+    "signs out at once, and keeps the token sealed only to revoke it at a later start",
+    () =>
+      withHarness(({ fake, opened, sessionPath, logs, client }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const auth = yield* client();
+          yield* signInThroughBrowser(auth, opened);
+          // The issuer's edge does not route the revocation yet.
+          fake.settings.revokeStatus = 404;
+          yield* auth.signOut;
+          assert.strictEqual(yield* auth.state, "signedOut");
+          assert.isFalse(yield* fileSystem.exists(sessionPath));
+          assert.isTrue(yield* fileSystem.exists(`${sessionPath}.revoke`));
+          assert.isTrue(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
+          assert.isFalse(logs.some((line) => line.includes("SECRET")));
+          // The kept token signs nobody in: the next start is signed out.
+          const later = yield* client();
+          assert.strictEqual(yield* later.state, "signedOut");
+          assert.isTrue(isSignedOut(yield* Effect.flip(later.handOver(ENVIRONMENT_ORIGIN))));
+          // A start still without the revocation keeps it; the one with it revokes and forgets it.
+          yield* later.retryRevocation;
+          assert.isTrue(yield* fileSystem.exists(`${sessionPath}.revoke`));
+          assert.lengthOf(fake.revoked, 0);
+          fake.settings.revokeStatus = 200;
+          yield* (yield* client()).retryRevocation;
+          assert.lengthOf(fake.revoked, 1);
+          assert.isTrue(fake.revoked[0]?.startsWith("refresh-SECRET-"));
+          assert.isFalse(yield* fileSystem.exists(`${sessionPath}.revoke`));
+        }),
+      ),
+  );
+
+  it.effect("revokes nothing at a start after a sign-out that was revoked", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        yield* (yield* client()).retryRevocation;
+        assert.lengthOf(fake.revoked, 1);
+      }),
+    ),
+  );
+});
+
 describe("AuthClient.handOver", () => {
   it.effect("asks for a hand-over with exactly the bearer token and the origin", () =>
     withHarness(({ fake, opened, client }) =>
@@ -1489,13 +1546,34 @@ describe("AuthClient.networks", () => {
         yield* signInThroughBrowser(after, opened);
         assert.strictEqual(
           fake.authorizations.at(-1)?.scope,
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
         );
         fake.settings.networksBody = {
           schema: "lazurio.network-directory.v1",
           networks: [NETWORK],
         };
         assert.strictEqual((yield* after.networks).length, 1);
+      }),
+    ),
+  );
+
+  it.effect("hands the window a token of exactly lazurio-session-handover, never without it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const handover = Option.getOrThrow(yield* auth.sessionHandover);
+        assert.strictEqual(handover.url, `${fake.issuer}/lazurio-session-handover/session`);
+        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
+        assert.deepStrictEqual(fake.accessTokens.get(Redacted.value(handover.token)), {
+          scope: SESSION_HANDOVER_SCOPE,
+          audiences: [SESSION_HANDOVER_SCOPE],
+        });
+        // A sign-in from before the app asked for the scope: nothing to hand over, nothing asked.
+        const before = yield* client({ scopes: [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE] });
+        yield* signInThroughBrowser(before, opened);
+        assert.isTrue(Option.isNone(yield* before.sessionHandover));
+        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
       }),
     ),
   );

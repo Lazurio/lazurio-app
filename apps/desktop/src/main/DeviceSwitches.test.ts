@@ -53,6 +53,9 @@ const fakeAuth = (initial: AuthState) =>
     const signOutAnswers: Array<"ok" | "not-removed"> = [];
     let issued = 0;
     const shape: AuthClientShape = {
+      sessionHandover: Effect.succeedNone,
+      authorizationEndpoint: Effect.succeedNone,
+      retryRevocation: Effect.void,
       state: SubscriptionRef.get(state),
       // The ID token's name, once signed in.
       accountName: SubscriptionRef.get(state).pipe(

@@ -37,14 +37,14 @@ export type NetworkBarStep =
 export const networkBarStep = (
   status: Pick<AppStatus, "tailnetSource" | "account" | "networksProblem" | "networksSkipped">,
 ): NetworkBarStep => {
+  // The window's sign-in needs the account whatever the networks' source (WindowSignIn.ts).
+  if (status.account === "needs-sign-in") return "sign-in-again";
   if (status.tailnetSource !== "built-in" && status.tailnetSource !== "lazurio-auth") {
     return "help";
   }
   switch (status.account) {
     case "signed-out":
       return "sign-in";
-    case "needs-sign-in":
-      return "sign-in-again";
     case "signed-in":
       if (status.networksProblem !== null) return "not-read";
       if (status.tailnetSource !== "lazurio-auth") return "reading";
@@ -52,12 +52,14 @@ export const networkBarStep = (
   }
 };
 
-// Whether the strip's label says something about the networks: the Organization's network is missing, or the
-// account's latest read was not taken or left networks out, even while other networks are joined.
+// Whether the strip's label says something about the networks: the Organization's network is missing,
+// the account needs a new sign-in, or its latest read was not taken or left networks out, even while
+// other networks are joined.
 export const networkBarShown = (
   status: Pick<AppStatus, "networkMissing" | "account" | "networksProblem" | "networksSkipped">,
 ): boolean =>
   status.networkMissing ||
+  status.account === "needs-sign-in" ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));
 
