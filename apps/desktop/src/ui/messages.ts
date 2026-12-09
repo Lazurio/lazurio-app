@@ -584,7 +584,7 @@ const cs: Text = {
   networksSignInElsewhereField: "Adresa, na které přihlášení skončilo",
   networksSignInElsewhereFinish: "Dokončit přihlášení",
   networksSignInElsewhereWrong:
-    "Tahle adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
+    "Tato adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
   accountSignedIn: "Přihlášeno k Lazuriu",
