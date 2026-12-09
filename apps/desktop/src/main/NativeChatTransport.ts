@@ -45,6 +45,7 @@ const CLOCK_SKEW_MS = 60 * 1000;
 const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(15);
 const MAX_CONNECT_HEADER_BYTES = 16 * 1024;
 const MAX_HTTP_BODY_BYTES = 1024 * 1024;
+const RESPONSE_BODY_EXCEEDED_DETAIL = "response body exceeded limit";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 const ENVIRONMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
@@ -903,7 +904,7 @@ const requestOverProxiedTls = Effect.fn("NativeChatTransport.requestOverProxiedT
                     reason: "invalid-response",
                     status,
                     url: redactedUrl,
-                    detail: "response body exceeded limit",
+                    detail: RESPONSE_BODY_EXCEEDED_DETAIL,
                   }),
                 ),
               );
@@ -1696,28 +1697,51 @@ export const makeTransport = (options: NativeChatTransportOptions): NativeChatTr
     ) {
       const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
       const url = `${validated.chatOrigin}${SHELL_SNAPSHOT_PATH}`;
-      const dpopProof = yield* dpopKeyPair.signProof({
-        method: "GET",
-        url,
-        nowMs: yield* nowMs,
-        accessToken,
+      const fetchShell = Effect.fn("NativeChatTransport.fetchShell")(function* (path: string) {
+        const dpopProof = yield* dpopKeyPair.signProof({
+          method: "GET",
+          url,
+          nowMs: yield* nowMs,
+          accessToken,
+        });
+        return yield* requestOverProxiedTls({
+          proxyFor: options.proxyFor,
+          host: validated.chatHost,
+          path,
+          method: "GET",
+          headers: {
+            Authorization: `DPoP ${Redacted.value(accessToken)}`,
+            DPoP: dpopProof,
+            [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION,
+          },
+          forbidOrigin: true,
+          tlsCa: options.tlsCa,
+          timeout,
+          maxBodyBytes: MAX_SHELL_SNAPSHOT_BODY_BYTES,
+        });
       });
-      const response = yield* requestOverProxiedTls({
-        proxyFor: options.proxyFor,
-        host: validated.chatHost,
-        // Omit idle subagents only; never omit older settled conversations so every user thread remains selectable.
-        path: `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`,
-        method: "GET",
-        headers: {
-          Authorization: `DPoP ${Redacted.value(accessToken)}`,
-          DPoP: dpopProof,
-          [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION,
-        },
-        forbidOrigin: true,
-        tlsCa: options.tlsCa,
-        timeout,
-        maxBodyBytes: MAX_SHELL_SNAPSHOT_BODY_BYTES,
-      });
+
+      // Omit idle subagents first so older settled conversations stay selectable. If a valid
+      // Environment's full snapshot exceeds the 4 MiB body cap, automatically fall back once to
+      // the server's bounded `omitOlderSettled=1` query (still capped at 4 MiB, with a fresh DPoP
+      // proof jti) so active and recent conversations remain reachable.
+      const primaryResult = yield* fetchShell(`${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`).pipe(
+        Effect.result,
+      );
+      let response: ProxiedHttpResponse;
+      if (primaryResult._tag === "Success") {
+        response = primaryResult.success;
+      } else if (
+        primaryResult.failure.reason === "invalid-response" &&
+        primaryResult.failure.status === 200 &&
+        primaryResult.failure.detail === RESPONSE_BODY_EXCEEDED_DETAIL
+      ) {
+        response = yield* fetchShell(
+          `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
+        );
+      } else {
+        return yield* primaryResult.failure;
+      }
       if (response.status !== 200) {
         return yield* new NativeChatTransportError({
           reason: "http-status",

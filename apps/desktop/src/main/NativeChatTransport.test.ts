@@ -150,6 +150,7 @@ interface UpstreamHarness {
     overridePairingSessionTtlMs: number | undefined;
     overrideTokenType: "DPoP" | "Bearer";
     overrideShellBody: string | undefined;
+    overrideCompactShellBody: string | undefined;
     expectedOrchestrationProtocol: string;
     wsTicketValue: string;
     wsMode:
@@ -181,6 +182,7 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
             overridePairingSessionTtlMs: undefined,
             overrideTokenType: "DPoP",
             overrideShellBody: undefined,
+            overrideCompactShellBody: undefined,
             expectedOrchestrationProtocol: ORCHESTRATION_PROTOCOL_VERSION,
             wsTicketValue: "ws-ticket-secret-value-998877",
             wsMode: "echo",
@@ -278,6 +280,11 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
 
                 if (pathOnly === SHELL_SNAPSHOT_PATH) {
                   response.writeHead(200, headers);
+                  const isCompactQuery = rawUrl.includes("omitOlderSettled=1");
+                  if (isCompactQuery && settings.overrideCompactShellBody !== undefined) {
+                    response.end(settings.overrideCompactShellBody);
+                    return;
+                  }
                   if (settings.overrideShellBody !== undefined) {
                     response.end(settings.overrideShellBody);
                     return;
@@ -822,8 +829,68 @@ describe("NativeChatTransport", () => {
               title: "Conversation 1",
             });
 
-            // Shell responses exceeding the 4 MiB body cap fail closed with invalid-response.
-            upstream.settings.overrideShellBody = `{"threads":[{"id":"t","title":"${"x".repeat(4 * 1024 * 1024 + 64)}"}]}`;
+            // When a valid full snapshot exceeds the 4 MiB cap, listThreads automatically falls
+            // back to ?omitIdleSubagents=1&omitOlderSettled=1 with a fresh DPoP proof jti and
+            // recovers active/recent threads under the 4 MiB bound.
+            const oversizedValidShell = `{"threads":[{"id":"t","title":"${"x".repeat(4 * 1024 * 1024 + 64)}"}]}`;
+            upstream.settings.overrideShellBody = oversizedValidShell;
+            upstream.settings.overrideCompactShellBody = JSON.stringify({
+              schemaVersion: 1,
+              snapshotSequence: 9,
+              threads: [
+                {
+                  id: "thread-active-recent",
+                  title: "Active recent conversation",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-12-09T12:00:00Z",
+                  lineage: { parentThreadId: null, relationshipToParent: null },
+                },
+                {
+                  id: "thread-recent-fork",
+                  title: "Recent fork",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-12-09T11:55:00Z",
+                  lineage: {
+                    parentThreadId: "thread-active-recent",
+                    relationshipToParent: "fork",
+                  },
+                },
+              ],
+              archivedThreads: [],
+              projects: [],
+            });
+            const reqCountBeforeFallback = upstream.requests.length;
+            const recoveredThreads = yield* transport.listThreads(
+              TARGET,
+              grant.accessToken,
+              reimported,
+            );
+            assert.deepStrictEqual(recoveredThreads, [
+              { threadId: "thread-active-recent", title: "Active recent conversation" },
+              { threadId: "thread-recent-fork", title: "Recent fork" },
+            ]);
+            const fallbackReqs = upstream.requests.slice(reqCountBeforeFallback);
+            assert.strictEqual(fallbackReqs.length, 2);
+            assert.strictEqual(fallbackReqs[0]?.url, `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`);
+            assert.strictEqual(
+              fallbackReqs[1]?.url,
+              `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
+            );
+            const fallbackPrimaryDpop = decodeJwtParts(fallbackReqs[0]?.dpop ?? "");
+            const fallbackCompactDpop = decodeJwtParts(fallbackReqs[1]?.dpop ?? "");
+            assert.notStrictEqual(
+              fallbackPrimaryDpop.payload["jti"],
+              fallbackCompactDpop.payload["jti"],
+            );
+            assert.strictEqual(
+              fallbackCompactDpop.payload["htu"],
+              `${TARGET.chatOrigin}${SHELL_SNAPSHOT_PATH}`,
+            );
+
+            // If even the bounded compact snapshot exceeds 4 MiB, listThreads still fails closed.
+            upstream.settings.overrideCompactShellBody = undefined;
             const oversizedShellErr = yield* Effect.flip(
               transport.listThreads(TARGET, grant.accessToken, reimported),
             );
@@ -859,7 +926,7 @@ describe("NativeChatTransport", () => {
             dpopKey.destroy();
 
             // Verify every hop went strictly through CONNECT proxy with zero cookies & zero Origin
-            assert.strictEqual(proxy.connectTargets.length, 9);
+            assert.strictEqual(proxy.connectTargets.length, 12);
             assert.isTrue(proxy.connectTargets.every((target) => target === `${CHAT_HOST}:443`));
             for (const req of upstream.requests) {
               assert.isUndefined(req.cookie, `unexpected Cookie on ${req.url}`);
