@@ -14,13 +14,15 @@ const KEPT = 3;
 const TRUNCATED = " <truncated>\n";
 
 const KEYS =
-  "code|state|session_state|token|access_token|refresh_token|id_token|handOver|hand_over|password|secret";
+  "code|state|session_state|token|access_token|refresh_token|id_token|handOver|hand_over|password|secret|wsTicket|ws_ticket|dpop|bootstrapCredential|bootstrap_credential";
 
-// What looks like a secret or a sign-in's return: a bearer token, a JWT, the code, state, token,
-// hand-over, password or secret of a query or a JSON or quoted field (its whole value), and any
-// value of 40 or more base64url characters.
+// What looks like a secret or a sign-in's return: a bearer or DPoP authorization token, a JWT, the
+// code, state, token, hand-over, password, secret, WebSocket ticket, DPoP proof or bootstrap
+// credential of a query or a JSON or quoted field (its whole value), and any value of 40 or more
+// base64url characters.
 const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer <redacted>"],
+  [/\b(Authorization["']?\s*:\s*["']?DPoP\s+)[A-Za-z0-9._~+/=-]+/giu, "$1<redacted>"],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/gu, "<redacted-jwt>"],
   [
     new RegExp(
