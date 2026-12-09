@@ -72,6 +72,7 @@ import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
 import * as ShellNames from "./ShellNames.ts";
 import * as SignInAddress from "./SignInAddress.ts";
+import * as RestartGate from "./RestartGate.ts";
 import * as SignedOutNetworks from "./SignedOutNetworks.ts";
 import * as SignInIpc from "./SignInIpc.ts";
 import * as Tailnet from "./Tailnet.ts";
@@ -287,10 +288,12 @@ const testHooks = Effect.gen(function* () {
     nativeChatEnvironments,
     // The real quit of a restart, without the new process a test cannot follow.
     restartApp: (_args: ReadonlyArray<string>) =>
-      Effect.sync(() => {
-        process.stdout.write("lazurio-app-e2e restart app\n");
-        Electron.app.quit();
-      }),
+      restartGate.request(
+        Effect.sync(() => {
+          process.stdout.write("lazurio-app-e2e restart app\n");
+          Electron.app.quit();
+        }),
+      ),
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -480,13 +483,17 @@ const keystoreOn = (platform: string, development: boolean): NodeKeys.Keystore =
 // One restart for the whole run: the network setting (SettingWatch) and Agent Desktop's Screen
 // Recording both start the app again, and a second request while one runs does nothing.
 let restartRequested = false;
+// Every restart waits while a sign-out runs (RestartGate).
+const restartGate = RestartGate.make();
 const restartOnce = (args: ReadonlyArray<string>) =>
-  Effect.sync(() => {
-    if (restartRequested) return;
-    restartRequested = true;
-    Electron.app.relaunch({ args: [...args] });
-    Electron.app.quit();
-  });
+  restartGate.request(
+    Effect.sync(() => {
+      if (restartRequested) return;
+      restartRequested = true;
+      Electron.app.relaunch({ args: [...args] });
+      Electron.app.quit();
+    }),
+  );
 const argsWithoutHidden = () => process.argv.slice(1).filter((arg) => arg !== "--hidden");
 
 // Whether the first start on a Mac offers the guide through macOS's permissions; with false the
@@ -991,12 +998,13 @@ const program = Effect.gen(function* () {
   );
   const signOutApp = Effect.suspend(() => {
     signingOut = true;
-    return switches.signOut;
+    return restartGate.hold.pipe(Effect.andThen(switches.signOut));
   }).pipe(
     Effect.ensuring(
       Effect.suspend(() => {
         signingOut = false;
-        return restartWithoutNetworks;
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all.
+        return restartWithoutNetworks.pipe(Effect.andThen(restartGate.release));
       }),
     ),
   );
@@ -1333,7 +1341,7 @@ const program = Effect.gen(function* () {
             ? Effect.void
             : Effect.logInfo("network directory changed, so the app starts again").pipe(
                 Effect.andThen(hooks.notice(text.networksChanged)),
-                Effect.andThen(restartOnce(argsWithoutHidden())),
+                Effect.andThen(hooks.restartApp(argsWithoutHidden())),
               ),
         ),
       ),
