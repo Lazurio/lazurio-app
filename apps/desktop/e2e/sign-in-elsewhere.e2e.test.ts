@@ -242,6 +242,8 @@ const fitsWithReason = async (strip: Page, lang: string) => {
       const reason = label.locator('[data-action="status-reason"]');
       const bubble = strip.locator('[data-bubble-item="network"]');
       const before = output.join("").length;
+      // The warning's dot stays, before the reason.
+      assert.isTrue(await reason.locator(".tabs__state-dot").isVisible());
       await reason.click();
       await bubble.waitFor();
       assert.strictEqual(await bubble.locator('[data-action="account-sign-in-again"]').count(), 1);

@@ -340,6 +340,7 @@ export function StripLabel({
               aria-haspopup="dialog"
               onClick={toggle}
             >
+              <span className="tabs__state-dot" aria-hidden="true" />
               {step === "other-account"
                 ? text.networkBarSteps.otherAccountActionNarrow
                 : text.networkBarSteps.signOutUnfinishedActionNarrow}

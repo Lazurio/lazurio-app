@@ -1221,6 +1221,13 @@ button.tabs__note-text:focus-visible {
   background: currentColor;
 }
 
+/* The narrow strip's button that names the reason keeps the warning's dot before its words. */
+.tabs__action .tabs__state-dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
 .tabs__action {
   display: inline-flex;
   flex: none;
