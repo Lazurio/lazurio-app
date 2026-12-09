@@ -1003,8 +1003,12 @@ const program = Effect.gen(function* () {
     Effect.ensuring(
       Effect.suspend(() => {
         signingOut = false;
-        // The sign-out's own restart, then every restart asked for meanwhile: one for all.
-        return restartWithoutNetworks.pipe(Effect.andThen(restartGate.release));
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all. A quit
+        // meanwhile starts nothing again.
+        return restartWithoutNetworks.pipe(
+          Effect.andThen(Effect.suspend(() => (quitting ? restartGate.drop : Effect.void))),
+          Effect.andThen(restartGate.release),
+        );
       }),
     ),
   );

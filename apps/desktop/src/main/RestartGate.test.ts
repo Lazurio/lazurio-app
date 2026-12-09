@@ -18,20 +18,33 @@ describe("RestartGate", () => {
     }),
   );
 
-  it.effect("holds a restart during a sign-out and runs only the last one after it", () =>
+  it.effect("holds a restart during a sign-out and runs only the first one after it", () =>
     Effect.gen(function* () {
       const gate = make();
       const { ran, restart } = recording();
       yield* gate.hold;
-      // A list that changed while an agent worked, then the sign-out's own restart.
-      yield* gate.request(restart("directory"));
+      // macOS's permissions asked for a restart that shows Agent Desktop, then the sign-out's own:
+      // the first keeps its arguments.
+      yield* gate.request(restart("permissions"));
       yield* gate.request(restart("sign-out"));
       assert.deepStrictEqual(ran, []);
       yield* gate.release;
-      assert.deepStrictEqual(ran, ["sign-out"]);
+      assert.deepStrictEqual(ran, ["permissions"]);
       // Nothing waits any more.
       yield* gate.release;
-      assert.deepStrictEqual(ran, ["sign-out"]);
+      assert.deepStrictEqual(ran, ["permissions"]);
+    }),
+  );
+
+  it.effect("starts nothing again once the person quit during the sign-out", () =>
+    Effect.gen(function* () {
+      const gate = make();
+      const { ran, restart } = recording();
+      yield* gate.hold;
+      yield* gate.request(restart("directory"));
+      yield* gate.drop;
+      yield* gate.release;
+      assert.deepStrictEqual(ran, []);
     }),
   );
 
