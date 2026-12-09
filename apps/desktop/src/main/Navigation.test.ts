@@ -5,6 +5,9 @@ import {
   destinationOf,
   environmentOriginOf,
   isExternalSignInProvider,
+  isGitHubLoginForm,
+  isOAuthCallback,
+  isSignInTarget,
   mayLoad,
   newView,
   step,
@@ -465,6 +468,49 @@ describe("isExternalSignInProvider", () => {
     assert.isFalse(isExternalSignInProvider("https://auth.lazurio.ai/realms/workspace"));
     assert.isFalse(isExternalSignInProvider("https://user:pass@accounts.google.com/o/oauth2/auth"));
     assert.isFalse(isExternalSignInProvider("javascript:alert(1)"));
+  });
+});
+
+describe("isGitHubLoginForm", () => {
+  it("matches only GitHub's login form over HTTPS on the default port", () => {
+    assert.isTrue(isGitHubLoginForm("https://github.com/login"));
+    assert.isTrue(isGitHubLoginForm("https://github.com/login/"));
+    assert.isTrue(
+      isGitHubLoginForm("https://github.com/login?client_id=abc&return_to=%2Flogin%2Foauth"),
+    );
+    assert.isTrue(isGitHubLoginForm("https://github.com./login?return_to=%2F"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/login/oauth/authorize"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/session"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/sessions/two-factor/app"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/password_reset"));
+    assert.isFalse(isGitHubLoginForm("https://github.com:8443/login"));
+    assert.isFalse(isGitHubLoginForm("http://github.com/login"));
+    assert.isFalse(isGitHubLoginForm("https://user:pass@github.com/login"));
+    assert.isFalse(isGitHubLoginForm("https://github.com.attacker.example/login"));
+  });
+});
+
+describe("isOAuthCallback and isSignInTarget", () => {
+  it("recognizes Environment oauth2 callbacks and non-oauth Environment pages", () => {
+    assert.isTrue(isOAuthCallback("https://env.example-org.lazurio.io/oauth2/callback?code=c"));
+    assert.isTrue(
+      isOAuthCallback("https://launchpad.env.example-org.lazurio.io./oauth2/callback/"),
+    );
+    assert.isFalse(isOAuthCallback("https://env.example-org.lazurio.io/oauth2/start"));
+    assert.isFalse(isOAuthCallback("https://env.example-org.lazurio.io/"));
+    assert.isFalse(isOAuthCallback("https://dashboard.lazurio.ai/oauth2/callback"));
+    assert.isFalse(isOAuthCallback("https://evil-lazurio.io/oauth2/callback"));
+    assert.isFalse(isOAuthCallback("http://env.example-org.lazurio.io/oauth2/callback"));
+    assert.isFalse(isOAuthCallback("https://env.example-org.lazurio.io:8443/oauth2/callback"));
+
+    assert.isTrue(isSignInTarget("https://launchpad.env.example-org.lazurio.io/"));
+    assert.isTrue(isSignInTarget("https://notes.env.example-org.lazurio.io/today"));
+    assert.isFalse(isSignInTarget("https://env.example-org.lazurio.io/oauth2/start"));
+    assert.isFalse(isSignInTarget("https://env.example-org.lazurio.io/oauth2/callback?code=c"));
+    assert.isFalse(isSignInTarget("https://dashboard.lazurio.ai/"));
+    assert.isFalse(isSignInTarget("https://auth.lazurio.ai/realms/workspace"));
+    assert.isFalse(isSignInTarget("https://github.com/login"));
+    assert.isFalse(isSignInTarget("http://launchpad.env.example-org.lazurio.io/"));
   });
 });
 

@@ -26,6 +26,8 @@ describe("pageProblem", () => {
       { kind: "refused", host: "evil.example" },
       { kind: "browser", host: "docs.example" },
       { kind: "sign-in-provider", host: "accounts.google.com" },
+      { kind: "sign-in-required" },
+      { kind: "sign-in-callback-refused" },
       { kind: "crashed" },
     ];
     for (const problem of problems)

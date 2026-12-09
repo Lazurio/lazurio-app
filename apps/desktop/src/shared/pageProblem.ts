@@ -20,6 +20,10 @@ export type PageProblem =
   | { readonly kind: "browser"; readonly host: string }
   // An in-window sign-in tried to leave for another identity provider (such as Google or Apple).
   | { readonly kind: "sign-in-provider"; readonly host: string }
+  // An in-window sign-in reached GitHub's login form; the cover explains why before uncovering it.
+  | { readonly kind: "sign-in-required" }
+  // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
+  | { readonly kind: "sign-in-callback-refused" }
   | { readonly kind: "crashed" };
 
 const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
@@ -37,7 +41,13 @@ export const signInProviderName = (host: string): string => {
 
 export const problemQuery = (problem: PageProblem): string => {
   const query = new URLSearchParams({ problem: problem.kind });
-  if (problem.kind !== "crashed") query.set("host", problem.host);
+  if (
+    problem.kind !== "crashed" &&
+    problem.kind !== "sign-in-required" &&
+    problem.kind !== "sign-in-callback-refused"
+  ) {
+    query.set("host", problem.host);
+  }
   if (problem.kind === "failed" || problem.kind === "waiting" || problem.kind === "network") {
     query.set("code", String(problem.code));
   }
@@ -76,6 +86,8 @@ export const problemOf = (search: string): PageProblem | undefined => {
     case "browser":
     case "sign-in-provider":
       return { kind, host };
+    case "sign-in-required":
+    case "sign-in-callback-refused":
     case "crashed":
       return { kind };
     default:
