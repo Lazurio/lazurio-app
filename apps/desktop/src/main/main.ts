@@ -8,6 +8,7 @@ import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -120,6 +121,7 @@ const testHooks = Effect.gen(function* () {
       tailnetHelper: Option.none<Helpers.HelperBinary>(),
       deviceHelper: Option.none<Helpers.HelperBinary>(),
       authIssuer: Option.none<string>(),
+      revocationWithin: Option.none<number>(),
       openBrowser: openInSystemBrowser,
       helperStarted: (_name: string, _pid: number) => {},
       fixtures: false,
@@ -180,6 +182,10 @@ const testHooks = Effect.gen(function* () {
         })
       : Option.none<Helpers.HelperBinary>();
   const authIssuer = yield* Config.option(Config.String("LAZURIO_APP_E2E_AUTH_ISSUER"));
+  // A test that holds Lazurio Auth's answer for a while lets the sign-out wait longer than 5 s.
+  const revocationWithin = yield* Config.option(
+    Config.Number("LAZURIO_APP_E2E_REVOCATION_WITHIN_MS"),
+  );
   const observer: Hardening.NavigationObserver = {
     openExternally: (url) => {
       process.stdout.write(`lazurio-app-e2e system-browser ${url}\n`);
@@ -286,6 +292,7 @@ const testHooks = Effect.gen(function* () {
     tailnetHelper,
     deviceHelper,
     authIssuer,
+    revocationWithin,
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
@@ -887,6 +894,10 @@ const program = Effect.gen(function* () {
         ...Option.match(hooks.authIssuer, {
           onNone: () => ({}),
           onSome: (issuer) => ({ issuer }),
+        }),
+        ...Option.match(hooks.revocationWithin, {
+          onNone: () => ({}),
+          onSome: (millis) => ({ revocationWithin: Duration.millis(millis) }),
         }),
         keystore,
         sessionPath: path.join(Electron.app.getPath("userData"), "auth", "session.sealed"),

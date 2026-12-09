@@ -188,6 +188,8 @@ const launch = async () => {
       LAZURIO_APP_E2E_REMOTE_URL: ENVIRONMENT,
       LAZURIO_APP_E2E_NETWORK_MISSING: "true",
       LAZURIO_APP_E2E_AUTH_ISSUER: issuer,
+      // Auth's held answer may outlast the app's own 5 s on a slow runner; the test waits for it.
+      LAZURIO_APP_E2E_REVOCATION_WITHIN_MS: "60000",
       LAZURIO_APP_E2E_NODE: process.execPath,
       LAZURIO_APP_E2E_DEVICE_HELPER: NodePath.resolve(
         import.meta.dirname,
