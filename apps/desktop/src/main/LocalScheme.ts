@@ -55,8 +55,11 @@ const withPolicy = (response: Response): Response => {
   return new Response(response.body, { status: response.status, headers });
 };
 
-// Pages the app serves only to its end-to-end tests: the Agent Desktop panel's sample states.
-const FIXTURE_VIEWS: ReadonlySet<string> = new Set(["agent-desktop-fixtures"]);
+// Pages the app serves only to its end-to-end tests: panel sample states.
+const FIXTURE_VIEWS: ReadonlySet<string> = new Set([
+  "agent-desktop-fixtures",
+  "native-chat-fixtures",
+]);
 
 const serveAsset = Effect.fn("LocalScheme.serveAsset")(function* (
   request: Request,
@@ -88,21 +91,23 @@ const serveAsset = Effect.fn("LocalScheme.serveAsset")(function* (
 });
 
 // Serves the files of assetDirectory on lazurio-app://shell for as long as the scope lives; the
-// fixture pages only with `fixtures` (an unpackaged app under its end-to-end tests).
+// fixture pages only with `fixtures` (an unpackaged app under its end-to-end tests). When a
+// dedicated session is passed (such as `persist:lazurio-chat`), registers strictly on that session.
 export const serve = Effect.fn("LocalScheme.serve")(function* (
   assetDirectory: string,
-  options: { readonly fixtures: boolean },
+  options: { readonly fixtures: boolean; readonly session?: Electron.Session },
 ) {
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const runPromise = Effect.runPromiseWith(context);
+  const targetProtocol = options.session?.protocol ?? Electron.protocol;
   yield* Effect.acquireRelease(
     Effect.try({
       try: () =>
-        Electron.protocol.handle(LOCAL_SCHEME, async (request) =>
+        targetProtocol.handle(LOCAL_SCHEME, async (request) =>
           withPolicy(await runPromise(serveAsset(request, assetDirectory, options.fixtures))),
         ),
       catch: (cause) => new LocalSchemeError({ cause }),
     }),
-    () => Effect.sync(() => Electron.protocol.unhandle(LOCAL_SCHEME)),
+    () => Effect.sync(() => targetProtocol.unhandle(LOCAL_SCHEME)),
   );
 });

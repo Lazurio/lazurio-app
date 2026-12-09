@@ -61,6 +61,10 @@ import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
+import * as NativeChatPanel from "./NativeChatPanel.ts";
+import * as NativeChatSession from "./NativeChatSession.ts";
+import * as NativeChatTransport from "./NativeChatTransport.ts";
+import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
 import type * as Tabs from "./Tabs.ts";
 import * as NodeKeys from "./NodeKeys.ts";
@@ -677,11 +681,18 @@ const program = Effect.gen(function* () {
     if (Option.isSome(windowControls)) windowControls.value.relayout();
     refreshMenu();
   };
+  // Off by default: enables isolated Native Chat partition, pairing scope, session, IPC, and UI.
+  const nativeChatEnabled = yield* Config.Boolean(NativeChatView.NATIVE_CHAT_FLAG_ENV).pipe(
+    Config.withDefault(false),
+  );
   // The Agent Desktop window (DevicePanel.ts): asked for before it can open, it opens once the
   // main window exists, and not before a main window that is to show first shows, which would
   // take the focus and leave the first click into the Agent Desktop window without effect.
   let devicePanel = Option.none<DevicePanel.DevicePanel>();
   let agentDesktopWanted = Lifecycle.secondStart(process.argv) === "agent-desktop";
+  let nativeChatPanel = Option.none<NativeChatPanel.NativeChatPanel>();
+  let nativeChatWanted =
+    nativeChatEnabled && Lifecycle.secondStart(process.argv, true) === "native-chat";
   let mainShown = false;
   const openAgentDesktop = () => {
     if (Option.isNone(devicePanel) || Option.isNone(mainWindow)) {
@@ -694,14 +705,27 @@ const program = Effect.gen(function* () {
       main.once("show", () => panel.open());
     } else panel.open();
   };
+  const openNativeChat = () => {
+    if (!nativeChatEnabled) return;
+    if (Option.isNone(nativeChatPanel) || Option.isNone(mainWindow)) {
+      nativeChatWanted = true;
+      return;
+    }
+    const panel = nativeChatPanel.value;
+    const main = mainWindow.value;
+    if (showWanted && !mainShown && !main.isDestroyed() && !main.isVisible()) {
+      main.once("show", () => panel.open());
+    } else panel.open();
+  };
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       const secondInstance = (_event: Electron.Event, argv: ReadonlyArray<string>) => {
         hooks.secondInstance();
-        const step = Lifecycle.secondStart(argv);
+        const step = Lifecycle.secondStart(argv, nativeChatEnabled);
         if (step === "quit") Electron.app.quit();
         else if (step === "show-status") setStatusShown(true);
         else if (step === "agent-desktop") openAgentDesktop();
+        else if (step === "native-chat") openNativeChat();
         else showWindow();
       };
       Electron.app.on("second-instance", secondInstance);
@@ -822,6 +846,7 @@ const program = Effect.gen(function* () {
           return hooks.openBrowser(address);
         },
         locale: localeOf(Electron.app.getLocale()),
+        nativeChatEnabled,
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
@@ -1050,7 +1075,8 @@ const program = Effect.gen(function* () {
         (Option.isNone(mainWindow) ||
           mainWindow.value.isDestroyed() ||
           !mainWindow.value.isVisible()) &&
-        !(Option.isSome(devicePanel) && devicePanel.value.visible()),
+        !(Option.isSome(devicePanel) && devicePanel.value.visible()) &&
+        !(Option.isSome(nativeChatPanel) && nativeChatPanel.value.visible()),
       idleState: Electron.powerMonitor.getSystemIdleState(threshold),
       idleSeconds: Electron.powerMonitor.getSystemIdleTime(),
       threshold,
@@ -1241,6 +1267,33 @@ const program = Effect.gen(function* () {
   yield* UpdatesIpc.serve(updates);
   // Only the app's local windows see Agent Desktop's state and may press Stop (DeviceIpc.ts).
   yield* DeviceIpc.serve(deviceControls);
+  // Feature-flagged Native Chat (default off): only when LAZURIO_APP_NATIVE_CHAT=true does the app
+  // harden persist:lazurio-chat, start the session manager, register the 5 IPC channels, and open
+  // the isolated Native Chat panel. Without the flag, zero partition/IPC/UI side effects occur.
+  if (nativeChatEnabled) {
+    const chatSession = yield* NativeChatView.hardenChatSession();
+    yield* LocalScheme.serve(path.join(appPath, "dist-ui"), {
+      fixtures: hooks.fixtures,
+      session: chatSession,
+    });
+    const chatTransport = NativeChatTransport.makeTransport({ proxyFor: tailnets.proxyFor });
+    const chatManager = yield* NativeChatSession.make({
+      auth,
+      transport: chatTransport,
+      keystore,
+      storageDir: path.join(Electron.app.getPath("userData"), "native-chat"),
+      allowWithoutKeystore: !Electron.app.isPackaged,
+    });
+    const chatBridge = yield* NativeChatView.serveNativeChatBridge({ session: chatManager });
+    nativeChatPanel = Option.some(
+      yield* NativeChatPanel.make({
+        preloadPath: path.join(appPath, "dist-electron", "chat-preload.cjs"),
+        title: messages[localeOf(Electron.app.getLocale())].nativeChat.title,
+        parent: () => mainWindow,
+        bridge: chatBridge,
+      }),
+    );
+  }
   // The app ends only when it quits: Quit in the tray, Cmd+Q on a Mac, a session that ends, or
   // opening the window failing. Closing the window hides it (Lifecycle.closeStep), so the app and
   // Agent Desktop run on.
@@ -1352,6 +1405,7 @@ const program = Effect.gen(function* () {
           actions: {
             toggleStatus: () => setStatusShown(!statusShown),
             openAgentDesktop,
+            ...(nativeChatEnabled ? { openNativeChat } : {}),
             reloadPage: () => {
               if (Option.isSome(windowControls)) windowControls.value.reloadPage();
             },
@@ -1382,6 +1436,7 @@ const program = Effect.gen(function* () {
     );
     // On Windows and Linux that set the menu on the Agent Desktop window too, which has none.
     if (Option.isSome(devicePanel)) devicePanel.value.removeMenu();
+    if (Option.isSome(nativeChatPanel)) nativeChatPanel.value.removeMenu();
   };
   refreshMenu();
   yield* WindowIpc.serve({
@@ -1513,6 +1568,10 @@ const program = Effect.gen(function* () {
         if (agentDesktopWanted) {
           agentDesktopWanted = false;
           openAgentDesktop();
+        }
+        if (nativeChatWanted) {
+          nativeChatWanted = false;
+          openNativeChat();
         }
       },
       labelShown: () => stripLabelOf(deviceControls.current(), status()) !== "none",

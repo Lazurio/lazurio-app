@@ -1452,14 +1452,17 @@ describe("NativeChatSession", () => {
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
 
-  it("does not alter Alpha startup or enable nativeChatEnabled in main.ts without a feature flag", () => {
+  it("keeps NativeChatSession gated behind an off-by-default flag in main.ts and out of AuthClient.ts", () => {
     const mainSource = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "main.ts"), "utf8");
     const authSource = NodeFS.readFileSync(
       NodePath.join(import.meta.dirname, "AuthClient.ts"),
       "utf8",
     );
-    assert.notInclude(mainSource, "NativeChatSession");
-    assert.notInclude(mainSource, "nativeChatEnabled");
+    assert.include(
+      mainSource,
+      "Config.Boolean(NativeChatView.NATIVE_CHAT_FLAG_ENV).pipe(\n    Config.withDefault(false),",
+    );
+    assert.include(mainSource, "if (nativeChatEnabled) {");
     assert.notInclude(authSource, "NativeChatSession");
   });
 });

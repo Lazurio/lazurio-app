@@ -99,15 +99,29 @@ export const onMainFrameRefused = (
 // An address's host for a log line, never its path, query or fragment.
 export const hostOf = (address: string): string => URL.parse(address)?.hostname ?? "";
 
+// Local views hosted in an isolated partition (such as Native Chat) keep full Local navigation
+// hardening but never receive AppStatus / DeviceStatus broadcasts meant for the main shell views.
+const isolatedLocalViews = new WeakSet<Electron.WebContents>();
+
 export const registerView = (contents: Electron.WebContents, kind: ViewKind): void => {
   views.set(contents, track(kind));
+};
+
+export const registerIsolatedLocalView = (contents: Electron.WebContents): void => {
+  views.set(contents, track("Local"));
+  isolatedLocalViews.add(contents);
 };
 
 // The app's own windows that are still open, the only ones that get the bridge's messages.
 export const localViews = (): ReadonlyArray<Electron.WebContents> =>
   Electron.webContents
     .getAllWebContents()
-    .filter((contents) => !contents.isDestroyed() && views.get(contents)?.shown.kind === "Local");
+    .filter(
+      (contents) =>
+        !contents.isDestroyed() &&
+        !isolatedLocalViews.has(contents) &&
+        views.get(contents)?.shown.kind === "Local",
+    );
 
 // When each view last got a person's click or key, for the clipboard's one permission
 // (PagePermissions.mayWriteClipboard), until its main frame starts another page. A script's call,

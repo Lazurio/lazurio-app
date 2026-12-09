@@ -1,0 +1,93 @@
+import { assert, describe, it } from "@effect/vitest";
+
+import { messages } from "./messages.ts";
+import {
+  formatOutageHint,
+  formatThreadCount,
+  hasWipeFailure,
+  stateDetailOf,
+} from "./nativeChatFormat.ts";
+
+describe("nativeChatFormat", () => {
+  it("formats Czech and English thread counts with Intl.PluralRules", () => {
+    assert.strictEqual(formatThreadCount(0, "cs", messages.cs.nativeChat), "0 vláken");
+    assert.strictEqual(formatThreadCount(1, "cs", messages.cs.nativeChat), "1 vlákno");
+    assert.strictEqual(formatThreadCount(2, "cs", messages.cs.nativeChat), "2 vlákna");
+    assert.strictEqual(formatThreadCount(4, "cs", messages.cs.nativeChat), "4 vlákna");
+    assert.strictEqual(formatThreadCount(5, "cs", messages.cs.nativeChat), "5 vláken");
+
+    assert.strictEqual(formatThreadCount(0, "en", messages.en.nativeChat), "0 threads");
+    assert.strictEqual(formatThreadCount(1, "en", messages.en.nativeChat), "1 thread");
+    assert.strictEqual(formatThreadCount(2, "en", messages.en.nativeChat), "2 threads");
+    assert.strictEqual(formatThreadCount(5, "en", messages.en.nativeChat), "5 threads");
+  });
+
+  it("formats outage retry hint with locale numbers and ceiling seconds", () => {
+    const csHint = formatOutageHint(3, 60_000, "cs", messages.cs.nativeChat);
+    assert.include(csHint, "3");
+    assert.include(csHint, "60");
+
+    const enHint = formatOutageHint(1, 15_000, "en", messages.en.nativeChat);
+    assert.include(enHint, "1");
+    assert.include(enHint, "15");
+  });
+
+  it("maps every NativeChatBridgeState detail and wipeFailed marker cleanly", () => {
+    assert.isNull(stateDetailOf({ phase: "idle" }, "cs", messages.cs.nativeChat));
+    assert.isNull(
+      stateDetailOf(
+        { phase: "connected", generation: 1, activeThreads: [] },
+        "en",
+        messages.en.nativeChat,
+      ),
+    );
+    assert.strictEqual(
+      stateDetailOf({ phase: "pairing", generation: 1 }, "cs", messages.cs.nativeChat),
+      messages.cs.nativeChat.pairingHint,
+    );
+    assert.strictEqual(
+      stateDetailOf(
+        { phase: "re-pairing", generation: 2, activeThreads: ["t1"] },
+        "en",
+        messages.en.nativeChat,
+      ),
+      messages.en.nativeChat.rePairingHint,
+    );
+    assert.strictEqual(
+      stateDetailOf(
+        { phase: "needs-sign-in", reason: "scope-not-granted" },
+        "cs",
+        messages.cs.nativeChat,
+      ),
+      messages.cs.nativeChat.needsSignInScope,
+    );
+    assert.strictEqual(
+      stateDetailOf({ phase: "needs-sign-in", reason: "signed-out" }, "en", messages.en.nativeChat),
+      messages.en.nativeChat.needsSignInSignedOut,
+    );
+    assert.strictEqual(
+      stateDetailOf(
+        { phase: "refused", status: 403, reason: "lease-revoked", wipeFailed: true },
+        "cs",
+        messages.cs.nativeChat,
+      ),
+      messages.cs.nativeChat.refusedReasons["lease-revoked"],
+    );
+    assert.strictEqual(
+      stateDetailOf(
+        { phase: "refused", status: 403, reason: "lease-revoked" },
+        "cs",
+        messages.cs.nativeChat,
+      ),
+      `${messages.cs.nativeChat.refusedReasons["lease-revoked"]} ${messages.cs.nativeChat.credentialsClearedHint}`,
+    );
+
+    assert.isTrue(hasWipeFailure({ phase: "refused", reason: "forbidden", wipeFailed: true }));
+    assert.isTrue(
+      hasWipeFailure({ phase: "needs-sign-in", reason: "signed-out", wipeFailed: true }),
+    );
+    assert.isTrue(hasWipeFailure({ phase: "idle", wipeFailed: true }));
+    assert.isFalse(hasWipeFailure({ phase: "refused", reason: "forbidden" }));
+    assert.isFalse(hasWipeFailure({ phase: "connected", generation: 1, activeThreads: [] }));
+  });
+});
