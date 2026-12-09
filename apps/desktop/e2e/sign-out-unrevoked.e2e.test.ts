@@ -10,7 +10,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
-import { _electron, type ElectronApplication } from "playwright-core";
+import { _electron, type ElectronApplication, type Locator, type Page } from "playwright-core";
 
 import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
@@ -144,11 +144,14 @@ const networksLeft = () => NodeFS.existsSync(directoryFile()) || NodeFS.existsSy
 // The restarts the app's hook wrote to a file (main.ts), with the warning's argument when it went.
 const restartsFile = () => NodePath.join(userData, "e2e-restarts");
 
-const launch = async () => {
+const launch = async (lang?: string) => {
   output.length = 0;
   NodeFS.rmSync(restartsFile(), { force: true });
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, "..")],
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      ...(lang === undefined ? [] : [`--lang=${lang}`]),
+    ],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
     env: {
       ...process.env,
@@ -176,10 +179,12 @@ const printed = (line: string, from = 0): Promise<void> =>
     check();
   });
 
-const signInThroughBrowser = async () => {
+// The sign-in starts from the window's API, or from the person's click the test gives.
+const signInThroughBrowser = async (start?: (strip: Page) => Promise<void>) => {
   const strip = await localPage(app, "view=tabs");
   const from = output.join("").length;
-  void strip.evaluate(() => window.lazurio.signIn());
+  if (start === undefined) void strip.evaluate(() => window.lazurio.signIn());
+  else await start(strip);
   await printed("lazurio-app-e2e system-browser ", from);
   const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join("").slice(from))?.[1];
   if (address === undefined) throw new Error("no sign-in address");
@@ -217,10 +222,10 @@ const blockRevocations = () =>
   NodeFS.mkdirSync(NodePath.join(userData, "auth", "revocations.sealed.new", "blocked"), {
     recursive: true,
   });
-// The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
-// the test opens it as the person would, then reads the warning there.
-// The strip's label says it without the column, whole at narrow and normal widths, with its reason.
-const labelSaysIt = async () => {
+// The strip's label says it without the column, at narrow and normal widths: nothing wraps out of
+// the strip's 40 px, the label and the bubble's button stay inside the window, a tab keeps 96 px,
+// and the label carries the reason.
+const labelSaysIt = async (lang = "en") => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.setStatusPanel(false));
   const label = strip.locator(
@@ -236,17 +241,61 @@ const labelSaysIt = async () => {
     const fit = await strip.evaluate(() => ({
       height: document.querySelector(".tabs")?.scrollHeight ?? 0,
       label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+      // Below 560 px the reason's button stands in for "?"; above, "?" itself.
+      help:
+        (innerWidth < 560
+          ? document.querySelector('.tabs__label [data-action="status-reason"]')
+          : document.querySelector('.tabs__label [data-action="status-bubble"]')
+        )?.getBoundingClientRect().right ?? Infinity,
+      tabs: document.querySelector(".tabs__strip")?.clientWidth ?? 0,
       window: innerWidth,
     }));
-    assert.isAtMost(fit.height, 40, `the strip at ${width} px`);
-    assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
+    const at = `${width} px: ${JSON.stringify(fit)}`;
+    assert.isAtMost(fit.height, 40, `the strip at ${at}`);
+    assert.isAtMost(fit.label, fit.window, `the label at ${at}`);
+    assert.isAtMost(fit.help, fit.window, `the bubble's button at ${at}`);
+    assert.isAtLeast(fit.tabs, 96, `the tabs at ${at}`);
     assert.match(
       await label.innerText(),
-      /Sign-out not finished|Odhlášení nedokončené/u,
+      /Sign-out not finished|Unfinished|Odhlášení nedokončené|Nedokončeno/u,
       `the reason at ${width} px`,
     );
+    if (width === 390) await reasonOpensTheBubble(strip, label);
+    const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
+    if (shots !== undefined && shots !== "") {
+      await strip.screenshot({
+        path: NodePath.join(shots, `sign-out-unfinished-${lang}-${width}.png`),
+      });
+    }
   }
 };
+// Below 560 px the reason's button only opens the bubble, by click or by Enter, and Esc closes it:
+// nothing about the account changes, and the bubble holds the sign-in.
+const reasonOpensTheBubble = async (strip: Page, label: Locator) => {
+  const reason = label.locator('[data-action="status-reason"]');
+  const bubble = strip.locator('[data-bubble-item="network"]');
+  // The warning's dot stays, before the reason.
+  assert.isTrue(await reason.locator(".tabs__state-dot").isVisible());
+  await reason.click();
+  await bubble.waitFor();
+  assert.strictEqual(await bubble.locator('[data-action="networks-sign-in"]').count(), 1);
+  assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
+  await strip.keyboard.press("Escape");
+  await bubble.waitFor({ state: "detached" });
+  // A second click on the same button closes it again, as "?" does.
+  await reason.click();
+  await bubble.waitFor();
+  await reason.click();
+  await bubble.waitFor({ state: "detached" });
+  await reason.focus();
+  await strip.keyboard.press("Enter");
+  await bubble.waitFor();
+  await strip.keyboard.press("Escape");
+  await bubble.waitFor({ state: "detached" });
+  assert.strictEqual(await label.count(), 1);
+};
+// The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
+// the test opens it as the person would, then reads the warning there.
 const warned = async () => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.setStatusPanel(true));
@@ -281,13 +330,28 @@ describe("Lazurio App GEN4's sign-out whose token is neither kept nor revoked", 
     const sentence = await afterRestart.innerText();
     assert.match(sentence, /expire on its own|vyprší samo/u);
     assert.notMatch(sentence, /try again|zkusí znovu/u);
+    // The longer Czech words fit too: a new start in Czech reads the same mark.
+    await app.close();
+    await launch("cs");
+    await labelSaysIt("cs");
+    await app.close();
+    await launch();
     assert.notInclude(output.join(""), "auth: signed in");
   });
 
   it("ends the warning once a later attempt in the same run revokes the token", async () => {
     // A sign-in ends the earlier warning; this run started signed out, so no restart follows.
     revokeStatus = 200;
-    await signInThroughBrowser();
+    // The bubble's sign-in works: at 390 px, opened by the reason's button.
+    await signInThroughBrowser(async (strip) => {
+      await app.evaluate(({ BaseWindow }) => {
+        const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+        main?.setSize(390, 800);
+      });
+      await strip.waitForFunction(() => innerWidth < 430);
+      await strip.locator('[data-action="status-reason"]').click();
+      await strip.locator('[data-bubble-item="network"] [data-action="networks-sign-in"]').click();
+    });
     await (await warned()).waitFor({ state: "detached" });
     revokeStatus = 503;
     const strip = await localPage(app, "view=tabs");

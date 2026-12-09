@@ -1221,6 +1221,13 @@ button.tabs__note-text:focus-visible {
   background: currentColor;
 }
 
+/* The narrow strip's button that names the reason keeps the warning's dot before its words. */
+.tabs__action .tabs__state-dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
 .tabs__action {
   display: inline-flex;
   flex: none;
@@ -1288,20 +1295,6 @@ button.tabs__note-text:focus-visible {
 
   /* The failure comes before a readable tab: the agent may still be at work. */
   .tabs:has([data-stop-failed="true"]) .tabs__strip {
-    min-width: 0;
-  }
-
-  /* Another account than last time comes before a readable tab too: its reason must show. */
-  .tabs:has([data-network-step="other-account"]) .tabs__strip {
-    min-width: 0;
-  }
-
-  /* A sign-out not finished keeps its reason beside the sign-in, and the tabs give way. */
-  .tabs__label[data-network-step="sign-out-unfinished"] .tabs__state {
-    display: inline-flex;
-  }
-
-  .tabs:has([data-network-step="sign-out-unfinished"]) .tabs__strip {
     min-width: 0;
   }
 
