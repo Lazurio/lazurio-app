@@ -19,10 +19,10 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import * as Tracer from "effect/Tracer";
 
 import { AuthUnreachableError, SignedOutError, type AuthState } from "./AuthClient.ts";
 import {
@@ -2075,6 +2075,34 @@ describe("NativeChatSession", () => {
             const harness = yield* makeHarness();
             const keystore = makeMemoryKeystore();
             const { layer: controlledFsLayer, controls } = makeControlledFsLayer(storageDir);
+            const innerLock = yield* Semaphore.make(1);
+            let lockHeld = false;
+            let contendedEntered = false;
+            const lockContended = yield* Deferred.make<void>();
+            const observingLock: Pick<Semaphore.Semaphore, "withPermits"> = {
+              withPermits:
+                (permits) =>
+                <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                  Effect.suspend(() => {
+                    const contended = lockHeld;
+                    if (contended) {
+                      Deferred.doneUnsafe(lockContended, Effect.void);
+                    }
+                    return innerLock.withPermits(permits)(
+                      Effect.acquireUseRelease(
+                        Effect.sync(() => {
+                          lockHeld = true;
+                          if (contended) contendedEntered = true;
+                        }),
+                        () => effect,
+                        () =>
+                          Effect.sync(() => {
+                            lockHeld = false;
+                          }),
+                      ),
+                    );
+                  }),
+            };
             const manager = yield* make({
               auth: harness.auth,
               transport: harness.transport,
@@ -2083,6 +2111,7 @@ describe("NativeChatSession", () => {
               allowWithoutKeystore: false,
               resolveSessionId: harness.resolveSessionId,
               nowMs: Effect.sync(() => harness.state.nowMs),
+              storageLock: observingLock,
             }).pipe(Effect.provide(controlledFsLayer));
 
             const entered = yield* Deferred.make<void>();
@@ -2096,39 +2125,18 @@ describe("NativeChatSession", () => {
               NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")),
             );
 
-            const retryEntered = yield* Deferred.make<void>();
-            const baseTracer = yield* Tracer.Tracer;
-            const observingTracer = Tracer.make({
-              span(options) {
-                if (options.name === "NativeChatSession.retryPendingWipes") {
-                  Deferred.doneUnsafe(retryEntered, Effect.void);
-                }
-                return baseTracer.span(options);
-              },
-            });
-
             const existsBeforeRetry = controls.existsCalls;
-            const concurrentRetryFiber = yield* manager.retryPendingWipes.pipe(
-              Effect.withTracer(observingTracer),
-              Effect.forkChild,
-            );
-            yield* Deferred.await(retryEntered);
-            const stillBlocked = yield* Fiber.await(concurrentRetryFiber).pipe(
-              Effect.as(false),
-              Effect.timeoutOrElse({
-                duration: "1 second",
-                orElse: () => Effect.succeed(true),
-              }),
-              Effect.forkChild,
-            );
-            yield* TestClock.adjust("1 second");
-            assert.isTrue(yield* Fiber.join(stillBlocked));
+            const concurrentRetryFiber = yield* manager.retryPendingWipes.pipe(Effect.forkChild);
+            yield* Deferred.await(lockContended);
+            assert.isFalse(contendedEntered);
+            assert.isUndefined(concurrentRetryFiber.pollUnsafe());
             assert.strictEqual(controls.existsCalls, existsBeforeRetry);
             assert.deepStrictEqual(controls.removedWhileInFlight, []);
 
             yield* Deferred.succeed(release, undefined);
             const connectedAfterInterleave = yield* Fiber.join(connectFiber);
             const retryResult = yield* Fiber.join(concurrentRetryFiber);
+            assert.isTrue(contendedEntered);
             assert.isAbove(controls.existsCalls, existsBeforeRetry);
             assert.strictEqual(connectedAfterInterleave.state.phase, "connected");
             assert.isTrue(retryResult);
