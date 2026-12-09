@@ -880,6 +880,11 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // A sign-out that Lazurio Auth did not answer, even before a quit, is revoked from the start on.
+  yield* auth.revokeLeftOver.pipe(
+    Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
+    Effect.forkScoped,
+  );
   // Networks belong to the signed-in account (SignedOutNetworks): a packaged app that starts
   // signed out removes their list and states and starts no network, so no node signs in through
   // the browser's single sign-on. Development keeps its own tailnets for its tests.

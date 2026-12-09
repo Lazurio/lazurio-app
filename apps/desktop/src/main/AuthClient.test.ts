@@ -169,6 +169,9 @@ interface FakeAuth {
     // Called when a code reaches the token endpoint; the answer waits for the gate.
     onExchange: () => void;
     exchangeGate: Promise<void> | undefined;
+    // Called when a refresh has used its token; its answer waits for the gate.
+    onRefresh: () => void;
+    refreshGate: Promise<void> | undefined;
   };
 }
 
@@ -222,6 +225,8 @@ const fakeAuth = Effect.acquireRelease(
         now: () => 0,
         onExchange: () => {},
         exchangeGate: undefined,
+        onRefresh: () => {},
+        refreshGate: undefined,
       },
     };
     const idToken = (nonce: string) => {
@@ -386,6 +391,8 @@ const fakeAuth = Effect.acquireRelease(
                       .split(" ")
                       .filter((part) => granted.split(" ").includes(part))
                       .join(" ");
+          fake.settings.onRefresh();
+          if (fake.settings.refreshGate !== undefined) await fake.settings.refreshGate;
           return json(
             response,
             200,
@@ -1065,7 +1072,75 @@ describe("AuthClient session", () => {
   );
 });
 
+// Where the sign-outs' tokens wait for their revocation, beside the session.
+const revocationsOf = (sessionPath: string) =>
+  `${sessionPath.slice(0, -"session.sealed".length)}revocations.sealed`;
+
 describe("AuthClient sign-out and its revocation", () => {
+  it.effect("ends the session at once while a refresh waits for Lazurio Auth", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const refreshing = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<void>();
+        fake.settings.onRefresh = () => Deferred.doneUnsafe(refreshing, Effect.void);
+        fake.settings.refreshGate = Effect.runPromise(Deferred.await(answer));
+        const handingOver = yield* Effect.forkChild(Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN)));
+        yield* Deferred.await(refreshing);
+        // The refresh holds its lock until Lazurio Auth answers; the sign-out does not wait for it.
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.lengthOf(fake.revoked, 1);
+        // The late answer brings no session back, and its rotated token waits for a revocation.
+        yield* Deferred.succeed(answer, undefined);
+        assert.isTrue(isSignedOut(yield* Fiber.join(handingOver)));
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.deepStrictEqual(fake.handOvers, []);
+        yield* auth.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 2);
+        assert.notStrictEqual(fake.revoked[0], fake.revoked[1]);
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(revocationsOf(sessionPath)));
+      }),
+    ),
+  );
+
+  it.effect("keeps a revocation without an answer sealed, and sends it after a restart", () =>
+    withHarness(({ fake, opened, sessionPath, logs, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.isTrue(
+          logs.some(
+            (line) => line.includes("not revoked at Lazurio Auth") && line.includes("again later"),
+          ),
+        );
+        const fileSystem = yield* FileSystem.FileSystem;
+        const kept = yield* fileSystem.readFileString(revocationsOf(sessionPath));
+        assert.notInclude(kept, "SECRET");
+        // Lazurio Auth still does not answer the next start's attempt; the token stays.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        yield* later.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 0);
+        assert.isTrue(yield* fileSystem.exists(revocationsOf(sessionPath)));
+        fake.settings.revokeStatus = 200;
+        yield* later.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 1);
+        assert.isTrue(fake.revoked[0]?.startsWith("refresh-SECRET-"));
+        assert.isTrue(logs.some((line) => line.includes("an earlier sign-out revoked")));
+        assert.isFalse(yield* fileSystem.exists(revocationsOf(sessionPath)));
+        assert.isFalse(logs.some((line) => line.includes("SECRET")));
+      }),
+    ),
+  );
+
   it.effect("revokes the refresh token at Lazurio Auth and says so", () =>
     withHarness(({ fake, opened, logs, client }) =>
       Effect.gen(function* () {
@@ -1096,6 +1171,8 @@ describe("AuthClient sign-out and its revocation", () => {
           ),
         );
         assert.isFalse(logs.some((line) => line.includes("SECRET")));
+        // A refusal is an answer, so nothing waits to be revoked again.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(revocationsOf(sessionPath)));
         // The next start finds no session to open.
         assert.strictEqual(yield* (yield* client()).state, "signedOut");
       }),

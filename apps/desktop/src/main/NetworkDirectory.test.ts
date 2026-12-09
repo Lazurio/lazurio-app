@@ -100,6 +100,7 @@ const fakeAuth = (
       changes: SubscriptionRef.changes(state),
       signIn: SubscriptionRef.set(state, "signedIn"),
       signOut: SubscriptionRef.set(state, "signedOut"),
+      revokeLeftOver: Effect.void,
       handOver: () => Effect.die("no hand-over here"),
       accountName: Effect.succeedNone,
       networks: Effect.suspend(() => {

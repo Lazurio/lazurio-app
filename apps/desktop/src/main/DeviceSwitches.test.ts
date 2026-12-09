@@ -80,6 +80,7 @@ const fakeAuth = (initial: AuthState) =>
           return yield* new SignOutError({ reason: "session-not-removed" });
         }
       }),
+      revokeLeftOver: Effect.void,
       handOver: (origin) =>
         Effect.gen(function* () {
           handOverOrigins.push(origin);
