@@ -29,6 +29,7 @@ import {
   PersistedDpopJwkSchema,
   type DpopKeyPair,
   type EnvironmentChatTarget,
+  type NativeChatThreadSummary,
   type NativeChatTransportError,
   type NativeChatTransportShape,
   type NativeChatWebSocket,
@@ -141,11 +142,13 @@ export type NativeChatState =
       readonly generation: number;
       readonly sessionId?: string;
       readonly activeThreads: ReadonlyArray<string>;
+      readonly availableThreads: ReadonlyArray<NativeChatThreadSummary>;
     }
   | {
       readonly phase: "re-pairing";
       readonly generation: number;
       readonly activeThreads: ReadonlyArray<string>;
+      readonly availableThreads: ReadonlyArray<NativeChatThreadSummary>;
     }
   | {
       readonly phase: "outage";
@@ -190,6 +193,7 @@ interface EnvironmentSlot {
   readonly rePairLock: Semaphore.Semaphore;
   readonly stateRef: SubscriptionRef.SubscriptionRef<NativeChatState>;
   readonly activeThreads: Set<string>;
+  availableThreads: ReadonlyArray<NativeChatThreadSummary>;
   credentialGeneration: number;
   renewalFence: number;
   wipeEpoch: number;
@@ -696,22 +700,29 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     }
   };
 
+  type WipePreserve = "none" | "renewal" | "connect" | "swap" | "swap-and-connect";
+
   // Tears down WS, cancels timers & in-flight ops, wipes disk & destroys key material in memory.
   const wipeSlotCredentials = Effect.fn("NativeChatSession.wipeSlotCredentials")(function* (
     slot: EnvironmentSlot,
     nextState: NativeChatState,
     onCleanWipe?: () => void,
+    preserve: WipePreserve = "none",
   ) {
     slot.wipeEpoch += 1;
     slot.renewalFence += 1;
     slot.outageAttempt = 0;
 
-    const renewal = slot.inFlightRenewal;
-    slot.inFlightRenewal = Option.none();
-    const swap = slot.inFlightSwap;
-    slot.inFlightSwap = Option.none();
-    const inFlightConnect = slot.inFlightConnect;
-    slot.inFlightConnect = Option.none();
+    const preserveRenewal = preserve === "renewal";
+    const preserveSwap = preserve === "swap" || preserve === "swap-and-connect";
+    const preserveConnect = preserve === "connect" || preserve === "swap-and-connect";
+
+    const renewal = preserveRenewal ? Option.none() : slot.inFlightRenewal;
+    if (!preserveRenewal) slot.inFlightRenewal = Option.none();
+    const swap = preserveSwap ? Option.none() : slot.inFlightSwap;
+    if (!preserveSwap) slot.inFlightSwap = Option.none();
+    const inFlightConnect = preserveConnect ? Option.none() : slot.inFlightConnect;
+    if (!preserveConnect) slot.inFlightConnect = Option.none();
     const scheduler = slot.schedulerFiber;
     slot.schedulerFiber = Option.none();
     const expiry = slot.expiryFiber;
@@ -729,6 +740,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         Effect.gen(function* () {
           const previous = slot.activeCredential;
           slot.activeCredential = Option.none();
+          slot.availableThreads = [];
           if (Option.isSome(previous)) {
             previous.value.keyPair.destroy();
           }
@@ -1034,26 +1046,42 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     slot: EnvironmentSlot,
     classification: FailureClassification,
     scheduleRetry: boolean,
+    preserve: WipePreserve = "none",
   ) {
     switch (classification.kind) {
       case "signed-out":
-        yield* wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "signed-out" });
+        yield* wipeSlotCredentials(
+          slot,
+          { phase: "needs-sign-in", reason: "signed-out" },
+          undefined,
+          preserve,
+        );
         return yield* new NativeChatSessionError({
           reason: "signed-out",
           environmentId: slot.target.environmentId,
         });
       case "scope-not-granted":
-        yield* wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "scope-not-granted" });
+        yield* wipeSlotCredentials(
+          slot,
+          { phase: "needs-sign-in", reason: "scope-not-granted" },
+          undefined,
+          preserve,
+        );
         return yield* new NativeChatSessionError({
           reason: "scope-not-granted",
           environmentId: slot.target.environmentId,
         });
       case "hard-refusal":
-        yield* wipeSlotCredentials(slot, {
-          phase: "refused",
-          ...(classification.status === undefined ? {} : { status: classification.status }),
-          reason: classification.reason,
-        });
+        yield* wipeSlotCredentials(
+          slot,
+          {
+            phase: "refused",
+            ...(classification.status === undefined ? {} : { status: classification.status }),
+            reason: classification.reason,
+          },
+          undefined,
+          preserve,
+        );
         return yield* new NativeChatSessionError({
           reason: "refused",
           environmentId: slot.target.environmentId,
@@ -1137,13 +1165,16 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     slot: EnvironmentSlot,
     credential: ActiveCredential,
     scheduleRetryOnOutage: boolean,
+    insideSwap?: boolean,
   ) => Effect.Effect<void, NativeChatSessionError> = Effect.fn(
     "NativeChatSession.connectWebSocketForActive",
   )(function* (
     slot: EnvironmentSlot,
     credential: ActiveCredential,
     scheduleRetryOnOutage: boolean,
+    insideSwap = false,
   ) {
+    const connectPreserve: WipePreserve = insideSwap ? "swap-and-connect" : "connect";
     const startedSignOutEpoch = globalSignOutEpoch;
     const startedWipeEpoch = slot.wipeEpoch;
     const isFenced = () =>
@@ -1171,6 +1202,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           slot,
           classifyTransportFailure(ticketResult.failure),
           scheduleRetryOnOutage,
+          connectPreserve,
         );
       }
 
@@ -1202,6 +1234,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 slot,
                 classifyTransportFailure(failure.value),
                 scheduleRetryOnOutage,
+                connectPreserve,
               );
             }
             return yield* fencedError();
@@ -1248,6 +1281,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             slot,
             classifyTransportFailure(subscribeResult.failure),
             scheduleRetryOnOutage,
+            connectPreserve,
           );
         }
 
@@ -1272,6 +1306,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 generation: credential.generation,
                 ...(credential.sessionId === undefined ? {} : { sessionId: credential.sessionId }),
                 activeThreads: [...slot.activeThreads],
+                availableThreads: [...slot.availableThreads],
               });
               return true;
             }),
@@ -1279,6 +1314,45 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         );
         if (!finalized) {
           return yield* fencedError();
+        }
+
+        // Load human-readable thread titles from the Environment over the same helper-backed DPoP
+        // transport. Hard refusals (401/403/409) fail closed and wipe; transient errors keep the
+        // live WS up with the previous list.
+        if (!isFenced()) {
+          const threadsResult = yield* options.transport
+            .listThreads(slot.target, credential.accessToken, credential.keyPair)
+            .pipe(Effect.result);
+          if (isFenced()) {
+            return yield* fencedError();
+          }
+          if (threadsResult._tag === "Success") {
+            yield* slot.swapLock.withPermits(1)(
+              Effect.uninterruptible(
+                Effect.gen(function* () {
+                  if (isFenced()) return;
+                  slot.availableThreads = threadsResult.success;
+                  const current = yield* SubscriptionRef.get(slot.stateRef);
+                  if (current.phase === "connected") {
+                    yield* SubscriptionRef.set(slot.stateRef, {
+                      ...current,
+                      availableThreads: [...slot.availableThreads],
+                    });
+                  }
+                }),
+              ),
+            );
+          } else {
+            const classification = classifyTransportFailure(threadsResult.failure);
+            if (classification.kind === "hard-refusal") {
+              return yield* applyClassification(
+                slot,
+                classification,
+                scheduleRetryOnOutage,
+                connectPreserve,
+              );
+            }
+          }
         }
 
         if (!isFenced()) {
@@ -1351,6 +1425,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                     phase: "re-pairing",
                     generation: currentGen,
                     activeThreads: [...slot.activeThreads],
+                    availableThreads: [...slot.availableThreads],
                   }
                 : { phase: "pairing", generation: currentGen },
             );
@@ -1365,6 +1440,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               slot,
               classifyAuthFailure(tokenResult.failure),
               scheduleRetryOnOutage,
+              "swap",
             );
           }
 
@@ -1377,6 +1453,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               slot,
               classifyTransportFailure(pairResult.failure),
               scheduleRetryOnOutage,
+              "swap",
             );
           }
 
@@ -1404,6 +1481,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 slot,
                 classifyTransportFailure(grantResult.failure),
                 scheduleRetryOnOutage,
+                "swap",
               );
             }
             const grant = grantResult.success;
@@ -1491,6 +1569,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                     ? {}
                     : { sessionId: committed.previousActive.sessionId }),
                   activeThreads: [...slot.activeThreads],
+                  availableThreads: [...slot.availableThreads],
                 });
               }
               yield* scheduleBoundedMaintenanceRetry(slot, "re-pair");
@@ -1505,6 +1584,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               slot,
               committed.nextCredential,
               scheduleRetryOnOutage,
+              true,
             ).pipe(Effect.result);
 
             // Step 7: Explicitly revoke superseded generation N session (authenticated with gen N+1)
@@ -1630,7 +1710,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             yield* performSilentRePair(slot, true).pipe(Effect.ignore);
             return false;
           }
-          yield* applyClassification(slot, classification, true).pipe(Effect.ignore);
+          yield* applyClassification(slot, classification, true, "renewal").pipe(Effect.ignore);
           return false;
         }
 
@@ -1741,6 +1821,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       rePairLock,
       stateRef,
       activeThreads: new Set(),
+      availableThreads: [],
       credentialGeneration: 0,
       renewalFence: 0,
       wipeEpoch: 0,

@@ -131,6 +131,8 @@ interface Harness {
     pairStatus: number;
     exchangeStatus: number;
     ticketStatus: number;
+    listThreadsStatus: number;
+    listedThreads: ReadonlyArray<{ readonly threadId: string; readonly title: string }>;
     accessTokenTtlMs: number;
     sessionTtlMs: number;
     gateFirstExchange: Deferred.Deferred<void> | undefined;
@@ -162,6 +164,11 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
     pairStatus: 200,
     exchangeStatus: 200,
     ticketStatus: 200,
+    listThreadsStatus: 200,
+    listedThreads: [
+      { threadId: "thread-plan", title: "Quarterly planning" },
+      { threadId: "thread-release", title: "Release preparation" },
+    ],
     accessTokenTtlMs: 5 * 60 * 1000,
     sessionTtlMs: MAX_CHAT_SESSION_TTL_MS,
     gateFirstExchange: undefined,
@@ -288,6 +295,18 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
           ticket: Redacted.make(`ws-ticket-${state.ticketCount}`),
           expiresAtMs: state.nowMs + 30_000,
         };
+      }),
+
+    listThreads: (target, _accessToken, _dpopKeyPair) =>
+      Effect.gen(function* () {
+        if (state.listThreadsStatus !== 200) {
+          return yield* new NativeChatTransportError({
+            reason: "http-status",
+            status: state.listThreadsStatus,
+            url: target.chatOrigin,
+          });
+        }
+        return state.listedThreads;
       }),
 
     connectWebSocket: (_target, _ticket, dpopKeyPair) =>
@@ -2083,6 +2102,48 @@ describe("NativeChatSession", () => {
           assert.isFalse(yield* retryExistsManager.hasPendingWipeFailures);
           assert.isFalse(NodeFS.existsSync(retryExistsFile));
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 6. Thread list loading on connect: populates availableThreads, degrades gracefully on
+          // transient 503 without dropping WS, wipes fail-closed on 403 refusal, and clears
+          // availableThreads on disconnect.
+          harness.state.authSessionId = "auth-session-6";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          const threadsManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          const connectedWithThreads = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(connectedWithThreads.state.phase, "connected");
+          if (connectedWithThreads.state.phase === "connected") {
+            assert.deepStrictEqual(connectedWithThreads.state.availableThreads, [
+              { threadId: "thread-plan", title: "Quarterly planning" },
+              { threadId: "thread-release", title: "Release preparation" },
+            ]);
+          }
+
+          // Transient 503 on listThreads during connect keeps WS up with empty/previous list.
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          harness.state.listThreadsStatus = 503;
+          const connectedOn503 = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(connectedOn503.state.phase, "connected");
+          if (connectedOn503.state.phase === "connected") {
+            assert.deepStrictEqual(connectedOn503.state.availableThreads, []);
+          }
+
+          // Hard 403 refusal on listThreads fails closed and wipes credentials (0252).
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          harness.state.listThreadsStatus = 403;
+          const refusedListErr = yield* Effect.flip(threadsManager.connect(TARGET));
+          assert.strictEqual(refusedListErr.reason, "refused");
+          assert.strictEqual(refusedListErr.status, 403);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          harness.state.listThreadsStatus = 200;
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

@@ -1,6 +1,10 @@
 import { useState } from "react";
 
-import type { NativeChatBridgeSnapshot, NativeChatBridgeView } from "../shared/nativeChatBridge.ts";
+import type {
+  NativeChatBridgeSnapshot,
+  NativeChatBridgeThread,
+  NativeChatBridgeView,
+} from "../shared/nativeChatBridge.ts";
 
 import type { Locale, NativeChatText } from "./messages.ts";
 import { formatThreadCount, hasWipeFailure, stateDetailOf } from "./nativeChatFormat.ts";
@@ -40,10 +44,35 @@ const phaseTone = (phase: NativeChatBridgeSnapshot["state"]["phase"]): string =>
   }
 };
 
+// Combines server-provided available threads with any already-subscribed thread IDs so the picker
+// always shows human titles (never raw thread IDs).
+const threadChoicesOf = (
+  availableThreads: ReadonlyArray<NativeChatBridgeThread>,
+  activeThreads: ReadonlyArray<string>,
+  untitledLabel: string,
+): ReadonlyArray<{ readonly threadId: string; readonly title: string }> => {
+  const seen = new Set<string>();
+  const list: Array<{ readonly threadId: string; readonly title: string }> = [];
+  for (const entry of availableThreads) {
+    if (seen.has(entry.threadId)) continue;
+    seen.add(entry.threadId);
+    const trimmed = entry.title.trim();
+    list.push({
+      threadId: entry.threadId,
+      title: trimmed === "" ? untitledLabel : trimmed,
+    });
+  }
+  for (const threadId of activeThreads) {
+    if (seen.has(threadId)) continue;
+    seen.add(threadId);
+    list.push({ threadId, title: untitledLabel });
+  }
+  return list;
+};
+
 export function NativeChatView(props: NativeChatViewProps) {
   const { text, locale, view, bridgeAvailable } = props;
   const { environments, connections } = view;
-  const [threadInputs, setThreadInputs] = useState<Record<string, string>>({});
   const [messageInputs, setMessageInputs] = useState<Record<string, string>>({});
   const [selectedThreads, setSelectedThreads] = useState<Record<string, string>>({});
 
@@ -171,17 +200,50 @@ export function NativeChatView(props: NativeChatViewProps) {
                 snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing"
                   ? snapshot.state.activeThreads
                   : [];
+              const availableThreads =
+                snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing"
+                  ? snapshot.state.availableThreads
+                  : [];
+              const activeThreadSet = new Set(activeThreads);
+              const threadChoices = threadChoicesOf(
+                availableThreads,
+                activeThreads,
+                text.untitledThread,
+              );
               const canMessage = snapshot.state.phase === "connected";
-              const threadDraft = threadInputs[snapshot.environmentId] ?? "";
               const messageDraft = messageInputs[snapshot.environmentId] ?? "";
-              const activeThread =
-                selectedThreads[snapshot.environmentId] ?? activeThreads[0] ?? "";
+              const explicitSelection = selectedThreads[snapshot.environmentId];
+              const resolvedSelection =
+                explicitSelection !== undefined && activeThreadSet.has(explicitSelection)
+                  ? explicitSelection
+                  : (activeThreads[0] ?? "");
+              const selectedEntry = threadChoices.find(
+                (entry) => entry.threadId === resolvedSelection,
+              );
               const isTerminalState =
                 snapshot.state.phase === "refused" ||
                 snapshot.state.phase === "needs-sign-in" ||
                 snapshot.state.phase === "idle";
               const canReconnect =
                 isTerminalState && knownEnvironmentIds.has(snapshot.environmentId);
+
+              const chooseThread = (threadId: string) => {
+                if (activeThreadSet.has(threadId)) {
+                  setSelectedThreads((prev) => ({
+                    ...prev,
+                    [snapshot.environmentId]: threadId,
+                  }));
+                  return;
+                }
+                if (!canMessage || props.busy) return;
+                void props.onSubscribeThread(snapshot.environmentId, threadId).then((ok) => {
+                  if (!ok) return;
+                  setSelectedThreads((prev) => ({
+                    ...prev,
+                    [snapshot.environmentId]: threadId,
+                  }));
+                });
+              };
 
               return (
                 <li
@@ -207,9 +269,9 @@ export function NativeChatView(props: NativeChatViewProps) {
 
                   {snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing" ? (
                     <dl className="native-chat__facts">
-                      <dt>{text.activeThreadsLabel}</dt>
+                      <dt>{text.threadsLabel}</dt>
                       <dd className="native-chat__numeric">
-                        {formatThreadCount(activeThreads.length, locale, text)}
+                        {formatThreadCount(threadChoices.length, locale, text)}
                       </dd>
                     </dl>
                   ) : null}
@@ -232,134 +294,105 @@ export function NativeChatView(props: NativeChatViewProps) {
 
                   {snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing" ? (
                     <div className="native-chat__threads">
-                      {activeThreads.length === 0 ? (
-                        <p className="native-chat__empty-inline">{text.activeThreadsEmpty}</p>
+                      {threadChoices.length === 0 ? (
+                        <p className="native-chat__empty-inline">{text.threadsEmpty}</p>
                       ) : (
-                        <ul className="native-chat__thread-pills">
-                          {activeThreads.map((threadId) => (
-                            <li key={threadId}>
-                              <button
-                                type="button"
-                                aria-pressed={threadId === activeThread}
-                                className={
-                                  threadId === activeThread
-                                    ? "native-chat__pill native-chat__pill--active"
-                                    : "native-chat__pill"
-                                }
-                                onClick={() =>
-                                  setSelectedThreads((prev) => ({
-                                    ...prev,
-                                    [snapshot.environmentId]: threadId,
-                                  }))
-                                }
-                              >
-                                {threadId}
-                              </button>
-                            </li>
-                          ))}
+                        <ul
+                          className="native-chat__thread-pills"
+                          data-testid={`native-chat-thread-picker-${snapshot.environmentId}`}
+                        >
+                          {threadChoices.map((thread) => {
+                            const isSelected = thread.threadId === resolvedSelection;
+                            return (
+                              <li key={thread.threadId}>
+                                <button
+                                  type="button"
+                                  aria-pressed={isSelected}
+                                  data-testid={`native-chat-thread-${snapshot.environmentId}-${thread.threadId}`}
+                                  disabled={
+                                    props.busy ||
+                                    (!activeThreadSet.has(thread.threadId) && !canMessage)
+                                  }
+                                  className={
+                                    isSelected
+                                      ? "native-chat__pill native-chat__pill--active"
+                                      : "native-chat__pill"
+                                  }
+                                  onClick={() => chooseThread(thread.threadId)}
+                                >
+                                  {thread.title}
+                                </button>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
 
-                      <form
-                        className="native-chat__inline-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          const nextThread = threadDraft.trim();
-                          if (!canMessage || nextThread === "") return;
-                          void props
-                            .onSubscribeThread(snapshot.environmentId, nextThread)
-                            .then((ok) => {
-                              if (!ok) return;
-                              setSelectedThreads((prev) => ({
-                                ...prev,
-                                [snapshot.environmentId]: nextThread,
-                              }));
-                              setThreadInputs((prev) => ({
-                                ...prev,
-                                [snapshot.environmentId]: "",
-                              }));
-                            });
-                        }}
-                      >
-                        <label className="native-chat__field">
-                          <span>{text.addThreadLabel}</span>
-                          <input
-                            type="text"
-                            autoComplete="off"
-                            enterKeyHint="done"
-                            data-testid={`native-chat-thread-input-${snapshot.environmentId}`}
-                            placeholder={text.threadIdPlaceholder}
-                            value={threadDraft}
-                            onChange={(event) =>
-                              setThreadInputs((prev) => ({
-                                ...prev,
-                                [snapshot.environmentId]: event.target.value,
-                              }))
-                            }
-                          />
-                        </label>
-                        <button
-                          type="submit"
-                          className="native-chat__button native-chat__button--secondary"
-                          data-testid={`native-chat-subscribe-${snapshot.environmentId}`}
-                          disabled={!canMessage || props.busy || threadDraft.trim() === ""}
+                      {threadChoices.length === 0 ? null : (
+                        <form
+                          className="native-chat__inline-form"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            if (
+                              !canMessage ||
+                              resolvedSelection === "" ||
+                              messageDraft.trim() === ""
+                            )
+                              return;
+                            void props
+                              .onSendMessage(
+                                snapshot.environmentId,
+                                resolvedSelection,
+                                messageDraft,
+                              )
+                              .then((ok) => {
+                                if (!ok) return;
+                                setMessageInputs((prev) => ({
+                                  ...prev,
+                                  [snapshot.environmentId]: "",
+                                }));
+                              });
+                          }}
                         >
-                          {text.subscribeButton}
-                        </button>
-                      </form>
-
-                      <form
-                        className="native-chat__inline-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          if (!canMessage || activeThread === "" || messageDraft.trim() === "")
-                            return;
-                          void props
-                            .onSendMessage(snapshot.environmentId, activeThread, messageDraft)
-                            .then((ok) => {
-                              if (!ok) return;
-                              setMessageInputs((prev) => ({
-                                ...prev,
-                                [snapshot.environmentId]: "",
-                              }));
-                            });
-                        }}
-                      >
-                        <label className="native-chat__field">
-                          <span>
-                            {activeThread === ""
-                              ? text.messageLabelNoThread
-                              : text.messageLabelSelected.replace("{thread}", activeThread)}
-                          </span>
-                          <input
-                            type="text"
-                            autoComplete="off"
-                            enterKeyHint="send"
-                            data-testid={`native-chat-message-input-${snapshot.environmentId}`}
-                            placeholder={text.messagePlaceholder}
-                            value={messageDraft}
-                            onChange={(event) =>
-                              setMessageInputs((prev) => ({
-                                ...prev,
-                                [snapshot.environmentId]: event.target.value,
-                              }))
+                          <label className="native-chat__field">
+                            <span>
+                              {selectedEntry === undefined
+                                ? text.messageLabelNoThread
+                                : text.messageLabelSelected.replace(
+                                    "{thread}",
+                                    selectedEntry.title,
+                                  )}
+                            </span>
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              enterKeyHint="send"
+                              data-testid={`native-chat-message-input-${snapshot.environmentId}`}
+                              placeholder={text.messagePlaceholder}
+                              value={messageDraft}
+                              onChange={(event) =>
+                                setMessageInputs((prev) => ({
+                                  ...prev,
+                                  [snapshot.environmentId]: event.target.value,
+                                }))
+                              }
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="native-chat__button"
+                            data-testid={`native-chat-send-${snapshot.environmentId}`}
+                            disabled={
+                              !canMessage ||
+                              props.busy ||
+                              resolvedSelection === "" ||
+                              messageDraft.trim() === ""
                             }
-                          />
-                        </label>
-                        <button
-                          type="submit"
-                          className="native-chat__button"
-                          data-testid={`native-chat-send-${snapshot.environmentId}`}
-                          disabled={
-                            !canMessage ||
-                            props.busy ||
-                            activeThread === "" ||
-                            messageDraft.trim() === ""
-                          }
-                        >
-                          {text.sendButton}
-                        </button>
-                      </form>
+                          >
+                            {text.sendButton}
+                          </button>
+                        </form>
+                      )}
                     </div>
                   ) : null}
 

@@ -36,10 +36,12 @@ import {
   MAX_CHAT_SESSION_TTL_MS,
   NativeChatTransport,
   NativeChatTransportError,
+  ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   PAIRING_PATH,
   PersistedDpopJwkSchema,
   redactUrl,
+  SHELL_SNAPSHOT_PATH,
   TOKEN_EXCHANGE_GRANT_TYPE,
   TOKEN_EXCHANGE_PATH,
   validateEnvironmentTarget,
@@ -123,6 +125,7 @@ interface RecordedRequest {
   readonly authorization: string | undefined;
   readonly contentType: string | undefined;
   readonly dpop: string | undefined;
+  readonly orchestrationProtocol: string | undefined;
   readonly cookie: string | undefined;
   readonly origin: string | undefined;
   readonly body: string;
@@ -194,6 +197,10 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                   authorization: request.headers.authorization,
                   contentType: request.headers["content-type"],
                   dpop: typeof request.headers.dpop === "string" ? request.headers.dpop : undefined,
+                  orchestrationProtocol:
+                    typeof request.headers[ORCHESTRATION_PROTOCOL_HEADER] === "string"
+                      ? request.headers[ORCHESTRATION_PROTOCOL_HEADER]
+                      : undefined,
                   cookie: request.headers.cookie,
                   origin: request.headers.origin,
                   body,
@@ -267,6 +274,67 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                   return;
                 }
 
+                if (pathOnly === SHELL_SNAPSHOT_PATH) {
+                  response.writeHead(200, headers);
+                  response.end(
+                    JSON.stringify({
+                      schemaVersion: 1,
+                      snapshotSequence: 7,
+                      threads: [
+                        {
+                          id: "thread-older",
+                          title: "  Starší vlákno  ",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T09:00:00Z",
+                          lineage: { parentThreadId: null },
+                        },
+                        {
+                          id: "thread-newest",
+                          title: "Plánování kvartálu",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:00:00Z",
+                          lineage: { parentThreadId: null },
+                        },
+                        {
+                          id: "thread-subagent",
+                          title: "Subagent child",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                          lineage: { parentThreadId: "thread-newest" },
+                        },
+                        {
+                          id: "thread-archived",
+                          title: "Archived",
+                          archivedAt: "2026-12-08T10:00:00Z",
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                        },
+                        {
+                          id: "thread-deleted",
+                          title: "Deleted",
+                          archivedAt: null,
+                          deletedAt: "2026-12-08T10:00:00Z",
+                          updatedAt: "2026-12-09T11:30:00Z",
+                        },
+                        {
+                          id: "thread-unsafe-title",
+                          title: "bad\u0007control\u202etitle",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T08:00:00Z",
+                        },
+                        { malformed: true },
+                      ],
+                      archivedThreads: [],
+                      projects: [],
+                    }),
+                  );
+                  return;
+                }
+
                 response.writeHead(404);
                 response.end();
               });
@@ -294,6 +362,10 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
               authorization: request.headers.authorization,
               contentType: request.headers["content-type"],
               dpop: typeof request.headers.dpop === "string" ? request.headers.dpop : undefined,
+              orchestrationProtocol:
+                typeof request.headers[ORCHESTRATION_PROTOCOL_HEADER] === "string"
+                  ? request.headers[ORCHESTRATION_PROTOCOL_HEADER]
+                  : undefined,
               cookie: request.headers.cookie,
               origin: request.headers.origin,
               body: "",
@@ -650,6 +722,34 @@ describe("NativeChatTransport", () => {
             assert.strictEqual(clientCloseWire.code, 1000);
             assert.strictEqual(clientCloseWire.reason, "client goodbye");
 
+            // List threads: GET /api/orchestration/shell with DPoP + protocol version 2
+            const listedThreads = yield* transport.listThreads(
+              TARGET,
+              grant.accessToken,
+              reimported,
+            );
+            assert.deepStrictEqual(listedThreads, [
+              { threadId: "thread-newest", title: "Plánování kvartálu" },
+              { threadId: "thread-older", title: "Starší vlákno" },
+              { threadId: "thread-unsafe-title", title: "" },
+            ]);
+            const threadsReq = upstream.requests.find((req) =>
+              req.url.startsWith(SHELL_SNAPSHOT_PATH),
+            );
+            assert.strictEqual(threadsReq?.method, "GET");
+            assert.strictEqual(
+              threadsReq?.url,
+              `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
+            );
+            assert.strictEqual(threadsReq?.authorization, "DPoP dpop-access-secret-1");
+            assert.strictEqual(threadsReq?.orchestrationProtocol, ORCHESTRATION_PROTOCOL_VERSION);
+            const threadsDpop = decodeJwtParts(threadsReq?.dpop ?? "");
+            assert.strictEqual(threadsDpop.payload["htm"], "GET");
+            assert.strictEqual(
+              threadsDpop.payload["htu"],
+              `${TARGET.chatOrigin}${SHELL_SNAPSHOT_PATH}`,
+            );
+
             // Revocation: POST /api/auth/clients/revoke
             const revoked = yield* transport.revokeClientSession(
               TARGET,
@@ -679,7 +779,7 @@ describe("NativeChatTransport", () => {
             dpopKey.destroy();
 
             // Verify every hop went strictly through CONNECT proxy with zero cookies & zero Origin
-            assert.strictEqual(proxy.connectTargets.length, 6);
+            assert.strictEqual(proxy.connectTargets.length, 7);
             assert.isTrue(proxy.connectTargets.every((target) => target === `${CHAT_HOST}:443`));
             for (const req of upstream.requests) {
               assert.isUndefined(req.cookie, `unexpected Cookie on ${req.url}`);

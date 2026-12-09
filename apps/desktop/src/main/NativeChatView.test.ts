@@ -363,6 +363,13 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             generation: 2,
             sessionId: "session-gen-2",
             activeThreads: ["thread-1"],
+            availableThreads: [
+              {
+                threadId: "thread-1",
+                title: "Plánování kvartálu",
+                leakedThreadSecret: secrets.accessToken,
+              },
+            ],
           },
           ...secrets,
         } as unknown as NativeChatEnvironmentSnapshot;
@@ -605,6 +612,12 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             assert.strictEqual(parsedView.connections.length, 1);
             assert.strictEqual(parsedView.connections[0]?.name, "Pracovní stanice");
             assert.strictEqual(parsedView.connections[0]?.organization, "Ukázková Organizace");
+            assert.strictEqual(parsedView.connections[0]?.state.phase, "connected");
+            if (parsedView.connections[0]?.state.phase === "connected") {
+              assert.deepStrictEqual(parsedView.connections[0].state.availableThreads, [
+                { threadId: "thread-1", title: "Plánování kvartálu" },
+              ]);
+            }
             assert.isTrue(parsedView.pendingWipeWarning);
 
             yield* invoke(CHAT_SUBSCRIBE_THREAD_CHANNEL, authorizedEvent, {

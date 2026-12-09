@@ -16,6 +16,13 @@ export interface NativeChatEnvironmentChoice {
   readonly organization?: string;
 }
 
+export interface NativeChatBridgeThread {
+  // Opaque thread identifier used only for IPC calls, never shown as a technical ID in the UI.
+  readonly threadId: string;
+  // Sanitized human title (empty string when untitled; UI substitutes a localized fallback label).
+  readonly title: string;
+}
+
 // Closed public state projection: contains zero free-form error strings, URLs, or session IDs.
 export type NativeChatBridgeState =
   | { readonly phase: "idle"; readonly wipeFailed?: boolean }
@@ -23,10 +30,12 @@ export type NativeChatBridgeState =
   | {
       readonly phase: "connected";
       readonly activeThreads: ReadonlyArray<string>;
+      readonly availableThreads: ReadonlyArray<NativeChatBridgeThread>;
     }
   | {
       readonly phase: "re-pairing";
       readonly activeThreads: ReadonlyArray<string>;
+      readonly availableThreads: ReadonlyArray<NativeChatBridgeThread>;
     }
   | {
       readonly phase: "outage";

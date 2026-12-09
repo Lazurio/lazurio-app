@@ -274,11 +274,19 @@ const sanitizeState = (state: NativeChatState): NativeChatBridgeState => {
       return {
         phase: "connected",
         activeThreads: [...state.activeThreads],
+        availableThreads: state.availableThreads.map(({ threadId, title }) => ({
+          threadId,
+          title,
+        })),
       };
     case "re-pairing":
       return {
         phase: "re-pairing",
         activeThreads: [...state.activeThreads],
+        availableThreads: state.availableThreads.map(({ threadId, title }) => ({
+          threadId,
+          title,
+        })),
       };
     case "outage":
       return {

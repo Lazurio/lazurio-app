@@ -237,16 +237,14 @@ export interface NativeChatText {
   readonly connectingButton: string;
   readonly disconnectButton: string;
   readonly removeButton: string;
-  readonly activeThreadsLabel: string;
-  readonly addThreadLabel: string;
-  readonly threadIdPlaceholder: string;
-  readonly subscribeButton: string;
-  // {thread} is the currently selected thread ID.
+  readonly threadsLabel: string;
+  readonly threadsEmpty: string;
+  readonly untitledThread: string;
+  // {thread} is the human title of the currently selected thread.
   readonly messageLabelSelected: string;
   readonly messageLabelNoThread: string;
   readonly messagePlaceholder: string;
   readonly sendButton: string;
-  readonly activeThreadsEmpty: string;
   // {count} is formatted with Intl.NumberFormat; selected by Intl.PluralRules.
   readonly threadCountOne: string;
   readonly threadCountFew: string;
@@ -953,15 +951,13 @@ const cs: Text = {
     connectingButton: "Připojování…",
     disconnectButton: "Odpojit",
     removeButton: "Odebrat",
-    activeThreadsLabel: "Odebíraná vlákna",
-    addThreadLabel: "Přidat další vlákno",
-    threadIdPlaceholder: "např. thread-1",
-    subscribeButton: "Odebírat vlákno",
+    threadsLabel: "Vlákna",
+    threadsEmpty: "V tomto Prostředí zatím nejsou žádná vlákna.",
+    untitledThread: "Vlákno bez názvu",
     messageLabelSelected: "Zpráva do vlákna {thread}",
-    messageLabelNoThread: "Zpráva (nejdřív přidejte vlákno)",
+    messageLabelNoThread: "Zpráva (vyberte vlákno výše)",
     messagePlaceholder: "Napište zprávu…",
     sendButton: "Odeslat zprávu",
-    activeThreadsEmpty: "Zatím neodebíráte žádné vlákno.",
     threadCountOne: "{count} vlákno",
     threadCountFew: "{count} vlákna",
     threadCountOther: "{count} vláken",
@@ -989,7 +985,7 @@ const cs: Text = {
     },
     credentialsClearedHint: "Uložené přihlašovací údaje pro toto Prostředí byly smazány.",
     wipeFailedWarning:
-      "Nepodařilo se smazat uložené přihlašovací údaje z tohoto počítače. Aplikace to zkusí znovu při dalším spuštění i při dalším připojení. Pokud toto varování nezmizí, kontaktujte Admina Organizace.",
+      "Uložené přihlašovací údaje teď nejde spravovat ani bezpečně odstranit z tohoto počítače. Aplikace to zkusí znovu automaticky, při dalším spuštění i při dalším připojení. Pokud toto varování nezmizí, kontaktujte Admina Organizace.",
     actionErrorPrefix: "Operace se nezdařila",
     actionErrors: {
       outage: "Spojení s Prostředím se nepodařilo. Zkuste to znovu.",
@@ -1446,15 +1442,13 @@ const en: Text = {
     connectingButton: "Connecting…",
     disconnectButton: "Disconnect",
     removeButton: "Remove",
-    activeThreadsLabel: "Subscribed threads",
-    addThreadLabel: "Add another thread",
-    threadIdPlaceholder: "e.g. thread-1",
-    subscribeButton: "Subscribe to thread",
+    threadsLabel: "Threads",
+    threadsEmpty: "No threads in this Environment yet.",
+    untitledThread: "Untitled thread",
     messageLabelSelected: "Message to thread {thread}",
-    messageLabelNoThread: "Message (subscribe to a thread first)",
+    messageLabelNoThread: "Message (select a thread above)",
     messagePlaceholder: "Write a message…",
     sendButton: "Send message",
-    activeThreadsEmpty: "No subscribed threads yet.",
     threadCountOne: "{count} thread",
     threadCountFew: "{count} threads",
     threadCountOther: "{count} threads",
@@ -1482,7 +1476,7 @@ const en: Text = {
     },
     credentialsClearedHint: "Saved sign-in credentials for this Environment were cleared.",
     wipeFailedWarning:
-      "Saved sign-in credentials could not be removed from this computer. The app will try again at the next start and next connection attempt. If this warning stays, contact your Organization's Admin.",
+      "Saved sign-in credentials cannot be managed or safely removed on this computer right now. The app will try again automatically, at the next start, and on the next connection attempt. If this warning stays, contact your Organization's Admin.",
     actionErrorPrefix: "Action failed",
     actionErrors: {
       outage: "Could not reach the Environment. Please try again.",

@@ -19,6 +19,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { nameText } from "./ShellNames.ts";
+
 // Helper-backed tailnet transport for Native Chat: routes all hops strictly through
 // helpers/tailnet's loopback HTTP CONNECT proxy with per-start Basic auth, TLS hostname
 // verification ON, zero cookies, zero Origin, redirects refused, and zero direct/DNS fallback.
@@ -27,8 +29,12 @@ export const PAIRING_PATH = "/.lazurio/native/chat/pairing";
 export const TOKEN_EXCHANGE_PATH = "/oauth/token";
 export const WS_TICKET_RPC_PATH = "/api/auth/websocket-ticket/rpc";
 export const CLIENT_REVOKE_PATH = "/api/auth/clients/revoke";
+export const SHELL_SNAPSHOT_PATH = "/api/orchestration/shell";
 export const WS_PATH = "/ws";
+export const ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 export const ORCHESTRATION_PROTOCOL_VERSION = "2";
+const MAX_SHELL_SNAPSHOT_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_LISTED_THREADS = 100;
 
 export const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
 export const BOOTSTRAP_TOKEN_TYPE = "urn:t3:params:oauth:token-type:environment-bootstrap";
@@ -149,6 +155,81 @@ const RevokeClientResponseSchema = Schema.Struct({
 const decodeRevokeClientResponse = Schema.decodeUnknownOption(
   Schema.fromJsonString(RevokeClientResponseSchema),
 );
+
+// Merged T3 orchestration shell snapshot (`GET /api/orchestration/shell`): decoded per-entry so
+// extra fields or a single unrecognized record never break the thread list.
+const ShellSnapshotEnvelopeSchema = Schema.Struct({
+  threads: Schema.Array(Schema.Unknown),
+});
+const ShellThreadEntrySchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  archivedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  deletedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  lineage: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        parentThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
+const decodeShellSnapshotEnvelope = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ShellSnapshotEnvelopeSchema),
+);
+const decodeShellThreadEntry = Schema.decodeUnknownOption(ShellThreadEntrySchema);
+
+export interface NativeChatThreadSummary {
+  readonly threadId: string;
+  readonly title: string;
+}
+
+const parseShellThreads = (body: string): Option.Option<ReadonlyArray<NativeChatThreadSummary>> => {
+  const envelope = decodeShellSnapshotEnvelope(body);
+  if (Option.isNone(envelope)) return Option.none();
+  const seen = new Set<string>();
+  const collected: Array<{
+    readonly threadId: string;
+    readonly title: string;
+    readonly updatedMs: number;
+    readonly order: number;
+  }> = [];
+  for (const [index, raw] of envelope.value.threads.entries()) {
+    const entry = decodeShellThreadEntry(raw);
+    if (Option.isNone(entry)) continue;
+    const thread = entry.value;
+    const threadId = thread.id.trim();
+    if (threadId === "" || seen.has(threadId)) continue;
+    if (thread.deletedAt !== undefined && thread.deletedAt !== null) continue;
+    if (thread.archivedAt !== undefined && thread.archivedAt !== null) continue;
+    if (
+      thread.lineage !== undefined &&
+      thread.lineage !== null &&
+      thread.lineage.parentThreadId !== undefined &&
+      thread.lineage.parentThreadId !== null
+    ) {
+      continue;
+    }
+    seen.add(threadId);
+    const updatedMs =
+      thread.updatedAt !== undefined && thread.updatedAt !== null
+        ? Date.parse(thread.updatedAt)
+        : Number.NaN;
+    collected.push({
+      threadId,
+      title: nameText(thread.title) ?? "",
+      updatedMs: Number.isFinite(updatedMs) ? updatedMs : Number.NEGATIVE_INFINITY,
+      order: index,
+    });
+  }
+  collected.sort((a, b) =>
+    a.updatedMs === b.updatedMs ? a.order - b.order : b.updatedMs - a.updatedMs,
+  );
+  return Option.some(
+    collected.slice(0, MAX_LISTED_THREADS).map(({ threadId, title }) => ({ threadId, title })),
+  );
+};
 
 // Strips credentials, query strings and fragments so short-lived WS tickets or DPoP query
 // parameters never appear in logs, errors or diagnostics.
@@ -751,7 +832,9 @@ const requestOverProxiedTls = Effect.fn("NativeChatTransport.requestOverProxiedT
     readonly forbidOrigin: boolean;
     readonly tlsCa: string | ReadonlyArray<string> | undefined;
     readonly timeout: Duration.Duration;
+    readonly maxBodyBytes?: number;
   }) {
+    const maxBodyBytes = options.maxBodyBytes ?? MAX_HTTP_BODY_BYTES;
     const redactedUrl = redactUrl(`https://${options.host}${options.path}`);
     const tlsSocket = yield* openProxiedTlsSocket(
       options.proxyFor,
@@ -810,7 +893,7 @@ const requestOverProxiedTls = Effect.fn("NativeChatTransport.requestOverProxiedT
           let totalBytes = 0;
           response.on("data", (chunk: Buffer) => {
             totalBytes += chunk.length;
-            if (totalBytes > MAX_HTTP_BODY_BYTES) {
+            if (totalBytes > maxBodyBytes) {
               response.destroy();
               finish(
                 Effect.fail(
@@ -1304,6 +1387,11 @@ export interface NativeChatTransportShape {
     accessToken: Redacted.Redacted<string>,
     dpopKeyPair: DpopKeyPair,
   ) => Effect.Effect<WebSocketTicket, NativeChatTransportError>;
+  readonly listThreads: (
+    target: EnvironmentChatTarget,
+    accessToken: Redacted.Redacted<string>,
+    dpopKeyPair: DpopKeyPair,
+  ) => Effect.Effect<ReadonlyArray<NativeChatThreadSummary>, NativeChatTransportError>;
   readonly connectWebSocket: (
     target: EnvironmentChatTarget,
     ticket: WebSocketTicket,
@@ -1597,6 +1685,52 @@ export const makeTransport = (options: NativeChatTransportOptions): NativeChatTr
         ticket: Redacted.make(decoded.value.ticket, { label: "wsTicket" }),
         expiresAtMs,
       } satisfies WebSocketTicket;
+    }),
+
+    listThreads: Effect.fn("NativeChatTransport.listThreads")(function* (
+      target: EnvironmentChatTarget,
+      accessToken: Redacted.Redacted<string>,
+      dpopKeyPair: DpopKeyPair,
+    ) {
+      const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
+      const url = `${validated.chatOrigin}${SHELL_SNAPSHOT_PATH}`;
+      const dpopProof = yield* dpopKeyPair.signProof({
+        method: "GET",
+        url,
+        nowMs: yield* nowMs,
+        accessToken,
+      });
+      const response = yield* requestOverProxiedTls({
+        proxyFor: options.proxyFor,
+        host: validated.chatHost,
+        path: `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
+        method: "GET",
+        headers: {
+          Authorization: `DPoP ${Redacted.value(accessToken)}`,
+          DPoP: dpopProof,
+          [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION,
+        },
+        forbidOrigin: true,
+        tlsCa: options.tlsCa,
+        timeout,
+        maxBodyBytes: MAX_SHELL_SNAPSHOT_BODY_BYTES,
+      });
+      if (response.status !== 200) {
+        return yield* new NativeChatTransportError({
+          reason: "http-status",
+          status: response.status,
+          url,
+        });
+      }
+      const parsed = parseShellThreads(response.body);
+      if (Option.isNone(parsed)) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "orchestration shell snapshot response failed schema validation",
+        });
+      }
+      return parsed.value;
     }),
 
     connectWebSocket: Effect.fn("NativeChatTransport.connectWebSocket")(function* (

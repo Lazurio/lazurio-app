@@ -307,17 +307,16 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           const envId = "env-interactive-01.example";
           await waitFor(() => document.querySelector('[data-environment-id="' + envId + '"]') !== null, "card-loaded");
 
-          // 1. Rejected subscribeThread preserves thread input and keeps thread-1 selected.
-          const threadInput = document.querySelector('[data-testid="native-chat-thread-input-' + envId + '"]');
-          setVal(threadInput, "thread-failed");
-          const subBtn = document.querySelector('[data-testid="native-chat-subscribe-' + envId + '"]');
-          await waitFor(() => !subBtn.disabled, "subBtn-enabled");
-          subBtn.click();
+          // 1. No manual thread-ID input exists; clicking an unsubscribed thread triggers
+          // subscribeThread, which rejects and keeps Quarterly planning selected.
+          const hasManualThreadInput = document.querySelector('[data-testid^="native-chat-thread-input-"]') !== null;
+          const releaseThreadBtn = document.querySelector('[data-testid="native-chat-thread-' + envId + '-thread-release"]');
+          await waitFor(() => releaseThreadBtn !== null && !releaseThreadBtn.disabled, "release-thread-enabled");
+          releaseThreadBtn.click();
           await waitFor(
-            () => (document.querySelector('[data-testid="native-chat-action-error"]')?.textContent ?? "").includes("Could not reach") && !subBtn.disabled,
-            "subBtn-alert",
+            () => (document.querySelector('[data-testid="native-chat-action-error"]')?.textContent ?? "").includes("Could not reach") && !releaseThreadBtn.disabled,
+            "thread-subscribe-alert",
           );
-          const threadDraftAfterReject = threadInput.value;
           const selectedChipAfterReject = document.querySelector('[aria-pressed="true"]')?.textContent ?? null;
 
           // 2. Rejected sendMessage preserves message draft.
@@ -332,7 +331,7 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           );
           const msgDraftAfterReject = msgInput.value;
 
-          // 3. First disconnect fails with wipe-failed -> card remains with visible wipe-failed warning.
+          // 3. First disconnect fails with wipe-failed -> card remains with generalized warning.
           const discBtn = document.querySelector('[data-testid="native-chat-disconnect-' + envId + '"]');
           await waitFor(() => !discBtn.disabled, "discBtn-enabled-1");
           discBtn.click();
@@ -349,7 +348,7 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           const cardPresentAfterCleanRemove = document.querySelector('[data-phase]') !== null;
 
           return {
-            threadDraftAfterReject,
+            hasManualThreadInput,
             selectedChipAfterReject,
             msgDraftAfterReject,
             wipeWarningText,
@@ -359,7 +358,7 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           };
         })()`,
       )) as {
-        threadDraftAfterReject: string;
+        hasManualThreadInput: boolean;
         selectedChipAfterReject: string | null;
         msgDraftAfterReject: string;
         wipeWarningText: string;
@@ -368,9 +367,10 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
         cardPresentAfterCleanRemove: boolean;
       };
     });
-    assert.strictEqual(interactiveBehavior.threadDraftAfterReject, "thread-failed");
-    assert.strictEqual(interactiveBehavior.selectedChipAfterReject, "thread-1");
+    assert.isFalse(interactiveBehavior.hasManualThreadInput);
+    assert.strictEqual(interactiveBehavior.selectedChipAfterReject, "Quarterly planning");
     assert.strictEqual(interactiveBehavior.msgDraftAfterReject, "unsent draft during outage");
+    assert.include(interactiveBehavior.wipeWarningText, "cannot be managed");
     assert.include(interactiveBehavior.wipeWarningText, "Organization's Admin");
     assert.notInclude(interactiveBehavior.wipeWarningText, "permissions");
     assert.isTrue(interactiveBehavior.cardPresentOnWipeFail);
@@ -460,6 +460,8 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           assert.notInclude(result.bodyText, "t3code.");
           assert.notInclude(result.bodyText, "Generace přihlášení");
           assert.notInclude(result.bodyText, "Credential generation");
+          assert.notInclude(result.bodyText, "thread-plan");
+          assert.notInclude(result.bodyText, "thread-release");
           if (shotsDir !== undefined && result.png !== "") {
             NodeFS.writeFileSync(
               NodePath.join(shotsDir, `native-chat-${state}-${lang}-${theme}.png`),
