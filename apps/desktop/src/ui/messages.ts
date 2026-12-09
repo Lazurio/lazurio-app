@@ -239,6 +239,7 @@ export interface NativeChatText {
   readonly removeButton: string;
   readonly threadsLabel: string;
   readonly threadsEmpty: string;
+  readonly threadsLoadFailed: string;
   readonly untitledThread: string;
   // {thread} is the human title of the currently selected thread.
   readonly messageLabelSelected: string;
@@ -953,6 +954,8 @@ const cs: Text = {
     removeButton: "Odebrat",
     threadsLabel: "Vlákna",
     threadsEmpty: "V tomto Prostředí zatím nejsou žádná vlákna.",
+    threadsLoadFailed:
+      "Seznam vláken se teď nepodařilo načíst. Aplikace to zkusí znovu automaticky, nebo můžete stav obnovit ručně.",
     untitledThread: "Vlákno bez názvu",
     messageLabelSelected: "Zpráva do vlákna {thread}",
     messageLabelNoThread: "Zpráva (vyberte vlákno výše)",
@@ -1444,6 +1447,8 @@ const en: Text = {
     removeButton: "Remove",
     threadsLabel: "Threads",
     threadsEmpty: "No threads in this Environment yet.",
+    threadsLoadFailed:
+      "Could not load the thread list right now. The app will try again automatically or you can refresh status manually.",
     untitledThread: "Untitled thread",
     messageLabelSelected: "Message to thread {thread}",
     messageLabelNoThread: "Message (select a thread above)",
@@ -1476,7 +1481,7 @@ const en: Text = {
     },
     credentialsClearedHint: "Saved sign-in credentials for this Environment were cleared.",
     wipeFailedWarning:
-      "Saved sign-in credentials cannot be managed or safely removed on this computer right now. The app will try again automatically, at the next start, and on the next connection attempt. If this warning stays, contact your Organization's Admin.",
+      "Saved sign-in credentials cannot be managed or safely removed on this computer right now. The app will try again automatically, at the next start and on the next connection attempt. If this warning stays, contact your Organization's Admin.",
     actionErrorPrefix: "Action failed",
     actionErrors: {
       outage: "Could not reach the Environment. Please try again.",

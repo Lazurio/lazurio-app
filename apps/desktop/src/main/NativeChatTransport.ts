@@ -34,7 +34,6 @@ export const WS_PATH = "/ws";
 export const ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 export const ORCHESTRATION_PROTOCOL_VERSION = "2";
 const MAX_SHELL_SNAPSHOT_BODY_BYTES = 4 * 1024 * 1024;
-const MAX_LISTED_THREADS = 100;
 
 export const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
 export const BOOTSTRAP_TOKEN_TYPE = "urn:t3:params:oauth:token-type:environment-bootstrap";
@@ -171,6 +170,9 @@ const ShellThreadEntrySchema = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         parentThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+        relationshipToParent: Schema.optional(Schema.NullOr(Schema.String)),
+        sideChat: Schema.optional(Schema.NullOr(Schema.Boolean)),
+        workflowStep: Schema.optional(Schema.NullOr(Schema.Boolean)),
       }),
     ),
   ),
@@ -203,11 +205,13 @@ const parseShellThreads = (body: string): Option.Option<ReadonlyArray<NativeChat
     if (threadId === "" || seen.has(threadId)) continue;
     if (thread.deletedAt !== undefined && thread.deletedAt !== null) continue;
     if (thread.archivedAt !== undefined && thread.archivedAt !== null) continue;
+    // Match OrchestrationV2 isListedThreadLineage: keep user forks, hide subagents/side-chats/workflow steps.
     if (
       thread.lineage !== undefined &&
       thread.lineage !== null &&
-      thread.lineage.parentThreadId !== undefined &&
-      thread.lineage.parentThreadId !== null
+      (thread.lineage.relationshipToParent === "subagent" ||
+        thread.lineage.sideChat === true ||
+        thread.lineage.workflowStep === true)
     ) {
       continue;
     }
@@ -226,9 +230,7 @@ const parseShellThreads = (body: string): Option.Option<ReadonlyArray<NativeChat
   collected.sort((a, b) =>
     a.updatedMs === b.updatedMs ? a.order - b.order : b.updatedMs - a.updatedMs,
   );
-  return Option.some(
-    collected.slice(0, MAX_LISTED_THREADS).map(({ threadId, title }) => ({ threadId, title })),
-  );
+  return Option.some(collected.map(({ threadId, title }) => ({ threadId, title })));
 };
 
 // Strips credentials, query strings and fragments so short-lived WS tickets or DPoP query
@@ -1703,7 +1705,8 @@ export const makeTransport = (options: NativeChatTransportOptions): NativeChatTr
       const response = yield* requestOverProxiedTls({
         proxyFor: options.proxyFor,
         host: validated.chatHost,
-        path: `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
+        // Omit idle subagents only; never omit older settled conversations so every user thread remains selectable.
+        path: `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`,
         method: "GET",
         headers: {
           Authorization: `DPoP ${Redacted.value(accessToken)}`,

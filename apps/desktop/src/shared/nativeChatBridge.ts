@@ -31,11 +31,13 @@ export type NativeChatBridgeState =
       readonly phase: "connected";
       readonly activeThreads: ReadonlyArray<string>;
       readonly availableThreads: ReadonlyArray<NativeChatBridgeThread>;
+      readonly threadsLoadFailed?: boolean;
     }
   | {
       readonly phase: "re-pairing";
       readonly activeThreads: ReadonlyArray<string>;
       readonly availableThreads: ReadonlyArray<NativeChatBridgeThread>;
+      readonly threadsLoadFailed?: boolean;
     }
   | {
       readonly phase: "outage";
@@ -70,7 +72,7 @@ export interface NativeChatBridgeView {
 }
 
 export interface NativeChatBridgeApi {
-  readonly getState: () => Promise<NativeChatBridgeView>;
+  readonly getState: (input?: { readonly refresh?: boolean }) => Promise<NativeChatBridgeView>;
   readonly connect: (input: {
     readonly environmentId: string;
   }) => Promise<NativeChatBridgeSnapshot>;

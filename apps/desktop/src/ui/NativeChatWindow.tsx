@@ -28,13 +28,16 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const refresh = useCallback(
-    async (silent = false) => {
+    async (options: { readonly silent?: boolean; readonly refreshThreads?: boolean } = {}) => {
       if (bridge === undefined) return;
       try {
-        const next = await bridge.getState();
+        const next =
+          options.refreshThreads === true
+            ? await bridge.getState({ refresh: true })
+            : await bridge.getState();
         setView(next);
       } catch {
-        if (!silent) setActionError(text.actionErrors.outage);
+        if (options.silent !== true) setActionError(text.actionErrors.outage);
       }
     },
     [bridge, text.actionErrors.outage],
@@ -61,17 +64,22 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
     };
   }, [bridge, text.actionErrors.outage]);
 
-  const runAction = async (work: () => Promise<void>): Promise<boolean> => {
+  const runAction = async (
+    work: () => Promise<void>,
+    options: { readonly refreshAfter?: boolean } = {},
+  ): Promise<boolean> => {
     if (bridge === undefined) return false;
     setBusy(true);
     setActionError(null);
     try {
       await work();
-      await refresh(true);
+      if (options.refreshAfter !== false) {
+        await refresh({ silent: true });
+      }
       return true;
     } catch (error) {
       setActionError(formatBridgeActionError(error, text));
-      await refresh(true);
+      await refresh({ silent: true });
       return false;
     } finally {
       setBusy(false);
@@ -86,7 +94,16 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
       bridgeAvailable={bridge !== undefined}
       busy={busy}
       actionError={actionError}
-      onRefresh={() => void refresh()}
+      onRefresh={() =>
+        void runAction(
+          async () => {
+            if (bridge === undefined) return;
+            const next = await bridge.getState({ refresh: true });
+            setView(next);
+          },
+          { refreshAfter: false },
+        )
+      }
       onConnect={(environmentId) =>
         runAction(async () => {
           if (bridge === undefined) return;

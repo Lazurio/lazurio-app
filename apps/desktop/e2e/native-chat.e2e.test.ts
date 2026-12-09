@@ -25,6 +25,7 @@ const FIXTURE_STATES = [
   "needs-sign-in-signed-out",
   "refused",
   "pending-wipe",
+  "threads-load-failed",
   "worst",
   "unavailable",
 ] as const;
@@ -462,6 +463,17 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           assert.notInclude(result.bodyText, "Credential generation");
           assert.notInclude(result.bodyText, "thread-plan");
           assert.notInclude(result.bodyText, "thread-release");
+          if (state === "threads-load-failed") {
+            if (lang === "cs") {
+              assert.include(result.bodyText, "Seznam vláken se teď nepodařilo načíst");
+              assert.notInclude(result.bodyText, "zatím nejsou žádná vlákna");
+              assert.notInclude(result.bodyText, "0 vláken");
+            } else {
+              assert.include(result.bodyText, "Could not load the thread list right now");
+              assert.notInclude(result.bodyText, "No threads in this Environment yet");
+              assert.notInclude(result.bodyText, "0 threads");
+            }
+          }
           if (shotsDir !== undefined && result.png !== "") {
             NodeFS.writeFileSync(
               NodePath.join(shotsDir, `native-chat-${state}-${lang}-${theme}.png`),

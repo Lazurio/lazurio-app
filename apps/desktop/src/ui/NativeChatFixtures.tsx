@@ -168,6 +168,22 @@ const fixtureViewsFor = (locale: Locale): Record<string, NativeChatBridgeView> =
       connections: [],
       pendingWipeWarning: true,
     },
+    "threads-load-failed": {
+      environments,
+      connections: [
+        {
+          environmentId: primary.environmentId,
+          name: primary.name,
+          ...(primary.organization === undefined ? {} : { organization: primary.organization }),
+          state: {
+            phase: "connected",
+            activeThreads: [],
+            availableThreads: [],
+            threadsLoadFailed: true,
+          },
+        },
+      ],
+    },
     // Worst-case real data: long Czech compound names, long Organization names, large counts,
     // non-Latin + diacritics + untitled thread labels, and simultaneous wipe failure.
     worst: {

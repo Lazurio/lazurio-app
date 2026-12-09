@@ -16,7 +16,8 @@ import {
 // no ipcRenderer, no Node, no Electron object.
 
 const chatBridge: NativeChatBridgeApi = {
-  getState: () => Electron.ipcRenderer.invoke(CHAT_STATE_CHANNEL) as Promise<NativeChatBridgeView>,
+  getState: (input) =>
+    Electron.ipcRenderer.invoke(CHAT_STATE_CHANNEL, input) as Promise<NativeChatBridgeView>,
   connect: (input) =>
     Electron.ipcRenderer.invoke(CHAT_CONNECT_CHANNEL, input) as Promise<NativeChatBridgeSnapshot>,
   subscribeThread: async (input) => {

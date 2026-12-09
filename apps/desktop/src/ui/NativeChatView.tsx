@@ -204,6 +204,9 @@ export function NativeChatView(props: NativeChatViewProps) {
                 snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing"
                   ? snapshot.state.availableThreads
                   : [];
+              const threadsLoadFailed =
+                (snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing") &&
+                snapshot.state.threadsLoadFailed === true;
               const activeThreadSet = new Set(activeThreads);
               const threadChoices = threadChoicesOf(
                 availableThreads,
@@ -267,7 +270,9 @@ export function NativeChatView(props: NativeChatViewProps) {
                     </span>
                   </div>
 
-                  {snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing" ? (
+                  {(snapshot.state.phase === "connected" ||
+                    snapshot.state.phase === "re-pairing") &&
+                  (!threadsLoadFailed || threadChoices.length > 0) ? (
                     <dl className="native-chat__facts">
                       <dt>{text.threadsLabel}</dt>
                       <dd className="native-chat__numeric">
@@ -294,8 +299,19 @@ export function NativeChatView(props: NativeChatViewProps) {
 
                   {snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing" ? (
                     <div className="native-chat__threads">
+                      {threadsLoadFailed ? (
+                        <p
+                          className="native-chat__banner native-chat__banner--problem"
+                          role="alert"
+                          data-testid={`native-chat-threads-load-failed-${snapshot.environmentId}`}
+                        >
+                          {text.threadsLoadFailed}
+                        </p>
+                      ) : null}
                       {threadChoices.length === 0 ? (
-                        <p className="native-chat__empty-inline">{text.threadsEmpty}</p>
+                        threadsLoadFailed ? null : (
+                          <p className="native-chat__empty-inline">{text.threadsEmpty}</p>
+                        )
                       ) : (
                         <ul
                           className="native-chat__thread-pills"

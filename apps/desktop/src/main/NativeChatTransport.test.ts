@@ -149,6 +149,7 @@ interface UpstreamHarness {
     statusByPath: Record<string, number>;
     overridePairingSessionTtlMs: number | undefined;
     overrideTokenType: "DPoP" | "Bearer";
+    overrideShellBody: string | undefined;
     expectedOrchestrationProtocol: string;
     wsTicketValue: string;
     wsMode:
@@ -179,6 +180,7 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
             statusByPath: {},
             overridePairingSessionTtlMs: undefined,
             overrideTokenType: "DPoP",
+            overrideShellBody: undefined,
             expectedOrchestrationProtocol: ORCHESTRATION_PROTOCOL_VERSION,
             wsTicketValue: "ws-ticket-secret-value-998877",
             wsMode: "echo",
@@ -276,6 +278,10 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
 
                 if (pathOnly === SHELL_SNAPSHOT_PATH) {
                   response.writeHead(200, headers);
+                  if (settings.overrideShellBody !== undefined) {
+                    response.end(settings.overrideShellBody);
+                    return;
+                  }
                   response.end(
                     JSON.stringify({
                       schemaVersion: 1,
@@ -287,7 +293,7 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                           archivedAt: null,
                           deletedAt: null,
                           updatedAt: "2026-12-09T09:00:00Z",
-                          lineage: { parentThreadId: null },
+                          lineage: { parentThreadId: null, relationshipToParent: null },
                         },
                         {
                           id: "thread-newest",
@@ -295,7 +301,18 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                           archivedAt: null,
                           deletedAt: null,
                           updatedAt: "2026-12-09T11:00:00Z",
-                          lineage: { parentThreadId: null },
+                          lineage: { parentThreadId: null, relationshipToParent: null },
+                        },
+                        {
+                          id: "thread-fork",
+                          title: "Větev návrhu",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T10:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: "fork",
+                          },
                         },
                         {
                           id: "thread-subagent",
@@ -303,7 +320,34 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                           archivedAt: null,
                           deletedAt: null,
                           updatedAt: "2026-12-09T11:30:00Z",
-                          lineage: { parentThreadId: "thread-newest" },
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: "subagent",
+                          },
+                        },
+                        {
+                          id: "thread-sidechat",
+                          title: "Side chat",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: null,
+                            sideChat: true,
+                          },
+                        },
+                        {
+                          id: "thread-workflow",
+                          title: "Workflow step",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: null,
+                            workflowStep: true,
+                          },
                         },
                         {
                           id: "thread-archived",
@@ -722,7 +766,9 @@ describe("NativeChatTransport", () => {
             assert.strictEqual(clientCloseWire.code, 1000);
             assert.strictEqual(clientCloseWire.reason, "client goodbye");
 
-            // List threads: GET /api/orchestration/shell with DPoP + protocol version 2
+            // List threads: GET /api/orchestration/shell?omitIdleSubagents=1 with DPoP + protocol version 2
+            // Keeps user forks (relationshipToParent: "fork"), excludes subagents/side-chats/workflow steps,
+            // and never passes omitOlderSettled=1 so older settled conversations stay selectable.
             const listedThreads = yield* transport.listThreads(
               TARGET,
               grant.accessToken,
@@ -730,6 +776,7 @@ describe("NativeChatTransport", () => {
             );
             assert.deepStrictEqual(listedThreads, [
               { threadId: "thread-newest", title: "Plánování kvartálu" },
+              { threadId: "thread-fork", title: "Větev návrhu" },
               { threadId: "thread-older", title: "Starší vlákno" },
               { threadId: "thread-unsafe-title", title: "" },
             ]);
@@ -737,10 +784,7 @@ describe("NativeChatTransport", () => {
               req.url.startsWith(SHELL_SNAPSHOT_PATH),
             );
             assert.strictEqual(threadsReq?.method, "GET");
-            assert.strictEqual(
-              threadsReq?.url,
-              `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
-            );
+            assert.strictEqual(threadsReq?.url, `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`);
             assert.strictEqual(threadsReq?.authorization, "DPoP dpop-access-secret-1");
             assert.strictEqual(threadsReq?.orchestrationProtocol, ORCHESTRATION_PROTOCOL_VERSION);
             const threadsDpop = decodeJwtParts(threadsReq?.dpop ?? "");
@@ -749,6 +793,42 @@ describe("NativeChatTransport", () => {
               threadsDpop.payload["htu"],
               `${TARGET.chatOrigin}${SHELL_SNAPSHOT_PATH}`,
             );
+
+            // Older settled threads and >100 threads are all returned without silent truncation.
+            upstream.settings.overrideShellBody = JSON.stringify({
+              schemaVersion: 1,
+              snapshotSequence: 8,
+              threads: Array.from({ length: 125 }, (_, i) => ({
+                id: `thread-${i + 1}`,
+                title: `Conversation ${i + 1}`,
+                archivedAt: null,
+                deletedAt: null,
+                settledOverride: i < 100 ? "settled" : null,
+                settledAt: i < 100 ? "2026-01-01T00:00:00Z" : null,
+                updatedAt: `2026-01-01T${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z`,
+                lineage: { parentThreadId: null, relationshipToParent: null },
+              })),
+              archivedThreads: [],
+              projects: [],
+            });
+            const manyThreads = yield* transport.listThreads(TARGET, grant.accessToken, reimported);
+            assert.strictEqual(manyThreads.length, 125);
+            assert.deepStrictEqual(manyThreads[0], {
+              threadId: "thread-125",
+              title: "Conversation 125",
+            });
+            assert.deepStrictEqual(manyThreads[124], {
+              threadId: "thread-1",
+              title: "Conversation 1",
+            });
+
+            // Shell responses exceeding the 4 MiB body cap fail closed with invalid-response.
+            upstream.settings.overrideShellBody = `{"threads":[{"id":"t","title":"${"x".repeat(4 * 1024 * 1024 + 64)}"}]}`;
+            const oversizedShellErr = yield* Effect.flip(
+              transport.listThreads(TARGET, grant.accessToken, reimported),
+            );
+            assert.strictEqual(oversizedShellErr.reason, "invalid-response");
+            upstream.settings.overrideShellBody = undefined;
 
             // Revocation: POST /api/auth/clients/revoke
             const revoked = yield* transport.revokeClientSession(
@@ -779,7 +859,7 @@ describe("NativeChatTransport", () => {
             dpopKey.destroy();
 
             // Verify every hop went strictly through CONNECT proxy with zero cookies & zero Origin
-            assert.strictEqual(proxy.connectTargets.length, 7);
+            assert.strictEqual(proxy.connectTargets.length, 9);
             assert.isTrue(proxy.connectTargets.every((target) => target === `${CHAT_HOST}:443`));
             for (const req of upstream.requests) {
               assert.isUndefined(req.cookie, `unexpected Cookie on ${req.url}`);
