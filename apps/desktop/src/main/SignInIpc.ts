@@ -32,6 +32,11 @@ export class NoSignInUnderWay extends Schema.TaggedError<NoSignInUnderWay>()(
   }
 }
 
+// The return address the person pasted from another browser.
+const decodeReturnAddress = Schema.decodeUnknownEffect(
+  Schema.String.check(Schema.isMaxLength(4096)),
+);
+
 const isLocalSender = (event: Electron.IpcMainInvokeEvent): boolean => {
   const url = event.senderFrame?.url;
   return url !== undefined && destinationOf(url)._tag === "Local";
@@ -70,9 +75,10 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
         Effect.runPromiseWith(services)<void, SignInError | SignInIpcRefused>(
           !isLocalSender(event)
             ? Effect.fail(new SignInIpcRefused())
-            : typeof argument === "string" && argument.length <= 4096
-              ? finishElsewhere(argument)
-              : Effect.fail(new SignInIpcRefused()),
+            : decodeReturnAddress(argument).pipe(
+                Effect.mapError(() => new SignInIpcRefused()),
+                Effect.flatMap(finishElsewhere),
+              ),
         ),
       ),
     ),
