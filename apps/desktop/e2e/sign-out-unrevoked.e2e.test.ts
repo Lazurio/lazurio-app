@@ -225,7 +225,7 @@ const blockRevocations = () =>
 // The strip's label says it without the column, at narrow and normal widths: nothing wraps out of
 // the strip's 40 px, the label and its "?" stay inside the window, a tab keeps 96 px to be read,
 // and the label carries the reason.
-const labelSaysIt = async () => {
+const labelSaysIt = async (lang = "en") => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.setStatusPanel(false));
   const label = strip.locator(
@@ -260,7 +260,6 @@ const labelSaysIt = async () => {
     );
     const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
     if (shots !== undefined && shots !== "") {
-      const lang = await strip.evaluate(() => document.documentElement.lang);
       await strip.screenshot({
         path: NodePath.join(shots, `sign-out-unfinished-${lang}-${width}.png`),
       });
@@ -304,7 +303,7 @@ describe("Lazurio App GEN4's sign-out whose token is neither kept nor revoked", 
     // The longer Czech words fit too: a new start in Czech reads the same mark.
     await app.close();
     await launch("cs");
-    await labelSaysIt();
+    await labelSaysIt("cs");
     await app.close();
     await launch();
     assert.notInclude(output.join(""), "auth: signed in");
