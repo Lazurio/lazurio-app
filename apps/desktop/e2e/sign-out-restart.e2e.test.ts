@@ -119,6 +119,7 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
       revocations.push(new URLSearchParams(body).get("token") ?? "");
       revocationAsked.resolve();
       await revocationAnswer.promise;
+      restartsAtAnswer.push(restarts());
       response.writeHead(200);
       response.end();
       return;
@@ -149,8 +150,18 @@ const revocationResult = (log: string) =>
     log.indexOf("the sign-out was not revoked at Lazurio Auth"),
   );
 
+// The restarts the app's hook wrote to a file (main.ts), which a quit cannot cut off as it may the
+// output; and how many there were when Lazurio Auth answered each revocation.
+const restartsFile = () => NodePath.join(userData, "e2e-restarts");
+const restarts = () =>
+  NodeFS.existsSync(restartsFile())
+    ? NodeFS.readFileSync(restartsFile(), "utf8").split("\n").filter(Boolean).length
+    : 0;
+const restartsAtAnswer: Array<number> = [];
+
 const launch = async () => {
   output.length = 0;
+  NodeFS.rmSync(restartsFile(), { force: true });
   app = await _electron.launch({
     args: [NodePath.resolve(import.meta.dirname, "..")],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
@@ -246,13 +257,16 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
   it("holds the new list's restart until the sign-out's revocation answered, then restarts once", async () => {
     const { from, ended } = await signOutWhileARestartWaits();
     revocationAnswer.resolve();
-    await printed("lazurio-app-e2e restart app", from);
     await ended;
-    const log = output.join("");
-    assert.isAbove(revocationResult(log), -1);
-    assert.isBelow(revocationResult(log), log.indexOf("lazurio-app-e2e restart app"));
-    assert.strictEqual(count("lazurio-app-e2e restart app"), 1);
+    // No restart before Lazurio Auth answered, and exactly one after it.
+    assert.deepStrictEqual(restartsAtAnswer, [0]);
+    assert.strictEqual(restarts(), 1);
     assert.lengthOf(revocations, 1);
+    // The log says the same when the quit left it whole.
+    const log = output.join("").slice(from);
+    if (revocationResult(log) > -1 && log.includes("lazurio-app-e2e restart app")) {
+      assert.isBelow(revocationResult(log), log.indexOf("lazurio-app-e2e restart app"));
+    }
   });
 
   // Two ways out: the person's Quit (before-quit), and the last window gone (window-all-closed).
@@ -283,6 +297,7 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
       await end();
       revocationAnswer.resolve();
       await ended;
+      assert.strictEqual(restarts(), 0);
       assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
       assert.lengthOf(revocations, revoked);
     },

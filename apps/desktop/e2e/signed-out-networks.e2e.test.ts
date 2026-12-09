@@ -120,6 +120,7 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
       revocations.push(new URLSearchParams(body).get("token") ?? "");
       revocationAsked.resolve();
       await revocationAnswer.promise;
+      restartsAtAnswer.push(restarts());
       response.writeHead(200);
       response.end();
       return;
@@ -151,8 +152,18 @@ const revocationResult = (log: string) =>
     log.indexOf("the sign-out was not revoked at Lazurio Auth"),
   );
 
+// The restarts the app's hook wrote to a file (main.ts), which a quit cannot cut off as it may the
+// output; and how many there were when Lazurio Auth answered each revocation.
+const restartsFile = () => NodePath.join(userData, "e2e-restarts");
+const restarts = () =>
+  NodeFS.existsSync(restartsFile())
+    ? NodeFS.readFileSync(restartsFile(), "utf8").split("\n").filter(Boolean).length
+    : 0;
+const restartsAtAnswer: Array<number> = [];
+
 const launch = async () => {
   output.length = 0;
+  NodeFS.rmSync(restartsFile(), { force: true });
   app = await _electron.launch({
     args: [NodePath.resolve(import.meta.dirname, "..")],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
@@ -260,12 +271,16 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     assert.isFalse(networksLeft());
     assert.notInclude(output.join(""), "lazurio-app-e2e restart app");
     revocationAnswer.resolve();
-    await printed("lazurio-app-e2e restart app");
-    assert.isFalse(networksLeft());
     await ended;
+    assert.isFalse(networksLeft());
+    // No restart before Lazurio Auth answered this revocation, and one after it.
+    assert.strictEqual(restartsAtAnswer.at(-1), 0);
+    assert.strictEqual(restarts(), 1);
+    // The log says the same when the quit left it whole.
     const log = output.join("");
-    assert.isBelow(revocationResult(log), log.indexOf("lazurio-app-e2e restart app"));
-    assert.isAbove(revocationResult(log), -1);
+    if (revocationResult(log) > -1 && log.includes("lazurio-app-e2e restart app")) {
+      assert.isBelow(revocationResult(log), log.indexOf("lazurio-app-e2e restart app"));
+    }
     assert.lengthOf(
       revocations.filter((token) => token.startsWith("refresh-")),
       2,
