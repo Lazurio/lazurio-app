@@ -46,6 +46,11 @@ export interface Text {
     readonly signInShort: string;
     // Another account than the last one signed in (AuthClient.otherAccount), and what to do.
     readonly otherAccount: string;
+    // A sign-out the Lazurio account has not ended yet (AppStatus.signOutUnrevoked): the label,
+    // and the sentence while the app still tries again or once the sign-in expires on its own.
+    readonly signOutUnfinished: string;
+    readonly signOutUnfinishedRetrying: string;
+    readonly signOutUnfinishedExpires: string;
     readonly otherAccountAction: string;
     // The action in the strip, short so that the label fits at 600 px.
     readonly otherAccountActionShort: string;
@@ -78,8 +83,6 @@ export interface Text {
   readonly networksSignInElsewhereWrong: string;
   readonly networksSignInHint: string;
   readonly networksSignInFailed: string;
-  // A sign-out whose token Lazurio Auth did not revoke and the app could not keep to try again.
-  readonly networksSignOutUnrevoked: string;
   // The app's account while Agent Desktop does not show it.
   readonly accountSignedIn: string;
   readonly accountSignOut: string;
@@ -581,6 +584,11 @@ const cs: Text = {
     ownNetworks: "Přihlaste se účtem Lazurio, ať aplikace zná sítě vašich Organizací.",
     signInShort: "Přihlásit se",
     otherAccount: "Přihlášen jiný účet než minule",
+    signOutUnfinished: "Odhlášení nedokončené",
+    signOutUnfinishedRetrying:
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil, protože nebyl dostupný. Aplikace to zkusí znovu, jinak přihlášení časem vyprší samo.",
+    signOutUnfinishedExpires:
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil, protože nebyl dostupný. Přihlášení časem vyprší samo.",
     otherAccountAction: "Odhlásit a zkusit znovu",
     otherAccountActionShort: "Odhlásit",
     otherAccountActionNarrow: "Jiný účet · Odhlásit",
@@ -601,8 +609,6 @@ const cs: Text = {
     "Tato adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
-  networksSignOutUnrevoked:
-    "Odhlášení tady platí, ale Lazurio Auth přihlášení této aplikace nezrušilo a aplikace si ho nemohla uložit, aby to zkusila znovu. Až bude spojení zase v pořádku, přihlaste se a znovu se odhlaste.",
   accountSignedIn: "Přihlášeno k Lazuriu",
   accountSignOut: "Odhlásit",
   starting: "Připojuje se",
@@ -1100,6 +1106,11 @@ const en: Text = {
     ownNetworks: "Sign in with your Lazurio account so the app knows your Organizations' networks.",
     signInShort: "Sign in",
     otherAccount: "A different account than last time",
+    signOutUnfinished: "Sign-out not finished",
+    signOutUnfinishedRetrying:
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet, because it was not reachable. The app will try again; otherwise the sign-in will expire on its own.",
+    signOutUnfinishedExpires:
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet, because it was not reachable. The sign-in will expire on its own.",
     otherAccountAction: "Sign out and try again",
     otherAccountActionShort: "Sign out",
     otherAccountActionNarrow: "Other account · Sign out",
@@ -1120,8 +1131,6 @@ const en: Text = {
     "This address does not belong to this sign-in. Copy the whole address from the other browser.",
   networksSignInHint: `Sign in with your Lazurio account and ${APP_NAME} joins your Organizations' networks.`,
   networksSignInFailed: "The sign-in did not work. Please try again.",
-  networksSignOutUnrevoked:
-    "You are signed out here, but Lazurio Auth did not end this app's sign-in, and the app could not keep it to try again. Once the connection works again, sign in and sign out again.",
   accountSignedIn: "Signed in to Lazurio",
   accountSignOut: "Sign out",
   starting: "Connecting",

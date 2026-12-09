@@ -205,3 +205,34 @@ describe("networkBarShown", () => {
     assert.isTrue(networkBarShown({ ...joined, networkMissing: true }));
   });
 });
+
+describe("a sign-out the Lazurio account has not ended yet", () => {
+  it("shows its step whatever the networks' source, and still offers the sign-in", () => {
+    for (const tailnetSource of ["policy", "lazurio-auth", "built-in"] as const) {
+      for (const signOutUnrevoked of ["retrying", "expires"] as const) {
+        const status = {
+          tailnetSource,
+          networkMissing: false,
+          account: "signed-out" as const,
+          networksWaitForSignIn: true,
+          signOutUnrevoked,
+          networksProblem: null,
+          networksSkipped: [],
+        };
+        assert.strictEqual(networkBarStep(status), "sign-out-unfinished");
+        assert.isTrue(networkBarShown(status));
+      }
+    }
+    assert.isTrue(offersSignIn("sign-out-unfinished"));
+    // Once signed in again, it is gone.
+    assert.notStrictEqual(
+      networkBarStep({
+        tailnetSource: "lazurio-auth",
+        account: "signed-in",
+        networksProblem: null,
+        networksSkipped: [],
+      }),
+      "sign-out-unfinished",
+    );
+  });
+});

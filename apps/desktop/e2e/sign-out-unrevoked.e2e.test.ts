@@ -219,6 +219,32 @@ const blockRevocations = () =>
   });
 // The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
 // the test opens it as the person would, then reads the warning there.
+// The strip's label says it without the column, whole at narrow and normal widths, with its reason.
+const labelSaysIt = async () => {
+  const strip = await localPage(app, "view=tabs");
+  await strip.evaluate(() => window.lazurio.setStatusPanel(false));
+  const label = strip.locator(
+    '[data-strip-label="network"][data-network-step="sign-out-unfinished"]',
+  );
+  await label.waitFor();
+  for (const width of [390, 600, 1280]) {
+    await app.evaluate(({ BaseWindow }, wanted) => {
+      const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+      main?.setSize(wanted, 800);
+    }, width);
+    await strip.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
+    const fit = await strip.evaluate(() => ({
+      label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+      window: innerWidth,
+    }));
+    assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
+    assert.match(
+      await label.innerText(),
+      /Sign-out not finished|Odhlášení nedokončené/u,
+      `the reason at ${width} px`,
+    );
+  }
+};
 const warned = async () => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.setStatusPanel(true));
@@ -244,8 +270,9 @@ describe("Lazurio App GEN4's sign-out whose token is neither kept nor revoked", 
     assert.include(restartLines, "--sign-out-unrevoked");
     assert.notInclude(restartLines, "refresh-");
     assert.isFalse(networksLeft());
-    // The next process says it, without any token left to revoke.
+    // The next process says it, in the strip's label and the column, with no token left to revoke.
     await launch();
+    await labelSaysIt();
     await (await warned()).waitFor();
     assert.notInclude(output.join(""), "auth: signed in");
   });

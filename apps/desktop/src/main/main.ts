@@ -1014,7 +1014,12 @@ const program = Effect.gen(function* () {
   // The last sign-out left its token unrevoked at Lazurio Auth (AuthClient.signOutUnrevoked).
   // From the restart's argument, or from AuthClient's mark of an earlier run.
   let unrevokedByArgument = process.argv.includes(SIGN_OUT_UNREVOKED_ARG);
-  let signOutUnrevoked = unrevokedByArgument || (yield* auth.signOutUnrevoked);
+  // What the window says of it: undefined, "retrying" or "expires" (AppStatus.signOutUnrevoked).
+  const unrevokedNow = Effect.gen(function* () {
+    if (!(yield* auth.signOutUnrevoked) && !unrevokedByArgument) return undefined;
+    return (yield* auth.signOutRetries) ? ("retrying" as const) : ("expires" as const);
+  });
+  let signOutUnrevoked = yield* unrevokedNow;
   const restartWithoutNetworks = Effect.suspend(() =>
     quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
       ? Effect.void
@@ -1044,7 +1049,7 @@ const program = Effect.gen(function* () {
         signingOut = false;
         // The sign-out's own restart, then every restart asked for meanwhile: one for all. First
         // the window says whether the token stayed unrevoked.
-        return auth.signOutUnrevoked.pipe(
+        return unrevokedNow.pipe(
           Effect.flatMap((unrevoked) =>
             Effect.sync(() => {
               signOutUnrevoked = unrevoked;
@@ -1265,7 +1270,7 @@ const program = Effect.gen(function* () {
     networksWaitForSignIn:
       networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
     ...(otherAccount === undefined ? {} : { otherAccount }),
-    ...(signOutUnrevoked ? { signOutUnrevoked } : {}),
+    ...(signOutUnrevoked === undefined ? {} : { signOutUnrevoked }),
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
@@ -1331,7 +1336,7 @@ const program = Effect.gen(function* () {
           otherAccount = Option.getOrUndefined(other);
           if (state === "signedIn") {
             unrevokedByArgument = false;
-            signOutUnrevoked = false;
+            signOutUnrevoked = undefined;
           }
           account = state;
           signInAddress.clear();
@@ -1432,10 +1437,9 @@ const program = Effect.gen(function* () {
   );
   // The window follows AuthClient, a cheap read each second: a later attempt in this run that
   // revokes the token ends the warning, whenever that came.
-  yield* auth.signOutUnrevoked.pipe(
-    Effect.flatMap((unrevoked) =>
+  yield* unrevokedNow.pipe(
+    Effect.flatMap((now) =>
       Effect.sync(() => {
-        const now = unrevokedByArgument || unrevoked;
         if (now === signOutUnrevoked) return;
         signOutUnrevoked = now;
         broadcastStatus();

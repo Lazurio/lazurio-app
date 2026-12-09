@@ -86,6 +86,7 @@ const fakeAuth = (initial: AuthState) =>
       }),
       revokeLeftOver: Effect.void,
       signOutUnrevoked: Effect.succeed(false),
+      signOutRetries: Effect.succeed(false),
       handOver: (origin) =>
         Effect.gen(function* () {
           handOverOrigins.push(origin);

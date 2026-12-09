@@ -265,6 +265,8 @@ export interface AuthClientShape {
   readonly revokeLeftOver: Effect.Effect<void>;
   // The last sign-out's token was neither revoked nor kept to try again; a sign-in clears it.
   readonly signOutUnrevoked: Effect.Effect<boolean>;
+  // Whether this run still tries to revoke it: its token waits in memory for revokeLeftOver.
+  readonly signOutRetries: Effect.Effect<boolean>;
   // `origin` is `https://<the host of the Environment's Launchpad>`.
   readonly handOver: (
     origin: string,
@@ -1270,6 +1272,12 @@ export const layer = (options: AuthClientOptions) =>
           if (!kept && !revoked) return yield* new SignOutError({ reason: "revocation-not-saved" });
         }).pipe(Effect.withSpan("AuthClient.signOut")),
         signOutUnrevoked: Effect.sync(() => Option.isSome(unrevokedAtSignOut) || unrevokedEarlier),
+        signOutRetries: Effect.sync(() =>
+          Option.match(unrevokedAtSignOut, {
+            onNone: () => false,
+            onSome: (token) => unrevoked.includes(token),
+          }),
+        ),
         revokeLeftOver: Effect.gen(function* () {
           if (unrevoked.length === 0) return;
           for (const outcome of (yield* revokeNow()).values()) {

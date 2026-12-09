@@ -297,8 +297,9 @@ export interface AppStatus {
   // unknown (AuthClient.otherAccount); absent otherwise.
   readonly otherAccount?: string;
   // The last sign-out ended the session here, but Lazurio Auth did not revoke its token and the
-  // app could not keep it to try again (AuthClient.signOutUnrevoked).
-  readonly signOutUnrevoked?: boolean;
+  // app could not keep it (AuthClient.signOutUnrevoked): "retrying" while this run still tries,
+  // "expires" once nothing will and the session at Auth ends on its own.
+  readonly signOutUnrevoked?: "retrying" | "expires";
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";
