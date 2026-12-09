@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { latestNightly, planNightly, planStable } from "./release-plan.ts";
+import { latestNightly, planNightly, planStable, runsByItself } from "./release-plan.ts";
 
 const NOW = Date.parse("2026-11-16T03:08:00Z");
 // Release dates as GitHub gives them, a number of hours before NOW.
@@ -153,5 +153,14 @@ describe("latestNightly", () => {
       { tag: "v0.2.0-nightly.20261116.41", publishedAt: hoursAgo(2) },
     ]);
     assert.strictEqual(latest?.tag, "v0.2.0-nightly.20261116.41");
+  });
+});
+
+describe("runsByItself", () => {
+  it("counts the schedule and the run after CI, not a run by hand", () => {
+    assert.isTrue(runsByItself("schedule"));
+    assert.isTrue(runsByItself("workflow_run"));
+    assert.isFalse(runsByItself("workflow_dispatch"));
+    assert.isFalse(runsByItself("push"));
   });
 });

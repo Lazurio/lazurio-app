@@ -1,12 +1,18 @@
 # Releases Lazurio App to its two channels (docs/adr/0005, points 2, 3 and 8), after T3 Code's
-# release.yml. Nightly runs from main on a schedule and releases only with new commits, at most
-# every six hours. Stable is started by hand on the latest nightly's tag
+# release.yml. Nightly runs from main after CI passed on it, or on a schedule, and releases only
+# with new commits, at most every six hours. Stable is started by hand on the latest nightly's tag
 # (gh workflow run release.yml --ref <tag> -f channel=stable), so that the run's commit is the one
 # the update test checks, the builds package and their provenance names. A release goes out only
 # through its protected GitHub Environment, and nightly only once LAZURIO_APP_NIGHTLY_PUBLISH is true.
 name: Release
 
 on:
+  # After CI passed on a push to main, so a nightly follows a green main within minutes. GitHub runs
+  # the schedule below only now and then, so it stays as the fallback.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   schedule:
     # Away from minute zero, when GitHub's scheduled jobs are busiest.
     - cron: "8,38 * * * *"
@@ -31,9 +37,17 @@ concurrency:
 
 jobs:
   plan:
+    # After CI only a green push to main of this repository, and only while that commit is still
+    # main's head: the run builds github.sha, main's head, so it must be the commit CI checked.
     if: >-
       github.repository == 'Lazurio/lazurio-app' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-24.04
     outputs:
       release: ${{ steps.plan.outputs.release }}
