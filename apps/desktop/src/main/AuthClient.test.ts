@@ -774,6 +774,43 @@ describe("AuthClient sign-out when the token cannot wait for its revocation", ()
   );
 });
 
+describe("AuthClient's mark of an unrevoked sign-out", () => {
+  it.effect("says it again after a restart or a quit, until the next sign-in", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        yield* Effect.flip(auth.signOut);
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        // A new process, as after the sign-out's restart or a quit and a new start.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(yield* later.signOutUnrevoked);
+        fake.settings.revokeStatus = 200;
+        yield* signInThroughBrowser(later, opened);
+        assert.isFalse(yield* later.signOutUnrevoked);
+        assert.isFalse(yield* (yield* client()).signOutUnrevoked);
+      }),
+    ),
+  );
+
+  it.effect("counts a token kept only in memory, without a keystore, as not kept", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const withoutKeystore = { keystore: fakeKeystore({ backend: () => "basic_text" }) };
+        const auth = yield* client(withoutKeystore);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        const error = yield* Effect.flip(auth.signOut);
+        assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        assert.isTrue(yield* (yield* client(withoutKeystore)).signOutUnrevoked);
+      }),
+    ),
+  );
+});
+
 describe("AuthClient.dismissOtherAccount and the sign-out", () => {
   it.effect("brings no session back when the notice closes after the sign-out", () =>
     withHarness(({ fake, opened, sessionPath, client }) =>

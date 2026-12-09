@@ -602,11 +602,27 @@ export const layer = (options: AuthClientOptions) =>
       // Revocations one at a time, so no token is sent twice at once.
       const revoking = yield* Semaphore.make(1);
       const revocationsPath = path.join(path.dirname(options.sessionPath), "revocations.sealed");
+      // A mark, with no token in it, that a sign-out stayed unrevoked: the next start, after a
+      // restart or a quit, says so again until a sign-in. Written even without a keystore.
+      const unrevokedMarkPath = path.join(path.dirname(options.sessionPath), "sign-out-unrevoked");
       // The refresh tokens of sign-outs that Lazurio Auth has not answered yet.
       let unrevoked: ReadonlyArray<string> = [];
       // The token of the last sign-out that was neither revoked nor kept, until a later attempt
       // in this run revokes it or a sign-in starts anew.
       let unrevokedAtSignOut: Option.Option<string> = Option.none();
+      // An earlier run's sign-out stayed unrevoked (the mark); its token is gone with that run.
+      let unrevokedEarlier = false;
+      const markUnrevoked = (marked: boolean) =>
+        (marked
+          ? fileSystem
+              .makeDirectory(path.dirname(unrevokedMarkPath), { recursive: true })
+              .pipe(Effect.andThen(fileSystem.writeFileString(unrevokedMarkPath, "")))
+          : fileSystem.remove(unrevokedMarkPath, { force: true })
+        ).pipe(
+          Effect.catch(() =>
+            Effect.logWarning("auth: the mark of an unrevoked sign-out could not be changed"),
+          ),
+        );
 
       const writeSealed = Effect.fn("AuthClient.writeSealed")(function* (
         file: string,
@@ -705,7 +721,8 @@ export const layer = (options: AuthClientOptions) =>
       // Whether the list is on disk as it is in memory (or needs no disk, without a keystore).
       const saveRevocations = Effect.fn("AuthClient.saveRevocations")(
         function* () {
-          if (!persists) return true;
+          // Without a keystore the list lives in memory only: not kept for a later start.
+          if (!persists) return false;
           if (unrevoked.length === 0) {
             yield* fileSystem.remove(revocationsPath, { force: true });
             return true;
@@ -1036,6 +1053,8 @@ export const layer = (options: AuthClientOptions) =>
               session = Option.some(next);
               yield* saveSession(next);
               unrevokedAtSignOut = Option.none();
+              unrevokedEarlier = false;
+              yield* markUnrevoked(false);
               yield* SubscriptionRef.set(state, "signedIn");
             }),
           ),
@@ -1122,11 +1141,15 @@ export const layer = (options: AuthClientOptions) =>
           )
         ) {
           unrevokedAtSignOut = Option.none();
+          yield* markUnrevoked(false);
         }
         return new Map(outcomes);
       }, revoking.withPermits(1));
 
       yield* openRevocations;
+      unrevokedEarlier = yield* fileSystem
+        .exists(unrevokedMarkPath)
+        .pipe(Effect.orElseSucceed(() => false));
       // One sign-in at a time, here or elsewhere.
       const oneSignIn = (elsewhere: boolean) =>
         Effect.suspend(() => {
@@ -1238,10 +1261,11 @@ export const layer = (options: AuthClientOptions) =>
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
           if (!kept && !revoked && Option.isSome(ended)) {
             unrevokedAtSignOut = Option.some(Redacted.value(ended.value.refreshToken));
+            yield* markUnrevoked(true);
             return yield* new SignOutError({ reason: "revocation-not-saved" });
           }
         }).pipe(Effect.withSpan("AuthClient.signOut")),
-        signOutUnrevoked: Effect.sync(() => Option.isSome(unrevokedAtSignOut)),
+        signOutUnrevoked: Effect.sync(() => Option.isSome(unrevokedAtSignOut) || unrevokedEarlier),
         revokeLeftOver: Effect.gen(function* () {
           if (unrevoked.length === 0) return;
           for (const outcome of (yield* revokeNow()).values()) {

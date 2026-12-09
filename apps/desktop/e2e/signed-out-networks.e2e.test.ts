@@ -157,7 +157,9 @@ const revocationResult = (log: string) =>
 const restartsFile = () => NodePath.join(userData, "e2e-restarts");
 const restarts = () =>
   NodeFS.existsSync(restartsFile())
-    ? NodeFS.readFileSync(restartsFile(), "utf8").split("\n").filter(Boolean).length
+    ? NodeFS.readFileSync(restartsFile(), "utf8")
+        .split("\n")
+        .filter((line) => line === "restart").length
     : 0;
 const restartsAtAnswer: Array<number> = [];
 

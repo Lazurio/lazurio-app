@@ -292,10 +292,7 @@ const testHooks = Effect.gen(function* () {
       restartGate.request(args, () =>
         Effect.sync(() => {
           // A line in a file as well: a quit may cut off the output, never a synchronous write.
-          NodeFS.appendFileSync(
-            `${Electron.app.getPath("userData")}/e2e-restarts`,
-            `restart ${Date.now()}\n`,
-          );
+          NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, "restart\n");
           process.stdout.write("lazurio-app-e2e restart app\n");
           Electron.app.quit();
         }),
@@ -1010,7 +1007,9 @@ const program = Effect.gen(function* () {
   // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
   let signingOut = false;
   // The last sign-out left its token unrevoked at Lazurio Auth (AuthClient.signOutUnrevoked).
-  let signOutUnrevoked = process.argv.includes(SIGN_OUT_UNREVOKED_ARG);
+  // From the restart's argument, or from AuthClient's mark of an earlier run.
+  let unrevokedByArgument = process.argv.includes(SIGN_OUT_UNREVOKED_ARG);
+  let signOutUnrevoked = unrevokedByArgument || (yield* auth.signOutUnrevoked);
   const restartWithoutNetworks = Effect.suspend(() =>
     quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
       ? Effect.void
@@ -1325,7 +1324,10 @@ const program = Effect.gen(function* () {
       Effect.flatMap(auth.otherAccount, (other) =>
         Effect.sync(() => {
           otherAccount = Option.getOrUndefined(other);
-          if (state === "signedIn") signOutUnrevoked = false;
+          if (state === "signedIn") {
+            unrevokedByArgument = false;
+            signOutUnrevoked = false;
+          }
           account = state;
           signInAddress.clear();
           if (state === "signedOut") {
@@ -1423,17 +1425,15 @@ const program = Effect.gen(function* () {
       ),
     ),
   );
-  // A later attempt in this run that revokes the sign-out's token ends the window's warning.
-  let unrevokedSeen = false;
+  // The window follows AuthClient: a later attempt in this run that revokes the token ends the
+  // warning, whenever that came.
   yield* auth.signOutUnrevoked.pipe(
     Effect.flatMap((unrevoked) =>
       Effect.sync(() => {
-        if (unrevoked) unrevokedSeen = true;
-        else if (unrevokedSeen) {
-          unrevokedSeen = false;
-          signOutUnrevoked = false;
-          broadcastStatus();
-        }
+        const now = unrevokedByArgument || unrevoked;
+        if (now === signOutUnrevoked) return;
+        signOutUnrevoked = now;
+        broadcastStatus();
       }),
     ),
     Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),

@@ -164,25 +164,16 @@ const revocationResult = (log: string) =>
 const restartsFile = () => NodePath.join(userData, "e2e-restarts");
 const restarts = () =>
   NodeFS.existsSync(restartsFile())
-    ? NodeFS.readFileSync(restartsFile(), "utf8").split("\n").filter(Boolean).length
+    ? NodeFS.readFileSync(restartsFile(), "utf8")
+        .split("\n")
+        .filter((line) => line === "restart").length
     : 0;
 const restartsAtAnswer: Array<number> = [];
-// What happened when, for a failure's message: Auth's requests and answers, the test's steps and
-// the restarts the hook wrote with their time.
-const events: Array<string> = [];
-const note = (what: string) => events.push(`${Date.now()} ${what}`);
+// What happened in which order, for a failure's message: the test's steps and the fake Auth's
+// requests go to the same file as the hook's restarts, so the file's lines keep their order.
+const note = (what: string) => NodeFS.appendFileSync(restartsFile(), `note ${what}\n`);
 const timeline = () =>
-  [
-    ...events,
-    ...(NodeFS.existsSync(restartsFile())
-      ? NodeFS.readFileSync(restartsFile(), "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => `${line.split(" ")[1] ?? "?"} hook ${line.split(" ")[0]}`)
-      : []),
-  ]
-    .toSorted()
-    .join("\n");
+  NodeFS.existsSync(restartsFile()) ? NodeFS.readFileSync(restartsFile(), "utf8") : "(nothing)";
 
 const launch = async () => {
   output.length = 0;
