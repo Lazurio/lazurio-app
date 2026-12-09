@@ -35,6 +35,7 @@ export const ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 export const ORCHESTRATION_PROTOCOL_VERSION = "2";
 export const WS_RPC_GET_OLDER_SETTLED_THREADS = "orchestration.getOlderSettledThreads";
 export const WS_RPC_SEARCH_THREADS = "orchestration.searchThreads";
+export const WS_RPC_GET_THREAD_TITLES = "orchestration.getThreadTitles";
 export const WS_RPC_PAGE_LIMIT = 50;
 export const THREAD_SEARCH_MIN_LENGTH = 2;
 export const THREAD_SEARCH_MAX_LENGTH = 200;
@@ -206,6 +207,7 @@ const SearchThreadsResultEnvelopeSchema = Schema.Struct({
   matches: Schema.Array(Schema.Unknown),
   threads: Schema.optional(Schema.Array(Schema.Unknown)),
 });
+const ThreadTitlesResultSchema = Schema.Record(Schema.String, Schema.String);
 const WsRpcRequestEnvelopeSchema = Schema.TaggedStruct("Request", {
   id: Schema.String,
   tag: Schema.String,
@@ -239,6 +241,7 @@ const decodeSearchThreadsMatch = Schema.decodeUnknownOption(SearchThreadsMatchSc
 const decodeSearchThreadsResultEnvelope = Schema.decodeUnknownOption(
   SearchThreadsResultEnvelopeSchema,
 );
+const decodeThreadTitlesResult = Schema.decodeUnknownOption(ThreadTitlesResultSchema);
 const encodeWsRpcRequestJson = Schema.encodeUnknownOption(
   Schema.fromJsonString(WsRpcRequestEnvelopeSchema),
 );
@@ -271,8 +274,18 @@ interface NativeChatThreadListResult {
 
 export interface NativeChatOlderSettledPage {
   readonly threads: ReadonlyArray<NativeChatThreadSummary>;
-  readonly remainingCount: number;
+  readonly remainingCount?: number;
   readonly nextCursor?: NativeChatOlderSettledCursor;
+  readonly needsCountRead: boolean;
+}
+
+interface NativeChatSearchThreadsResponse {
+  readonly serverThreads: ReadonlyArray<NativeChatThreadSummary>;
+  readonly matchedThreads: ReadonlyArray<NativeChatThreadSummary>;
+  readonly unresolvedMatches: ReadonlyArray<{
+    readonly threadId: string;
+    readonly updatedAt?: string;
+  }>;
 }
 
 export interface WsRpcExitFrame {
@@ -399,7 +412,7 @@ export const encodeOlderSettledThreadsRpcRequest = (
   before: NativeChatOlderSettledCursor,
   limit: number = WS_RPC_PAGE_LIMIT,
 ): Option.Option<string> => {
-  const boundedLimit = Math.max(1, Math.min(WS_RPC_PAGE_LIMIT, Math.floor(limit)));
+  const boundedLimit = Math.max(0, Math.min(WS_RPC_PAGE_LIMIT, Math.floor(limit)));
   return encodeWsRpcRequestJson({
     _tag: "Request",
     id: requestId,
@@ -433,11 +446,33 @@ export const encodeSearchThreadsRpcRequest = (
     payload: {
       query: trimmed,
       limit: boundedLimit,
-      titlesOnly: true,
       ...(options.olderSettledBefore === undefined
         ? {}
         : { olderSettledBefore: options.olderSettledBefore }),
     },
+    headers: [],
+  });
+};
+
+export const encodeGetThreadTitlesRpcRequest = (
+  requestId: string,
+  threadIds: ReadonlyArray<string>,
+): Option.Option<string> => {
+  const uniqueIds: Array<string> = [];
+  const seen = new Set<string>();
+  for (const rawId of threadIds) {
+    const trimmed = rawId.trim();
+    if (trimmed === "" || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    uniqueIds.push(trimmed);
+    if (uniqueIds.length >= WS_RPC_PAGE_LIMIT) break;
+  }
+  if (uniqueIds.length === 0) return Option.none();
+  return encodeWsRpcRequestJson({
+    _tag: "Request",
+    id: requestId,
+    tag: WS_RPC_GET_THREAD_TITLES,
+    payload: { threadIds: uniqueIds },
     headers: [],
   });
 };
@@ -491,34 +526,129 @@ export const decodeWsRpcExitFrames = (rawFrame: string): ReadonlyArray<WsRpcExit
 
 export const parseOlderSettledThreadsPage = (
   value: unknown,
+  requestedLimit: number = WS_RPC_PAGE_LIMIT,
 ): Option.Option<NativeChatOlderSettledPage> => {
   const envelope = decodeOlderSettledPageEnvelope(value);
   if (Option.isNone(envelope)) return Option.none();
+  const rawCount = envelope.value.threads.length;
   const { threads, lastRawCursor } = extractListedShellThreads(envelope.value.threads, {
     preserveOrder: true,
   });
-  const remainingCount = sumOlderSettledCounts(envelope.value.counts);
+  const hasExplicitCounts = envelope.value.counts !== undefined && envelope.value.counts.length > 0;
+  const explicitRemaining = hasExplicitCounts
+    ? sumOlderSettledCounts(envelope.value.counts)
+    : undefined;
+  const boundedLimit = Math.max(1, Math.min(WS_RPC_PAGE_LIMIT, Math.floor(requestedLimit)));
   const hasMore =
-    envelope.value.threads.length > 0 && remainingCount > 0 && lastRawCursor !== undefined;
+    lastRawCursor !== undefined &&
+    (explicitRemaining !== undefined
+      ? rawCount > 0 && explicitRemaining > 0
+      : rawCount >= boundedLimit);
   return Option.some({
     threads,
-    remainingCount,
+    ...(explicitRemaining !== undefined ? { remainingCount: explicitRemaining } : {}),
     ...(hasMore ? { nextCursor: lastRawCursor } : {}),
+    needsCountRead: hasMore && explicitRemaining === undefined,
   });
 };
 
-export const parseSearchThreadsResult = (
+export const parseOlderSettledThreadsCount = (value: unknown): Option.Option<number> => {
+  const envelope = decodeOlderSettledPageEnvelope(value);
+  if (Option.isNone(envelope)) return Option.none();
+  return Option.some(sumOlderSettledCounts(envelope.value.counts));
+};
+
+export const parseThreadTitlesResult = (
+  value: unknown,
+): Option.Option<ReadonlyMap<string, string>> => {
+  const decoded = decodeThreadTitlesResult(value);
+  if (Option.isNone(decoded)) return Option.none();
+  const titles = new Map<string, string>();
+  for (const [rawId, rawTitle] of Object.entries(decoded.value)) {
+    const threadId = rawId.trim();
+    if (threadId === "") continue;
+    titles.set(threadId, nameText(rawTitle) ?? "");
+  }
+  return Option.some(titles);
+};
+
+const normalizeSearchText = (value: string): string =>
+  value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim();
+
+const scoreLocalTitleMatch = (
+  normalizedTitle: string,
+  normalizedQuery: string,
+  tokens: ReadonlyArray<string>,
+): number | undefined => {
+  if (normalizedTitle === "") return undefined;
+  for (const token of tokens) {
+    if (!normalizedTitle.includes(token)) return undefined;
+  }
+  if (normalizedTitle === normalizedQuery) return 0;
+  if (normalizedTitle.startsWith(normalizedQuery)) return 1;
+  const words = normalizedTitle.split(/[\s/_-]+/u);
+  if (tokens.every((token) => words.some((word) => word.startsWith(token)))) return 2;
+  return 3;
+};
+
+export const matchLocalThreadTitles = (
+  threads: ReadonlyArray<NativeChatThreadSummary>,
+  query: string,
+  limit: number = WS_RPC_PAGE_LIMIT,
+): ReadonlyArray<NativeChatThreadSummary> => {
+  const normalizedQuery = normalizeSearchText(query);
+  if (normalizedQuery === "") return [];
+  const tokens = normalizedQuery.split(/\s+/u).filter((token) => token.length > 0);
+  if (tokens.length === 0) return [];
+  const boundedLimit = Math.max(1, Math.min(WS_RPC_PAGE_LIMIT, Math.floor(limit)));
+  const scored: Array<{
+    readonly thread: NativeChatThreadSummary;
+    readonly score: number;
+    readonly updatedMs: number;
+    readonly order: number;
+  }> = [];
+  for (const [index, thread] of threads.entries()) {
+    const score = scoreLocalTitleMatch(normalizeSearchText(thread.title), normalizedQuery, tokens);
+    if (score === undefined) continue;
+    const parsedMs = thread.updatedAt !== undefined ? Date.parse(thread.updatedAt) : Number.NaN;
+    scored.push({
+      thread,
+      score,
+      updatedMs: Number.isFinite(parsedMs) ? parsedMs : Number.NEGATIVE_INFINITY,
+      order: index,
+    });
+  }
+  scored.sort((a, b) =>
+    a.score !== b.score
+      ? a.score - b.score
+      : a.updatedMs !== b.updatedMs
+        ? b.updatedMs - a.updatedMs
+        : a.order - b.order,
+  );
+  const results: Array<NativeChatThreadSummary> = [];
+  for (const entry of scored) {
+    results.push(entry.thread);
+    if (results.length >= boundedLimit) break;
+  }
+  return results;
+};
+
+export const parseSearchThreadsResponse = (
   value: unknown,
   knownThreads: ReadonlyArray<NativeChatThreadSummary> = [],
-): Option.Option<ReadonlyArray<NativeChatThreadSummary>> => {
+): Option.Option<NativeChatSearchThreadsResponse> => {
   const envelope = decodeSearchThreadsResultEnvelope(value);
   if (Option.isNone(envelope)) return Option.none();
-  const fromServerThreads =
+  const serverThreads =
     envelope.value.threads === undefined
       ? []
       : extractListedShellThreads(envelope.value.threads, { preserveOrder: true }).threads;
   const byId = new Map<string, NativeChatThreadSummary>();
-  for (const entry of fromServerThreads) {
+  for (const entry of serverThreads) {
     byId.set(entry.threadId, entry);
   }
   const knownById = new Map<string, NativeChatThreadSummary>();
@@ -526,36 +656,81 @@ export const parseSearchThreadsResult = (
     knownById.set(entry.threadId, entry);
   }
 
-  const ordered: Array<NativeChatThreadSummary> = [];
+  const matchedThreads: Array<NativeChatThreadSummary> = [];
+  const unresolvedMatches: Array<{ readonly threadId: string; readonly updatedAt?: string }> = [];
   const seen = new Set<string>();
-  // Preserve server relevance order from `matches`, enriching from `threads` or `knownThreads`.
   for (const rawMatch of envelope.value.matches) {
     const match = decodeSearchThreadsMatch(rawMatch);
     if (Option.isNone(match)) continue;
     const threadId = match.value.threadId.trim();
     if (threadId === "" || seen.has(threadId)) continue;
+    seen.add(threadId);
     const resolved = byId.get(threadId) ?? knownById.get(threadId);
     if (resolved !== undefined) {
-      seen.add(threadId);
-      ordered.push(resolved);
-    } else if (envelope.value.threads === undefined) {
-      // Older server omitting `threads`: preserve threadId with empty title (UI shows untitled label).
-      seen.add(threadId);
+      matchedThreads.push(resolved);
+    } else if (unresolvedMatches.length < WS_RPC_PAGE_LIMIT) {
       const updatedAt = validIsoTimestamp(match.value.messageCreatedAt);
-      ordered.push({
+      unresolvedMatches.push({
         threadId,
-        title: "",
         ...(updatedAt === undefined ? {} : { updatedAt }),
       });
     }
   }
-  // Include any title-only thread rows returned in `threads` that did not also appear in `matches`.
-  for (const entry of fromServerThreads) {
-    if (seen.has(entry.threadId)) continue;
+  return Option.some({ serverThreads, matchedThreads, unresolvedMatches });
+};
+
+export const combineSearchThreadsResults = (input: {
+  readonly localMatches: ReadonlyArray<NativeChatThreadSummary>;
+  readonly response: NativeChatSearchThreadsResponse;
+  readonly resolvedTitles?: Option.Option<ReadonlyMap<string, string>>;
+  readonly limit?: number;
+}): ReadonlyArray<NativeChatThreadSummary> => {
+  const boundedLimit = Math.max(
+    1,
+    Math.min(WS_RPC_PAGE_LIMIT, Math.floor(input.limit ?? WS_RPC_PAGE_LIMIT)),
+  );
+  const combined: Array<NativeChatThreadSummary> = [];
+  const seen = new Set<string>();
+  const append = (entry: NativeChatThreadSummary): boolean => {
+    if (seen.has(entry.threadId)) return false;
     seen.add(entry.threadId);
-    ordered.push(entry);
+    combined.push(entry);
+    return combined.length >= boundedLimit;
+  };
+  for (const entry of input.localMatches) {
+    if (append(entry)) return combined;
   }
-  return Option.some(ordered);
+  for (const entry of input.response.serverThreads) {
+    if (append(entry)) return combined;
+  }
+  for (const entry of input.response.matchedThreads) {
+    if (append(entry)) return combined;
+  }
+  const resolvedTitles = input.resolvedTitles ?? Option.none();
+  for (const unresolved of input.response.unresolvedMatches) {
+    if (Option.isSome(resolvedTitles)) {
+      const title = resolvedTitles.value.get(unresolved.threadId);
+      if (title === undefined) continue;
+      if (
+        append({
+          threadId: unresolved.threadId,
+          title,
+          ...(unresolved.updatedAt === undefined ? {} : { updatedAt: unresolved.updatedAt }),
+        })
+      ) {
+        return combined;
+      }
+    } else if (
+      append({
+        threadId: unresolved.threadId,
+        title: "",
+        ...(unresolved.updatedAt === undefined ? {} : { updatedAt: unresolved.updatedAt }),
+      })
+    ) {
+      return combined;
+    }
+  }
+  return combined;
 };
 
 // Strips credentials, query strings and fragments so short-lived WS tickets or DPoP query

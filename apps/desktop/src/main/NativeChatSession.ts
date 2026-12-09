@@ -25,14 +25,19 @@ import {
   type SignedOutError,
 } from "./AuthClient.ts";
 import {
+  combineSearchThreadsResults,
   decodeWsRpcExitFrames,
+  encodeGetThreadTitlesRpcRequest,
   encodeOlderSettledThreadsRpcRequest,
   encodeSearchThreadsRpcRequest,
   generateDpopKeyPair,
   importDpopKeyPair,
+  matchLocalThreadTitles,
   MAX_CHAT_SESSION_TTL_MS,
+  parseOlderSettledThreadsCount,
   parseOlderSettledThreadsPage,
-  parseSearchThreadsResult,
+  parseSearchThreadsResponse,
+  parseThreadTitlesResult,
   PersistedDpopJwkSchema,
   THREAD_SEARCH_MAX_LENGTH,
   THREAD_SEARCH_MIN_LENGTH,
@@ -240,6 +245,7 @@ interface EnvironmentSlot {
   olderThreadsLoadFailed: boolean;
   search: NativeChatSearchState | undefined;
   rpcSeq: number;
+  searchSeq: number;
   threadsRetryAttempt: number;
   credentialGeneration: number;
   renewalFence: number;
@@ -1328,16 +1334,46 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     }
 
     if (outcome._tag === "Success") {
-      const page = parseOlderSettledThreadsPage(outcome.value);
+      const page = parseOlderSettledThreadsPage(outcome.value, WS_RPC_PAGE_LIMIT);
       if (Option.isSome(page)) {
+        let nextCursor = page.value.nextCursor;
+        let remainingCount = page.value.remainingCount;
+        // Per T3 contract, `limit > 0` returns `counts: []`; issue a `limit: 0` read after a full page.
+        if (page.value.needsCountRead && nextCursor !== undefined) {
+          slot.rpcSeq += 1;
+          const countRequestId = `older-count-${slot.rpcSeq}`;
+          const countEncoded = encodeOlderSettledThreadsRpcRequest(countRequestId, nextCursor, 0);
+          if (Option.isSome(countEncoded)) {
+            const countOutcome = yield* sendWsRpc(slot, countRequestId, countEncoded.value, ws);
+            if (isFenced()) return;
+            if (countOutcome._tag === "Failure" && countOutcome.authStatus !== undefined) {
+              return yield* applyClassification(
+                slot,
+                classifyHttpStatus(countOutcome.authStatus),
+                scheduleRetryOnOutage,
+                preserve,
+              );
+            }
+            if (countOutcome._tag === "Success") {
+              const parsedCount = parseOlderSettledThreadsCount(countOutcome.value);
+              if (Option.isSome(parsedCount)) {
+                if (parsedCount.value <= 0) {
+                  nextCursor = undefined;
+                  remainingCount = undefined;
+                } else {
+                  remainingCount = parsedCount.value;
+                }
+              }
+            }
+          }
+        }
         yield* slot.swapLock.withPermits(1)(
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (isFenced()) return;
               slot.availableThreads = mergeThreadEntries(slot.availableThreads, page.value.threads);
-              slot.olderSettledCursor = page.value.nextCursor;
-              slot.olderThreadsCount =
-                page.value.nextCursor !== undefined ? page.value.remainingCount : undefined;
+              slot.olderSettledCursor = nextCursor;
+              slot.olderThreadsCount = nextCursor !== undefined ? remainingCount : undefined;
               slot.olderThreadsLoadFailed = false;
               yield* syncConnectedState(slot);
             }),
@@ -2213,6 +2249,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       olderThreadsLoadFailed: false,
       search: undefined,
       rpcSeq: 0,
+      searchSeq: 0,
       threadsRetryAttempt: 0,
       credentialGeneration: 0,
       renewalFence: 0,
@@ -2623,6 +2660,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     if (slot === undefined) return;
     const trimmed = rawQuery.trim().slice(0, THREAD_SEARCH_MAX_LENGTH);
     if (trimmed === "") {
+      slot.searchSeq += 1;
       yield* slot.swapLock.withPermits(1)(
         Effect.uninterruptible(
           Effect.gen(function* () {
@@ -2643,10 +2681,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const ws = slot.activeWs.value.ws;
     const startedSignOutEpoch = globalSignOutEpoch;
     const startedWipeEpoch = slot.wipeEpoch;
+    slot.searchSeq += 1;
+    const startedSearchSeq = slot.searchSeq;
     const isFenced = () =>
       signedOut ||
       globalSignOutEpoch !== startedSignOutEpoch ||
       slot.wipeEpoch !== startedWipeEpoch ||
+      slot.searchSeq !== startedSearchSeq ||
       Option.isNone(slot.activeCredential) ||
       slot.activeCredential.value !== credential;
 
@@ -2671,13 +2712,49 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     }
 
     if (outcome._tag === "Success") {
-      const results = parseSearchThreadsResult(outcome.value, slot.availableThreads);
-      if (Option.isSome(results)) {
+      const parsed = parseSearchThreadsResponse(outcome.value, slot.availableThreads);
+      if (Option.isSome(parsed)) {
+        let resolvedTitles: Option.Option<ReadonlyMap<string, string>> = Option.none();
+        if (parsed.value.unresolvedMatches.length > 0) {
+          slot.rpcSeq += 1;
+          const titlesRequestId = `titles-${slot.rpcSeq}`;
+          const titlesEncoded = encodeGetThreadTitlesRpcRequest(
+            titlesRequestId,
+            parsed.value.unresolvedMatches.map((entry) => entry.threadId),
+          );
+          if (Option.isSome(titlesEncoded)) {
+            const titlesOutcome = yield* sendWsRpc(slot, titlesRequestId, titlesEncoded.value, ws);
+            if (isFenced()) return;
+            if (titlesOutcome._tag === "Failure" && titlesOutcome.authStatus !== undefined) {
+              yield* applyClassification(
+                slot,
+                classifyHttpStatus(titlesOutcome.authStatus),
+                true,
+                "none",
+              ).pipe(Effect.ignore);
+              return;
+            }
+            if (titlesOutcome._tag === "Success") {
+              resolvedTitles = parseThreadTitlesResult(titlesOutcome.value);
+            }
+          }
+        }
         yield* slot.swapLock.withPermits(1)(
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (isFenced()) return;
-              slot.search = { query: trimmed, results: results.value };
+              const localMatches = matchLocalThreadTitles(
+                slot.availableThreads,
+                trimmed,
+                WS_RPC_PAGE_LIMIT,
+              );
+              const results = combineSearchThreadsResults({
+                localMatches,
+                response: parsed.value,
+                resolvedTitles,
+                limit: WS_RPC_PAGE_LIMIT,
+              });
+              slot.search = { query: trimmed, results };
               yield* syncConnectedState(slot);
             }),
           ),
