@@ -66,6 +66,9 @@ export class NativeChatPairingAuthError extends Schema.TaggedError<NativeChatPai
 export interface NativeChatPairingAuth {
   readonly state: Effect.Effect<AuthState>;
   readonly changes: Stream.Stream<AuthState>;
+  // Opaque identifier of the active Auth sign-in session (changes on every new sign-in; None while
+  // signed out) used to bind persisted Chat credentials across restarts.
+  readonly sessionId: Effect.Effect<Option.Option<string>>;
   readonly nativeChatPairingToken: Effect.Effect<
     Redacted.Redacted<string>,
     NativeChatPairingAuthError | SignedOutError | AuthUnreachableError
@@ -74,6 +77,7 @@ export interface NativeChatPairingAuth {
 
 const PersistedChatSessionSchema = Schema.Struct({
   schema: Schema.Literal(SESSION_SCHEMA),
+  authSessionId: Schema.String,
   environmentId: Schema.String,
   chatOrigin: Schema.String,
   credentialGeneration: Schema.Number,
@@ -177,6 +181,7 @@ export interface NativeChatEnvironmentSnapshot {
 
 interface ActiveCredential {
   readonly generation: number;
+  readonly authSessionId: string;
   readonly sessionId: string | undefined;
   readonly accessToken: Redacted.Redacted<string>;
   readonly accessTokenExpiresAtMs: number;
@@ -360,6 +365,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
   const slots = new Map<string, EnvironmentSlot>();
   const failedWipePaths = new Set<string>();
+  let probeSeq = 0;
   let globalSignOutEpoch = 0;
   let signedOut = (yield* options.auth.state) === "signedOut";
 
@@ -427,6 +433,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     );
     const encoded = encodePersistedSession({
       schema: SESSION_SCHEMA,
+      authSessionId: credential.authSessionId,
       environmentId: slot.target.environmentId,
       chatOrigin: slot.target.chatOrigin,
       credentialGeneration: credential.generation,
@@ -478,6 +485,17 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
   const revokedFencePath = (filePath: string): string => `${filePath}.revoked`;
 
+  const isStorageWritable = Effect.fn("NativeChatSession.isStorageWritable")(function* () {
+    probeSeq += 1;
+    const probePath = path.join(options.storageDir, `.chat.writable.${probeSeq}`);
+    const wrote = yield* fileSystem
+      .writeFile(probePath, new Uint8Array(0), { mode: 0o600 })
+      .pipe(Effect.result);
+    if (wrote._tag === "Failure") return false;
+    const removed = yield* fileSystem.remove(probePath, { force: true }).pipe(Effect.result);
+    return removed._tag === "Success";
+  });
+
   const removePersistedFile = Effect.fn("NativeChatSession.removePersistedFile")(function* (
     filePath: string,
     environmentId: string | undefined,
@@ -489,6 +507,15 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         yield* fileSystem.remove(revokedFencePath(filePath), { force: true }).pipe(Effect.ignore);
       }
       return Option.none<string>();
+    }
+    // Write-ahead .revoked fence BEFORE removing so any crash or interruption mid-wipe still
+    // leaves a persistent fail-closed fence on disk across restart.
+    if (filePath.endsWith(".chat.sealed")) {
+      yield* fileSystem
+        .writeFile(revokedFencePath(filePath), new TextEncoder().encode("revoked\n"), {
+          mode: 0o600,
+        })
+        .pipe(Effect.ignore);
     }
     const removed = yield* fileSystem.remove(filePath, { force: true }).pipe(Effect.result);
     if (removed._tag === "Success") {
@@ -503,16 +530,8 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         return Option.none<string>();
       }
     }
-    // Deletion failed: overwrite with empty bytes and persist a fail-closed .revoked fence so
-    // stale ciphertext cannot be restored even across a restart if overwrite also fails.
+    // Deletion failed: also attempt empty-byte overwrite so ciphertext is destroyed if writable.
     yield* fileSystem.writeFile(filePath, new Uint8Array(0), { mode: 0o600 }).pipe(Effect.ignore);
-    if (filePath.endsWith(".chat.sealed")) {
-      yield* fileSystem
-        .writeFile(revokedFencePath(filePath), new TextEncoder().encode("revoked\n"), {
-          mode: 0o600,
-        })
-        .pipe(Effect.ignore);
-    }
     failedWipePaths.add(filePath);
     const detail =
       removed._tag === "Failure"
@@ -556,6 +575,8 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     slot: EnvironmentSlot,
   ) {
     if (!persists || failedWipePaths.has(slot.sessionPath)) return Option.none<ActiveCredential>();
+    const currentAuthSessionId = yield* options.auth.sessionId;
+    if (Option.isNone(currentAuthSessionId)) return Option.none<ActiveCredential>();
     const fencePath = revokedFencePath(slot.sessionPath);
     const hasRevokedFence = yield* fileSystem
       .exists(fencePath)
@@ -579,6 +600,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       .exists(slot.sessionPath)
       .pipe(Effect.orElseSucceed(() => false));
     if (!exists) return Option.none<ActiveCredential>();
+    // Fail closed if storageDir is currently read-only (cannot enforce future wipes or fences).
+    if (!(yield* isStorageWritable())) {
+      return Option.none<ActiveCredential>();
+    }
     const decoded = yield* fileSystem.readFile(slot.sessionPath).pipe(
       Effect.flatMap((sealed) =>
         Effect.try({ try: () => options.keystore.open(sealed), catch: () => "unreadable" }),
@@ -597,10 +622,16 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     ) {
       return Option.none<ActiveCredential>();
     }
+    if (decoded.value.authSessionId !== currentAuthSessionId.value) {
+      // Bound to an older Auth sign-in session (e.g. sign-out happened on a read-only FS).
+      yield* removePersistedFile(slot.sessionPath, slot.target.environmentId).pipe(Effect.asVoid);
+      return Option.none<ActiveCredential>();
+    }
     const keyPair = yield* importDpopKeyPair(decoded.value.dpopPrivateJwk).pipe(Effect.option);
     if (Option.isNone(keyPair)) return Option.none<ActiveCredential>();
     return Option.some<ActiveCredential>({
       generation: decoded.value.credentialGeneration,
+      authSessionId: decoded.value.authSessionId,
       sessionId: decoded.value.sessionId,
       accessToken: Redacted.make(decoded.value.accessToken, { label: "chatAccessToken" }),
       accessTokenExpiresAtMs: decoded.value.accessTokenExpiresAtMs,
@@ -1336,6 +1367,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                   ) {
                     return { _tag: "Aborted" as const };
                   }
+                  const authSessionId = yield* options.auth.sessionId;
+                  if (Option.isNone(authSessionId)) {
+                    return { _tag: "Aborted" as const };
+                  }
                   const commitNowMs = yield* nowMs;
                   const boundedSessionExpiresAtMs = Math.min(
                     pairResult.success.sessionExpiresAtMs,
@@ -1344,6 +1379,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                   const nextGeneration = slot.credentialGeneration + 1;
                   const nextCredential: ActiveCredential = {
                     generation: nextGeneration,
+                    authSessionId: authSessionId.value,
                     sessionId: nextSessionId,
                     accessToken: grant.accessToken,
                     accessTokenExpiresAtMs: Math.min(

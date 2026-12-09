@@ -127,6 +127,7 @@ interface Harness {
     exchangeCount: number;
     ticketCount: number;
     authMode: "ok" | "scope-not-granted" | "signed-out" | "unreachable" | "unauthorized";
+    authSessionId: string | undefined;
     pairStatus: number;
     exchangeStatus: number;
     ticketStatus: number;
@@ -157,6 +158,7 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
     exchangeCount: 0,
     ticketCount: 0,
     authMode: "ok",
+    authSessionId: "auth-session-1",
     pairStatus: 200,
     exchangeStatus: 200,
     ticketStatus: 200,
@@ -175,6 +177,7 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
   const auth: NativeChatPairingAuth = {
     state: SubscriptionRef.get(authRef),
     changes: SubscriptionRef.changes(authRef),
+    sessionId: Effect.sync(() => Option.fromNullishOr(state.authSessionId)),
     nativeChatPairingToken: Effect.suspend((): NativeChatPairingAuth["nativeChatPairingToken"] => {
       switch (state.authMode) {
         case "scope-not-granted":
@@ -1194,33 +1197,42 @@ describe("NativeChatSession", () => {
       withTempDir((storageDir) =>
         Effect.gen(function* () {
           let failRemove = false;
-          let failWriteSealed = false;
+          let readOnlyFs = false;
+          let enteredNextRemove: Deferred.Deferred<void> | undefined;
+          let gateNextRemove: Deferred.Deferred<void> | undefined;
           const baseFs = yield* FileSystem.FileSystem;
           const failingFs: FileSystem.FileSystem = {
             ...baseFs,
-            remove: (targetPath, options) => {
-              if (failRemove && targetPath.endsWith(".chat.sealed")) {
-                return Effect.fail(
-                  PlatformError.systemError({
+            remove: (targetPath, options) =>
+              Effect.gen(function* () {
+                if (gateNextRemove !== undefined && targetPath.endsWith(".chat.sealed")) {
+                  const gate = gateNextRemove;
+                  const entered = enteredNextRemove;
+                  gateNextRemove = undefined;
+                  enteredNextRemove = undefined;
+                  if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
+                  yield* Deferred.await(gate);
+                }
+                if (readOnlyFs || (failRemove && targetPath.endsWith(".chat.sealed"))) {
+                  return yield* PlatformError.systemError({
                     _tag: "PermissionDenied",
                     module: "FileSystem",
                     method: "remove",
                     pathOrDescriptor: targetPath,
                     description: "injected remove failure",
-                  }),
-                );
-              }
-              return baseFs.remove(targetPath, options);
-            },
+                  });
+                }
+                return yield* baseFs.remove(targetPath, options);
+              }),
             writeFile: (targetPath, data, options) => {
-              if (failWriteSealed && targetPath.endsWith(".chat.sealed")) {
+              if (readOnlyFs) {
                 return Effect.fail(
                   PlatformError.systemError({
                     _tag: "PermissionDenied",
                     module: "FileSystem",
                     method: "writeFile",
                     pathOrDescriptor: targetPath,
-                    description: "injected overwrite failure",
+                    description: "injected write failure",
                   }),
                 );
               }
@@ -1276,11 +1288,10 @@ describe("NativeChatSession", () => {
           yield* restartedManager.connect(TARGET);
           assert.strictEqual(harness.state.pairCount, pairCountBeforeRestart + 1);
 
-          // 2. Both remove AND overwrite fail on sign-out -> wipeFailed surfaced visibly,
-          // .revoked fence persisted, and a brand-new manager after restart refuses to restore
-          // the intact stale .chat.sealed file (pairs fresh instead).
-          failRemove = true;
-          failWriteSealed = true;
+          // 2. Total read-only FS triple failure (remove, overwrite, AND .revoked fence write all
+          // fail during sign-out) -> intact .chat.sealed remains with no .revoked file.
+          readOnlyFs = true;
+          harness.state.authSessionId = undefined;
           yield* SubscriptionRef.set(harness.authRef, "signedOut");
           yield* restartedManager.handleSignOut;
           const snapAfterSignOut = yield* restartedManager.snapshot(TARGET.environmentId);
@@ -1288,21 +1299,16 @@ describe("NativeChatSession", () => {
           if (snapAfterSignOut.state.phase === "needs-sign-in") {
             assert.isTrue(snapAfterSignOut.state.wipeFailed);
           }
-          const diagAfterSignOut = yield* restartedManager.diagnostics(TARGET.environmentId);
-          assert.isAtLeast(diagAfterSignOut.wipeErrors.length, 1);
+          const filesAfterReadOnlyWipe = NodeFS.readdirSync(storageDir);
+          assert.isTrue(filesAfterReadOnlyWipe.some((f) => f.endsWith(".chat.sealed")));
+          assert.isFalse(filesAfterReadOnlyWipe.some((f) => f.endsWith(".chat.sealed.revoked")));
 
-          // Stale .chat.sealed file is still intact on disk alongside its .revoked fence.
-          const filesAfterDoubleFail = NodeFS.readdirSync(storageDir);
-          assert.isTrue(filesAfterDoubleFail.some((f) => f.endsWith(".chat.sealed")));
-          assert.isTrue(filesAfterDoubleFail.some((f) => f.endsWith(".chat.sealed.revoked")));
-
-          // Brand-new manager created while signed in (fresh memory, no in-memory failedWipePaths)
-          // MUST still refuse to restore the intact stale file and pair fresh instead.
-          failRemove = false;
-          failWriteSealed = false;
+          // 2A. Still read-only after restart (even with same authSessionId): writability probe
+          // fails closed and refuses to restore (attempts fresh pair, fails persist cleanly).
+          harness.state.authSessionId = "auth-session-1";
           yield* SubscriptionRef.set(harness.authRef, "signedIn");
-          const pairCountBeforePostRestart = harness.state.pairCount;
-          const postRestartManager = yield* make({
+          const pairCountBeforeRoRestart = harness.state.pairCount;
+          const stillRoManager = yield* make({
             auth: harness.auth,
             transport: harness.transport,
             keystore,
@@ -1311,11 +1317,58 @@ describe("NativeChatSession", () => {
             resolveSessionId: harness.resolveSessionId,
             nowMs: Effect.sync(() => harness.state.nowMs),
           }).pipe(Effect.provide(failingFsLayer));
-          yield* postRestartManager.connect(TARGET);
-          assert.strictEqual(harness.state.pairCount, pairCountBeforePostRestart + 1);
-          assert.isFalse(
-            NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.revoked")),
-          );
+          const roConnectErr = yield* Effect.flip(stillRoManager.connect(TARGET));
+          assert.strictEqual(roConnectErr.reason, "persist-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoRestart + 1);
+
+          // 2B. FS remounted read-write after restart + new sign-in ("auth-session-2"):
+          // authSessionId mismatch refuses to restore the intact stale file and pairs fresh.
+          readOnlyFs = false;
+          harness.state.authSessionId = "auth-session-2";
+          const pairCountBeforeRwRestart = harness.state.pairCount;
+          const postRoRestartManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          yield* postRoRestartManager.connect(TARGET);
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRwRestart + 1);
+
+          // 3. Crash / interruption mid-wipe (between write-ahead .revoked fence and remove):
+          // .revoked is already on disk BEFORE remove executes, so a fresh manager with the SAME
+          // authSessionId refuses to restore the still-intact .chat.sealed file.
+          const enteredRemove = yield* Deferred.make<void>();
+          const releaseRemove = yield* Deferred.make<void>();
+          enteredNextRemove = enteredRemove;
+          gateNextRemove = releaseRemove;
+          const midWipeFiber = yield* postRoRestartManager
+            .disconnect(TARGET.environmentId)
+            .pipe(Effect.result, Effect.forkChild);
+          yield* Deferred.await(enteredRemove);
+
+          const filesMidWipe = NodeFS.readdirSync(storageDir);
+          assert.isTrue(filesMidWipe.some((f) => f.endsWith(".chat.sealed")));
+          assert.isTrue(filesMidWipe.some((f) => f.endsWith(".chat.sealed.revoked")));
+
+          const pairCountBeforeCrashRestart = harness.state.pairCount;
+          const crashRestartManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+          yield* crashRestartManager.connect(TARGET);
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeCrashRestart + 1);
+
+          yield* Deferred.succeed(releaseRemove, undefined);
+          yield* Fiber.join(midWipeFiber);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
