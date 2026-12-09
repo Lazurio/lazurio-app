@@ -969,11 +969,11 @@ const cs: Text = {
     threadsLoadFailed:
       "Seznam vláken se teď nepodařilo načíst. Aplikace to zkusí znovu automaticky, nebo můžete stav obnovit ručně.",
     threadsSnapshotTruncated:
-      "Prostředí má velké množství vláken, takže se celý seznam nenačetl najednou. Použijte vyhledávání podle názvu nebo načtěte starší vlákna po částech.",
+      "Prostředí má velké množství vláken, takže se celý seznam nenačetl najednou. Použijte vyhledávání nebo načtěte starší vlákna po částech.",
     loadOlderThreadsButton: "Načíst starší vlákna",
     loadOlderThreadsWithCount: "Načíst starší vlákna (zbývá {count})",
     olderThreadsLoadFailed: "Starší vlákna se teď nepodařilo načíst. Zkuste to prosím znovu.",
-    searchThreadsLabel: "Hledat vlákno podle názvu",
+    searchThreadsLabel: "Hledat ve vláknech",
     searchThreadsPlaceholder: "Zadejte alespoň 2 znaky…",
     searchThreadsButton: "Hledat",
     clearSearchButton: "Zrušit hledání",
@@ -1474,11 +1474,11 @@ const en: Text = {
     threadsLoadFailed:
       "Could not load the thread list right now. The app will try again automatically or you can refresh status manually.",
     threadsSnapshotTruncated:
-      "This Environment has too many threads to load the full list at once. Search by title or load older threads in pages.",
+      "This Environment has too many threads to load the full list at once. Search threads or load older threads in pages.",
     loadOlderThreadsButton: "Load older threads",
     loadOlderThreadsWithCount: "Load older threads ({count} remaining)",
     olderThreadsLoadFailed: "Could not load older threads right now. Please try again.",
-    searchThreadsLabel: "Search threads by title",
+    searchThreadsLabel: "Search threads",
     searchThreadsPlaceholder: "Enter at least 2 characters…",
     searchThreadsButton: "Search",
     clearSearchButton: "Clear search",

@@ -319,7 +319,7 @@ export interface NativeChatSessionShape {
   readonly refreshThreads: (environmentId?: string) => Effect.Effect<void>;
   // Loads the next bounded page (limit 50) of older settled threads over the active WS RPC.
   readonly loadOlderThreads: (environmentId: string) => Effect.Effect<void>;
-  // Searches threads by title (limit 50) over the active WS RPC; empty query clears search state.
+  // Searches threads (local titles + WS RPC, limit 50); empty query clears search state.
   readonly searchThreads: (environmentId: string, query: string) => Effect.Effect<void>;
   readonly subscribeThread: (
     environmentId: string,
