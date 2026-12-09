@@ -44,6 +44,16 @@ export interface Text {
     readonly ownNetworks: string;
     // The sign-in button's words in a narrow window.
     readonly signInShort: string;
+    // Another account than the last one signed in (AuthClient.otherAccount), and what to do.
+    readonly otherAccount: string;
+    readonly otherAccountAction: string;
+    // The action in the strip, short so that the label fits at 600 px.
+    readonly otherAccountActionShort: string;
+    // A narrow strip shows only the action, so it carries the reason too.
+    readonly otherAccountActionNarrow: string;
+    // Closes the notice until the next sign-in of another account.
+    readonly otherAccountDismiss: string;
+    readonly otherAccountHelp: string;
     readonly copy: string;
     readonly copied: string;
     readonly copyFailed: string;
@@ -59,6 +69,13 @@ export interface Text {
   readonly networksByControlServer: string;
   // Signing in for the person's networks, while the app has none from their account yet.
   readonly networksSignIn: string;
+  // The status column's sign-in for a browser elsewhere, which opens no browser here.
+  readonly networksSignInElsewhere: string;
+  // How to finish it, its field for the return address, and its button.
+  readonly networksSignInElsewhereSteps: string;
+  readonly networksSignInElsewhereField: string;
+  readonly networksSignInElsewhereFinish: string;
+  readonly networksSignInElsewhereWrong: string;
   readonly networksSignInHint: string;
   readonly networksSignInFailed: string;
   // The app's account while Agent Desktop does not show it.
@@ -561,11 +578,25 @@ const cs: Text = {
     tryAgain: "Zkusit znovu",
     ownNetworks: "Přihlaste se účtem Lazurio, ať aplikace zná sítě vašich Organizací.",
     signInShort: "Přihlásit se",
+    otherAccount: "Přihlášen jiný účet než minule",
+    otherAccountAction: "Odhlásit a zkusit znovu",
+    otherAccountActionShort: "Odhlásit",
+    otherAccountActionNarrow: "Jiný účet · Odhlásit",
+    otherAccountDismiss: "Rozumím",
+    otherAccountHelp:
+      "Přihlášený účet: {name}. Když to není ten, kterým jste se chtěli přihlásit, odhlaste se a přihlaste se znovu.",
     copy: "Kopírovat adresu",
     copied: "Zkopírováno",
     copyFailed: "Kopírování selhalo",
   },
   networksSignIn: "Přihlásit se účtem Lazurio",
+  networksSignInElsewhere: "Přihlásit v jiném prohlížeči",
+  networksSignInElsewhereSteps:
+    "Zkopírujte adresu přihlášení a otevřete ji v prohlížeči, kde se chcete přihlásit, třeba na jiném počítači. Po přihlášení se tam otevře stránka, která se nenačte (adresa začíná http://127.0.0.1). Celou její adresu zkopírujte a vložte sem.",
+  networksSignInElsewhereField: "Adresa, na které přihlášení skončilo",
+  networksSignInElsewhereFinish: "Dokončit přihlášení",
+  networksSignInElsewhereWrong:
+    "Tato adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
   accountSignedIn: "Přihlášeno k Lazuriu",
@@ -1064,11 +1095,25 @@ const en: Text = {
     tryAgain: "Try again",
     ownNetworks: "Sign in with your Lazurio account so the app knows your Organizations' networks.",
     signInShort: "Sign in",
+    otherAccount: "A different account than last time",
+    otherAccountAction: "Sign out and try again",
+    otherAccountActionShort: "Sign out",
+    otherAccountActionNarrow: "Other account · Sign out",
+    otherAccountDismiss: "Got it",
+    otherAccountHelp:
+      "Signed-in account: {name}. If it is not the one you meant to sign in with, sign out and sign in again.",
     copy: "Copy address",
     copied: "Copied",
     copyFailed: "Copy failed",
   },
   networksSignIn: "Sign in with Lazurio",
+  networksSignInElsewhere: "Sign in in another browser",
+  networksSignInElsewhereSteps:
+    "Copy the sign-in address and open it in the browser you want to sign in with, for example on another computer. After the sign-in it shows a page that does not load (its address starts with http://127.0.0.1). Copy that whole address and paste it here.",
+  networksSignInElsewhereField: "The address the sign-in ended on",
+  networksSignInElsewhereFinish: "Finish the sign-in",
+  networksSignInElsewhereWrong:
+    "This address does not belong to this sign-in. Copy the whole address from the other browser.",
   networksSignInHint: `Sign in with your Lazurio account and ${APP_NAME} joins your Organizations' networks.`,
   networksSignInFailed: "The sign-in did not work. Please try again.",
   accountSignedIn: "Signed in to Lazurio",

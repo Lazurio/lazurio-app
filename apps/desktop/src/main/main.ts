@@ -131,6 +131,7 @@ const testHooks = Effect.gen(function* () {
       downloads: Option.none<string>(),
       revealFile: undefined,
       nativeChatEnvironments: [] as ReadonlyArray<string>,
+      signInOffered: undefined as ((address: string) => void) | undefined,
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -282,6 +283,10 @@ const testHooks = Effect.gen(function* () {
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    // A sign-in for a browser elsewhere: the test reads its address, no browser opens.
+    signInOffered: (address: string) => {
+      process.stdout.write(`lazurio-app-e2e sign-in-offered ${address}\n`);
+    },
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -859,6 +864,12 @@ const program = Effect.gen(function* () {
           signInAddress.offer(address);
           return hooks.openBrowser(address);
         },
+        // A sign-in for a browser elsewhere: the address only, to copy (SignInIpc).
+        offerAddress: (address: string) =>
+          Effect.sync(() => {
+            signInAddress.offer(address);
+            if (hooks.signInOffered !== undefined) hooks.signInOffered(address);
+          }),
         locale: localeOf(Electron.app.getLocale()),
         nativeChatEnabled,
       }).pipe(Layer.provide(FetchHttpClient.layer)),
@@ -1144,6 +1155,8 @@ const program = Effect.gen(function* () {
     );
   }
   let account = yield* auth.state;
+  // Another account than the last one on this computer, once it signed in (AuthClient.otherAccount).
+  let otherAccount: string | undefined;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
   // Why the latest read of the person's networks was not taken, and which networks of the latest
@@ -1157,6 +1170,7 @@ const program = Effect.gen(function* () {
     helpers: helpers.map((helper) => helper.status),
     tailnets: tailnets.current(),
     networkMissing: joining.networkMissing,
+    ...(otherAccount === undefined ? {} : { otherAccount }),
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
@@ -1217,15 +1231,18 @@ const program = Effect.gen(function* () {
   };
   yield* auth.changes.pipe(
     Stream.runForEach((state) =>
-      Effect.sync(() => {
-        account = state;
-        signInAddress.clear();
-        if (state === "signedOut") {
-          needsSignIn = false;
-          networksProblem = null;
-        }
-        broadcastStatus();
-      }),
+      Effect.flatMap(auth.otherAccount, (other) =>
+        Effect.sync(() => {
+          otherAccount = Option.getOrUndefined(other);
+          account = state;
+          signInAddress.clear();
+          if (state === "signedOut") {
+            needsSignIn = false;
+            networksProblem = null;
+          }
+          broadcastStatus();
+        }),
+      ),
     ),
     Effect.forkScoped,
   );
@@ -1276,6 +1293,16 @@ const program = Effect.gen(function* () {
         onNone: () => Effect.fail(new SignInIpc.NoSignInUnderWay()),
         onSome: (address) => Effect.promise(async () => Electron.clipboard.writeText(address)),
       }),
+    ),
+    signInAddress.attempt(auth.signInElsewhere),
+    auth.finishElsewhere,
+    auth.dismissOtherAccount.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          otherAccount = undefined;
+          broadcastStatus();
+        }),
+      ),
     ),
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).

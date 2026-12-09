@@ -55,16 +55,32 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
   // The sign-in for the person's networks; the app starts again once it has them.
   const [signingIn, setSigningIn] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  const signIn = () => {
+  // A sign-in elsewhere waits for the return address the person brings from the other browser.
+  const [elsewhere, setElsewhere] = useState(false);
+  const [returnAddress, setReturnAddress] = useState("");
+  const [returnWrong, setReturnWrong] = useState(false);
+  // Elsewhere: no browser here opens, the address waits to be copied for another browser.
+  const signIn = (inAnotherBrowser = false) => {
     setSigningIn(true);
     setSignInFailed(false);
-    window.lazurio.signIn().then(
-      () => setSigningIn(false),
+    setElsewhere(inAnotherBrowser);
+    setReturnAddress("");
+    setReturnWrong(false);
+    (inAnotherBrowser ? window.lazurio.signInElsewhere() : window.lazurio.signIn()).then(
       () => {
         setSigningIn(false);
+        setElsewhere(false);
+      },
+      () => {
+        setSigningIn(false);
+        setElsewhere(false);
         setSignInFailed(true);
       },
     );
+  };
+  const finishElsewhere = () => {
+    setReturnWrong(false);
+    window.lazurio.finishSignInElsewhere(returnAddress).catch(() => setReturnWrong(true));
   };
   const personal = current.tailnetSource === "built-in" || current.tailnetSource === "lazurio-auth";
   const offersSignIn = personal && current.account !== "signed-in";
@@ -129,10 +145,64 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
               type="button"
               data-action="networks-sign-in"
               disabled={signingIn}
-              onClick={signIn}
+              onClick={() => signIn()}
             >
               {text.networksSignIn}
             </button>
+            <button
+              type="button"
+              className="shell__link"
+              data-action="networks-sign-in-elsewhere"
+              disabled={signingIn}
+              onClick={() => signIn(true)}
+            >
+              {text.networksSignInElsewhere}
+            </button>
+            {current.signInCopyable === true ? (
+              <button
+                type="button"
+                className="shell__link"
+                data-action="networks-copy-sign-in"
+                onClick={() => void window.lazurio.copySignIn().catch(() => setSignInFailed(true))}
+              >
+                {text.networkBarSteps.copy}
+              </button>
+            ) : null}
+            {elsewhere && signingIn ? (
+              <form
+                className="shell__elsewhere"
+                data-sign-in-elsewhere=""
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  finishElsewhere();
+                }}
+              >
+                <p>{text.networksSignInElsewhereSteps}</p>
+                <label>
+                  {text.networksSignInElsewhereField}
+                  <input
+                    type="url"
+                    name="return-address"
+                    value={returnAddress}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => setReturnAddress(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  data-action="networks-finish-sign-in"
+                  disabled={returnAddress === ""}
+                >
+                  {text.networksSignInElsewhereFinish}
+                </button>
+                {returnWrong ? (
+                  <p role="alert" data-return-wrong="">
+                    {text.networksSignInElsewhereWrong}
+                  </p>
+                ) : null}
+              </form>
+            ) : null}
           </div>
         ) : null}
         {showsAccount ? (

@@ -331,6 +331,36 @@ body {
   font-size: 13px;
 }
 
+/* A sign-in in another browser: how to finish it, and the return address the person brings. */
+.shell__elsewhere {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.shell__elsewhere p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.shell__elsewhere label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.shell__elsewhere input {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  /* 16px keeps a phone's browser from zooming into the field. */
+  font-size: 16px;
+}
+
 /* The helper programs and other technical facts, folded unless the person opens them. */
 .shell__details {
   margin-top: 16px;
@@ -1257,6 +1287,11 @@ button.tabs__note-text:focus-visible {
 
   /* The failure comes before a readable tab: the agent may still be at work. */
   .tabs:has([data-stop-failed="true"]) .tabs__strip {
+    min-width: 0;
+  }
+
+  /* Another account than last time comes before a readable tab too: its reason must show. */
+  .tabs:has([data-network-step="other-account"]) .tabs__strip {
     min-width: 0;
   }
 

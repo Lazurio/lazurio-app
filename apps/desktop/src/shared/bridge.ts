@@ -54,7 +54,13 @@ export const TABS_CHANNEL = "lazurio:tabs";
 export const TABS_CHANGED_CHANNEL = "lazurio:tabs-changed";
 export const TAB_COMMAND_CHANNEL = "lazurio:tab-command";
 export const SIGN_IN_CHANNEL = "lazurio:sign-in";
+// A sign-in for a browser elsewhere: the address only, no browser here opens (AuthClient).
+export const SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:sign-in-elsewhere";
+// The return address the other browser ended on, brought here by the person.
+export const FINISH_SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:finish-sign-in-elsewhere";
 export const SIGN_OUT_CHANNEL = "lazurio:sign-out";
+// Closes the notice of another account than last time, until the next such sign-in.
+export const DISMISS_OTHER_ACCOUNT_CHANNEL = "lazurio:dismiss-other-account";
 // Copies the address of the account's sign-in under way, for a browser other than the system's.
 export const COPY_SIGN_IN_CHANNEL = "lazurio:copy-sign-in";
 
@@ -284,6 +290,9 @@ export interface AppStatus {
   // No network of the Organization, and none joined in its place: a stable build with neither IT's
   // policy, the person's setting nor a list from their account, or an account whose list is empty.
   readonly networkMissing: boolean;
+  // After a sign-in of another account than the last one on this computer: its name, empty when
+  // unknown (AuthClient.otherAccount); absent otherwise.
+  readonly otherAccount?: string;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";
@@ -382,8 +391,14 @@ export interface LazurioBridge {
   readonly firstPage: () => Promise<void>;
   // Signs in to Lazurio in the system's browser; the app then joins the person's networks.
   readonly signIn: () => Promise<void>;
+  // Starts the sign-in for a browser elsewhere; copySignIn then copies its address.
+  readonly signInElsewhere: () => Promise<void>;
+  // Finishes that sign-in with the address the other browser ended on (127.0.0.1 of this computer).
+  readonly finishSignInElsewhere: (address: string) => Promise<void>;
   // Copies the address of the sign-in under way; refused while none waits.
   readonly copySignIn: () => Promise<void>;
+  // Closes the notice of another account than last time; it stays closed after a restart.
+  readonly dismissOtherAccount: () => Promise<void>;
   // Signs out of the app's Lazurio account, with or without Agent Desktop.
   readonly signOut: () => Promise<void>;
   // Agent Desktop. Only the app's local windows have it, never a remote page.
