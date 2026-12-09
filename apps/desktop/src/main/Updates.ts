@@ -132,8 +132,12 @@ export interface Updates {
   // Whether a quit leaves the ready update alone (quitDecision): one that could not install
   // before, and on Windows every one, which installs at the next start.
   readonly quitLeavesUpdate: () => boolean;
-  // The update that could not install, once per failure: the next start says so.
-  readonly takeNotice: Effect.Effect<Option.Option<UpdateNotInstalled>>;
+  // The update that could not install, while nobody has seen it said: each start says so until
+  // the person saw it.
+  readonly unnoticed: () => Option.Option<UpdateNotInstalled>;
+  // The person saw it said, in the strip's label of a shown window or behind its "?": later
+  // starts keep quiet about this failure.
+  readonly markNoticed: Effect.Effect<void>;
 }
 
 // What quitting the app does to an update (main.ts, before-quit): a ready update installs first,
@@ -582,12 +586,15 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     leftForPerson,
     quitLeavesUpdate: () =>
       latest.state.phase === "ready" && (options.installAtStart !== undefined || leftForPerson()),
-    takeNotice: Effect.suspend(() => {
-      if (Option.isNone(memory) || memory.value.noticed) return Effect.succeedNone;
-      const { version, reason } = memory.value;
-      const file = { version, reason, noticed: true } as const;
+    unnoticed: () =>
+      Option.isNone(memory) || memory.value.noticed
+        ? Option.none()
+        : Option.some({ version: memory.value.version, reason: memory.value.reason }),
+    markNoticed: Effect.suspend(() => {
+      if (Option.isNone(memory) || memory.value.noticed) return Effect.void;
+      const file = { version: memory.value.version, reason: memory.value.reason, noticed: true };
       memory = Option.some(file);
-      return saveMemory(file).pipe(Effect.as(Option.some({ version, reason })));
+      return saveMemory(file);
     }),
     // An install already under way stopped the helpers itself, so the quit joins it.
     installOnQuit: Effect.suspend(() =>

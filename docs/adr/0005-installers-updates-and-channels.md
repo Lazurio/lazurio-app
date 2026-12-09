@@ -79,7 +79,7 @@ Three facts shape the design:
 - An install that did not apply (the next start still runs the old version) is logged with both versions and shown once in the window.
 - **An install that cannot run does not hold the quit** (Lazurio/lazurio-app#177, 2026-12-01).
   - When the install fails, or a Mac's prompt for an administrator is cancelled or refused, the app still ends. Squirrel.Mac needs that prompt when the person cannot write the app's folder, such as `/Applications` on a standard account.
-  - The app notes the version (`update-not-installed.json` in `userData`) and says so once at the next start.
+  - The app notes the version (`update-not-installed.json` in `userData`) and says so at the next start, in the tab strip's label and as a system notice. Each start says it again until the label showed in a visible window or its "?" was opened, since an agent's or the networks' label, or a hidden start, can keep it out of sight for a whole run (Lazurio/lazurio-app#256).
   - Its quits then leave that version alone until the person chooses Restart and update or a newer version is ready.
   - The stopped helpers come back only when the person did not quit.
 
