@@ -1416,6 +1416,8 @@ const program = Effect.gen(function* () {
   // Agent Desktop run on.
   const quitRequested = yield* Deferred.make<void>();
   const endProgram = () => {
+    // The app ends from here on, also without a before-quit (the last window gone): no restart.
+    restartGate.quit();
     Deferred.doneUnsafe(quitRequested, Effect.void);
   };
   yield* Effect.acquireRelease(
