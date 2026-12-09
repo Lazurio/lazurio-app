@@ -292,7 +292,10 @@ const testHooks = Effect.gen(function* () {
       restartGate.request(args, () =>
         Effect.sync(() => {
           // A line in a file as well: a quit may cut off the output, never a synchronous write.
-          NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, "restart\n");
+          NodeFS.appendFileSync(
+            `${Electron.app.getPath("userData")}/e2e-restarts`,
+            `restart ${Date.now()}\n`,
+          );
           process.stdout.write("lazurio-app-e2e restart app\n");
           Electron.app.quit();
         }),
