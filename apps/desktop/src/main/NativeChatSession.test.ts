@@ -157,6 +157,7 @@ interface Harness {
     enteredNextTicket: Deferred.Deferred<void> | undefined;
     gateNextSend: Deferred.Deferred<void> | undefined;
     enteredNextSend: Deferred.Deferred<void> | undefined;
+    interruptedNextSend: Deferred.Deferred<void> | undefined;
   };
   readonly resolveSessionId: NonNullable<NativeChatSessionOptions["resolveSessionId"]>;
 }
@@ -196,6 +197,7 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
     enteredNextTicket: undefined,
     gateNextSend: undefined,
     enteredNextSend: undefined,
+    interruptedNextSend: undefined,
   };
 
   const auth: NativeChatPairingAuth = {
@@ -342,11 +344,19 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
             Effect.gen(function* () {
               const gate = state.gateNextSend;
               const entered = state.enteredNextSend;
+              const interrupted = state.interruptedNextSend;
               if (gate !== undefined) {
                 state.gateNextSend = undefined;
                 state.enteredNextSend = undefined;
+                state.interruptedNextSend = undefined;
                 if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
-                yield* Deferred.await(gate);
+                yield* Deferred.await(gate).pipe(
+                  Effect.onInterrupt(() =>
+                    interrupted !== undefined
+                      ? Deferred.succeed(interrupted, undefined)
+                      : Effect.void,
+                  ),
+                );
               }
               yield* origSend(payload);
               state.onWsSend?.(payload, handle.pushMessage);
@@ -2810,6 +2820,13 @@ describe("NativeChatSession", () => {
           let familyMode: "normal" | "non-auth-error" | "auth-refuse" = "normal";
           let heldFamilyDeferred: Deferred.Deferred<() => void> | undefined;
           let heldFamilySuccessDeferred: Deferred.Deferred<() => void> | undefined;
+          let stallFamilySendAfterTitles:
+            | {
+                readonly gate: Deferred.Deferred<void>;
+                readonly entered: Deferred.Deferred<void>;
+                readonly interrupted: Deferred.Deferred<void>;
+              }
+            | undefined;
 
           harness.state.onWsSend = (raw, reply) => {
             const parsed = JSON.parse(raw) as {
@@ -2919,6 +2936,12 @@ describe("NativeChatSession", () => {
                 } else if (id.startsWith("thread-many-")) {
                   titles[id] = `Unique ${id}`;
                 }
+              }
+              if (stallFamilySendAfterTitles !== undefined) {
+                harness.state.gateNextSend = stallFamilySendAfterTitles.gate;
+                harness.state.enteredNextSend = stallFamilySendAfterTitles.entered;
+                harness.state.interruptedNextSend = stallFamilySendAfterTitles.interrupted;
+                stallFamilySendAfterTitles = undefined;
               }
               reply(
                 JSON.stringify({
@@ -3220,6 +3243,24 @@ describe("NativeChatSession", () => {
             assert.strictEqual(wsCloseInfo.code, 1000);
           }
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 7. A stalled `ws.send` during `getThreadFamily` is bounded by `WS_RPC_FAMILY_BUDGET_MS`
+          // and interrupted cleanly instead of leaving the background fiber alive indefinitely.
+          yield* manager.connect(TARGET);
+          familyCalls.length = 0;
+          const neverSendGate = yield* Deferred.make<void>();
+          const enteredStalledSend = yield* Deferred.make<void>();
+          const interruptedStalledSend = yield* Deferred.make<void>();
+          stallFamilySendAfterTitles = {
+            gate: neverSendGate,
+            entered: enteredStalledSend,
+            interrupted: interruptedStalledSend,
+          };
+          yield* manager.searchThreads(TARGET.environmentId, "Many hits");
+          yield* Deferred.await(enteredStalledSend);
+          yield* TestClock.adjust(Duration.millis(WS_RPC_FAMILY_BUDGET_MS));
+          yield* Deferred.await(interruptedStalledSend);
+          assert.strictEqual(familyCalls.length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

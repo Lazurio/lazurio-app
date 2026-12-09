@@ -1280,13 +1280,12 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       if (sendResult._tag === "Failure") {
         return { _tag: "Closed" } satisfies WsRpcWaitOutcome;
       }
-      return yield* Deferred.await(deferred).pipe(
-        Effect.timeoutOrElse({
-          duration: timeout,
-          orElse: () => Effect.succeed({ _tag: "Timeout" } satisfies WsRpcWaitOutcome),
-        }),
-      );
+      return yield* Deferred.await(deferred);
     }).pipe(
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () => Effect.succeed({ _tag: "Timeout" } satisfies WsRpcWaitOutcome),
+      }),
       Effect.ensuring(
         Effect.sync(() => {
           if (slot.pendingRpcRequests.get(requestId) === deferred) {
