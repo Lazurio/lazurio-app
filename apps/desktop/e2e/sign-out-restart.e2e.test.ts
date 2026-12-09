@@ -250,16 +250,32 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
     assert.lengthOf(revocations, 1);
   });
 
-  it("starts nothing again when the person quits during the sign-out", async () => {
-    await launch();
-    revocationAsked = Promise.withResolvers<void>();
-    revocationAnswer = Promise.withResolvers<void>();
-    const { from, ended } = await signOutWhileARestartWaits();
-    // The person quits; only then does Lazurio Auth answer the revocation, while the app ends.
-    await app.evaluate(({ app: electron }) => electron.quit());
-    revocationAnswer.resolve();
-    await ended;
-    assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
-    assert.lengthOf(revocations, 2);
-  });
+  // Two ways out: the person's Quit (before-quit), and the last window gone (window-all-closed).
+  const endings = [
+    {
+      name: "the person quits",
+      end: () => app.evaluate(({ app: electron }) => electron.quit()),
+    },
+    {
+      name: "the last window is gone",
+      end: () =>
+        app.evaluate(({ BaseWindow }) => {
+          for (const window of BaseWindow.getAllWindows()) window.destroy();
+        }),
+    },
+  ];
+  for (const [index, ending] of endings.entries()) {
+    it(`starts nothing again when ${ending.name} during the sign-out`, async () => {
+      await launch();
+      revocationAsked = Promise.withResolvers<void>();
+      revocationAnswer = Promise.withResolvers<void>();
+      const { from, ended } = await signOutWhileARestartWaits();
+      // The app ends first; only then does Lazurio Auth answer the revocation.
+      await ending.end();
+      revocationAnswer.resolve();
+      await ended;
+      assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
+      assert.lengthOf(revocations, 2 + index);
+    });
+  }
 });
