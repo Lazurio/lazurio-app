@@ -9,6 +9,11 @@ const NIGHTLY_TAG = /^v(\d+\.\d+\.\d+)-nightly\.\d{8}\.\d+$/u;
 // At most one scheduled nightly every six hours, as T3 Code.
 const MINIMUM_NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
 
+// The runs nobody started by hand: the schedule and the run after CI passed on main. Both keep the
+// six-hours rule and release only while nightly publishing is on.
+export const runsByItself = (event: string): boolean =>
+  event === "schedule" || event === "workflow_run";
+
 export interface PublishedRelease {
   readonly tag: string;
   readonly publishedAt: string;
