@@ -21,6 +21,23 @@ export interface NativeChatBridgeThread {
   readonly threadId: string;
   // Sanitized human title (empty string when untitled; UI substitutes a localized fallback label).
   readonly title: string;
+  // Valid ISO timestamp of last activity, used only to disambiguate colliding thread titles.
+  readonly updatedAt?: string;
+}
+
+interface NativeChatBridgeSearch {
+  readonly query: string;
+  readonly results: ReadonlyArray<NativeChatBridgeThread>;
+  readonly failed?: boolean;
+}
+
+interface NativeChatGetStateInput {
+  readonly refresh?: boolean;
+  readonly loadOlderFor?: string;
+  readonly search?: {
+    readonly environmentId: string;
+    readonly query: string;
+  };
 }
 
 // Closed public state projection: contains zero free-form error strings, URLs, or session IDs.
@@ -32,12 +49,22 @@ export type NativeChatBridgeState =
       readonly activeThreads: ReadonlyArray<string>;
       readonly availableThreads: ReadonlyArray<NativeChatBridgeThread>;
       readonly threadsLoadFailed?: boolean;
+      readonly threadsSnapshotTruncated?: boolean;
+      readonly hasOlderThreads?: boolean;
+      readonly olderThreadsCount?: number;
+      readonly olderThreadsLoadFailed?: boolean;
+      readonly search?: NativeChatBridgeSearch;
     }
   | {
       readonly phase: "re-pairing";
       readonly activeThreads: ReadonlyArray<string>;
       readonly availableThreads: ReadonlyArray<NativeChatBridgeThread>;
       readonly threadsLoadFailed?: boolean;
+      readonly threadsSnapshotTruncated?: boolean;
+      readonly hasOlderThreads?: boolean;
+      readonly olderThreadsCount?: number;
+      readonly olderThreadsLoadFailed?: boolean;
+      readonly search?: NativeChatBridgeSearch;
     }
   | {
       readonly phase: "outage";
@@ -72,7 +99,7 @@ export interface NativeChatBridgeView {
 }
 
 export interface NativeChatBridgeApi {
-  readonly getState: (input?: { readonly refresh?: boolean }) => Promise<NativeChatBridgeView>;
+  readonly getState: (input?: NativeChatGetStateInput) => Promise<NativeChatBridgeView>;
   readonly connect: (input: {
     readonly environmentId: string;
   }) => Promise<NativeChatBridgeSnapshot>;

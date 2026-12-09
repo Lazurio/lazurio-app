@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,7 @@ interface FakeSocketHandle {
   readonly ws: NativeChatWebSocket;
   readonly sent: Array<string>;
   readonly keyPair: DpopKeyPair;
+  readonly pushMessage: (payload: string) => void;
   readonly serverClose: (code: number, reason: string) => Effect.Effect<void>;
 }
 
@@ -97,6 +99,9 @@ const makeFakeSocket = (keyPair: DpopKeyPair) =>
         closed = true;
         Deferred.doneUnsafe(closedDeferred, Effect.succeed({ code, reason }));
       });
+    const pushMessage = (payload: string) => {
+      if (!closed) Queue.offerUnsafe(inbox, payload);
+    };
     const ws: NativeChatWebSocket = {
       redactedUrl: `wss://t3code.env-session-01.example.lazurio.io/ws`,
       send: (payload) =>
@@ -111,7 +116,7 @@ const makeFakeSocket = (keyPair: DpopKeyPair) =>
       close: (code = 1000, reason = "") => serverClose(code, reason),
       awaitClose: Deferred.await(closedDeferred),
     };
-    return { ws, sent, keyPair, serverClose } satisfies FakeSocketHandle;
+    return { ws, sent, keyPair, pushMessage, serverClose } satisfies FakeSocketHandle;
   });
 
 interface Harness {
@@ -132,7 +137,14 @@ interface Harness {
     exchangeStatus: number;
     ticketStatus: number;
     listThreadsStatus: number;
-    listedThreads: ReadonlyArray<{ readonly threadId: string; readonly title: string }>;
+    listedThreads: ReadonlyArray<{
+      readonly threadId: string;
+      readonly title: string;
+      readonly updatedAt?: string;
+    }>;
+    listedOlderSettled: { readonly before: string; readonly count: number } | undefined;
+    listedSnapshotTruncated: boolean;
+    onWsSend: ((payload: string, reply: (frame: string) => void) => void) | undefined;
     accessTokenTtlMs: number;
     sessionTtlMs: number;
     gateFirstExchange: Deferred.Deferred<void> | undefined;
@@ -169,6 +181,9 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
       { threadId: "thread-plan", title: "Quarterly planning" },
       { threadId: "thread-release", title: "Release preparation" },
     ],
+    listedOlderSettled: undefined,
+    listedSnapshotTruncated: false,
+    onWsSend: undefined,
     accessTokenTtlMs: 5 * 60 * 1000,
     sessionTtlMs: MAX_CHAT_SESSION_TTL_MS,
     gateFirstExchange: undefined,
@@ -306,7 +321,13 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
             url: target.chatOrigin,
           });
         }
-        return state.listedThreads;
+        return {
+          threads: state.listedThreads,
+          ...(state.listedOlderSettled === undefined
+            ? {}
+            : { olderSettled: state.listedOlderSettled }),
+          ...(state.listedSnapshotTruncated ? { snapshotTruncated: true } : {}),
+        };
       }),
 
     connectWebSocket: (_target, _ticket, dpopKeyPair) =>
@@ -325,7 +346,8 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
                 if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
                 yield* Deferred.await(gate);
               }
-              return yield* origSend(payload);
+              yield* origSend(payload);
+              state.onWsSend?.(payload, handle.pushMessage);
             }),
         };
         const wrappedHandle: FakeSocketHandle = { ...handle, ws: wrappedWs };
@@ -2188,6 +2210,535 @@ describe("NativeChatSession", () => {
             assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
           }
           harness.state.listThreadsStatus = 200;
+
+          // 7. Real T3 server-shaped pagination (`counts: []` on `limit > 0`, separate `limit: 0`
+          // count read) with > 50 older settled threads + normal/compact search combining local
+          // titles and server results.
+          const rpcRequests: Array<{
+            readonly tag: string;
+            readonly payload: Record<string, unknown>;
+          }> = [];
+          const makeSettledRow = (index: number) => ({
+            id: `thread-omitted-${String(index).padStart(2, "0")}`,
+            title: `Omitted older thread ${index}`,
+            archivedAt: null,
+            deletedAt: null,
+            updatedAt: "2026-11-20T10:00:00Z",
+            settledAt: "2026-11-20T10:00:00Z",
+            lineage: { parentThreadId: null, relationshipToParent: null },
+          });
+          const olderDataset = Array.from({ length: 75 }, (_, idx) => makeSettledRow(idx + 1));
+          let datasetLength = 75;
+          let searchAuthRefuse = false;
+          let titlesAuthRefuse = false;
+          let countAuthRefuse = false;
+          let heldSearchDeferred: Deferred.Deferred<() => void> | undefined;
+          let heldTitlesDeferred: Deferred.Deferred<() => void> | undefined;
+          harness.state.onWsSend = (raw, reply) => {
+            const parsed = JSON.parse(raw) as {
+              _tag?: string;
+              id?: string;
+              tag?: string;
+              payload?: Record<string, unknown>;
+            };
+            if (parsed._tag !== "Request" || parsed.id === undefined || parsed.tag === undefined) {
+              return;
+            }
+            const payload = parsed.payload ?? {};
+            rpcRequests.push({ tag: parsed.tag, payload });
+            if (parsed.tag === "orchestration.getOlderSettledThreads") {
+              const limit = typeof payload["limit"] === "number" ? payload["limit"] : 50;
+              const before = payload["before"] as
+                | { readonly settledAt?: string; readonly threadId?: string }
+                | undefined;
+              const activeRows = olderDataset.slice(0, datasetLength);
+              const startIndex =
+                before?.threadId === undefined
+                  ? 0
+                  : activeRows.findIndex((row) => row.id === before.threadId) + 1;
+              const remaining =
+                startIndex <= 0 && before?.threadId !== undefined
+                  ? []
+                  : activeRows.slice(startIndex);
+              if (limit === 0) {
+                if (countAuthRefuse) {
+                  reply(
+                    JSON.stringify({
+                      _tag: "Exit",
+                      requestId: parsed.id,
+                      exit: {
+                        _tag: "Failure",
+                        cause: [{ _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } }],
+                      },
+                    }),
+                  );
+                  return;
+                }
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        snapshotSequence: 21,
+                        threads: [],
+                        counts:
+                          remaining.length > 0
+                            ? [{ projectId: "p1", count: remaining.length }]
+                            : [],
+                      },
+                    },
+                  }),
+                );
+                return;
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: {
+                    _tag: "Success",
+                    value: {
+                      snapshotSequence: 20,
+                      threads: remaining.slice(0, limit),
+                      counts: [],
+                    },
+                  },
+                }),
+              );
+            } else if (parsed.tag === "orchestration.searchThreads") {
+              assert.isUndefined(payload["titlesOnly"]);
+              if (heldSearchDeferred !== undefined) {
+                const targetDeferred = heldSearchDeferred;
+                heldSearchDeferred = undefined;
+                const reqId = parsed.id;
+                Deferred.doneUnsafe(
+                  targetDeferred,
+                  Exit.succeed(() =>
+                    reply(
+                      JSON.stringify({
+                        _tag: "Exit",
+                        requestId: reqId,
+                        exit: {
+                          _tag: "Failure",
+                          cause: [
+                            { _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } },
+                          ],
+                        },
+                      }),
+                    ),
+                  ),
+                );
+                return;
+              }
+              if (searchAuthRefuse) {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Failure",
+                      cause: [{ _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } }],
+                    },
+                  }),
+                );
+                return;
+              }
+              const query = typeof payload["query"] === "string" ? payload["query"] : "";
+              const hasOlderBefore = typeof payload["olderSettledBefore"] === "string";
+              if (query === "Recent plan") {
+                // Real server response when no message contains the title phrase: empty matches.
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: { _tag: "Success", value: { matches: [] } },
+                  }),
+                );
+                return;
+              }
+              if (query === "Release") {
+                // Active unsettled thread matched via message hit + older settled thread row.
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        matches: [
+                          {
+                            threadId: "thread-active-release",
+                            snippet: "SECRET MESSAGE SNIPPET",
+                            messageCreatedAt: "2026-12-09T11:30:00Z",
+                          },
+                        ],
+                        ...(hasOlderBefore
+                          ? {
+                              threads: [
+                                {
+                                  id: "thread-old-release",
+                                  title: "Release archive v1",
+                                  archivedAt: null,
+                                  deletedAt: null,
+                                  updatedAt: "2026-10-05T08:00:00Z",
+                                  settledAt: "2026-10-05T08:00:00Z",
+                                  lineage: { parentThreadId: null, relationshipToParent: null },
+                                },
+                              ],
+                            }
+                          : {}),
+                      },
+                    },
+                  }),
+                );
+                return;
+              }
+              if (query === "Unresolved active") {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        matches: [
+                          {
+                            threadId: "thread-active-unresolved",
+                            messageCreatedAt: "2026-12-09T11:35:00Z",
+                          },
+                        ],
+                      },
+                    },
+                  }),
+                );
+                return;
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: {
+                    _tag: "Success",
+                    value: {
+                      matches: [
+                        { threadId: "thread-search-hit", messageCreatedAt: "2026-10-05T08:00:00Z" },
+                      ],
+                      ...(hasOlderBefore
+                        ? {
+                            threads: [
+                              {
+                                id: "thread-search-hit",
+                                title: "Found older conversation",
+                                archivedAt: null,
+                                deletedAt: null,
+                                updatedAt: "2026-10-05T08:00:00Z",
+                                lineage: { parentThreadId: null, relationshipToParent: null },
+                              },
+                            ],
+                          }
+                        : {}),
+                    },
+                  },
+                }),
+              );
+            } else if (parsed.tag === "orchestration.getThreadTitles") {
+              if (heldTitlesDeferred !== undefined) {
+                const targetDeferred = heldTitlesDeferred;
+                heldTitlesDeferred = undefined;
+                const reqId = parsed.id;
+                Deferred.doneUnsafe(
+                  targetDeferred,
+                  Exit.succeed(() =>
+                    reply(
+                      JSON.stringify({
+                        _tag: "Exit",
+                        requestId: reqId,
+                        exit: {
+                          _tag: "Failure",
+                          cause: [
+                            { _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } },
+                          ],
+                        },
+                      }),
+                    ),
+                  ),
+                );
+                return;
+              }
+              if (titlesAuthRefuse) {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Failure",
+                      cause: [{ _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } }],
+                    },
+                  }),
+                );
+                return;
+              }
+              const ids = Array.isArray(payload["threadIds"])
+                ? (payload["threadIds"] as ReadonlyArray<string>)
+                : [];
+              const result: Record<string, string> = {};
+              for (const id of ids) {
+                if (id === "thread-active-release") {
+                  result[id] = "Active release checklist";
+                }
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: { _tag: "Success", value: result },
+                }),
+              );
+            }
+          };
+
+          // 7a. Normal HTTP snapshot (no olderSettledBefore): local title search works even when
+          // server `searchThreads` returns `{ matches: [] }`.
+          harness.state.listedThreads = [
+            {
+              threadId: "thread-recent",
+              title: "Recent plan",
+              updatedAt: "2026-12-09T11:00:00Z",
+            },
+          ];
+          harness.state.listedOlderSettled = undefined;
+          harness.state.listedSnapshotTruncated = false;
+          yield* threadsManager.connect(TARGET);
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Recent plan");
+          const normalSearchSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(normalSearchSnap.state.phase, "connected");
+          if (normalSearchSnap.state.phase === "connected") {
+            assert.deepStrictEqual(normalSearchSnap.state.search?.results, [
+              {
+                threadId: "thread-recent",
+                title: "Recent plan",
+                updatedAt: "2026-12-09T11:00:00Z",
+              },
+            ]);
+          }
+
+          // 7b. Compact snapshot with 75 older settled threads (`counts: []` on `limit: 50` pages):
+          // first page of 50 triggers `limit: 0` count read (remaining 25); second page of 25 ends cleanly.
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          harness.state.listedOlderSettled = { before: "2026-11-30T00:00:00Z", count: 75 };
+          const compactSnap = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(compactSnap.state.phase, "connected");
+          if (compactSnap.state.phase === "connected") {
+            assert.isTrue(compactSnap.state.hasOlderThreads);
+            assert.strictEqual(compactSnap.state.olderThreadsCount, 75);
+            assert.strictEqual(compactSnap.state.availableThreads.length, 1);
+          }
+
+          yield* threadsManager.loadOlderThreads(TARGET.environmentId);
+          const afterPage1 = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterPage1.state.phase, "connected");
+          if (afterPage1.state.phase === "connected") {
+            assert.isTrue(afterPage1.state.hasOlderThreads);
+            assert.strictEqual(afterPage1.state.olderThreadsCount, 25);
+            assert.strictEqual(afterPage1.state.availableThreads.length, 51);
+          }
+
+          yield* threadsManager.loadOlderThreads(TARGET.environmentId);
+          const afterPage2 = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterPage2.state.phase, "connected");
+          if (afterPage2.state.phase === "connected") {
+            assert.isUndefined(afterPage2.state.hasOlderThreads);
+            assert.isUndefined(afterPage2.state.olderThreadsCount);
+            assert.strictEqual(afterPage2.state.availableThreads.length, 76);
+          }
+
+          // Exact 50-thread boundary: `limit: 50` returns 50 rows with `counts: []`, and `limit: 0`
+          // returns `counts: []` -> button disappears without an extra empty click.
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          datasetLength = 50;
+          harness.state.listedOlderSettled = { before: "2026-11-30T00:00:00Z", count: 50 };
+          yield* threadsManager.connect(TARGET);
+          yield* threadsManager.loadOlderThreads(TARGET.environmentId);
+          const afterExact50 = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterExact50.state.phase, "connected");
+          if (afterExact50.state.phase === "connected") {
+            assert.isUndefined(afterExact50.state.hasOlderThreads);
+            assert.isUndefined(afterExact50.state.olderThreadsCount);
+            assert.strictEqual(afterExact50.state.availableThreads.length, 51);
+          }
+          datasetLength = 75;
+
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Found older");
+          const afterSearch = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterSearch.state.phase, "connected");
+          if (afterSearch.state.phase === "connected") {
+            assert.strictEqual(afterSearch.state.search?.query, "Found older");
+            assert.deepStrictEqual(afterSearch.state.search?.results, [
+              {
+                threadId: "thread-search-hit",
+                title: "Found older conversation",
+                updatedAt: "2026-10-05T08:00:00Z",
+              },
+            ]);
+          }
+          // Subscribing to a search hit merges its title into availableThreads even after search clears.
+          yield* threadsManager.subscribeThread(TARGET.environmentId, "thread-search-hit");
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          const afterClearSearch = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterClearSearch.state.phase, "connected");
+          if (afterClearSearch.state.phase === "connected") {
+            assert.isUndefined(afterClearSearch.state.search);
+            assert.isTrue(
+              afterClearSearch.state.availableThreads.some(
+                (entry) =>
+                  entry.threadId === "thread-search-hit" &&
+                  entry.title === "Found older conversation",
+              ),
+            );
+          }
+
+          // 8. Truncated HTTP snapshot (`snapshotTruncated: true`) with > 50 settled threads
+          // (`counts: []` on seed page -> `limit: 0` count read keeps button with 25 remaining) and
+          // an active unsettled thread resolved via `orchestration.getThreadTitles` (zero snippets).
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          harness.state.listedThreads = [];
+          harness.state.listedOlderSettled = undefined;
+          harness.state.listedSnapshotTruncated = true;
+          const truncatedSnap = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(truncatedSnap.state.phase, "connected");
+          if (truncatedSnap.state.phase === "connected") {
+            assert.isTrue(truncatedSnap.state.threadsSnapshotTruncated);
+            assert.isTrue(truncatedSnap.state.hasOlderThreads);
+            assert.strictEqual(truncatedSnap.state.olderThreadsCount, 25);
+            assert.strictEqual(truncatedSnap.state.availableThreads.length, 50);
+          }
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Release");
+          const truncatedSearchSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(truncatedSearchSnap.state.phase, "connected");
+          if (truncatedSearchSnap.state.phase === "connected") {
+            assert.deepStrictEqual(truncatedSearchSnap.state.search?.results, [
+              {
+                threadId: "thread-old-release",
+                title: "Release archive v1",
+                updatedAt: "2026-10-05T08:00:00Z",
+                settledAt: "2026-10-05T08:00:00Z",
+              },
+              {
+                threadId: "thread-active-release",
+                title: "Active release checklist",
+                updatedAt: "2026-12-09T11:30:00Z",
+              },
+            ]);
+            assert.notInclude(JSON.stringify(truncatedSearchSnap.state), "SECRET MESSAGE SNIPPET");
+          }
+          yield* threadsManager.subscribeThread(TARGET.environmentId, "thread-active-release");
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          const afterSubscribeActive = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterSubscribeActive.state.phase, "connected");
+          if (afterSubscribeActive.state.phase === "connected") {
+            assert.isTrue(
+              afterSubscribeActive.state.availableThreads.some(
+                (entry) =>
+                  entry.threadId === "thread-active-release" &&
+                  entry.title === "Active release checklist",
+              ),
+            );
+          }
+
+          // Auth refusal on `orchestration.getThreadTitles` fails closed (0252 wipe + WS close 1000).
+          const titlesWs = harness.sockets.at(-1);
+          assert.isDefined(titlesWs);
+          titlesAuthRefuse = true;
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Unresolved active");
+          const refusedOnTitles = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refusedOnTitles.state.phase, "refused");
+          if (titlesWs !== undefined) {
+            const wsCloseInfo = yield* titlesWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          titlesAuthRefuse = false;
+
+          // Auth refusal on `orchestration.searchThreads` fails closed (0252 wipe + WS close 1000).
+          yield* threadsManager.connect(TARGET);
+          const truncatedWs = harness.sockets.at(-1);
+          assert.isDefined(truncatedWs);
+          searchAuthRefuse = true;
+          yield* threadsManager.searchThreads(TARGET.environmentId, "revoked check");
+          const refusedOnWsRpc = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refusedOnWsRpc.state.phase, "refused");
+          if (truncatedWs !== undefined) {
+            const wsCloseInfo = yield* truncatedWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          searchAuthRefuse = false;
+
+          // Auth refusal on the `limit: 0` count read fails closed (0252 wipe + WS close 1000).
+          countAuthRefuse = true;
+          const refusedOnCountSnap = yield* threadsManager.connect(TARGET).pipe(Effect.result);
+          assert.strictEqual(refusedOnCountSnap._tag, "Failure");
+          const countRefusedState = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(countRefusedState.state.phase, "refused");
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          countAuthRefuse = false;
+
+          // Delayed 403 from an earlier `orchestration.searchThreads` after clearing search still
+          // revokes the active credential (0252 wipe + WS close 1000).
+          yield* threadsManager.connect(TARGET);
+          const delayedSearchWs = harness.sockets.at(-1);
+          assert.isDefined(delayedSearchWs);
+          const searchGate = yield* Deferred.make<() => void>();
+          heldSearchDeferred = searchGate;
+          const delayedSearchFiber = yield* Effect.forkChild(
+            threadsManager.searchThreads(TARGET.environmentId, "Delayed search"),
+          );
+          const deliverSearchRefusal = yield* Deferred.await(searchGate);
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          deliverSearchRefusal();
+          yield* Fiber.await(delayedSearchFiber);
+          const delayedSearchRefused = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(delayedSearchRefused.state.phase, "refused");
+          if (delayedSearchWs !== undefined) {
+            const wsCloseInfo = yield* delayedSearchWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // Delayed 403 from an earlier `orchestration.getThreadTitles` after clearing search still
+          // revokes the active credential (0252 wipe + WS close 1000).
+          yield* threadsManager.connect(TARGET);
+          const delayedTitlesWs = harness.sockets.at(-1);
+          assert.isDefined(delayedTitlesWs);
+          const titlesGate = yield* Deferred.make<() => void>();
+          heldTitlesDeferred = titlesGate;
+          const delayedTitlesFiber = yield* Effect.forkChild(
+            threadsManager.searchThreads(TARGET.environmentId, "Unresolved active"),
+          );
+          const deliverTitlesRefusal = yield* Deferred.await(titlesGate);
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          deliverTitlesRefusal();
+          yield* Fiber.await(delayedTitlesFiber);
+          const delayedTitlesRefused = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(delayedTitlesRefused.state.phase, "refused");
+          if (delayedTitlesWs !== undefined) {
+            const wsCloseInfo = yield* delayedTitlesWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          assert.isTrue(
+            rpcRequests.some(
+              (req) =>
+                req.tag === "orchestration.getOlderSettledThreads" && req.payload["limit"] === 0,
+            ),
+          );
+          assert.isTrue(rpcRequests.some((req) => req.tag === "orchestration.searchThreads"));
+          assert.isTrue(rpcRequests.some((req) => req.tag === "orchestration.getThreadTitles"));
+          harness.state.onWsSend = undefined;
+          harness.state.listedSnapshotTruncated = false;
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

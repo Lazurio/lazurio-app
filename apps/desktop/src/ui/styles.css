@@ -1744,6 +1744,18 @@ body:has(.tabs) {
   cursor: not-allowed;
 }
 
+.native-chat__search-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.native-chat__older-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 420px) {
   .native-chat__inline-form {
     grid-template-columns: minmax(0, 1fr);
