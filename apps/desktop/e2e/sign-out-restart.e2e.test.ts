@@ -236,5 +236,5 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
     );
     assert.strictEqual(count("lazurio-app-e2e restart app"), 1);
     assert.lengthOf(revocations, 1);
-  }, 120_000);
+  });
 });
