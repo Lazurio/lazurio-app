@@ -1197,6 +1197,7 @@ describe("NativeChatSession", () => {
       withTempDir((storageDir) =>
         Effect.gen(function* () {
           let failRemove = false;
+          let failRemoveNew = false;
           let readOnlyFs = false;
           let enteredNextRemove: Deferred.Deferred<void> | undefined;
           let gateNextRemove: Deferred.Deferred<void> | undefined;
@@ -1213,7 +1214,11 @@ describe("NativeChatSession", () => {
                   if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
                   yield* Deferred.await(gate);
                 }
-                if (readOnlyFs || (failRemove && targetPath.endsWith(".chat.sealed"))) {
+                if (
+                  readOnlyFs ||
+                  (failRemove && targetPath.endsWith(".chat.sealed")) ||
+                  (failRemoveNew && targetPath.endsWith(".chat.sealed.new"))
+                ) {
                   return yield* PlatformError.systemError({
                     _tag: "PermissionDenied",
                     module: "FileSystem",
@@ -1477,6 +1482,37 @@ describe("NativeChatSession", () => {
           }
 
           readOnlyFs = false;
+          yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
+          assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 7. Leftover temporary `.chat.sealed.new` that cannot be deleted ALSO triggers
+          // wipe-failed and retains the warning slot even when the primary `.chat.sealed` file
+          // is removed or absent; removing it once writable clears the slot completely.
+          yield* removeManager.connect(TARGET);
+          const sealedFile = NodeFS.readdirSync(storageDir).find((f) => f.endsWith(".chat.sealed"));
+          assert.isDefined(sealedFile);
+          if (sealedFile !== undefined) {
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${sealedFile}.new`),
+              "stale-temp-sealed-credential",
+            );
+          }
+          failRemoveNew = true;
+          const tempWipeErr = yield* Effect.flip(
+            removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true }),
+          );
+          assert.strictEqual(tempWipeErr.reason, "wipe-failed");
+          const afterTempWipeFail = yield* removeManager.listSnapshots;
+          assert.strictEqual(afterTempWipeFail.length, 1);
+          assert.strictEqual(afterTempWipeFail[0]?.state.phase, "idle");
+          if (afterTempWipeFail[0]?.state.phase === "idle") {
+            assert.isTrue(afterTempWipeFail[0].state.wipeFailed);
+          }
+          assert.isTrue(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")));
+          assert.isFalse(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed")));
+
+          failRemoveNew = false;
           yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
           assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);

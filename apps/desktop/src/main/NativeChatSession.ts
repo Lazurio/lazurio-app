@@ -559,7 +559,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         const wipeError = yield* removePersistedFile(filePath, undefined);
         if (Option.isSome(wipeError)) {
           for (const slot of slots.values()) {
-            if (slot.sessionPath === filePath) {
+            if (slot.sessionPath === filePath || `${slot.sessionPath}.new` === filePath) {
               slot.wipeErrors.push(wipeError.value);
             }
           }
@@ -684,12 +684,20 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           if (Option.isSome(previous)) {
             previous.value.keyPair.destroy();
           }
-          const wipeError = yield* removePersistedFile(slot.sessionPath, slot.target.environmentId);
-          yield* removePersistedFile(`${slot.sessionPath}.new`, slot.target.environmentId).pipe(
-            Effect.asVoid,
+          const primaryWipeError = yield* removePersistedFile(
+            slot.sessionPath,
+            slot.target.environmentId,
           );
-          if (Option.isSome(wipeError)) {
-            slot.wipeErrors.push(wipeError.value);
+          const tempWipeError = yield* removePersistedFile(
+            `${slot.sessionPath}.new`,
+            slot.target.environmentId,
+          );
+          const wipeError = Option.orElse(primaryWipeError, () => tempWipeError);
+          if (Option.isSome(primaryWipeError)) {
+            slot.wipeErrors.push(primaryWipeError.value);
+          }
+          if (Option.isSome(tempWipeError)) {
+            slot.wipeErrors.push(tempWipeError.value);
           }
           yield* SubscriptionRef.set(
             slot.stateRef,
