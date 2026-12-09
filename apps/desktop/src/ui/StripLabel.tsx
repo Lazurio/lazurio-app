@@ -10,7 +10,7 @@ import type { DeviceStatus } from "../shared/bridge.ts";
 import { networkBarShown, offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
-import { networkHelpOf } from "./networkSentences.ts";
+import { networkBubbleSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 import { labelNamesFailed, readableNow, updateNoteOf } from "./updateNote.ts";
 import { followState } from "./followState.ts";
@@ -198,25 +198,18 @@ export function StripLabel({
       );
     }
     if (status !== undefined && step !== undefined && networkBarShown(status)) {
-      const signIn = step === "sign-in" || step === "sign-in-again";
       items.push(
         <li key="network" data-bubble-item="network">
           <strong>{bubble.networkTitle}</strong>
           <p>
-            {network.signingIn
-              ? text.networkBarSteps.signingIn
-              : step === "other-account"
-                ? text.networkBarSteps.otherAccountHelp.replace(
-                    "{name}",
-                    status.otherAccount === undefined || status.otherAccount === ""
-                      ? "?"
-                      : status.otherAccount,
-                  )
-                : signIn && !network.failed
-                  ? bubble.networkSignIn
-                  : step === "empty"
-                    ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
-                    : networkHelpOf(status, text).message}
+            {!network.signingIn && step === "other-account"
+              ? text.networkBarSteps.otherAccountHelp.replace(
+                  "{name}",
+                  status.otherAccount === undefined || status.otherAccount === ""
+                    ? "?"
+                    : status.otherAccount,
+                )
+              : networkBubbleSentence(step, network, status, text)}
           </p>
           {step === "other-account" ? (
             <>
