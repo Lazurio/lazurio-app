@@ -64,7 +64,9 @@ const views = new WeakMap<Electron.WebContents, Tracked>();
 // ends the load with ERR_ABORTED, which alone does not say why.
 export interface MainFrameRefusal {
   readonly address: string;
-  readonly step: "Navigate" | "Redirect";
+  readonly step: "Navigate" | "Redirect" | "WindowOpen";
+  // The view left an in-window sign-in for another identity provider (such as Google or Apple).
+  readonly signInProvider: boolean;
 }
 const refusalListeners = new WeakMap<Electron.WebContents, (refusal: MainFrameRefusal) => void>();
 
@@ -166,6 +168,18 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   contents.setWindowOpenHandler(({ url, disposition }) => {
     const open = windowOpenOf(views.get(contents)?.shown, url);
     if (open === "SystemBrowser") observer.openExternally(url);
+    if (open === "SignInProvider") {
+      observer.refused(url, "main");
+      refusalListeners.get(contents)?.({ address: url, step: "WindowOpen", signInProvider: true });
+      Effect.runFork(
+        Effect.logWarning("navigation refused", {
+          host: hostOf(url),
+          frame: "main",
+          step: "WindowOpen",
+        }),
+      );
+      return { action: "deny" };
+    }
     const opener = tabOpeners.get(contents);
     if (open !== "Tab" || opener === undefined) return { action: "deny" };
     return {
@@ -178,24 +192,30 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   });
   const frameOf = (isMainFrame: boolean): Frame => (isMainFrame ? "main" : "sub");
   // Moves the view's state on by one of Electron's reports and says whether it may proceed.
-  const advance = (event: NavigationStep): boolean => {
+  const advance = (event: NavigationStep) => {
     const tracked = views.get(contents);
-    if (tracked === undefined) return false;
+    if (tracked === undefined) return { allowed: false, leftSignInForProvider: false };
     const outcome = step(tracked, event);
     views.set(contents, outcome.tracked);
     // No page of a finished sign-in stays in the view's history, for a page's history.back().
     if (outcome.signInEnded) contents.navigationHistory.clear();
-    return outcome.allowed;
+    return outcome;
   };
   const check = (
     event: Electron.Event,
     request: Extract<NavigationStep, { readonly _tag: "Navigate" | "Redirect" }>,
   ) => {
-    if (advance(request)) return;
+    const outcome = advance(request);
+    if (outcome.allowed) return;
     event.preventDefault();
     observer.refused(request.address, request.frame);
+    const signInProvider = outcome.leftSignInForProvider;
     if (request.frame === "main") {
-      refusalListeners.get(contents)?.({ address: request.address, step: request._tag });
+      refusalListeners.get(contents)?.({
+        address: request.address,
+        step: request._tag,
+        signInProvider,
+      });
     }
     Effect.runFork(
       Effect.logWarning("navigation refused", {
@@ -204,7 +224,13 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
         step: request._tag,
       }),
     );
-    if (request.frame === "main" && destinationOf(request.address)._tag === "SystemBrowser") {
+    // Suppress opening an external sign-in provider's OAuth URL in the system browser: its OAuth
+    // state belongs to this window's session, so continuing in the browser is a dead end.
+    if (
+      request.frame === "main" &&
+      !signInProvider &&
+      destinationOf(request.address)._tag === "SystemBrowser"
+    ) {
       observer.openExternally(request.address);
     }
   };

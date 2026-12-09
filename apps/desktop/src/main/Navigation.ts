@@ -154,12 +154,49 @@ export const mayLoad = (view: ViewState | undefined, address: string, frame: Fra
   return frame === "main" && view.kind === "Lazurio" && view.signingIn && isGitHubSignIn(address);
 };
 
-// A window a page opens (#82): a tab for a page of Lazurio, or an empty tab its page navigates
+const GOOGLE_SIGN_IN_HOST = "accounts.google.com";
+const APPLE_SIGN_IN_HOST = "appleid.apple.com";
+
+const isGoogleSignInPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return (
+    lower.startsWith("/o/oauth2/") ||
+    lower === "/signin" ||
+    lower.startsWith("/signin/") ||
+    lower === "/v3/signin" ||
+    lower.startsWith("/v3/signin/") ||
+    lower === "/servicelogin" ||
+    lower === "/accountchooser"
+  );
+};
+
+const isAppleSignInPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return lower === "/auth" || lower.startsWith("/auth/");
+};
+
+// Whether an address is a Google or Apple social sign-in handoff inside an in-window sign-in.
+// Ordinary pages on those hosts (such as help or privacy links) and other external destinations
+// stay normal system-browser opens.
+export const isExternalSignInProvider = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  const host = nameOf(url.hostname.toLowerCase());
+  if (host === GOOGLE_SIGN_IN_HOST) return isGoogleSignInPath(url.pathname);
+  if (host === APPLE_SIGN_IN_HOST) return isAppleSignInPath(url.pathname);
+  return false;
+};
+
+// A window a page opens: a tab for a page of Lazurio, or an empty tab its page navigates
 // under the tab's own guard (the Launchpad's start of an app); the system's browser for any other
-// page; nothing else. Inside a sign-in no page opens a tab (ADR 0002).
-export type WindowOpen = "Tab" | "SystemBrowser" | "Refused";
+// page, except a Google or Apple social sign-in handoff during an in-window sign-in; nothing else.
+// Inside a sign-in no page opens a tab (ADR 0002).
+export type WindowOpen = "Tab" | "SystemBrowser" | "SignInProvider" | "Refused";
 
 export const windowOpenOf = (opener: ViewState | undefined, address: string): WindowOpen => {
+  if (opener?.kind === "Lazurio" && opener.signingIn && isExternalSignInProvider(address)) {
+    return "SignInProvider";
+  }
   const destination = destinationOf(address)._tag;
   if (destination === "SystemBrowser") return "SystemBrowser";
   if (opener?.kind !== "Lazurio" || opener.signingIn) return "Refused";
@@ -207,13 +244,21 @@ export interface StepOutcome {
   readonly tracked: Tracked;
   // The main frame left a sign-in for another page; the view forgets the sign-in's pages.
   readonly signInEnded: boolean;
+  // The main frame was refused while leaving an in-window sign-in for another identity provider.
+  readonly leftSignInForProvider: boolean;
 }
 
 export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
-  const outcome = (allowed: boolean, next: Tracked, signInEnded = false): StepOutcome => ({
+  const outcome = (
+    allowed: boolean,
+    next: Tracked,
+    signInEnded = false,
+    leftSignInForProvider = false,
+  ): StepOutcome => ({
     allowed,
     tracked: next,
     signInEnded,
+    leftSignInForProvider,
   });
   switch (event._tag) {
     case "Start":
@@ -230,7 +275,14 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
       if (mayLoad(tracked.shown, event.address, event.frame)) return outcome(true, tracked);
       // Its Start came just before; a refused navigation never runs.
       const refusedStart = event.frame === "main" && tracked.underWay?.address === event.address;
-      return outcome(false, refusedStart ? { ...tracked, underWay: undefined } : tracked);
+      return outcome(
+        false,
+        refusedStart ? { ...tracked, underWay: undefined } : tracked,
+        false,
+        event.frame === "main" &&
+          tracked.shown.signingIn &&
+          isExternalSignInProvider(event.address),
+      );
     }
     case "Redirect": {
       if (event.frame === "sub")
@@ -238,7 +290,12 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
       // A redirect continues the navigation under way. Without one, no sign-in carries over.
       const from = tracked.underWay?.view ?? notSigningIn(tracked.shown);
       if (!mayLoad(from, event.address, "main")) {
-        return outcome(false, { ...tracked, underWay: undefined });
+        return outcome(
+          false,
+          { ...tracked, underWay: undefined },
+          false,
+          from.signingIn && isExternalSignInProvider(event.address),
+        );
       }
       return outcome(true, {
         ...tracked,

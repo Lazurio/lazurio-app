@@ -147,6 +147,10 @@ interface PageText {
   readonly refusedLead: string;
   readonly browserTitle: string;
   readonly browserLead: string;
+  // An in-window sign-in tried to leave for an external provider such as Google or Apple.
+  readonly signInProviderTitle: string;
+  readonly signInProviderLead: string;
+  readonly signInProviderBack: string;
   readonly crashedTitle: string;
   // A load failed while the Organization's network is not set up (#81).
   readonly networkTitle: string;
@@ -657,6 +661,10 @@ const cs: Text = {
     refusedLead: `Stránka chtěla přejít na {host}. ${APP_NAME} otevírá jen adresy Lazuria.`,
     browserTitle: "Stránka pokračuje v prohlížeči",
     browserLead: `${APP_NAME} otevřela {host} ve vašem prohlížeči. Až tam budete hotovi, zkuste to tady znovu.`,
+    signInProviderTitle: "Přihlášení přes {service} v okně aplikace nefunguje",
+    signInProviderLead:
+      "{service} nedovolí přihlásit se uvnitř aplikace. Vraťte se na přihlášení GitHubu a přihlaste se e-mailem a heslem k GitHubu.",
+    signInProviderBack: "Zpět na přihlášení GitHubu",
     crashedTitle: "Stránka Prostředí přestala fungovat",
     networkTitle: "Síť vaší Organizace zatím není nastavená",
     crashedLead: "Načtěte ji prosím znovu.",
@@ -1176,6 +1184,10 @@ const en: Text = {
     refusedLead: `The page wanted to go to {host}. ${APP_NAME} opens only Lazurio's addresses.`,
     browserTitle: "The page continues in your browser",
     browserLead: `${APP_NAME} opened {host} in your browser. When you are done there, try again here.`,
+    signInProviderTitle: "Signing in with {service} does not work in the app's window",
+    signInProviderLead:
+      "{service} does not allow signing in inside an app. Return to GitHub's sign-in and sign in with your GitHub email and password.",
+    signInProviderBack: "Back to GitHub sign-in",
     crashedTitle: "The Environment's page stopped working",
     networkTitle: "Your Organization's network is not set up yet",
     crashedLead: "Please load it again.",

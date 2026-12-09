@@ -5,6 +5,7 @@ import {
   problemQuery,
   reasonOf,
   servingTailnetOf,
+  signInProviderName,
   waitingQuery,
   type PageProblem,
 } from "./pageProblem.ts";
@@ -24,6 +25,7 @@ describe("pageProblem", () => {
       { kind: "proxy", host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "refused", host: "evil.example" },
       { kind: "browser", host: "docs.example" },
+      { kind: "sign-in-provider", host: "accounts.google.com" },
       { kind: "crashed" },
     ];
     for (const problem of problems)
@@ -50,5 +52,15 @@ describe("pageProblem", () => {
     assert.strictEqual(reasonOf(-105), "not-found");
     assert.strictEqual(reasonOf(-118), "timeout");
     assert.strictEqual(reasonOf(-20), "other");
+  });
+
+  it("names known external sign-in providers and falls back to the host", () => {
+    assert.strictEqual(signInProviderName("accounts.google.com"), "Google");
+    assert.strictEqual(signInProviderName("ACCOUNTS.GOOGLE.COM."), "Google");
+    assert.strictEqual(signInProviderName("appleid.apple.com"), "Apple");
+    assert.strictEqual(
+      signInProviderName("login.microsoftonline.com"),
+      "login.microsoftonline.com",
+    );
   });
 });

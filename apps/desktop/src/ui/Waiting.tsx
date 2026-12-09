@@ -2,7 +2,13 @@ import { useState } from "react";
 
 import type { AppStatus } from "../shared/bridge.ts";
 import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
-import { problemOf, reasonOf, servingTailnetOf, type PageProblem } from "../shared/pageProblem.ts";
+import {
+  problemOf,
+  reasonOf,
+  servingTailnetOf,
+  signInProviderName,
+  type PageProblem,
+} from "../shared/pageProblem.ts";
 import { waitingStepFor, waitsWithoutAction, type WaitingStep } from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
 import { notReadSentence, skippedSentence } from "./networkSentences.ts";
@@ -52,6 +58,7 @@ export function Waiting() {
       {problem === undefined ||
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
+      problem.kind === "sign-in-provider" ||
       problem.kind === "network" ? null : (
         <p>{text.page.persists}</p>
       )}
@@ -101,7 +108,11 @@ export function Waiting() {
             disabled={retrying}
             onClick={retry}
           >
-            {retrying ? text.page.retrying : text.page.retry}
+            {retrying
+              ? text.page.retrying
+              : problem?.kind === "sign-in-provider"
+                ? text.page.signInProviderBack
+                : text.page.retry}
           </button>
           <button
             type="button"
@@ -193,6 +204,13 @@ const wordsOf = (
       return { title: page.refusedTitle, lead: withHost(page.refusedLead, problem.host) };
     case "browser":
       return { title: page.browserTitle, lead: withHost(page.browserLead, problem.host) };
+    case "sign-in-provider": {
+      const service = signInProviderName(problem.host);
+      return {
+        title: page.signInProviderTitle.replace("{service}", service),
+        lead: page.signInProviderLead.replace("{service}", service),
+      };
+    }
     case "network":
       return {
         title: page.networkTitle,
