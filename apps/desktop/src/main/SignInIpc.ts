@@ -5,6 +5,7 @@ import * as Electron from "electron";
 
 import {
   COPY_SIGN_IN_CHANNEL,
+  FINISH_SIGN_IN_ELSEWHERE_CHANNEL,
   SIGN_IN_CHANNEL,
   SIGN_IN_ELSEWHERE_CHANNEL,
   SIGN_OUT_CHANNEL,
@@ -42,6 +43,7 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
   signOut: Effect.Effect<void, E>,
   copySignIn: Effect.Effect<void, C>,
   signInElsewhere: Effect.Effect<void, SignInFailure>,
+  finishElsewhere: (address: string) => Effect.Effect<void, SignInError>,
 ) {
   const services = yield* Effect.context<never>();
   const handle = <F>(channel: string, answer: Effect.Effect<void, F>) =>
@@ -59,4 +61,18 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
   yield* handle(SIGN_OUT_CHANNEL, signOut);
   yield* handle(COPY_SIGN_IN_CHANNEL, copySignIn);
   yield* handle<SignInFailure>(SIGN_IN_ELSEWHERE_CHANNEL, signInElsewhere);
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Electron.ipcMain.handle(FINISH_SIGN_IN_ELSEWHERE_CHANNEL, (event, argument: unknown) =>
+        Effect.runPromiseWith(services)<void, SignInError | SignInIpcRefused>(
+          !isLocalSender(event)
+            ? Effect.fail(new SignInIpcRefused())
+            : typeof argument === "string" && argument.length <= 4096
+              ? finishElsewhere(argument)
+              : Effect.fail(new SignInIpcRefused()),
+        ),
+      ),
+    ),
+    () => Effect.sync(() => Electron.ipcMain.removeHandler(FINISH_SIGN_IN_ELSEWHERE_CHANNEL)),
+  );
 });

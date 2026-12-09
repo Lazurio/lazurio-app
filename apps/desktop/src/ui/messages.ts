@@ -67,6 +67,11 @@ export interface Text {
   readonly networksSignIn: string;
   // The status column's sign-in for a browser elsewhere, which opens no browser here.
   readonly networksSignInElsewhere: string;
+  // How to finish it, its field for the return address, and its button.
+  readonly networksSignInElsewhereSteps: string;
+  readonly networksSignInElsewhereField: string;
+  readonly networksSignInElsewhereFinish: string;
+  readonly networksSignInElsewhereWrong: string;
   readonly networksSignInHint: string;
   readonly networksSignInFailed: string;
   // The app's account while Agent Desktop does not show it.
@@ -568,6 +573,12 @@ const cs: Text = {
   },
   networksSignIn: "Přihlásit se účtem Lazurio",
   networksSignInElsewhere: "Přihlásit v jiném prohlížeči",
+  networksSignInElsewhereSteps:
+    "Zkopírujte adresu přihlášení a otevřete ji v prohlížeči, kde se chcete přihlásit, třeba na jiném počítači. Po přihlášení se tam otevře stránka, která se nenačte (adresa začíná http://127.0.0.1). Celou její adresu zkopírujte a vložte sem.",
+  networksSignInElsewhereField: "Adresa, na které přihlášení skončilo",
+  networksSignInElsewhereFinish: "Dokončit přihlášení",
+  networksSignInElsewhereWrong:
+    "Tahle adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
   accountSignedIn: "Přihlášeno k Lazuriu",
@@ -1065,6 +1076,12 @@ const en: Text = {
   },
   networksSignIn: "Sign in with Lazurio",
   networksSignInElsewhere: "Sign in in another browser",
+  networksSignInElsewhereSteps:
+    "Copy the sign-in address and open it in the browser you want to sign in with, for example on another computer. After the sign-in it shows a page that does not load (its address starts with http://127.0.0.1). Copy that whole address and paste it here.",
+  networksSignInElsewhereField: "The address the sign-in ended on",
+  networksSignInElsewhereFinish: "Finish the sign-in",
+  networksSignInElsewhereWrong:
+    "This address does not belong to this sign-in. Copy the whole address from the other browser.",
   networksSignInHint: `Sign in with your Lazurio account and ${APP_NAME} joins your Organizations' networks.`,
   networksSignInFailed: "The sign-in did not work. Please try again.",
   accountSignedIn: "Signed in to Lazurio",

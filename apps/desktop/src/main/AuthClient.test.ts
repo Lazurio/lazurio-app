@@ -647,6 +647,46 @@ describe("AuthClient.signInElsewhere", () => {
       ),
   );
 
+  it.effect("finishes with the return address a browser on another computer ended on", () =>
+    withHarness(({ client }) =>
+      Effect.gen(function* () {
+        const offered = yield* Queue.unbounded<string>();
+        const auth = yield* client({
+          offerAddress: (address) => Queue.offer(offered, address).pipe(Effect.asVoid),
+        });
+        const signingIn = yield* Effect.forkChild(auth.signInElsewhere);
+        const address = yield* Queue.take(offered);
+        // The other computer's browser stops at its own 127.0.0.1: the address is all it has.
+        const ended = yield* Effect.promise(() =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off - The other computer's browser.
+          fetch(address, { redirect: "manual" }).then(
+            (response) => response.headers.get("location") ?? "",
+          ),
+        );
+        assert.strictEqual(new URL(ended).hostname, "127.0.0.1");
+        // An address of another loopback port, or no address at all, finishes nothing.
+        const other = new URL(ended);
+        other.port = String(Number(other.port) === 1 ? 2 : 1);
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(other.toString()))),
+          "invalid-callback",
+        );
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere("not an address"))),
+          "invalid-callback",
+        );
+        yield* auth.finishElsewhere(ended);
+        yield* Fiber.join(signingIn);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        // Once finished, nothing waits for an address any more.
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(ended))),
+          "cancelled",
+        );
+      }),
+    ),
+  );
+
   it.effect("runs one sign-in at a time, here or elsewhere", () =>
     withHarness(({ opened, client }) =>
       Effect.gen(function* () {

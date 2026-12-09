@@ -26,6 +26,7 @@ import {
   STATUS_PANEL_CHANNEL,
   SIGN_IN_CHANNEL,
   SIGN_IN_ELSEWHERE_CHANNEL,
+  FINISH_SIGN_IN_ELSEWHERE_CHANNEL,
   COPY_SIGN_IN_CHANNEL,
   SIGN_OUT_CHANNEL,
   SHOW_UPDATES_CHANNEL,
@@ -94,6 +95,9 @@ const bridge: LazurioBridge = {
   },
   signInElsewhere: async () => {
     await Electron.ipcRenderer.invoke(SIGN_IN_ELSEWHERE_CHANNEL);
+  },
+  finishSignInElsewhere: async (address) => {
+    await Electron.ipcRenderer.invoke(FINISH_SIGN_IN_ELSEWHERE_CHANNEL, address);
   },
   copySignIn: async () => {
     await Electron.ipcRenderer.invoke(COPY_SIGN_IN_CHANNEL);

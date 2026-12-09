@@ -1,7 +1,8 @@
 // End-to-end: the sign-in for a browser elsewhere (AuthClient.signInElsewhere). The status column's
-// "Sign in in another browser" opens no browser here, offers the address with prompt=login, which
-// the column copies, and a browser elsewhere finishes it back on this computer's loopback, as a
-// device trial does. A fake Lazurio Auth on the loopback signs in, as network-sign-in does.
+// "Sign in in another browser" opens no browser here and offers the address with prompt=login,
+// which the column copies. The other computer's browser signs in and stops at its own 127.0.0.1,
+// which the test plays by not following the redirect; the person pastes that return address into
+// the column, which finishes the sign-in here. A fake Lazurio Auth on the loopback signs in.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
@@ -181,8 +182,22 @@ const offered = (): Promise<string> =>
     check();
   });
 
+// The other computer's browser: it signs in at Auth and ends at the return address, which on that
+// computer's own loopback loads nothing; the person brings it here and pastes it into the column.
+const signInOnAnotherComputer = async (address: string) => {
+  // @effect-diagnostics-next-line globalFetch:off - The other computer's browser, outside the app and Effect.
+  const answer = await fetch(address, { redirect: "manual" });
+  const ended = answer.headers.get("location") ?? "";
+  assert.strictEqual(new URL(ended).hostname, "127.0.0.1");
+  const shell = await columnPage(app);
+  await shell.locator('input[name="return-address"]').fill(ended);
+  await shell.locator('[data-action="networks-finish-sign-in"]').click();
+  // Signed in, the column no longer offers a sign-in.
+  await shell.locator('[data-action="networks-sign-in-elsewhere"]').waitFor({ state: "detached" });
+};
+
 describe("Lazurio App GEN4's sign-in in another browser", () => {
-  it("opens no browser here, copies the address, and signs in when a browser elsewhere finishes", async () => {
+  it("opens no browser here, copies the address, and finishes with the return address pasted from another computer", async () => {
     const shell = await columnPage(app);
     await shell.locator('[data-action="networks-sign-in-elsewhere"]').click();
     const address = await offered();
@@ -191,13 +206,20 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
     await shell.locator('[data-action="networks-copy-sign-in"]').click();
     await shell.waitForFunction(() => true);
     assert.strictEqual(await app.evaluate(({ clipboard }) => clipboard.readText()), address);
-    // A browser elsewhere signs in; the app's loopback on this computer gets the return.
-    // @effect-diagnostics-next-line globalFetch:off - The other browser, outside the app and Effect.
-    await fetch(address);
-    // Signed in, the column no longer offers a sign-in.
+    // A wrong address finishes nothing and says so.
+    await shell.locator("[data-sign-in-elsewhere]").waitFor();
     await shell
-      .locator('[data-action="networks-sign-in-elsewhere"]')
-      .waitFor({ state: "detached" });
+      .locator('input[name="return-address"]')
+      .fill("http://127.0.0.1:1/callback/wrong?code=x");
+    await shell.locator('[data-action="networks-finish-sign-in"]').click();
+    await shell.locator("[data-return-wrong]").waitFor();
+    const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
+    if (shots !== undefined && shots !== "") {
+      await shell.locator("[data-networks-sign-in]").screenshot({
+        path: NodePath.join(shots, "sign-in-elsewhere-column.png"),
+      });
+    }
+    await signInOnAnotherComputer(address);
     assert.strictEqual(signIns, 1);
     assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
   });
@@ -219,8 +241,7 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
       app.process().stdout?.on("data", check);
       check();
     });
-    // @effect-diagnostics-next-line globalFetch:off - The other browser, outside the app and Effect.
-    await fetch(offeredNow);
+    await signInOnAnotherComputer(offeredNow);
     const label = strip.locator('[data-strip-label="network"][data-network-step="other-account"]');
     await label.waitFor();
     assert.match(
