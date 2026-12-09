@@ -28,6 +28,7 @@ export const TOKEN_EXCHANGE_PATH = "/oauth/token";
 export const WS_TICKET_RPC_PATH = "/api/auth/websocket-ticket/rpc";
 export const CLIENT_REVOKE_PATH = "/api/auth/clients/revoke";
 export const WS_PATH = "/ws";
+export const ORCHESTRATION_PROTOCOL_VERSION = "2";
 
 export const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
 export const BOOTSTRAP_TOKEN_TYPE = "urn:t3:params:oauth:token-type:environment-bootstrap";
@@ -914,19 +915,49 @@ const encodeClientFrame = (opcode: number, payload: Uint8Array): Buffer => {
   return frame;
 };
 
-const encodeClosePayload = (code: number, reason: string): Uint8Array => {
-  const reasonBytes = Buffer.from(reason, "utf8");
+const isSendableCloseCode = (code: number): boolean =>
+  Number.isInteger(code) &&
+  ((code >= 1000 && code <= 1003) ||
+    (code >= 1007 && code <= 1011) ||
+    (code >= 3000 && code <= 4999));
+
+const truncateUtf8 = (text: string, maxBytes: number): Buffer => {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= maxBytes) return bytes;
+  let end = maxBytes;
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end);
+};
+
+// RFC 6455 §7.4.1: reserved codes (1005, 1006, 1015) are local-only and never sent on the wire.
+const encodeClosePayload = (code: number | undefined, reason: string): Uint8Array => {
+  if (code === undefined || !isSendableCloseCode(code)) {
+    return new Uint8Array(0);
+  }
+  const reasonBytes = truncateUtf8(reason, 123);
   const payload = Buffer.alloc(2 + reasonBytes.length);
   payload.writeUInt16BE(code, 0);
   reasonBytes.copy(payload, 2);
   return payload;
 };
 
-const parseClosePayload = (payload: Buffer): NativeChatWebSocketClose => {
-  if (payload.length < 2) return { code: 1005, reason: "" };
+interface ParsedClosePayload {
+  readonly code: number;
+  readonly reason: string;
+  readonly wireCode: number | undefined;
+}
+
+const parseClosePayload = (payload: Buffer): ParsedClosePayload => {
+  if (payload.length === 0) return { code: 1005, reason: "", wireCode: undefined };
+  if (payload.length === 1) {
+    return { code: 1002, reason: "protocol error: truncated close frame", wireCode: 1002 };
+  }
+  const code = payload.readUInt16BE(0);
+  const reason = payload.subarray(2).toString("utf8");
   return {
-    code: payload.readUInt16BE(0),
-    reason: payload.subarray(2).toString("utf8"),
+    code,
+    reason,
+    wireCode: isSendableCloseCode(code) ? code : undefined,
   };
 };
 
@@ -1087,12 +1118,22 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
       if (!socket.destroyed) socket.destroy();
     };
 
-    const sendCloseAndFinalize = (code: number, reason: string) => {
+    const sendCloseAndFinalize = (
+      localCode: number,
+      localReason: string,
+      wireCode: number | undefined,
+      wireReason = "",
+    ) => {
+      if (closed) return;
+      closed = true;
+      Deferred.doneUnsafe(closedDeferred, Effect.succeed({ code: localCode, reason: localReason }));
+      Queue.endUnsafe(inbox);
       if (!closeSent && !socket.destroyed) {
         closeSent = true;
-        socket.write(encodeClientFrame(0x8, encodeClosePayload(code, "")));
+        socket.end(encodeClientFrame(0x8, encodeClosePayload(wireCode, wireReason)));
+      } else if (!socket.destroyed) {
+        socket.destroy();
       }
-      finalizeClose({ code, reason });
     };
 
     const processBuffer = () => {
@@ -1104,7 +1145,7 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
         const opcode = first & 0x0f;
         const masked = (second & 0x80) !== 0;
         if (masked) {
-          sendCloseAndFinalize(1002, "protocol error: masked server frame");
+          sendCloseAndFinalize(1002, "protocol error: masked server frame", 1002);
           return;
         }
         let length = second & 0x7f;
@@ -1117,14 +1158,14 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
           if (buffer.length < 10) return;
           const bigLength = buffer.readBigUInt64BE(2);
           if (bigLength > BigInt(MAX_HTTP_BODY_BYTES)) {
-            sendCloseAndFinalize(1009, "frame too large");
+            sendCloseAndFinalize(1009, "frame too large", 1009);
             return;
           }
           length = Number(bigLength);
           offset = 10;
         }
         if (length > MAX_HTTP_BODY_BYTES) {
-          sendCloseAndFinalize(1009, "frame too large");
+          sendCloseAndFinalize(1009, "frame too large", 1009);
           return;
         }
         if (buffer.length < offset + length) return;
@@ -1133,7 +1174,7 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
 
         if (opcode === 0x8) {
           const info = parseClosePayload(payload);
-          sendCloseAndFinalize(info.code, info.reason);
+          sendCloseAndFinalize(info.code, info.reason, info.wireCode, "");
           return;
         }
         if (opcode === 0x9) {
@@ -1143,7 +1184,7 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
         if (opcode === 0xa) continue;
         if (opcode === 0x1 || opcode === 0x2) {
           if (fragmentedOpcode !== undefined) {
-            sendCloseAndFinalize(1002, "protocol error: interleaved data frame");
+            sendCloseAndFinalize(1002, "protocol error: interleaved data frame", 1002);
             return;
           }
           if (fin) {
@@ -1157,12 +1198,12 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
         }
         if (opcode === 0x0) {
           if (fragmentedOpcode === undefined) {
-            sendCloseAndFinalize(1002, "protocol error: unexpected continuation frame");
+            sendCloseAndFinalize(1002, "protocol error: unexpected continuation frame", 1002);
             return;
           }
           fragmentedBytes += payload.length;
           if (fragmentedBytes > MAX_HTTP_BODY_BYTES) {
-            sendCloseAndFinalize(1009, "fragmented message too large");
+            sendCloseAndFinalize(1009, "fragmented message too large", 1009);
             return;
           }
           fragmentedChunks.push(Buffer.from(payload));
@@ -1176,7 +1217,7 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
           }
           continue;
         }
-        sendCloseAndFinalize(1002, "protocol error: unsupported opcode");
+        sendCloseAndFinalize(1002, "protocol error: unsupported opcode", 1002);
         return;
       }
     };
@@ -1219,7 +1260,7 @@ const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket
     const close = (code = 1000, reason = "") =>
       Effect.sync(() => {
         if (closed) return;
-        sendCloseAndFinalize(code, reason);
+        sendCloseAndFinalize(code, reason, code, reason);
       });
 
     return {
@@ -1572,6 +1613,7 @@ export const makeTransport = (options: NativeChatTransportOptions): NativeChatTr
         accessToken: ticket.ticket,
       });
       const query = new URLSearchParams({
+        orchestrationProtocol: ORCHESTRATION_PROTOCOL_VERSION,
         wsTicket: Redacted.value(ticket.ticket),
         dpop: dpopProof,
       });
