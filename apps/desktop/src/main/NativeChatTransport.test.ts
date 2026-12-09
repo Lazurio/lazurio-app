@@ -31,6 +31,7 @@ import {
   CLIENT_REVOKE_PATH,
   combineSearchThreadsResults,
   decodeWsRpcExitFrames,
+  encodeGetThreadFamilyRpcRequest,
   encodeGetThreadTitlesRpcRequest,
   encodeOlderSettledThreadsRpcRequest,
   encodeSearchThreadsRpcRequest,
@@ -48,12 +49,14 @@ import {
   parseOlderSettledThreadsCount,
   parseOlderSettledThreadsPage,
   parseSearchThreadsResponse,
+  parseThreadFamilyResult,
   parseThreadTitlesResult,
   PersistedDpopJwkSchema,
   redactUrl,
   SHELL_SNAPSHOT_PATH,
   TOKEN_EXCHANGE_GRANT_TYPE,
   WS_RPC_GET_OLDER_SETTLED_THREADS,
+  WS_RPC_GET_THREAD_FAMILY,
   WS_RPC_GET_THREAD_TITLES,
   WS_RPC_PAGE_LIMIT,
   WS_RPC_SEARCH_THREADS,
@@ -1168,14 +1171,64 @@ describe("NativeChatTransport", () => {
               [],
             );
 
-            // Search response combines local titles, older settled rows, and `getThreadTitles` hits
-            // while stripping snippets and omitting deleted IDs absent from `getThreadTitles`.
+            // Search response combines local titles, older settled rows, and `getThreadFamily`/
+            // `getThreadTitles` hits while stripping snippets, omitting deleted IDs, and never
+            // substituting `messageCreatedAt` for a thread's real last-activity timestamp.
+            const familyReq = encodeGetThreadFamilyRpcRequest("family-1", "thread-active-msg");
+            assert.isTrue(Option.isSome(familyReq));
+            if (Option.isSome(familyReq)) {
+              const decodedReq = JSON.parse(familyReq.value) as {
+                readonly tag?: string;
+                readonly payload?: { readonly threadId?: string };
+              };
+              assert.strictEqual(decodedReq.tag, WS_RPC_GET_THREAD_FAMILY);
+              assert.strictEqual(decodedReq.payload?.threadId, "thread-active-msg");
+            }
+            assert.isTrue(Option.isNone(encodeGetThreadFamilyRpcRequest("family-empty", "   ")));
+            const parsedFamily = parseThreadFamilyResult({
+              snapshotSequence: 25,
+              threads: [
+                {
+                  id: "thread-active-msg",
+                  title: "Active Budget Thread",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-11-09T15:45:00Z",
+                  lineage: { parentThreadId: null, relationshipToParent: null },
+                },
+                {
+                  id: "thread-hidden-subagent",
+                  title: "Subagent",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-11-09T15:50:00Z",
+                  lineage: {
+                    parentThreadId: "thread-active-msg",
+                    relationshipToParent: "subagent",
+                  },
+                },
+              ],
+            });
+            assert.isTrue(Option.isSome(parsedFamily));
+            const resolvedShells = new Map(
+              (Option.isSome(parsedFamily) ? parsedFamily.value : []).map((entry) => [
+                entry.threadId,
+                entry,
+              ]),
+            );
+            assert.deepStrictEqual([...resolvedShells.keys()], ["thread-active-msg"]);
+
             const parsedSearch = parseSearchThreadsResponse({
               matches: [
                 {
                   threadId: "thread-active-msg",
                   snippet: "SECRET SNIPPET MUST NOT LEAK",
                   messageCreatedAt: "2026-11-05T10:00:00Z",
+                },
+                {
+                  threadId: "thread-title-only",
+                  snippet: "title-only fallback",
+                  messageCreatedAt: "2026-11-03T08:00:00Z",
                 },
                 {
                   threadId: "thread-deleted",
@@ -1197,6 +1250,7 @@ describe("NativeChatTransport", () => {
             assert.isTrue(Option.isSome(parsedSearch));
             const resolvedTitles = parseThreadTitlesResult({
               "thread-active-msg": "Active Budget Thread",
+              "thread-title-only": "Fallback Budget Thread",
             });
             assert.isTrue(Option.isSome(resolvedTitles));
             if (Option.isSome(parsedSearch)) {
@@ -1210,6 +1264,7 @@ describe("NativeChatTransport", () => {
                 ],
                 response: parsedSearch.value,
                 resolvedTitles,
+                resolvedShells,
               });
               assert.deepStrictEqual(combined, [
                 {
@@ -1225,7 +1280,11 @@ describe("NativeChatTransport", () => {
                 {
                   threadId: "thread-active-msg",
                   title: "Active Budget Thread",
-                  updatedAt: "2026-11-05T10:00:00Z",
+                  updatedAt: "2026-11-09T15:45:00Z",
+                },
+                {
+                  threadId: "thread-title-only",
+                  title: "Fallback Budget Thread",
                 },
               ]);
               assert.notInclude(JSON.stringify(combined), "SECRET SNIPPET");

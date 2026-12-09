@@ -40,6 +40,7 @@ import {
 } from "./NativeChatSession.ts";
 import {
   MAX_CHAT_SESSION_TTL_MS,
+  MAX_THREAD_FAMILY_LOOKUPS,
   NativeChatTransportError,
   type DpopKeyPair,
   type EnvironmentChatTarget,
@@ -2496,6 +2497,33 @@ describe("NativeChatSession", () => {
                   exit: { _tag: "Success", value: result },
                 }),
               );
+            } else if (parsed.tag === "orchestration.getThreadFamily") {
+              const threadId = typeof payload["threadId"] === "string" ? payload["threadId"] : "";
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: {
+                    _tag: "Success",
+                    value: {
+                      snapshotSequence: 22,
+                      threads:
+                        threadId === "thread-active-release"
+                          ? [
+                              {
+                                id: "thread-active-release",
+                                title: "Active release checklist",
+                                archivedAt: null,
+                                deletedAt: null,
+                                updatedAt: "2026-12-09T14:20:00Z",
+                                lineage: { parentThreadId: null, relationshipToParent: null },
+                              },
+                            ]
+                          : [],
+                    },
+                  },
+                }),
+              );
             }
           };
 
@@ -2628,7 +2656,7 @@ describe("NativeChatSession", () => {
               {
                 threadId: "thread-active-release",
                 title: "Active release checklist",
-                updatedAt: "2026-12-09T11:30:00Z",
+                updatedAt: "2026-12-09T14:20:00Z",
               },
             ]);
             assert.notInclude(JSON.stringify(truncatedSearchSnap.state), "SECRET MESSAGE SNIPPET");
@@ -2737,8 +2765,375 @@ describe("NativeChatSession", () => {
           );
           assert.isTrue(rpcRequests.some((req) => req.tag === "orchestration.searchThreads"));
           assert.isTrue(rpcRequests.some((req) => req.tag === "orchestration.getThreadTitles"));
+          assert.isTrue(rpcRequests.some((req) => req.tag === "orchestration.getThreadFamily"));
           harness.state.onWsSend = undefined;
           harness.state.listedSnapshotTruncated = false;
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect(
+    "resolves real last-activity timestamps for unknown search hits via bounded getThreadFamily without falling back to messageCreatedAt",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const keystore = makeMemoryKeystore();
+          const manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+
+          harness.state.listedThreads = [];
+          harness.state.listedSnapshotTruncated = false;
+          const familyCalls: Array<string> = [];
+          let familyMode: "normal" | "non-auth-error" | "auth-refuse" = "normal";
+          let heldFamilyDeferred: Deferred.Deferred<() => void> | undefined;
+
+          harness.state.onWsSend = (raw, reply) => {
+            const parsed = JSON.parse(raw) as {
+              _tag?: string;
+              id?: string;
+              tag?: string;
+              payload?: Record<string, unknown>;
+            };
+            if (parsed._tag !== "Request" || parsed.id === undefined || parsed.tag === undefined) {
+              return;
+            }
+            const payload = parsed.payload ?? {};
+            if (parsed.tag === "orchestration.searchThreads") {
+              const query = typeof payload["query"] === "string" ? payload["query"] : "";
+              if (query === "Forked family") {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        matches: [
+                          {
+                            threadId: "thread-root-a",
+                            messageCreatedAt: "2026-11-01T08:00:00Z",
+                          },
+                          {
+                            threadId: "thread-fork-a",
+                            messageCreatedAt: "2026-11-02T08:00:00Z",
+                          },
+                        ],
+                      },
+                    },
+                  }),
+                );
+                return;
+              }
+              if (query === "Fallback only") {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        matches: [
+                          {
+                            threadId: "thread-no-family",
+                            messageCreatedAt: "2026-10-15T09:00:00Z",
+                          },
+                        ],
+                      },
+                    },
+                  }),
+                );
+                return;
+              }
+              if (query === "Many hits") {
+                const matches = Array.from({ length: MAX_THREAD_FAMILY_LOOKUPS + 2 }, (_, idx) => ({
+                  threadId: `thread-many-${idx}`,
+                  messageCreatedAt: "2026-10-01T09:00:00Z",
+                }));
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: { _tag: "Success", value: { matches } },
+                  }),
+                );
+                return;
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: {
+                    _tag: "Success",
+                    value: {
+                      matches: [
+                        {
+                          threadId: "thread-refuse-family",
+                          messageCreatedAt: "2026-11-01T09:00:00Z",
+                        },
+                      ],
+                    },
+                  },
+                }),
+              );
+              return;
+            }
+            if (parsed.tag === "orchestration.getThreadTitles") {
+              const ids = Array.isArray(payload["threadIds"])
+                ? (payload["threadIds"] as ReadonlyArray<string>)
+                : [];
+              const titles: Record<string, string> = {};
+              for (const id of ids) {
+                if (id === "thread-root-a") titles[id] = "Root discussion";
+                else if (id === "thread-fork-a") titles[id] = "Root discussion";
+                else if (id === "thread-no-family") titles[id] = "Older server thread";
+                else if (id === "thread-refuse-family") titles[id] = "Protected thread";
+                else if (
+                  id === `thread-many-${MAX_THREAD_FAMILY_LOOKUPS}` ||
+                  id === `thread-many-${MAX_THREAD_FAMILY_LOOKUPS + 1}`
+                ) {
+                  titles[id] = "Duplicate title";
+                } else if (id.startsWith("thread-many-")) {
+                  titles[id] = `Unique ${id}`;
+                }
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: { _tag: "Success", value: titles },
+                }),
+              );
+              return;
+            }
+            if (parsed.tag === "orchestration.getThreadFamily") {
+              const threadId = typeof payload["threadId"] === "string" ? payload["threadId"] : "";
+              familyCalls.push(threadId);
+              if (heldFamilyDeferred !== undefined) {
+                const targetDeferred = heldFamilyDeferred;
+                heldFamilyDeferred = undefined;
+                const reqId = parsed.id;
+                Deferred.doneUnsafe(
+                  targetDeferred,
+                  Exit.succeed(() =>
+                    reply(
+                      JSON.stringify({
+                        _tag: "Exit",
+                        requestId: reqId,
+                        exit: {
+                          _tag: "Failure",
+                          cause: [
+                            { _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } },
+                          ],
+                        },
+                      }),
+                    ),
+                  ),
+                );
+                return;
+              }
+              if (familyMode === "auth-refuse") {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Failure",
+                      cause: [{ _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } }],
+                    },
+                  }),
+                );
+                return;
+              }
+              if (familyMode === "non-auth-error") {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Failure",
+                      cause: [
+                        { _tag: "Fail", error: { _tag: "OrchestrationV2GetShellSnapshotError" } },
+                      ],
+                    },
+                  }),
+                );
+                return;
+              }
+              if (threadId === "thread-root-a" || threadId === "thread-fork-a") {
+                // One family response carries both root and fork with real last-activity timestamps.
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        snapshotSequence: 30,
+                        threads: [
+                          {
+                            id: "thread-root-a",
+                            title: "Root discussion",
+                            archivedAt: null,
+                            deletedAt: null,
+                            updatedAt: "2026-12-08T16:10:00Z",
+                            lineage: { parentThreadId: null, relationshipToParent: null },
+                          },
+                          {
+                            id: "thread-fork-a",
+                            title: "Root discussion",
+                            archivedAt: null,
+                            deletedAt: null,
+                            updatedAt: "2026-12-09T17:45:00Z",
+                            lineage: {
+                              parentThreadId: "thread-root-a",
+                              relationshipToParent: "fork",
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  }),
+                );
+                return;
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: {
+                    _tag: "Success",
+                    value: {
+                      snapshotSequence: 31,
+                      threads: [
+                        {
+                          id: threadId,
+                          title:
+                            threadId === `thread-many-${MAX_THREAD_FAMILY_LOOKUPS}` ||
+                            threadId === `thread-many-${MAX_THREAD_FAMILY_LOOKUPS + 1}`
+                              ? "Duplicate title"
+                              : `Unique ${threadId}`,
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T18:00:00Z",
+                          lineage: { parentThreadId: null, relationshipToParent: null },
+                        },
+                      ],
+                    },
+                  },
+                }),
+              );
+            }
+          };
+
+          yield* manager.connect(TARGET);
+
+          // 1. Sibling fork reuses first `getThreadFamily` response (1 RPC for 2 threads) and uses
+          // real `updatedAt` instead of `messageCreatedAt`.
+          yield* manager.searchThreads(TARGET.environmentId, "Forked family");
+          const forkedSnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(forkedSnap.state.phase, "connected");
+          if (forkedSnap.state.phase === "connected") {
+            assert.deepStrictEqual(forkedSnap.state.search?.results, [
+              {
+                threadId: "thread-root-a",
+                title: "Root discussion",
+                updatedAt: "2026-12-08T16:10:00Z",
+              },
+              {
+                threadId: "thread-fork-a",
+                title: "Root discussion",
+                updatedAt: "2026-12-09T17:45:00Z",
+              },
+            ]);
+          }
+          assert.deepStrictEqual(familyCalls, ["thread-root-a"]);
+
+          // 2. Non-auth `getThreadFamily` error falls back to `getThreadTitles` with NO `updatedAt`
+          // (never substituting `messageCreatedAt`).
+          familyMode = "non-auth-error";
+          yield* manager.searchThreads(TARGET.environmentId, "Fallback only");
+          const fallbackSnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(fallbackSnap.state.phase, "connected");
+          if (fallbackSnap.state.phase === "connected") {
+            assert.deepStrictEqual(fallbackSnap.state.search?.results, [
+              {
+                threadId: "thread-no-family",
+                title: "Older server thread",
+              },
+            ]);
+            assert.isUndefined(fallbackSnap.state.search?.results[0]?.updatedAt);
+          }
+
+          // 3. Bounded `MAX_THREAD_FAMILY_LOOKUPS` prioritizes colliding titles first and leaves
+          // remaining beyond-cap hits without `updatedAt` (never `messageCreatedAt`).
+          familyMode = "normal";
+          familyCalls.length = 0;
+          yield* manager.searchThreads(TARGET.environmentId, "Many hits");
+          const manySnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(manySnap.state.phase, "connected");
+          assert.strictEqual(familyCalls.length, MAX_THREAD_FAMILY_LOOKUPS);
+          assert.deepStrictEqual(familyCalls.slice(0, 2), [
+            `thread-many-${MAX_THREAD_FAMILY_LOOKUPS}`,
+            `thread-many-${MAX_THREAD_FAMILY_LOOKUPS + 1}`,
+          ]);
+          if (manySnap.state.phase === "connected") {
+            const byId = new Map(
+              (manySnap.state.search?.results ?? []).map((entry) => [entry.threadId, entry]),
+            );
+            assert.strictEqual(
+              byId.get(`thread-many-${MAX_THREAD_FAMILY_LOOKUPS}`)?.updatedAt,
+              "2026-12-09T18:00:00Z",
+            );
+            assert.strictEqual(
+              byId.get(`thread-many-${MAX_THREAD_FAMILY_LOOKUPS + 1}`)?.updatedAt,
+              "2026-12-09T18:00:00Z",
+            );
+            // Entries beyond the lookup cap omit `updatedAt` rather than showing `messageCreatedAt`.
+            assert.isUndefined(byId.get(`thread-many-${MAX_THREAD_FAMILY_LOOKUPS - 1}`)?.updatedAt);
+          }
+
+          // 4. Immediate 403 on `getThreadFamily` fails closed (0252 wipe + WS close 1000).
+          const immediateWs = harness.sockets.at(-1);
+          assert.isDefined(immediateWs);
+          familyMode = "auth-refuse";
+          yield* manager.searchThreads(TARGET.environmentId, "Refuse family");
+          const refusedImmediate = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refusedImmediate.state.phase, "refused");
+          if (immediateWs !== undefined) {
+            const wsCloseInfo = yield* immediateWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 5. Delayed 403 on `getThreadFamily` after clearing search still revokes active session.
+          familyMode = "normal";
+          yield* manager.connect(TARGET);
+          const delayedWs = harness.sockets.at(-1);
+          assert.isDefined(delayedWs);
+          const familyGate = yield* Deferred.make<() => void>();
+          heldFamilyDeferred = familyGate;
+          const delayedFiber = yield* Effect.forkChild(
+            manager.searchThreads(TARGET.environmentId, "Refuse family"),
+          );
+          const deliverRefusal = yield* Deferred.await(familyGate);
+          yield* manager.searchThreads(TARGET.environmentId, "");
+          deliverRefusal();
+          yield* Fiber.await(delayedFiber);
+          const refusedDelayed = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refusedDelayed.state.phase, "refused");
+          if (delayedWs !== undefined) {
+            const wsCloseInfo = yield* delayedWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

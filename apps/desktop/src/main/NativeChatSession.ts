@@ -27,6 +27,7 @@ import {
 import {
   combineSearchThreadsResults,
   decodeWsRpcExitFrames,
+  encodeGetThreadFamilyRpcRequest,
   encodeGetThreadTitlesRpcRequest,
   encodeOlderSettledThreadsRpcRequest,
   encodeSearchThreadsRpcRequest,
@@ -34,9 +35,11 @@ import {
   importDpopKeyPair,
   matchLocalThreadTitles,
   MAX_CHAT_SESSION_TTL_MS,
+  MAX_THREAD_FAMILY_LOOKUPS,
   parseOlderSettledThreadsCount,
   parseOlderSettledThreadsPage,
   parseSearchThreadsResponse,
+  parseThreadFamilyResult,
   parseThreadTitlesResult,
   PersistedDpopJwkSchema,
   THREAD_SEARCH_MAX_LENGTH,
@@ -2717,12 +2720,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       const parsed = parseSearchThreadsResponse(outcome.value, slot.availableThreads);
       if (Option.isSome(parsed)) {
         let resolvedTitles: Option.Option<ReadonlyMap<string, string>> = Option.none();
-        if (parsed.value.unresolvedMatches.length > 0) {
+        const resolvedShells = new Map<string, NativeChatThreadSummary>();
+        if (parsed.value.unresolvedMatchIds.length > 0) {
           slot.rpcSeq += 1;
           const titlesRequestId = `titles-${slot.rpcSeq}`;
           const titlesEncoded = encodeGetThreadTitlesRpcRequest(
             titlesRequestId,
-            parsed.value.unresolvedMatches.map((entry) => entry.threadId),
+            parsed.value.unresolvedMatchIds,
           );
           if (Option.isSome(titlesEncoded)) {
             const titlesOutcome = yield* sendWsRpc(slot, titlesRequestId, titlesEncoded.value, ws);
@@ -2741,6 +2745,83 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               resolvedTitles = parseThreadTitlesResult(titlesOutcome.value);
             }
           }
+
+          // Resolve real thread `updatedAt` via bounded `getThreadFamily` calls (prioritizing
+          // colliding titles so disambiguation gets last-activity timestamps, never `messageCreatedAt`).
+          const candidateIds = Option.isSome(resolvedTitles)
+            ? parsed.value.unresolvedMatchIds.filter((id) => resolvedTitles.value.has(id))
+            : parsed.value.unresolvedMatchIds;
+          const titleCounts = new Map<string, number>();
+          const seenForCount = new Set<string>();
+          const countTitle = (id: string, title: string) => {
+            if (seenForCount.has(id)) return;
+            seenForCount.add(id);
+            const normalized = title.trim();
+            titleCounts.set(normalized, (titleCounts.get(normalized) ?? 0) + 1);
+          };
+          for (const entry of matchLocalThreadTitles(
+            slot.availableThreads,
+            trimmed,
+            WS_RPC_PAGE_LIMIT,
+          )) {
+            countTitle(entry.threadId, entry.title);
+          }
+          for (const entry of parsed.value.serverThreads) {
+            countTitle(entry.threadId, entry.title);
+          }
+          for (const entry of parsed.value.matchedThreads) {
+            countTitle(entry.threadId, entry.title);
+          }
+          for (const id of candidateIds) {
+            countTitle(
+              id,
+              Option.isSome(resolvedTitles) ? (resolvedTitles.value.get(id) ?? "") : "",
+            );
+          }
+          const collidingIds: Array<string> = [];
+          const uniqueIds: Array<string> = [];
+          for (const id of candidateIds) {
+            const title = Option.isSome(resolvedTitles)
+              ? (resolvedTitles.value.get(id) ?? "").trim()
+              : "";
+            if ((titleCounts.get(title) ?? 0) > 1) {
+              collidingIds.push(id);
+            } else {
+              uniqueIds.push(id);
+            }
+          }
+          const prioritizedIds = [...collidingIds, ...uniqueIds];
+          let familyLookups = 0;
+          for (const threadId of prioritizedIds) {
+            if (familyLookups >= MAX_THREAD_FAMILY_LOOKUPS) break;
+            if (resolvedShells.has(threadId)) continue;
+            if (isResultStale()) return;
+            slot.rpcSeq += 1;
+            const familyRequestId = `family-${slot.rpcSeq}`;
+            const familyEncoded = encodeGetThreadFamilyRpcRequest(familyRequestId, threadId);
+            if (Option.isNone(familyEncoded)) continue;
+            familyLookups += 1;
+            const familyOutcome = yield* sendWsRpc(slot, familyRequestId, familyEncoded.value, ws);
+            if (isCredentialFenced()) return;
+            if (familyOutcome._tag === "Failure" && familyOutcome.authStatus !== undefined) {
+              yield* applyClassification(
+                slot,
+                classifyHttpStatus(familyOutcome.authStatus),
+                true,
+                "none",
+              ).pipe(Effect.ignore);
+              return;
+            }
+            if (isResultStale()) return;
+            if (familyOutcome._tag === "Success") {
+              const familyThreads = parseThreadFamilyResult(familyOutcome.value);
+              if (Option.isSome(familyThreads)) {
+                for (const entry of familyThreads.value) {
+                  resolvedShells.set(entry.threadId, entry);
+                }
+              }
+            }
+          }
         }
         yield* slot.swapLock.withPermits(1)(
           Effect.uninterruptible(
@@ -2755,6 +2836,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 localMatches,
                 response: parsed.value,
                 resolvedTitles,
+                resolvedShells,
                 limit: WS_RPC_PAGE_LIMIT,
               });
               slot.search = { query: trimmed, results };

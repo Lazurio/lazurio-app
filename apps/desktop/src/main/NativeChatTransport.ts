@@ -36,7 +36,9 @@ export const ORCHESTRATION_PROTOCOL_VERSION = "2";
 export const WS_RPC_GET_OLDER_SETTLED_THREADS = "orchestration.getOlderSettledThreads";
 export const WS_RPC_SEARCH_THREADS = "orchestration.searchThreads";
 export const WS_RPC_GET_THREAD_TITLES = "orchestration.getThreadTitles";
+export const WS_RPC_GET_THREAD_FAMILY = "orchestration.getThreadFamily";
 export const WS_RPC_PAGE_LIMIT = 50;
+export const MAX_THREAD_FAMILY_LOOKUPS = 10;
 export const THREAD_SEARCH_MIN_LENGTH = 2;
 export const THREAD_SEARCH_MAX_LENGTH = 200;
 const MAX_SHELL_SNAPSHOT_BODY_BYTES = 4 * 1024 * 1024;
@@ -201,13 +203,15 @@ const OlderSettledPageEnvelopeSchema = Schema.Struct({
 });
 const SearchThreadsMatchSchema = Schema.Struct({
   threadId: Schema.String,
-  messageCreatedAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const SearchThreadsResultEnvelopeSchema = Schema.Struct({
   matches: Schema.Array(Schema.Unknown),
   threads: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 const ThreadTitlesResultSchema = Schema.Record(Schema.String, Schema.String);
+const ThreadFamilyEnvelopeSchema = Schema.Struct({
+  threads: Schema.Array(Schema.Unknown),
+});
 const WsRpcRequestEnvelopeSchema = Schema.TaggedStruct("Request", {
   id: Schema.String,
   tag: Schema.String,
@@ -242,6 +246,7 @@ const decodeSearchThreadsResultEnvelope = Schema.decodeUnknownOption(
   SearchThreadsResultEnvelopeSchema,
 );
 const decodeThreadTitlesResult = Schema.decodeUnknownOption(ThreadTitlesResultSchema);
+const decodeThreadFamilyEnvelope = Schema.decodeUnknownOption(ThreadFamilyEnvelopeSchema);
 const encodeWsRpcRequestJson = Schema.encodeUnknownOption(
   Schema.fromJsonString(WsRpcRequestEnvelopeSchema),
 );
@@ -282,10 +287,7 @@ export interface NativeChatOlderSettledPage {
 interface NativeChatSearchThreadsResponse {
   readonly serverThreads: ReadonlyArray<NativeChatThreadSummary>;
   readonly matchedThreads: ReadonlyArray<NativeChatThreadSummary>;
-  readonly unresolvedMatches: ReadonlyArray<{
-    readonly threadId: string;
-    readonly updatedAt?: string;
-  }>;
+  readonly unresolvedMatchIds: ReadonlyArray<string>;
 }
 
 export interface WsRpcExitFrame {
@@ -477,6 +479,21 @@ export const encodeGetThreadTitlesRpcRequest = (
   });
 };
 
+export const encodeGetThreadFamilyRpcRequest = (
+  requestId: string,
+  threadId: string,
+): Option.Option<string> => {
+  const trimmed = threadId.trim();
+  if (trimmed === "") return Option.none();
+  return encodeWsRpcRequestJson({
+    _tag: "Request",
+    id: requestId,
+    tag: WS_RPC_GET_THREAD_FAMILY,
+    payload: { threadId: trimmed },
+    headers: [],
+  });
+};
+
 const extractRpcAuthRefusalStatus = (
   cause: ReadonlyArray<unknown> | undefined,
 ): 401 | 403 | 409 | undefined => {
@@ -572,6 +589,16 @@ export const parseThreadTitlesResult = (
   return Option.some(titles);
 };
 
+export const parseThreadFamilyResult = (
+  value: unknown,
+): Option.Option<ReadonlyArray<NativeChatThreadSummary>> => {
+  const envelope = decodeThreadFamilyEnvelope(value);
+  if (Option.isNone(envelope)) return Option.none();
+  return Option.some(
+    extractListedShellThreads(envelope.value.threads, { preserveOrder: true }).threads,
+  );
+};
+
 const normalizeSearchText = (value: string): string =>
   value
     .normalize("NFD")
@@ -657,7 +684,7 @@ export const parseSearchThreadsResponse = (
   }
 
   const matchedThreads: Array<NativeChatThreadSummary> = [];
-  const unresolvedMatches: Array<{ readonly threadId: string; readonly updatedAt?: string }> = [];
+  const unresolvedMatchIds: Array<string> = [];
   const seen = new Set<string>();
   for (const rawMatch of envelope.value.matches) {
     const match = decodeSearchThreadsMatch(rawMatch);
@@ -668,21 +695,18 @@ export const parseSearchThreadsResponse = (
     const resolved = byId.get(threadId) ?? knownById.get(threadId);
     if (resolved !== undefined) {
       matchedThreads.push(resolved);
-    } else if (unresolvedMatches.length < WS_RPC_PAGE_LIMIT) {
-      const updatedAt = validIsoTimestamp(match.value.messageCreatedAt);
-      unresolvedMatches.push({
-        threadId,
-        ...(updatedAt === undefined ? {} : { updatedAt }),
-      });
+    } else if (unresolvedMatchIds.length < WS_RPC_PAGE_LIMIT) {
+      unresolvedMatchIds.push(threadId);
     }
   }
-  return Option.some({ serverThreads, matchedThreads, unresolvedMatches });
+  return Option.some({ serverThreads, matchedThreads, unresolvedMatchIds });
 };
 
 export const combineSearchThreadsResults = (input: {
   readonly localMatches: ReadonlyArray<NativeChatThreadSummary>;
   readonly response: NativeChatSearchThreadsResponse;
   readonly resolvedTitles?: Option.Option<ReadonlyMap<string, string>>;
+  readonly resolvedShells?: ReadonlyMap<string, NativeChatThreadSummary>;
   readonly limit?: number;
 }): ReadonlyArray<NativeChatThreadSummary> => {
   const boundedLimit = Math.max(
@@ -707,26 +731,18 @@ export const combineSearchThreadsResults = (input: {
     if (append(entry)) return combined;
   }
   const resolvedTitles = input.resolvedTitles ?? Option.none();
-  for (const unresolved of input.response.unresolvedMatches) {
+  const resolvedShells = input.resolvedShells;
+  for (const threadId of input.response.unresolvedMatchIds) {
+    const shell = resolvedShells?.get(threadId);
+    if (shell !== undefined) {
+      if (append(shell)) return combined;
+      continue;
+    }
     if (Option.isSome(resolvedTitles)) {
-      const title = resolvedTitles.value.get(unresolved.threadId);
+      const title = resolvedTitles.value.get(threadId);
       if (title === undefined) continue;
-      if (
-        append({
-          threadId: unresolved.threadId,
-          title,
-          ...(unresolved.updatedAt === undefined ? {} : { updatedAt: unresolved.updatedAt }),
-        })
-      ) {
-        return combined;
-      }
-    } else if (
-      append({
-        threadId: unresolved.threadId,
-        title: "",
-        ...(unresolved.updatedAt === undefined ? {} : { updatedAt: unresolved.updatedAt }),
-      })
-    ) {
+      if (append({ threadId, title })) return combined;
+    } else if (append({ threadId, title: "" })) {
       return combined;
     }
   }
