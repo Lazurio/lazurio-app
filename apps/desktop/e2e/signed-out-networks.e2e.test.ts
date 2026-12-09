@@ -246,6 +246,10 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
     // While Lazurio Auth has not answered the revocation, the app does not quit.
     await revocationAsked.promise;
+    // The account's change has been handled (the networks are gone), and still no restart: before,
+    // that change itself quit the app.
+    await printed("networks' list and states are gone");
+    assert.isFalse(networksLeft());
     assert.notInclude(output.join(""), "lazurio-app-e2e restart app");
     revocationAnswer.resolve();
     await printed("lazurio-app-e2e restart app");
