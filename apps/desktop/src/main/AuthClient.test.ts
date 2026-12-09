@@ -614,6 +614,11 @@ describe("AuthClient.otherAccount", () => {
         fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
         yield* signInThroughBrowser(auth, opened);
         assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // A restart keeps saying it, sealed with the session; the next sign-in decides anew.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedIn");
+        assert.deepStrictEqual(yield* later.otherAccount, Option.some("Alena Dvořáková"));
+        assert.notInclude(yield* fileSystem.readFileString(sessionPath), "otherAccount");
         // A sign-out ends it, and the same account again says nothing.
         yield* auth.signOut;
         assert.isTrue(Option.isNone(yield* auth.otherAccount));

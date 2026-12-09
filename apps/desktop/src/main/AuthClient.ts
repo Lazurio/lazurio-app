@@ -360,6 +360,8 @@ const SessionRecord = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   // The person's name for the window, sealed with the session; sessions before it have none.
   name: Schema.optional(Schema.String),
+  // The sign-in was of another account than the one before, so a restart still says so.
+  otherAccount: Schema.optional(Schema.Boolean),
 });
 const encodeSessionRecord = Schema.encodeOption(Schema.fromJsonString(SessionRecord));
 const decodeSessionRecord = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRecord));
@@ -428,6 +430,7 @@ interface Session {
   readonly scope: string;
   readonly sessionId: string;
   readonly name?: string;
+  readonly otherAccount?: true;
 }
 
 // The return to the loopback address, and its answer, which only the first call sends.
@@ -583,6 +586,7 @@ export const layer = (options: AuthClientOptions) =>
             scope: saved.scope,
             sessionId: saved.sessionId,
             ...(saved.name === undefined ? {} : { name: saved.name }),
+            ...(saved.otherAccount === true ? { otherAccount: true } : {}),
           });
           if (Option.isNone(text)) return yield* Effect.fail("not encoded");
           const sealed = yield* Effect.try({
@@ -635,6 +639,7 @@ export const layer = (options: AuthClientOptions) =>
           scope: opened.value.scope,
           sessionId: restoredSessionId,
           ...(opened.value.name === undefined ? {} : { name: opened.value.name }),
+          ...(opened.value.otherAccount === true ? { otherAccount: true as const } : {}),
         };
         if (restoredSessionId !== opened.value.sessionId) {
           yield* saveSession(restored);
@@ -650,16 +655,13 @@ export const layer = (options: AuthClientOptions) =>
         ),
       );
 
-      // Ends the session in memory and on disk. Callers hold the lock.
       // The last account signed in on this computer, kept only as a fingerprint of its subject at
       // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
       const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
-      let otherAccount: Option.Option<string> = Option.none();
       const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
         subject: string | undefined,
-        name: string | undefined,
       ) {
-        if (subject === undefined || subject === "") return Option.none<string>();
+        if (subject === undefined || subject === "") return false;
         const fingerprint = yield* s256(`${issuer}\n${subject}`);
         const last = yield* fileSystem
           .readFileString(lastAccountPath)
@@ -668,15 +670,13 @@ export const layer = (options: AuthClientOptions) =>
           Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
           Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
         );
-        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint
-          ? Option.some(name ?? "")
-          : Option.none<string>();
+        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint;
       });
 
+      // Ends the session in memory and on disk. Callers hold the lock.
       const endSession = Effect.gen(function* () {
         const ended = session;
         session = Option.none();
-        otherAccount = Option.none();
         const removed = yield* removeSession;
         if (Option.isSome(ended)) yield* SubscriptionRef.set(state, "signedOut");
         return { ended, removed };
@@ -905,7 +905,7 @@ export const layer = (options: AuthClientOptions) =>
           nonce,
         );
         // The sign-in's own access token is not kept: each call asks for a token of its scope.
-        const next: Session = {
+        const signedIn: Session = {
           refreshToken: Redacted.make(refreshToken),
           scope: tokens.scope ?? ["openid", ...requestedScopes].join(" "),
           sessionId: randomToken(),
@@ -916,9 +916,11 @@ export const layer = (options: AuthClientOptions) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (generation !== started) return yield* new SignInError({ reason: "cancelled" });
+              const next: Session = (yield* noteAccount(subject))
+                ? { ...signedIn, otherAccount: true }
+                : signedIn;
               session = Option.some(next);
               yield* saveSession(next);
-              otherAccount = yield* noteAccount(subject, next.name);
               yield* SubscriptionRef.set(state, "signedIn");
             }),
           ),
@@ -990,7 +992,11 @@ export const layer = (options: AuthClientOptions) =>
       return AuthClient.of({
         state: SubscriptionRef.get(state),
         sessionId: Effect.sync(() => Option.map(session, (current) => current.sessionId)),
-        otherAccount: Effect.sync(() => otherAccount),
+        otherAccount: Effect.sync(() =>
+          Option.flatMap(session, (current) =>
+            current.otherAccount === true ? Option.some(current.name ?? "") : Option.none(),
+          ),
+        ),
         accountName: Effect.sync(() =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
         ),
