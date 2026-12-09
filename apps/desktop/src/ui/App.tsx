@@ -55,10 +55,11 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
   // The sign-in for the person's networks; the app starts again once it has them.
   const [signingIn, setSigningIn] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  const signIn = () => {
+  // Elsewhere: no browser here opens, the address waits to be copied for another browser.
+  const signIn = (elsewhere = false) => {
     setSigningIn(true);
     setSignInFailed(false);
-    window.lazurio.signIn().then(
+    (elsewhere ? window.lazurio.signInElsewhere() : window.lazurio.signIn()).then(
       () => setSigningIn(false),
       () => {
         setSigningIn(false);
@@ -129,10 +130,29 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
               type="button"
               data-action="networks-sign-in"
               disabled={signingIn}
-              onClick={signIn}
+              onClick={() => signIn()}
             >
               {text.networksSignIn}
             </button>
+            <button
+              type="button"
+              className="shell__link"
+              data-action="networks-sign-in-elsewhere"
+              disabled={signingIn}
+              onClick={() => signIn(true)}
+            >
+              {text.networksSignInElsewhere}
+            </button>
+            {current.signInCopyable === true ? (
+              <button
+                type="button"
+                className="shell__link"
+                data-action="networks-copy-sign-in"
+                onClick={() => void window.lazurio.copySignIn().catch(() => setSignInFailed(true))}
+              >
+                {text.networkBarSteps.copy}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {showsAccount ? (

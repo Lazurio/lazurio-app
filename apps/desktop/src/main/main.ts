@@ -131,6 +131,7 @@ const testHooks = Effect.gen(function* () {
       downloads: Option.none<string>(),
       revealFile: undefined,
       nativeChatEnvironments: [] as ReadonlyArray<string>,
+      signInOffered: undefined as ((address: string) => void) | undefined,
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -282,6 +283,10 @@ const testHooks = Effect.gen(function* () {
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    // A sign-in for a browser elsewhere: the test reads its address, no browser opens.
+    signInOffered: (address: string) => {
+      process.stdout.write(`lazurio-app-e2e sign-in-offered ${address}\n`);
+    },
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -859,6 +864,12 @@ const program = Effect.gen(function* () {
           signInAddress.offer(address);
           return hooks.openBrowser(address);
         },
+        // A sign-in for a browser elsewhere: the address only, to copy (SignInIpc).
+        offerAddress: (address: string) =>
+          Effect.sync(() => {
+            signInAddress.offer(address);
+            if (hooks.signInOffered !== undefined) hooks.signInOffered(address);
+          }),
         locale: localeOf(Electron.app.getLocale()),
         nativeChatEnabled,
       }).pipe(Layer.provide(FetchHttpClient.layer)),
@@ -1276,6 +1287,7 @@ const program = Effect.gen(function* () {
         onSome: (address) => Effect.promise(async () => Electron.clipboard.writeText(address)),
       }),
     ),
+    signInAddress.attempt(auth.signInElsewhere),
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
   yield* UpdatesIpc.serve(updates);

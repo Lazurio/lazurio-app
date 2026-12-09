@@ -59,6 +59,8 @@ export interface Text {
   readonly networksByControlServer: string;
   // Signing in for the person's networks, while the app has none from their account yet.
   readonly networksSignIn: string;
+  // The status column's sign-in for a browser elsewhere, which opens no browser here.
+  readonly networksSignInElsewhere: string;
   readonly networksSignInHint: string;
   readonly networksSignInFailed: string;
   // The app's account while Agent Desktop does not show it.
@@ -554,6 +556,7 @@ const cs: Text = {
     copyFailed: "Kopírování selhalo",
   },
   networksSignIn: "Přihlásit se účtem Lazurio",
+  networksSignInElsewhere: "Přihlásit v jiném prohlížeči",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
   accountSignedIn: "Přihlášeno k Lazuriu",
@@ -1045,6 +1048,7 @@ const en: Text = {
     copyFailed: "Copy failed",
   },
   networksSignIn: "Sign in with Lazurio",
+  networksSignInElsewhere: "Sign in in another browser",
   networksSignInHint: `Sign in with your Lazurio account and ${APP_NAME} joins your Organizations' networks.`,
   networksSignInFailed: "The sign-in did not work. Please try again.",
   accountSignedIn: "Signed in to Lazurio",

@@ -53,6 +53,8 @@ export const TABS_CHANNEL = "lazurio:tabs";
 export const TABS_CHANGED_CHANNEL = "lazurio:tabs-changed";
 export const TAB_COMMAND_CHANNEL = "lazurio:tab-command";
 export const SIGN_IN_CHANNEL = "lazurio:sign-in";
+// A sign-in for a browser elsewhere: the address only, no browser here opens (AuthClient).
+export const SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:sign-in-elsewhere";
 export const SIGN_OUT_CHANNEL = "lazurio:sign-out";
 // Copies the address of the account's sign-in under way, for a browser other than the system's.
 export const COPY_SIGN_IN_CHANNEL = "lazurio:copy-sign-in";
@@ -377,6 +379,8 @@ export interface LazurioBridge {
   readonly firstPage: () => Promise<void>;
   // Signs in to Lazurio in the system's browser; the app then joins the person's networks.
   readonly signIn: () => Promise<void>;
+  // Starts the sign-in for a browser elsewhere; copySignIn then copies its address.
+  readonly signInElsewhere: () => Promise<void>;
   // Copies the address of the sign-in under way; refused while none waits.
   readonly copySignIn: () => Promise<void>;
   // Signs out of the app's Lazurio account, with or without Agent Desktop.

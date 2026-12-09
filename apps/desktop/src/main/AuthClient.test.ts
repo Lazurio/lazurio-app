@@ -587,6 +587,43 @@ const signInThroughBrowser = (client: AuthClientShape, opened: Queue.Queue<strin
     return { address, page };
   });
 
+describe("AuthClient.signInElsewhere", () => {
+  it.effect(
+    "offers the address for another browser with prompt=login and opens no browser here",
+    () =>
+      withHarness(({ opened, client }) =>
+        Effect.gen(function* () {
+          const offered = yield* Queue.unbounded<string>();
+          const auth = yield* client({
+            offerAddress: (address) => Queue.offer(offered, address).pipe(Effect.asVoid),
+          });
+          const signingIn = yield* Effect.forkChild(auth.signInElsewhere);
+          const address = yield* Queue.take(offered);
+          assert.strictEqual(new URL(address).searchParams.get("prompt"), "login");
+          assert.strictEqual(yield* Queue.size(opened), 0);
+          // Another browser finishes it; its return reaches this computer's loopback.
+          yield* browse(address);
+          yield* Fiber.join(signingIn);
+          assert.strictEqual(yield* auth.state, "signedIn");
+          assert.strictEqual(yield* Queue.size(opened), 0);
+        }),
+      ),
+  );
+
+  it.effect("runs one sign-in at a time, here or elsewhere", () =>
+    withHarness(({ opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({ offerAddress: () => Effect.void });
+        const here = yield* Effect.forkChild(auth.signIn);
+        yield* Queue.take(opened);
+        const elsewhere = yield* Effect.flip(auth.signInElsewhere);
+        assert.strictEqual(signInReason(elsewhere), "in-progress");
+        yield* Fiber.interrupt(here);
+      }),
+    ),
+  );
+});
+
 describe("AuthClient.signIn", () => {
   it.effect("signs in through the system's browser with PKCE S256, state and nonce", () =>
     withHarness(({ fake, opened, sessionPath, client }) =>

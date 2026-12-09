@@ -215,6 +215,8 @@ export interface AuthClientOptions {
   readonly allowWithoutKeystore: boolean;
   // Opens the address in the system's browser (shell.openExternal), never in a view of the app.
   readonly openBrowser: (address: string) => Effect.Effect<void, SignInError>;
+  // A sign-in for another browser (signInElsewhere) hands its address here and opens nothing.
+  readonly offerAddress?: (address: string) => Effect.Effect<void>;
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
   // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
@@ -238,6 +240,10 @@ export interface AuthClientShape {
   readonly changes: Stream.Stream<AuthState>;
   // One at a time, within its time limit; a sign-out or an interruption cancels it.
   readonly signIn: Effect.Effect<void, SignInError | AuthUnreachableError>;
+  // As signIn, for a browser elsewhere, as on another computer: the address is only offered
+  // (offerAddress), no browser here opens, and Lazurio Auth asks to sign in (prompt=login), so
+  // no existing session of a browser here or there signs the app in by itself.
+  readonly signInElsewhere: Effect.Effect<void, SignInError | AuthUnreachableError>;
   // Ends the session in the app and revokes it at Lazurio Auth. Fails when the sealed session
   // stays on disk, since the next start would open it again.
   readonly signOut: Effect.Effect<void, SignOutError>;
@@ -794,7 +800,10 @@ export const layer = (options: AuthClientOptions) =>
       let generation = 0;
       let cancelSignIn: Option.Option<Deferred.Deferred<void>> = Option.none();
 
-      const attempt = Effect.fn("AuthClient.attempt")(function* (started: number) {
+      const attempt = Effect.fn("AuthClient.attempt")(function* (
+        started: number,
+        elsewhere: boolean,
+      ) {
         const found = yield* discover();
         const verifier = randomToken();
         const expectedState = randomToken();
@@ -816,7 +825,12 @@ export const layer = (options: AuthClientOptions) =>
         })) {
           authorize.searchParams.set(name, value);
         }
-        yield* options.openBrowser(authorize.toString());
+        if (elsewhere) {
+          authorize.searchParams.set("prompt", "login");
+          yield* (options.offerAddress ?? (() => Effect.void))(authorize.toString());
+        } else {
+          yield* options.openBrowser(authorize.toString());
+        }
 
         const back = yield* listener.returned;
         const query = back.url.searchParams;
@@ -864,29 +878,43 @@ export const layer = (options: AuthClientOptions) =>
 
       // The time limit holds for the whole sign-in, from discovery through the code's exchange,
       // and a sign-out ends it at once; either way its loopback address closes.
-      const signIn = Effect.gen(function* () {
-        const started = generation;
-        const cancelled = yield* Deferred.make<void>();
-        cancelSignIn = Option.some(cancelled);
-        yield* attempt(started).pipe(
-          Effect.timeoutOrElse({
-            duration: signInTimeout,
-            orElse: () => Effect.fail(new SignInError({ reason: "timed-out" })),
-          }),
-          Effect.raceFirst(
-            Deferred.await(cancelled).pipe(
-              Effect.andThen(Effect.fail(new SignInError({ reason: "cancelled" }))),
+      const signIn = Effect.fn("AuthClient.signIn")(
+        function* (elsewhere: boolean) {
+          const started = generation;
+          const cancelled = yield* Deferred.make<void>();
+          cancelSignIn = Option.some(cancelled);
+          yield* attempt(started, elsewhere).pipe(
+            Effect.timeoutOrElse({
+              duration: signInTimeout,
+              orElse: () => Effect.fail(new SignInError({ reason: "timed-out" })),
+            }),
+            Effect.raceFirst(
+              Deferred.await(cancelled).pipe(
+                Effect.andThen(Effect.fail(new SignInError({ reason: "cancelled" }))),
+              ),
             ),
-          ),
-        );
-      }).pipe(
+          );
+        },
         Effect.ensuring(
           Effect.sync(() => {
             cancelSignIn = Option.none();
           }),
         ),
-        Effect.withSpan("AuthClient.signIn"),
       );
+
+      // One sign-in at a time, here or elsewhere.
+      const oneSignIn = (elsewhere: boolean) =>
+        Effect.suspend(() => {
+          if (signingIn) return Effect.fail(new SignInError({ reason: "in-progress" }));
+          signingIn = true;
+          return signIn(elsewhere).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                signingIn = false;
+              }),
+            ),
+          );
+        });
 
       const opened = yield* openSession;
       if (Option.isSome(opened)) {
@@ -914,17 +942,8 @@ export const layer = (options: AuthClientOptions) =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
         ),
         changes: SubscriptionRef.changes(state),
-        signIn: Effect.suspend(() => {
-          if (signingIn) return Effect.fail(new SignInError({ reason: "in-progress" }));
-          signingIn = true;
-          return signIn.pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                signingIn = false;
-              }),
-            ),
-          );
-        }),
+        signIn: oneSignIn(false),
+        signInElsewhere: oneSignIn(true),
         signOut: Effect.gen(function* () {
           const { ended, removed } = yield* lock.withPermits(1)(
             Effect.gen(function* () {

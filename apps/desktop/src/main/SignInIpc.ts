@@ -3,7 +3,12 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
-import { COPY_SIGN_IN_CHANNEL, SIGN_IN_CHANNEL, SIGN_OUT_CHANNEL } from "../shared/bridge.ts";
+import {
+  COPY_SIGN_IN_CHANNEL,
+  SIGN_IN_CHANNEL,
+  SIGN_IN_ELSEWHERE_CHANNEL,
+  SIGN_OUT_CHANNEL,
+} from "../shared/bridge.ts";
 import type { AuthUnreachableError, SignInError } from "./AuthClient.ts";
 import { destinationOf } from "./Navigation.ts";
 
@@ -36,6 +41,7 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
   signIn: Effect.Effect<void, SignInFailure>,
   signOut: Effect.Effect<void, E>,
   copySignIn: Effect.Effect<void, C>,
+  signInElsewhere: Effect.Effect<void, SignInFailure>,
 ) {
   const services = yield* Effect.context<never>();
   const handle = <F>(channel: string, answer: Effect.Effect<void, F>) =>
@@ -52,4 +58,5 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
   yield* handle<SignInFailure>(SIGN_IN_CHANNEL, signIn);
   yield* handle(SIGN_OUT_CHANNEL, signOut);
   yield* handle(COPY_SIGN_IN_CHANNEL, copySignIn);
+  yield* handle<SignInFailure>(SIGN_IN_ELSEWHERE_CHANNEL, signInElsewhere);
 });
