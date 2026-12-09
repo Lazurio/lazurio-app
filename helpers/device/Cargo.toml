@@ -18,7 +18,12 @@ zeroize = "=1.8.2"
 
 [target.'cfg(unix)'.dependencies]
 # Ends the engine's process group (ADR 0006 point 8) and closes inherited descriptors at startup.
-nix = { version = "=0.31.3", default-features = false, features = ["fs", "resource", "signal"] }
+nix = { version = "=0.31.3", default-features = false, features = [
+  "feature",
+  "fs",
+  "resource",
+  "signal",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Asks the keychain whether the utility Lazurio Agent Desktop is paired, by attributes only

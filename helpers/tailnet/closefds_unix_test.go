@@ -10,15 +10,27 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
-const inheritedFDTestEnv = "LAZURIO_TAILNET_TEST_CLOSE_INHERITED_FDS"
+const (
+	inheritedFDTestEnv    = "LAZURIO_TAILNET_TEST_CLOSE_INHERITED_FDS"
+	highFallbackTargetFD  = 65540
+	minFallbackHeadroomFD = 16
+)
 
 func TestCloseInheritedFDsHelperProcess(t *testing.T) {
-	if os.Getenv(inheritedFDTestEnv) != "1" {
+	mode := os.Getenv(inheritedFDTestEnv)
+	switch mode {
+	case "1":
+		closeInheritedFDs()
+	case "fallback":
+		moveInheritedFDHigh(t, 3)
+		closeInheritedFDsFrom(nil)
+	default:
 		return
 	}
-	closeInheritedFDs()
 	// Confirm Go's own netpoller (epoll/kqueue) still works after closing inherited descriptors.
 	own, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -33,7 +45,55 @@ func TestCloseInheritedFDsHelperProcess(t *testing.T) {
 	_, _ = io.ReadAll(os.Stdin)
 }
 
+func moveInheritedFDHigh(t *testing.T, fd int) {
+	t.Helper()
+	target := highFallbackTargetFD
+	var rlim unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &rlim); err == nil && rlim.Cur != unix.RLIM_INFINITY {
+		wanted := uint64(highFallbackTargetFD + minFallbackHeadroomFD)
+		if rlim.Cur < wanted {
+			if rlim.Max == unix.RLIM_INFINITY || rlim.Max >= wanted {
+				raised := unix.Rlimit{Cur: wanted, Max: rlim.Max}
+				if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &raised); err == nil {
+					rlim.Cur = wanted
+				}
+			}
+		}
+		if rlim.Cur <= uint64(target) {
+			if rlim.Cur <= minFallbackHeadroomFD+10 {
+				t.Fatalf("RLIMIT_NOFILE too low for fallback test: %d", rlim.Cur)
+			}
+			target = int(rlim.Cur) - minFallbackHeadroomFD //nolint:gosec // Bounded above by highFallbackTargetFD.
+		}
+	} else if capLimit := fallbackFDLimit(); capLimit <= target {
+		if capLimit <= minFallbackHeadroomFD+10 {
+			t.Fatalf("fallback fd limit too low for test: %d", capLimit)
+		}
+		target = capLimit - minFallbackHeadroomFD
+	}
+	// F_DUPFD duplicates to the lowest free descriptor >= target with FD_CLOEXEC cleared.
+	highFD, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD, target) //nolint:gosec // fd is 3.
+	if err != nil {
+		t.Fatalf("F_DUPFD(%d, %d): %v", fd, target, err)
+	}
+	if err := unix.Close(fd); err != nil {
+		t.Fatalf("close original fd %d: %v", fd, err)
+	}
+	if highFD < target {
+		t.Fatalf("expected dup fd >= %d, got %d", target, highFD)
+	}
+}
+
 func TestCloseInheritedFDsDropsListeningSocket(t *testing.T) {
+	assertChildDropsListeningSocket(t, "1")
+}
+
+func TestCloseInheritedFDsFallbackDropsHighListeningSocket(t *testing.T) {
+	assertChildDropsListeningSocket(t, "fallback")
+}
+
+func assertChildDropsListeningSocket(t *testing.T, mode string) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -57,7 +117,7 @@ func TestCloseInheritedFDsDropsListeningSocket(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestCloseInheritedFDsHelperProcess$") //nolint:gosec // Re-execs the current test binary.
-	cmd.Env = append(os.Environ(), inheritedFDTestEnv+"=1")
+	cmd.Env = append(os.Environ(), inheritedFDTestEnv+"="+mode)
 	// ExtraFiles passes the listening socket to the child at fd 3 without FD_CLOEXEC.
 	cmd.ExtraFiles = []*os.File{file}
 	stdin, err := cmd.StdinPipe()
