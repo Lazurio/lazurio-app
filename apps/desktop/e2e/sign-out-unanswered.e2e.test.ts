@@ -218,6 +218,11 @@ describe("Lazurio App GEN4's sign-out while Lazurio Auth does not answer", () =>
     assert.isFalse(NodeFS.existsSync(sessionFile()));
     assert.isTrue(NodeFS.existsSync(revocationsFile()));
     assert.lengthOf(revocations, 0);
+    // The sign-out's own attempt finds no answer within its limit: "not revoked", and the token
+    // stays sealed for a later attempt.
+    await printed("the sign-out was not revoked at Lazurio Auth", from);
+    assert.include(output.join("").slice(from), "again later");
+    assert.isTrue(NodeFS.existsSync(revocationsFile()));
     // The person quits while the revocation still waits.
     await app.close();
     assert.isTrue(NodeFS.existsSync(revocationsFile()));
