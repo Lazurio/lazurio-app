@@ -283,6 +283,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   readonly outcome: (outcome: PageOutcome) => void;
   // The app's page that says why the page does not show, to show in its place; none for the page.
   readonly coverChanged: (address: string | undefined) => void;
+  // The tab cleared a stale /oauth2/callback history entry after recovering from HTTP 403.
+  readonly historyCleared: () => void;
   // A tab that a page opened went to the system's browser before it showed any page.
   readonly leftForBrowser?: () => void;
 }) {
@@ -306,6 +308,9 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   let signInTarget: string | undefined = isSignInTarget(options.startAddress)
     ? options.startAddress
     : undefined;
+  // Clear a stale 403 /oauth2/callback history entry once the next non-sign-in page loads, so
+  // Back never returns to the expired callback URL.
+  let clearCallbackHistory = false;
 
   const uncover = () => {
     uncoverOnRetry = false;
@@ -368,6 +373,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       const retryTarget = signInTarget ?? `https://${host}/`;
       signInExplained = false;
       signInTarget = undefined;
+      clearCallbackHistory = true;
       log(Effect.logWarning("sign-in callback refused", { host, responseCode }));
       showProblem(
         { kind: "sign-in-callback-refused" },
@@ -380,6 +386,11 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     if (!signingIn) {
       signInExplained = false;
       signInTarget = undefined;
+      if (clearCallbackHistory) {
+        clearCallbackHistory = false;
+        contents.navigationHistory.clear();
+        options.historyCleared();
+      }
     }
     lastShown = address;
     pending = undefined;
@@ -429,6 +440,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     if (details.reason === "clean-exit") return;
     signInExplained = false;
     signInTarget = undefined;
+    clearCallbackHistory = false;
     log(Effect.logError("page renderer gone", { reason: details.reason }));
     showProblem(
       { kind: "crashed" },
@@ -846,6 +858,10 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           coverChanged: (address) => {
             tab.cover = address;
             if (isFront()) showFront();
+          },
+          historyCleared: () => {
+            if (isFront()) options.historyChanged();
+            publish();
           },
           ...(fromPage ? { leftForBrowser: () => closeTab(id) } : {}),
         }),
