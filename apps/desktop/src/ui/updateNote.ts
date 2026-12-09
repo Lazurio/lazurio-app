@@ -42,3 +42,17 @@ export const updateNoteOf = (
     sentence: waitsSentence === undefined ? readySentence : `${waitsSentence} ${readySentence}`,
   };
 };
+
+// Whether the label names the update that did not install. A newer ready update takes the label,
+// and the failed one is then said only in the bubble.
+export const labelNamesFailed = (
+  note: UpdateNote,
+  waits: Pick<AppStatus, "updateWaits">["updateWaits"],
+): boolean => waits !== null && note.version === waits.version;
+
+// Whether an element of the strip can be read now: its page is visible and no style hides it, as a
+// narrow strip hides the label's version beside an action.
+export const readableNow = (
+  page: { readonly visibilityState: string },
+  element: { readonly checkVisibility: () => boolean },
+): boolean => page.visibilityState === "visible" && element.checkVisibility();

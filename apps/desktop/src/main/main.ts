@@ -1131,7 +1131,7 @@ const program = Effect.gen(function* () {
   }
   // The start after a quit that could not install the update says so: in the window's bar, which
   // needs no permission, and as a notice, which a Mac may not show. Each start says it again until
-  // the person saw it (below), since another label may hold the strip for a whole run.
+  // the strip showed it (updateWaitsShown), since another label may hold the strip for a whole run.
   const notInstalled = updates.unnoticed();
   let updateWaits = Option.getOrNull(notInstalled);
   if (Option.isSome(notInstalled)) {
@@ -1170,26 +1170,7 @@ const program = Effect.gen(function* () {
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
   let labelShown = false;
-  // The failed update counts as seen once the strip's label says it in a window the person can see,
-  // or once its "?" was opened (dismissUpdateWaits). An agent's or the networks' label comes first,
-  // and a hidden or minimized window shows nothing: then the next start says it again. Checked on
-  // every change of status or of the device, and whenever the window shows.
-  let updateWaitsMarked = Option.isNone(notInstalled);
-  const noticeServices = yield* Effect.context<never>();
-  const markUpdateWaitsIfSeen = () => {
-    if (updateWaitsMarked || updateWaits === null) return;
-    const seen =
-      Option.isSome(mainWindow) &&
-      !mainWindow.value.isDestroyed() &&
-      mainWindow.value.isVisible() &&
-      !mainWindow.value.isMinimized() &&
-      stripLabelOf(deviceControls.current(), status()) === "update";
-    if (!seen) return;
-    updateWaitsMarked = true;
-    Effect.runForkWith(noticeServices)(updates.markNoticed);
-  };
   const broadcastStatus = () => {
-    markUpdateWaitsIfSeen();
     const current = status();
     for (const contents of Hardening.localViews()) {
       contents.send(STATUS_CHANGED_CHANNEL, current);
@@ -1515,9 +1496,19 @@ const program = Effect.gen(function* () {
       }),
     dismissUpdateWaits: Effect.sync(() => {
       updateWaits = null;
-      updateWaitsMarked = true;
       broadcastStatus();
     }).pipe(Effect.andThen(updates.markNoticed)),
+    // The strip reports when its label or bubble showed the update that did not install (StripLabel);
+    // only a main window the person can see counts.
+    updateWaitsShown: Effect.suspend(() =>
+      updateWaits !== null &&
+      Option.isSome(mainWindow) &&
+      !mainWindow.value.isDestroyed() &&
+      mainWindow.value.isVisible() &&
+      !mainWindow.value.isMinimized()
+        ? updates.markNoticed.pipe(Effect.as(true))
+        : Effect.succeed(false),
+    ),
     networkHelp: Effect.promise(async () => {
       const options = {
         type: "info" as const,
@@ -1568,7 +1559,6 @@ const program = Effect.gen(function* () {
     Effect.sync(() =>
       deviceControls.subscribe(() => {
         showWhileAgentWorks();
-        markUpdateWaitsIfSeen();
         if (Option.isSome(windowControls)) windowControls.value.relayout();
       }),
     ),
@@ -1644,8 +1634,6 @@ const program = Effect.gen(function* () {
         window.once("show", () => {
           mainShown = true;
         });
-        window.on("show", markUpdateWaitsIfSeen);
-        window.on("restore", markUpdateWaitsIfSeen);
         window.on("minimize", keepWindowInView);
         window.on("hide", keepWindowInView);
         if (agentDesktopWanted) {

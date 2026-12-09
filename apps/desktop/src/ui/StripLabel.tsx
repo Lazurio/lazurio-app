@@ -12,7 +12,7 @@ import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
 import { networkHelpOf } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
-import { updateNoteOf } from "./updateNote.ts";
+import { labelNamesFailed, readableNow, updateNoteOf } from "./updateNote.ts";
 import { followState } from "./followState.ts";
 
 // The label at the end of the tab strip (variant B of the window's messages, prototypes-lazurio#179):
@@ -207,7 +207,9 @@ export function StripLabel({
       items.push(
         <li key="update" data-bubble-item="update">
           <strong>{bubble.updateTitle}</strong>
-          <p>{update.sentence}</p>
+          <SaysFailure failed={status.updateWaits !== null} as="p">
+            {update.sentence}
+          </SaysFailure>
           {installs ? installButton : null}
         </li>,
       );
@@ -307,10 +309,14 @@ export function StripLabel({
           data-has-action={installs}
           role="status"
         >
-          <span className="tabs__state">
+          <SaysFailure
+            failed={labelNamesFailed(update, status.updateWaits)}
+            as="span"
+            className="tabs__state"
+          >
             <span className="tabs__state-dot" aria-hidden="true" />
             {words.version.replace("{version}", update.version)}
-          </span>
+          </SaysFailure>
           {installs ? installButton : null}
           {help(text, open, toggle)}
         </div>
@@ -318,4 +324,51 @@ export function StripLabel({
     }
     return null;
   }
+}
+
+// Text that says the update that did not install. Once the person can read it, in a visible page
+// and not hidden by the narrow strip's style, the app counts the failure as seen; a hidden window
+// does not count, and the next show, resize or change tries again.
+function SaysFailure(props: {
+  readonly failed: boolean;
+  readonly as: "p" | "span";
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const { failed } = props;
+  useEffect(() => {
+    if (!failed || element === null) return;
+    let asking = false;
+    let counted = false;
+    const check = () => {
+      if (asking || counted || !readableNow(document, element)) return;
+      asking = true;
+      void window.lazurio
+        .updateWaitsShown()
+        .then((done) => {
+          counted = done;
+        })
+        .finally(() => {
+          asking = false;
+        });
+    };
+    check();
+    const resized = new ResizeObserver(check);
+    resized.observe(document.documentElement);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      resized.disconnect();
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [failed, element]);
+  return props.as === "p" ? (
+    <p ref={setElement} className={props.className}>
+      {props.children}
+    </p>
+  ) : (
+    <span ref={setElement} className={props.className}>
+      {props.children}
+    </span>
+  );
 }
