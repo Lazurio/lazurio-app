@@ -1369,6 +1369,85 @@ describe("NativeChatSession", () => {
 
           yield* Deferred.succeed(releaseRemove, undefined);
           yield* Fiber.join(midWipeFiber);
+
+          // 4A. Residual read-only-then-writable disconnect with the SAME authSessionId:
+          // disconnect tears down memory/WS and surfaces wipe-failed, but because 0 bytes changed
+          // on disk and the Auth session is unchanged, a fresh manager after RW remount restores it.
+          const disconnectSeedManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          yield* disconnectSeedManager.connect(TARGET);
+          readOnlyFs = true;
+          const roDisconnectErr = yield* Effect.flip(
+            disconnectSeedManager.disconnect(TARGET.environmentId),
+          );
+          assert.strictEqual(roDisconnectErr.reason, "wipe-failed");
+          const roDisconnectSnap = yield* disconnectSeedManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(roDisconnectSnap.state.phase, "idle");
+          if (roDisconnectSnap.state.phase === "idle") {
+            assert.isTrue(roDisconnectSnap.state.wipeFailed);
+          }
+
+          readOnlyFs = false;
+          const pairCountBeforeSameAuthDisconnectRestart = harness.state.pairCount;
+          const afterRoDisconnectManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          const restoredAfterRoDisconnect = yield* afterRoDisconnectManager.connect(TARGET);
+          assert.strictEqual(restoredAfterRoDisconnect.state.phase, "connected");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeSameAuthDisconnectRestart);
+
+          // 4B. Read-only-then-writable WS 4403 refusal with the SAME authSessionId:
+          // local wipe surfaces wipeFailed during RO outage; after RW remount and restart, the
+          // server's HTTP 403 ticket rejection fails closed and wipes the now-writable file.
+          const wsBeforeRo4403 = harness.sockets[harness.sockets.length - 1];
+          assert.isDefined(wsBeforeRo4403);
+          const changesRo4403 = yield* afterRoDisconnectManager.changes(TARGET.environmentId);
+          const refusedRo4403Fiber = yield* changesRo4403.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "refused"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          readOnlyFs = true;
+          if (wsBeforeRo4403 !== undefined) {
+            yield* wsBeforeRo4403.serverClose(4403, "lease revoked");
+          }
+          const refusedRo4403 = yield* Fiber.join(refusedRo4403Fiber);
+          assert.isTrue(Option.isSome(refusedRo4403));
+          if (Option.isSome(refusedRo4403) && refusedRo4403.value.phase === "refused") {
+            assert.strictEqual(refusedRo4403.value.reason, "lease-revoked");
+            assert.isTrue(refusedRo4403.value.wipeFailed);
+          }
+
+          readOnlyFs = false;
+          harness.state.ticketStatus = 403;
+          const pairCountBefore4403Restart = harness.state.pairCount;
+          const afterRo4403Manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          const restart4403Err = yield* Effect.flip(afterRo4403Manager.connect(TARGET));
+          assert.strictEqual(restart4403Err.reason, "refused");
+          assert.strictEqual(restart4403Err.status, 403);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          assert.strictEqual(harness.state.pairCount, pairCountBefore4403Restart);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
