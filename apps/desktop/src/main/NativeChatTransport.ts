@@ -1,0 +1,1591 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - SHA-1 for RFC 6455 Sec-WebSocket-Accept validation.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - HTTP/1.1 framing over an explicit CONNECT+TLS tunnel without global fetch.
+import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
+import * as NodeTls from "node:tls";
+
+import type { ProxyEndpoint } from "@lazurio/app-contracts/tailnet/v1";
+import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+// Helper-backed tailnet transport for Native Chat: routes all hops strictly through
+// helpers/tailnet's loopback HTTP CONNECT proxy with per-start Basic auth, TLS hostname
+// verification ON, zero cookies, zero Origin, redirects refused, and zero direct/DNS fallback.
+
+export const PAIRING_PATH = "/.lazurio/native/chat/pairing";
+export const TOKEN_EXCHANGE_PATH = "/oauth/token";
+export const WS_TICKET_RPC_PATH = "/api/auth/websocket-ticket/rpc";
+export const CLIENT_REVOKE_PATH = "/api/auth/clients/revoke";
+export const WS_PATH = "/ws";
+
+export const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
+export const BOOTSTRAP_TOKEN_TYPE = "urn:t3:params:oauth:token-type:environment-bootstrap";
+export const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
+
+// Maximum allowed Chat session lifetime (8-hour Auth renewal-session ceiling) and lease ceiling.
+export const MAX_CHAT_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const CLOCK_SKEW_MS = 60 * 1000;
+const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(15);
+const MAX_CONNECT_HEADER_BYTES = 16 * 1024;
+const MAX_HTTP_BODY_BYTES = 1024 * 1024;
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+const ENVIRONMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const DNS_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+const UTC_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00)$/u;
+
+export const EnvironmentChatTargetSchema = Schema.Struct({
+  environmentId: Schema.String,
+  chatOrigin: Schema.String,
+});
+export type EnvironmentChatTarget = typeof EnvironmentChatTargetSchema.Type;
+
+interface ValidatedEnvironmentTarget {
+  readonly environmentId: string;
+  readonly chatOrigin: string;
+  readonly chatHost: string;
+}
+
+export const PersistedDpopJwkSchema = Schema.Struct({
+  kty: Schema.Literal("EC"),
+  crv: Schema.Literal("P-256"),
+  x: Schema.String,
+  y: Schema.String,
+  d: Schema.String,
+});
+export type PersistedDpopJwk = typeof PersistedDpopJwkSchema.Type;
+
+const DpopPublicJwkSchema = Schema.Struct({
+  kty: Schema.Literal("EC"),
+  crv: Schema.Literal("P-256"),
+  x: Schema.String,
+  y: Schema.String,
+});
+type DpopPublicJwk = typeof DpopPublicJwkSchema.Type;
+
+const DpopHeaderSchema = Schema.Struct({
+  typ: Schema.Literal("dpop+jwt"),
+  alg: Schema.Literal("ES256"),
+  jwk: DpopPublicJwkSchema,
+});
+const encodeDpopHeader = Schema.encodeOption(Schema.fromJsonString(DpopHeaderSchema));
+
+const DpopPayloadSchema = Schema.Struct({
+  jti: Schema.String,
+  htm: Schema.String,
+  htu: Schema.String,
+  iat: Schema.Number,
+  ath: Schema.optional(Schema.String),
+});
+const encodeDpopPayload = Schema.encodeOption(Schema.fromJsonString(DpopPayloadSchema));
+
+// RFC 7638 canonical key order for EC P-256 thumbprint: crv, kty, x, y.
+const DpopThumbprintInputSchema = Schema.Struct({
+  crv: Schema.Literal("P-256"),
+  kty: Schema.Literal("EC"),
+  x: Schema.String,
+  y: Schema.String,
+});
+const encodeThumbprintInput = Schema.encodeOption(Schema.fromJsonString(DpopThumbprintInputSchema));
+
+const encodePersistedDpopJwk = Schema.encodeOption(Schema.fromJsonString(PersistedDpopJwkSchema));
+const decodePersistedDpopJwk = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PersistedDpopJwkSchema),
+);
+
+// Merged gateway answer (`POST /.lazurio/native/chat/pairing`).
+const PairingAnswerSchema = Schema.Struct({
+  kind: Schema.Literal("native-chat-pairing"),
+  credential: Schema.String,
+  expiresAt: Schema.String,
+  leaseExpiresAt: Schema.String,
+  sessionExpiresAt: Schema.String,
+});
+const decodePairingAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(PairingAnswerSchema));
+
+// Merged T3 OAuth token-exchange answer (`POST /oauth/token`).
+const DpopTokenExchangeResponseSchema = Schema.Struct({
+  access_token: Schema.String,
+  issued_token_type: Schema.Literal(ACCESS_TOKEN_TYPE),
+  token_type: Schema.Literal("DPoP"),
+  expires_in: Schema.Number,
+  scope: Schema.String,
+});
+const decodeDpopTokenExchangeResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(DpopTokenExchangeResponseSchema),
+);
+
+// Merged T3 WebSocket ticket answer (`POST /api/auth/websocket-ticket/rpc`).
+const WsTicketResponseSchema = Schema.Struct({
+  ticket: Schema.String,
+  expiresAt: Schema.String,
+});
+const decodeWsTicketResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(WsTicketResponseSchema),
+);
+
+// Merged T3 client-session revocation (`POST /api/auth/clients/revoke`).
+const RevokeClientRequestBodySchema = Schema.Struct({
+  sessionId: Schema.String,
+});
+const encodeRevokeClientRequestBody = Schema.encodeOption(
+  Schema.fromJsonString(RevokeClientRequestBodySchema),
+);
+const RevokeClientResponseSchema = Schema.Struct({
+  revoked: Schema.Boolean,
+});
+const decodeRevokeClientResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(RevokeClientResponseSchema),
+);
+
+// Strips credentials, query strings and fragments so short-lived WS tickets or DPoP query
+// parameters never appear in logs, errors or diagnostics.
+export const redactUrl = (rawUrl: string): string => {
+  const parsed = URL.parse(rawUrl);
+  if (parsed !== null) {
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  }
+  const withoutQueryOrFragment = rawUrl.split(/[?#]/u)[0] ?? "";
+  return withoutQueryOrFragment.replace(/\/\/[^/@\s]+@/gu, "//");
+};
+
+const sanitizeDetail = (detail: string): string =>
+  detail.replace(/(?:https?|wss?):\/\/[^\s"'<>]+/giu, (match) => redactUrl(match));
+
+export class NativeChatTransportError extends Schema.TaggedError<NativeChatTransportError>()(
+  "NativeChatTransportError",
+  {
+    reason: Schema.Literals([
+      "invalid-target",
+      "no-tailnet-proxy",
+      "proxy-auth-failed",
+      "proxy-connect-failed",
+      "proxy-unavailable",
+      "tls-failed",
+      "redirect-refused",
+      "http-status",
+      "invalid-response",
+      "websocket-upgrade-refused",
+      "websocket-closed",
+      "websocket-protocol",
+      "key-destroyed",
+      "timeout",
+    ]),
+    url: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.Number),
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    const status = this.status === undefined ? "" : ` (HTTP ${this.status})`;
+    const url = this.url === undefined ? "" : ` [${redactUrl(this.url)}]`;
+    const detail = this.detail === undefined ? "" : `: ${sanitizeDetail(this.detail)}`;
+    return `native chat transport: ${this.reason}${status}${url}${detail}`;
+  }
+}
+
+export interface PairingCredential {
+  readonly environmentId: string;
+  readonly chatOrigin: string;
+  readonly credential: Redacted.Redacted<string>;
+  readonly expiresAtMs: number;
+  readonly leaseExpiresAtMs: number;
+  readonly sessionExpiresAtMs: number;
+}
+
+export interface DpopAccessGrant {
+  readonly accessToken: Redacted.Redacted<string>;
+  readonly accessTokenExpiresAtMs: number;
+  readonly scope: string;
+}
+
+export interface WebSocketTicket {
+  readonly ticket: Redacted.Redacted<string>;
+  readonly expiresAtMs: number;
+}
+
+export interface NativeChatWebSocketClose {
+  readonly code: number;
+  readonly reason: string;
+}
+
+export interface NativeChatWebSocket {
+  readonly redactedUrl: string;
+  readonly send: (payload: string) => Effect.Effect<void, NativeChatTransportError>;
+  readonly messages: Stream.Stream<string>;
+  readonly close: (code?: number, reason?: string) => Effect.Effect<void>;
+  readonly awaitClose: Effect.Effect<NativeChatWebSocketClose>;
+}
+
+export interface ClientExchangeMetadata {
+  readonly label?: string;
+  readonly deviceType?: "desktop" | "mobile" | "tablet" | "bot" | "unknown";
+  readonly os?: string;
+}
+
+interface DpopProofRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly nowMs: number;
+  readonly accessToken?: Redacted.Redacted<string>;
+}
+
+export interface DpopKeyPair {
+  readonly thumbprint: string;
+  readonly publicJwk: DpopPublicJwk;
+  readonly signProof: (
+    request: DpopProofRequest,
+  ) => Effect.Effect<string, NativeChatTransportError>;
+  readonly exportPrivateJwk: () => Effect.Effect<PersistedDpopJwk, NativeChatTransportError>;
+  readonly destroy: () => void;
+  readonly isDestroyed: () => boolean;
+}
+
+const randomBase64Url = (byteLength: number): string =>
+  Base64Url.encode(crypto.getRandomValues(new Uint8Array(byteLength)));
+
+const sha256Base64Url = (text: string) =>
+  Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).pipe(
+    Effect.map((digest) => Base64Url.encode(new Uint8Array(digest))),
+  );
+
+const parseUtcTimestampMs = (raw: string): number | undefined => {
+  if (!UTC_ISO_PATTERN.test(raw)) return undefined;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : undefined;
+};
+
+const makeDpopKeyPairHandle = Effect.fn("NativeChatTransport.makeDpopKeyPairHandle")(function* (
+  signingKey: CryptoKey,
+  privateJwk: PersistedDpopJwk,
+) {
+  const publicJwk: DpopPublicJwk = {
+    kty: privateJwk.kty,
+    crv: privateJwk.crv,
+    x: privateJwk.x,
+    y: privateJwk.y,
+  };
+  const thumbprintJson = encodeThumbprintInput({
+    crv: publicJwk.crv,
+    kty: publicJwk.kty,
+    x: publicJwk.x,
+    y: publicJwk.y,
+  });
+  if (Option.isNone(thumbprintJson)) {
+    return yield* new NativeChatTransportError({
+      reason: "invalid-response",
+      detail: "failed to encode DPoP JWK thumbprint",
+    });
+  }
+  const thumbprint = yield* sha256Base64Url(thumbprintJson.value);
+  const encodedPrivate = encodePersistedDpopJwk(privateJwk);
+  if (Option.isNone(encodedPrivate)) {
+    return yield* new NativeChatTransportError({
+      reason: "invalid-response",
+      detail: "failed to encode DPoP private key",
+    });
+  }
+  // Keep raw private JWK bytes in a zeroable buffer so destroy() wipes the secret material.
+  const privateBytes = new TextEncoder().encode(encodedPrivate.value);
+  let activeKey: CryptoKey | undefined = signingKey;
+  let destroyed = false;
+
+  const signProof = Effect.fn("NativeChatTransport.signProof")(function* (
+    request: DpopProofRequest,
+  ) {
+    if (destroyed || activeKey === undefined) {
+      return yield* new NativeChatTransportError({ reason: "key-destroyed" });
+    }
+    const headerJson = encodeDpopHeader({ typ: "dpop+jwt", alg: "ES256", jwk: publicJwk });
+    const ath =
+      request.accessToken === undefined
+        ? undefined
+        : yield* sha256Base64Url(Redacted.value(request.accessToken));
+    const payloadJson = encodeDpopPayload({
+      jti: randomBase64Url(16),
+      htm: request.method.toUpperCase(),
+      htu: redactUrl(request.url),
+      iat: Math.floor(request.nowMs / 1000),
+      ...(ath === undefined ? {} : { ath }),
+    });
+    if (Option.isNone(headerJson) || Option.isNone(payloadJson)) {
+      return yield* new NativeChatTransportError({
+        reason: "invalid-response",
+        detail: "failed to encode DPoP proof",
+      });
+    }
+    const signingInput = `${Base64Url.encode(headerJson.value)}.${Base64Url.encode(payloadJson.value)}`;
+    const key = activeKey;
+    const signature = yield* Effect.tryPromise({
+      try: () =>
+        crypto.subtle.sign(
+          { name: "ECDSA", hash: "SHA-256" },
+          key,
+          new TextEncoder().encode(signingInput),
+        ),
+      catch: () => new NativeChatTransportError({ reason: "key-destroyed" }),
+    });
+    return `${signingInput}.${Base64Url.encode(new Uint8Array(signature))}`;
+  });
+
+  const exportPrivateJwk = Effect.fn("NativeChatTransport.exportPrivateJwk")(function* () {
+    if (destroyed) return yield* new NativeChatTransportError({ reason: "key-destroyed" });
+    const decoded = decodePersistedDpopJwk(new TextDecoder().decode(privateBytes));
+    if (Option.isNone(decoded)) {
+      return yield* new NativeChatTransportError({ reason: "key-destroyed" });
+    }
+    return decoded.value;
+  });
+
+  return {
+    thumbprint,
+    publicJwk,
+    signProof,
+    exportPrivateJwk,
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      activeKey = undefined;
+      privateBytes.fill(0);
+    },
+    isDestroyed: () => destroyed,
+  } satisfies DpopKeyPair;
+});
+
+export const generateDpopKeyPair = Effect.fn("NativeChatTransport.generateDpopKeyPair")(
+  function* () {
+    const generated = yield* Effect.tryPromise({
+      try: async () => {
+        const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+          "sign",
+          "verify",
+        ]);
+        const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+        return { privateKey: pair.privateKey, jwk };
+      },
+      catch: () =>
+        new NativeChatTransportError({
+          reason: "invalid-response",
+          detail: "failed to generate ES256 DPoP keypair",
+        }),
+    });
+    if (
+      generated.jwk.kty !== "EC" ||
+      generated.jwk.crv !== "P-256" ||
+      typeof generated.jwk.x !== "string" ||
+      typeof generated.jwk.y !== "string" ||
+      typeof generated.jwk.d !== "string"
+    ) {
+      return yield* new NativeChatTransportError({
+        reason: "invalid-response",
+        detail: "generated DPoP keypair has unexpected shape",
+      });
+    }
+    return yield* makeDpopKeyPairHandle(generated.privateKey, {
+      kty: "EC",
+      crv: "P-256",
+      x: generated.jwk.x,
+      y: generated.jwk.y,
+      d: generated.jwk.d,
+    });
+  },
+);
+
+export const importDpopKeyPair = Effect.fn("NativeChatTransport.importDpopKeyPair")(function* (
+  jwk: PersistedDpopJwk,
+) {
+  const signingKey = yield* Effect.tryPromise({
+    try: () =>
+      crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]),
+    catch: () =>
+      new NativeChatTransportError({
+        reason: "invalid-response",
+        detail: "failed to import persisted ES256 DPoP key",
+      }),
+  });
+  return yield* makeDpopKeyPairHandle(signingKey, jwk);
+});
+
+// Validates an explicit HTTPS t3code.*.lazurio.io origin with no credentials, port, path, query or
+// hash. Never constructs an origin from an arbitrary template.
+const parseChatOrigin = (
+  origin: string,
+): { readonly origin: string; readonly host: string } | undefined => {
+  const url = URL.parse(origin);
+  if (
+    url === null ||
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.port !== "" ||
+    url.origin !== origin
+  ) {
+    return undefined;
+  }
+  const host = url.hostname.toLowerCase();
+  if (host.endsWith(".") || !host.startsWith("t3code.") || !host.endsWith(".lazurio.io")) {
+    return undefined;
+  }
+  const labels = host.split(".");
+  if (labels.length < 4 || !labels.every((label) => DNS_LABEL_PATTERN.test(label))) {
+    return undefined;
+  }
+  return { origin: `https://${host}`, host };
+};
+
+const isLoopbackProxy = (proxy: ProxyEndpoint): boolean =>
+  (proxy.host === "127.0.0.1" || proxy.host === "::1") &&
+  Number.isInteger(proxy.port) &&
+  proxy.port >= 1 &&
+  proxy.port <= 65535;
+
+export const validateEnvironmentTarget = Effect.fn("NativeChatTransport.validateEnvironmentTarget")(
+  function* (
+    target: EnvironmentChatTarget,
+    proxyFor: (host: string) => Option.Option<ProxyEndpoint>,
+  ) {
+    if (!ENVIRONMENT_ID_PATTERN.test(target.environmentId)) {
+      return yield* new NativeChatTransportError({
+        reason: "invalid-target",
+        detail: "environmentId is not a valid identifier",
+      });
+    }
+    const chat = parseChatOrigin(target.chatOrigin);
+    if (chat === undefined) {
+      return yield* new NativeChatTransportError({
+        reason: "invalid-target",
+        url: redactUrl(target.chatOrigin),
+        detail: "chatOrigin must be an explicit HTTPS t3code.*.lazurio.io origin",
+      });
+    }
+    const proxy = proxyFor(chat.host);
+    if (Option.isNone(proxy)) {
+      return yield* new NativeChatTransportError({
+        reason: "no-tailnet-proxy",
+        url: chat.origin,
+      });
+    }
+    if (!isLoopbackProxy(proxy.value)) {
+      return yield* new NativeChatTransportError({
+        reason: "proxy-unavailable",
+        url: chat.origin,
+        detail: "tailnet proxy endpoint must be loopback",
+      });
+    }
+    return {
+      environmentId: target.environmentId,
+      chatOrigin: chat.origin,
+      chatHost: chat.host,
+    } satisfies ValidatedEnvironmentTarget;
+  },
+);
+
+const proxyAuthorizationHeader = (proxy: ProxyEndpoint): string =>
+  `Basic ${Buffer.from(`${proxy.username}:${proxy.password}`, "utf8").toString("base64")}`;
+
+// Opens a raw TCP connection strictly to the loopback helper proxy and establishes an HTTP
+// CONNECT tunnel to `<targetHost>:443` with per-start Basic credentials. Zero OS DNS for target.
+const openConnectTunnel = (
+  proxy: ProxyEndpoint,
+  targetHost: string,
+  targetPort: number,
+  redactedUrl: string,
+  timeout: Duration.Duration,
+): Effect.Effect<NodeNet.Socket, NativeChatTransportError> =>
+  Effect.callback<NodeNet.Socket, NativeChatTransportError>((resume) => {
+    let settled = false;
+    const socket = NodeNet.connect({ host: proxy.host, port: proxy.port });
+    let headerBuffer: Buffer = Buffer.alloc(0);
+
+    const fail = (error: NativeChatTransportError) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resume(Effect.fail(error));
+    };
+
+    const onError = (cause: Error) => {
+      fail(
+        new NativeChatTransportError({
+          reason: "proxy-unavailable",
+          url: redactedUrl,
+          detail: cause.message,
+        }),
+      );
+    };
+
+    const onClose = () => {
+      fail(
+        new NativeChatTransportError({
+          reason: "proxy-unavailable",
+          url: redactedUrl,
+          detail: "proxy closed before CONNECT completed",
+        }),
+      );
+    };
+
+    const onData = (chunk: Buffer) => {
+      headerBuffer = Buffer.concat([headerBuffer, chunk]);
+      const headerEnd = headerBuffer.indexOf("\r\n\r\n");
+      if (headerEnd === -1) {
+        if (headerBuffer.length > MAX_CONNECT_HEADER_BYTES) {
+          fail(
+            new NativeChatTransportError({
+              reason: "proxy-connect-failed",
+              url: redactedUrl,
+              detail: "CONNECT response headers exceeded limit",
+            }),
+          );
+        }
+        return;
+      }
+      const headerText = headerBuffer.subarray(0, headerEnd).toString("latin1");
+      const leftover = headerBuffer.subarray(headerEnd + 4);
+      const statusLine = headerText.split("\r\n")[0] ?? "";
+      const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})\b/u.exec(statusLine);
+      const statusCode = statusMatch === null ? 0 : Number(statusMatch[1]);
+      if (statusCode === 407) {
+        fail(
+          new NativeChatTransportError({
+            reason: "proxy-auth-failed",
+            status: 407,
+            url: redactedUrl,
+          }),
+        );
+        return;
+      }
+      if (statusCode !== 200) {
+        fail(
+          new NativeChatTransportError({
+            reason: "proxy-connect-failed",
+            status: statusCode,
+            url: redactedUrl,
+          }),
+        );
+        return;
+      }
+      settled = true;
+      socket.off("data", onData);
+      socket.off("error", onError);
+      socket.off("close", onClose);
+      if (leftover.length > 0) socket.unshift(leftover);
+      resume(Effect.succeed(socket));
+    };
+
+    socket.on("error", onError);
+    socket.on("close", onClose);
+    socket.on("data", onData);
+    socket.once("connect", () => {
+      const authority = `${targetHost}:${targetPort}`;
+      const connectRequest = [
+        `CONNECT ${authority} HTTP/1.1`,
+        `Host: ${authority}`,
+        `Proxy-Authorization: ${proxyAuthorizationHeader(proxy)}`,
+        "Proxy-Connection: Keep-Alive",
+        "",
+        "",
+      ].join("\r\n");
+      socket.write(connectRequest);
+    });
+
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true;
+        socket.destroy();
+      }
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () =>
+        Effect.fail(
+          new NativeChatTransportError({
+            reason: "timeout",
+            url: redactedUrl,
+            detail: "proxy CONNECT timed out",
+          }),
+        ),
+    }),
+  );
+
+// Upgrades a CONNECT-tunneled socket to TLS with strict hostname verification ON.
+const upgradeTlsOverTunnel = (
+  socket: NodeNet.Socket,
+  targetHost: string,
+  redactedUrl: string,
+  tlsCa: string | ReadonlyArray<string> | undefined,
+  timeout: Duration.Duration,
+): Effect.Effect<NodeTls.TLSSocket, NativeChatTransportError> =>
+  Effect.callback<NodeTls.TLSSocket, NativeChatTransportError>((resume) => {
+    let settled = false;
+    const tlsSocket = NodeTls.connect({
+      socket,
+      servername: targetHost,
+      rejectUnauthorized: true,
+      ...(tlsCa === undefined ? {} : { ca: typeof tlsCa === "string" ? tlsCa : [...tlsCa] }),
+    });
+
+    const fail = (detail: string) => {
+      if (settled) return;
+      settled = true;
+      tlsSocket.destroy();
+      resume(
+        Effect.fail(
+          new NativeChatTransportError({
+            reason: "tls-failed",
+            url: redactedUrl,
+            detail,
+          }),
+        ),
+      );
+    };
+
+    const onError = (cause: Error) => fail(cause.message);
+    const onClose = () => fail("TLS connection closed during handshake");
+
+    tlsSocket.once("error", onError);
+    tlsSocket.once("close", onClose);
+    tlsSocket.once("secureConnect", () => {
+      if (!tlsSocket.authorized) {
+        fail(String(tlsSocket.authorizationError ?? "TLS certificate unauthorized"));
+        return;
+      }
+      settled = true;
+      tlsSocket.off("error", onError);
+      tlsSocket.off("close", onClose);
+      resume(Effect.succeed(tlsSocket));
+    });
+
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true;
+        tlsSocket.destroy();
+      }
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () => {
+        socket.destroy();
+        return Effect.fail(
+          new NativeChatTransportError({
+            reason: "timeout",
+            url: redactedUrl,
+            detail: "TLS handshake timed out",
+          }),
+        );
+      },
+    }),
+  );
+
+const openProxiedTlsSocket = Effect.fn("NativeChatTransport.openProxiedTlsSocket")(function* (
+  proxyFor: (host: string) => Option.Option<ProxyEndpoint>,
+  targetHost: string,
+  redactedUrl: string,
+  tlsCa: string | ReadonlyArray<string> | undefined,
+  timeout: Duration.Duration,
+) {
+  const proxy = proxyFor(targetHost);
+  if (Option.isNone(proxy)) {
+    return yield* new NativeChatTransportError({
+      reason: "no-tailnet-proxy",
+      url: redactedUrl,
+    });
+  }
+  if (!isLoopbackProxy(proxy.value)) {
+    return yield* new NativeChatTransportError({
+      reason: "proxy-unavailable",
+      url: redactedUrl,
+      detail: "tailnet proxy endpoint must be loopback",
+    });
+  }
+  const tunnel = yield* openConnectTunnel(proxy.value, targetHost, 443, redactedUrl, timeout);
+  return yield* upgradeTlsOverTunnel(tunnel, targetHost, redactedUrl, tlsCa, timeout);
+});
+
+interface ProxiedHttpResponse {
+  readonly status: number;
+  readonly body: string;
+}
+
+const sanitizeOutgoingHeaders = (
+  headers: Readonly<Record<string, string>>,
+  forbidOrigin: boolean,
+): Record<string, string> => {
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === "cookie") continue;
+    if (forbidOrigin && lower === "origin") continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+};
+
+const oneShotAgent = (tlsSocket: NodeTls.TLSSocket): NodeHttp.Agent => {
+  const agent = new NodeHttp.Agent({ keepAlive: false, maxSockets: 1 });
+  agent.createConnection = () => tlsSocket;
+  return agent;
+};
+
+const requestOverProxiedTls = Effect.fn("NativeChatTransport.requestOverProxiedTls")(
+  function* (options: {
+    readonly proxyFor: (host: string) => Option.Option<ProxyEndpoint>;
+    readonly host: string;
+    readonly path: string;
+    readonly method: "POST" | "GET";
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body?: string;
+    readonly forbidOrigin: boolean;
+    readonly tlsCa: string | ReadonlyArray<string> | undefined;
+    readonly timeout: Duration.Duration;
+  }) {
+    const redactedUrl = redactUrl(`https://${options.host}${options.path}`);
+    const tlsSocket = yield* openProxiedTlsSocket(
+      options.proxyFor,
+      options.host,
+      redactedUrl,
+      options.tlsCa,
+      options.timeout,
+    );
+    const sanitizedHeaders = sanitizeOutgoingHeaders(options.headers, options.forbidOrigin);
+    const bodyBytes = options.body === undefined ? undefined : Buffer.from(options.body, "utf8");
+    const requestHeaders: Record<string, string> = {
+      Host: options.host,
+      Accept: "application/json",
+      Connection: "close",
+      ...sanitizedHeaders,
+      ...(bodyBytes === undefined ? {} : { "Content-Length": String(bodyBytes.length) }),
+    };
+
+    return yield* Effect.callback<ProxiedHttpResponse, NativeChatTransportError>((resume) => {
+      let settled = false;
+      const agent = oneShotAgent(tlsSocket);
+      const finish = (outcome: Effect.Effect<ProxiedHttpResponse, NativeChatTransportError>) => {
+        if (settled) return;
+        settled = true;
+        agent.destroy();
+        tlsSocket.destroy();
+        resume(outcome);
+      };
+
+      const request = NodeHttp.request(
+        {
+          host: options.host,
+          port: 443,
+          method: options.method,
+          path: options.path,
+          headers: requestHeaders,
+          agent,
+        },
+        (response) => {
+          const status = response.statusCode ?? 0;
+          // Redirects are a hard protocol error and are never followed.
+          if (status >= 300 && status < 400) {
+            response.resume();
+            finish(
+              Effect.fail(
+                new NativeChatTransportError({
+                  reason: "redirect-refused",
+                  status,
+                  url: redactedUrl,
+                }),
+              ),
+            );
+            return;
+          }
+          const chunks: Array<Buffer> = [];
+          let totalBytes = 0;
+          response.on("data", (chunk: Buffer) => {
+            totalBytes += chunk.length;
+            if (totalBytes > MAX_HTTP_BODY_BYTES) {
+              response.destroy();
+              finish(
+                Effect.fail(
+                  new NativeChatTransportError({
+                    reason: "invalid-response",
+                    status,
+                    url: redactedUrl,
+                    detail: "response body exceeded limit",
+                  }),
+                ),
+              );
+              return;
+            }
+            chunks.push(chunk);
+          });
+          response.on("end", () => {
+            finish(
+              Effect.succeed({
+                status,
+                body: Buffer.concat(chunks).toString("utf8"),
+              }),
+            );
+          });
+          response.on("error", (cause: Error) => {
+            finish(
+              Effect.fail(
+                new NativeChatTransportError({
+                  reason: "proxy-unavailable",
+                  url: redactedUrl,
+                  detail: cause.message,
+                }),
+              ),
+            );
+          });
+        },
+      );
+
+      request.on("error", (cause: Error) => {
+        finish(
+          Effect.fail(
+            new NativeChatTransportError({
+              reason: "proxy-unavailable",
+              url: redactedUrl,
+              detail: cause.message,
+            }),
+          ),
+        );
+      });
+
+      if (bodyBytes !== undefined) request.write(bodyBytes);
+      request.end();
+
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true;
+          request.destroy();
+          agent.destroy();
+          tlsSocket.destroy();
+        }
+      });
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: options.timeout,
+        orElse: () => {
+          tlsSocket.destroy();
+          return Effect.fail(
+            new NativeChatTransportError({
+              reason: "timeout",
+              url: redactedUrl,
+              detail: "HTTP request timed out",
+            }),
+          );
+        },
+      }),
+    );
+  },
+);
+
+// RFC 6455 masked client frame encoder.
+const encodeClientFrame = (opcode: number, payload: Uint8Array): Buffer => {
+  const mask = crypto.getRandomValues(new Uint8Array(4));
+  const length = payload.length;
+  let headerLength = 2;
+  if (length >= 126 && length <= 0xffff) headerLength += 2;
+  else if (length > 0xffff) headerLength += 8;
+  const frame = Buffer.alloc(headerLength + 4 + length);
+  frame[0] = 0x80 | (opcode & 0x0f);
+  if (length < 126) {
+    frame[1] = 0x80 | length;
+  } else if (length <= 0xffff) {
+    frame[1] = 0x80 | 126;
+    frame.writeUInt16BE(length, 2);
+  } else {
+    frame[1] = 0x80 | 127;
+    frame.writeBigUInt64BE(BigInt(length), 2);
+  }
+  frame.set(mask, headerLength);
+  const payloadOffset = headerLength + 4;
+  for (let index = 0; index < length; index += 1) {
+    frame[payloadOffset + index] = (payload[index] ?? 0) ^ (mask[index % 4] ?? 0);
+  }
+  return frame;
+};
+
+const encodeClosePayload = (code: number, reason: string): Uint8Array => {
+  const reasonBytes = Buffer.from(reason, "utf8");
+  const payload = Buffer.alloc(2 + reasonBytes.length);
+  payload.writeUInt16BE(code, 0);
+  reasonBytes.copy(payload, 2);
+  return payload;
+};
+
+const parseClosePayload = (payload: Buffer): NativeChatWebSocketClose => {
+  if (payload.length < 2) return { code: 1005, reason: "" };
+  return {
+    code: payload.readUInt16BE(0),
+    reason: payload.subarray(2).toString("utf8"),
+  };
+};
+
+// Opens a Chat WebSocket strictly through the helper CONNECT+TLS tunnel.
+const openProxiedWebSocket = Effect.fn("NativeChatTransport.openProxiedWebSocket")(
+  function* (options: {
+    readonly proxyFor: (host: string) => Option.Option<ProxyEndpoint>;
+    readonly host: string;
+    readonly pathWithQuery: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly tlsCa: string | ReadonlyArray<string> | undefined;
+    readonly timeout: Duration.Duration;
+  }) {
+    const redactedUrl = redactUrl(`wss://${options.host}${options.pathWithQuery}`);
+    const tlsSocket = yield* openProxiedTlsSocket(
+      options.proxyFor,
+      options.host,
+      redactedUrl,
+      options.tlsCa,
+      options.timeout,
+    );
+    const wsKey = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
+    const expectedAccept = NodeCrypto.createHash("sha1")
+      .update(`${wsKey}${WS_GUID}`)
+      .digest("base64");
+
+    const upgraded = yield* Effect.callback<
+      { readonly socket: NodeNet.Socket; readonly head: Buffer },
+      NativeChatTransportError
+    >((resume) => {
+      let settled = false;
+      const agent = oneShotAgent(tlsSocket);
+      const fail = (error: NativeChatTransportError) => {
+        if (settled) return;
+        settled = true;
+        agent.destroy();
+        tlsSocket.destroy();
+        resume(Effect.fail(error));
+      };
+
+      const request = NodeHttp.request({
+        host: options.host,
+        port: 443,
+        method: "GET",
+        path: options.pathWithQuery,
+        agent,
+        headers: {
+          Host: options.host,
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Key": wsKey,
+          "Sec-WebSocket-Version": "13",
+          ...sanitizeOutgoingHeaders(options.headers, true),
+        },
+      });
+
+      request.on("upgrade", (response, socket, head) => {
+        if (response.statusCode !== 101) {
+          socket.destroy();
+          fail(
+            new NativeChatTransportError({
+              reason: "websocket-upgrade-refused",
+              status: response.statusCode ?? 0,
+              url: redactedUrl,
+            }),
+          );
+          return;
+        }
+        const accept = response.headers["sec-websocket-accept"];
+        if (accept !== expectedAccept) {
+          socket.destroy();
+          fail(
+            new NativeChatTransportError({
+              reason: "websocket-protocol",
+              url: redactedUrl,
+              detail: "invalid Sec-WebSocket-Accept header",
+            }),
+          );
+          return;
+        }
+        settled = true;
+        resume(Effect.succeed({ socket, head }));
+      });
+
+      request.on("response", (response) => {
+        const status = response.statusCode ?? 0;
+        response.resume();
+        if (status >= 300 && status < 400) {
+          fail(
+            new NativeChatTransportError({
+              reason: "redirect-refused",
+              status,
+              url: redactedUrl,
+            }),
+          );
+          return;
+        }
+        fail(
+          new NativeChatTransportError({
+            reason: "websocket-upgrade-refused",
+            status,
+            url: redactedUrl,
+          }),
+        );
+      });
+
+      request.on("error", (cause: Error) => {
+        fail(
+          new NativeChatTransportError({
+            reason: "proxy-unavailable",
+            url: redactedUrl,
+            detail: cause.message,
+          }),
+        );
+      });
+
+      request.end();
+
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true;
+          request.destroy();
+          agent.destroy();
+          tlsSocket.destroy();
+        }
+      });
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: options.timeout,
+        orElse: () => {
+          tlsSocket.destroy();
+          return Effect.fail(
+            new NativeChatTransportError({
+              reason: "timeout",
+              url: redactedUrl,
+              detail: "WebSocket upgrade timed out",
+            }),
+          );
+        },
+      }),
+    );
+
+    const inbox = yield* Queue.unbounded<string, Cause.Done>();
+    const closedDeferred = yield* Deferred.make<NativeChatWebSocketClose>();
+    const socket = upgraded.socket;
+    let closed = false;
+    let closeSent = false;
+    let buffer: Buffer = upgraded.head.length > 0 ? Buffer.from(upgraded.head) : Buffer.alloc(0);
+    let fragmentedChunks: Array<Buffer> = [];
+    let fragmentedBytes = 0;
+    let fragmentedOpcode: number | undefined;
+
+    const finalizeClose = (info: NativeChatWebSocketClose) => {
+      if (closed) return;
+      closed = true;
+      Deferred.doneUnsafe(closedDeferred, Effect.succeed(info));
+      Queue.endUnsafe(inbox);
+      if (!socket.destroyed) socket.destroy();
+    };
+
+    const sendCloseAndFinalize = (code: number, reason: string) => {
+      if (!closeSent && !socket.destroyed) {
+        closeSent = true;
+        socket.write(encodeClientFrame(0x8, encodeClosePayload(code, "")));
+      }
+      finalizeClose({ code, reason });
+    };
+
+    const processBuffer = () => {
+      while (buffer.length >= 2) {
+        if (closed) return;
+        const first = buffer[0] ?? 0;
+        const second = buffer[1] ?? 0;
+        const fin = (first & 0x80) !== 0;
+        const opcode = first & 0x0f;
+        const masked = (second & 0x80) !== 0;
+        if (masked) {
+          sendCloseAndFinalize(1002, "protocol error: masked server frame");
+          return;
+        }
+        let length = second & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buffer.length < 4) return;
+          length = buffer.readUInt16BE(2);
+          offset = 4;
+        } else if (length === 127) {
+          if (buffer.length < 10) return;
+          const bigLength = buffer.readBigUInt64BE(2);
+          if (bigLength > BigInt(MAX_HTTP_BODY_BYTES)) {
+            sendCloseAndFinalize(1009, "frame too large");
+            return;
+          }
+          length = Number(bigLength);
+          offset = 10;
+        }
+        if (length > MAX_HTTP_BODY_BYTES) {
+          sendCloseAndFinalize(1009, "frame too large");
+          return;
+        }
+        if (buffer.length < offset + length) return;
+        const payload = buffer.subarray(offset, offset + length);
+        buffer = buffer.subarray(offset + length);
+
+        if (opcode === 0x8) {
+          const info = parseClosePayload(payload);
+          sendCloseAndFinalize(info.code, info.reason);
+          return;
+        }
+        if (opcode === 0x9) {
+          if (!socket.destroyed) socket.write(encodeClientFrame(0xa, payload));
+          continue;
+        }
+        if (opcode === 0xa) continue;
+        if (opcode === 0x1 || opcode === 0x2) {
+          if (fragmentedOpcode !== undefined) {
+            sendCloseAndFinalize(1002, "protocol error: interleaved data frame");
+            return;
+          }
+          if (fin) {
+            if (opcode === 0x1) Queue.offerUnsafe(inbox, payload.toString("utf8"));
+          } else {
+            fragmentedOpcode = opcode;
+            fragmentedChunks = [Buffer.from(payload)];
+            fragmentedBytes = payload.length;
+          }
+          continue;
+        }
+        if (opcode === 0x0) {
+          if (fragmentedOpcode === undefined) {
+            sendCloseAndFinalize(1002, "protocol error: unexpected continuation frame");
+            return;
+          }
+          fragmentedBytes += payload.length;
+          if (fragmentedBytes > MAX_HTTP_BODY_BYTES) {
+            sendCloseAndFinalize(1009, "fragmented message too large");
+            return;
+          }
+          fragmentedChunks.push(Buffer.from(payload));
+          if (fin) {
+            const assembled = Buffer.concat(fragmentedChunks);
+            const messageOpcode = fragmentedOpcode;
+            fragmentedOpcode = undefined;
+            fragmentedChunks = [];
+            fragmentedBytes = 0;
+            if (messageOpcode === 0x1) Queue.offerUnsafe(inbox, assembled.toString("utf8"));
+          }
+          continue;
+        }
+        sendCloseAndFinalize(1002, "protocol error: unsupported opcode");
+        return;
+      }
+    };
+
+    socket.on("data", (chunk: Buffer) => {
+      buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
+      processBuffer();
+    });
+    socket.on("close", () => finalizeClose({ code: 1006, reason: "connection closed" }));
+    socket.on("error", () => finalizeClose({ code: 1006, reason: "socket error" }));
+    if (buffer.length > 0) processBuffer();
+
+    const send = Effect.fn("NativeChatTransport.wsSend")(function* (payload: string) {
+      if (closed || socket.destroyed) {
+        return yield* new NativeChatTransportError({
+          reason: "websocket-closed",
+          url: redactedUrl,
+        });
+      }
+      const frame = encodeClientFrame(0x1, Buffer.from(payload, "utf8"));
+      yield* Effect.callback<void, NativeChatTransportError>((resume) => {
+        socket.write(frame, (cause) => {
+          if (cause !== undefined && cause !== null) {
+            resume(
+              Effect.fail(
+                new NativeChatTransportError({
+                  reason: "websocket-closed",
+                  url: redactedUrl,
+                  detail: cause.message,
+                }),
+              ),
+            );
+            return;
+          }
+          resume(Effect.void);
+        });
+      });
+    });
+
+    const close = (code = 1000, reason = "") =>
+      Effect.sync(() => {
+        if (closed) return;
+        sendCloseAndFinalize(code, reason);
+      });
+
+    return {
+      redactedUrl,
+      send,
+      messages: Stream.fromQueue(inbox),
+      close,
+      awaitClose: Deferred.await(closedDeferred),
+    } satisfies NativeChatWebSocket;
+  },
+);
+
+export interface NativeChatTransportOptions {
+  // Resolves the active tailnet helper's loopback proxy endpoint for a host.
+  readonly proxyFor: (host: string) => Option.Option<ProxyEndpoint>;
+  // Hermetic TLS tests only: trusted test CA PEM. TLS verification stays strictly enabled.
+  readonly tlsCa?: string | ReadonlyArray<string>;
+  readonly requestTimeout?: Duration.Input;
+  readonly nowMs?: Effect.Effect<number>;
+}
+
+export interface NativeChatTransportShape {
+  readonly pair: (
+    target: EnvironmentChatTarget,
+    pairingToken: Redacted.Redacted<string>,
+  ) => Effect.Effect<PairingCredential, NativeChatTransportError>;
+  readonly exchangeBootstrap: (
+    target: EnvironmentChatTarget,
+    pairing: PairingCredential,
+    dpopKeyPair: DpopKeyPair,
+    clientMetadata?: ClientExchangeMetadata,
+  ) => Effect.Effect<DpopAccessGrant, NativeChatTransportError>;
+  readonly revokeClientSession: (
+    target: EnvironmentChatTarget,
+    sessionId: string,
+    dpopKeyPair: DpopKeyPair,
+    accessToken: Redacted.Redacted<string>,
+  ) => Effect.Effect<boolean, NativeChatTransportError>;
+  readonly issueWebSocketTicket: (
+    target: EnvironmentChatTarget,
+    accessToken: Redacted.Redacted<string>,
+    dpopKeyPair: DpopKeyPair,
+  ) => Effect.Effect<WebSocketTicket, NativeChatTransportError>;
+  readonly connectWebSocket: (
+    target: EnvironmentChatTarget,
+    ticket: WebSocketTicket,
+    dpopKeyPair: DpopKeyPair,
+  ) => Effect.Effect<NativeChatWebSocket, NativeChatTransportError>;
+}
+
+export class NativeChatTransport extends Context.Service<
+  NativeChatTransport,
+  NativeChatTransportShape
+>()("@lazurio/app-desktop/main/NativeChatTransport") {}
+
+export const makeTransport = (options: NativeChatTransportOptions): NativeChatTransportShape => {
+  const timeout = Duration.fromInputUnsafe(options.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT);
+  const nowMs = options.nowMs ?? Clock.currentTimeMillis;
+
+  return {
+    pair: Effect.fn("NativeChatTransport.pair")(function* (
+      target: EnvironmentChatTarget,
+      pairingToken: Redacted.Redacted<string>,
+    ) {
+      const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
+      const url = `${validated.chatOrigin}${PAIRING_PATH}`;
+      const response = yield* requestOverProxiedTls({
+        proxyFor: options.proxyFor,
+        host: validated.chatHost,
+        path: PAIRING_PATH,
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${Redacted.value(pairingToken)}`,
+        },
+        forbidOrigin: true,
+        tlsCa: options.tlsCa,
+        timeout,
+      });
+      if (response.status !== 200) {
+        return yield* new NativeChatTransportError({
+          reason: "http-status",
+          status: response.status,
+          url,
+        });
+      }
+      const decoded = decodePairingAnswer(response.body);
+      if (Option.isNone(decoded)) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "pairing answer failed schema validation",
+        });
+      }
+      const value = decoded.value;
+      const currentMs = yield* nowMs;
+      const expiresAtMs = parseUtcTimestampMs(value.expiresAt);
+      const leaseExpiresAtMs = parseUtcTimestampMs(value.leaseExpiresAt);
+      const sessionExpiresAtMs = parseUtcTimestampMs(value.sessionExpiresAt);
+      if (
+        value.credential.trim() === "" ||
+        expiresAtMs === undefined ||
+        leaseExpiresAtMs === undefined ||
+        sessionExpiresAtMs === undefined ||
+        expiresAtMs <= currentMs ||
+        leaseExpiresAtMs <= currentMs ||
+        sessionExpiresAtMs <= currentMs ||
+        sessionExpiresAtMs - currentMs > MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS ||
+        leaseExpiresAtMs > sessionExpiresAtMs + CLOCK_SKEW_MS
+      ) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "pairing answer has invalid credential or unbounded expiry",
+        });
+      }
+      return {
+        environmentId: validated.environmentId,
+        chatOrigin: validated.chatOrigin,
+        credential: Redacted.make(value.credential, { label: "bootstrapCredential" }),
+        expiresAtMs,
+        leaseExpiresAtMs,
+        sessionExpiresAtMs,
+      } satisfies PairingCredential;
+    }),
+
+    exchangeBootstrap: Effect.fn("NativeChatTransport.exchangeBootstrap")(function* (
+      target: EnvironmentChatTarget,
+      pairing: PairingCredential,
+      dpopKeyPair: DpopKeyPair,
+      clientMetadata?: ClientExchangeMetadata,
+    ) {
+      const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
+      if (
+        pairing.environmentId !== validated.environmentId ||
+        pairing.chatOrigin !== validated.chatOrigin
+      ) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-target",
+          url: validated.chatOrigin,
+          detail: "pairing credential does not match requested Environment target",
+        });
+      }
+      const url = `${validated.chatOrigin}${TOKEN_EXCHANGE_PATH}`;
+      const dpopProof = yield* dpopKeyPair.signProof({
+        method: "POST",
+        url,
+        nowMs: yield* nowMs,
+      });
+      const form = new URLSearchParams({
+        grant_type: TOKEN_EXCHANGE_GRANT_TYPE,
+        subject_token: Redacted.value(pairing.credential),
+        subject_token_type: BOOTSTRAP_TOKEN_TYPE,
+        requested_token_type: ACCESS_TOKEN_TYPE,
+      });
+      if (clientMetadata?.label !== undefined && clientMetadata.label.trim() !== "") {
+        form.set("client_label", clientMetadata.label.trim());
+      }
+      if (clientMetadata?.deviceType !== undefined) {
+        form.set("client_device_type", clientMetadata.deviceType);
+      }
+      if (clientMetadata?.os !== undefined && clientMetadata.os.trim() !== "") {
+        form.set("client_os", clientMetadata.os.trim());
+      }
+      const response = yield* requestOverProxiedTls({
+        proxyFor: options.proxyFor,
+        host: validated.chatHost,
+        path: TOKEN_EXCHANGE_PATH,
+        method: "POST",
+        headers: {
+          DPoP: dpopProof,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: form.toString(),
+        forbidOrigin: true,
+        tlsCa: options.tlsCa,
+        timeout,
+      });
+      if (response.status !== 200) {
+        return yield* new NativeChatTransportError({
+          reason: "http-status",
+          status: response.status,
+          url,
+        });
+      }
+      const decoded = decodeDpopTokenExchangeResponse(response.body);
+      if (Option.isNone(decoded)) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "DPoP token exchange response failed schema validation",
+        });
+      }
+      const grant = decoded.value;
+      const currentMs = yield* nowMs;
+      if (
+        grant.access_token.trim() === "" ||
+        !Number.isFinite(grant.expires_in) ||
+        !(grant.expires_in > 0) ||
+        grant.expires_in * 1000 > MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS
+      ) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "DPoP token exchange grant has invalid token or unbounded expiry",
+        });
+      }
+      const accessTokenExpiresAtMs = Math.min(
+        currentMs + Math.floor(grant.expires_in * 1000),
+        pairing.sessionExpiresAtMs,
+      );
+      return {
+        accessToken: Redacted.make(grant.access_token, { label: "chatAccessToken" }),
+        accessTokenExpiresAtMs,
+        scope: grant.scope,
+      } satisfies DpopAccessGrant;
+    }),
+
+    revokeClientSession: Effect.fn("NativeChatTransport.revokeClientSession")(function* (
+      target: EnvironmentChatTarget,
+      sessionId: string,
+      dpopKeyPair: DpopKeyPair,
+      accessToken: Redacted.Redacted<string>,
+    ) {
+      const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
+      if (sessionId.trim() === "") {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-target",
+          url: `${validated.chatOrigin}${CLIENT_REVOKE_PATH}`,
+          detail: "sessionId must be non-empty",
+        });
+      }
+      const url = `${validated.chatOrigin}${CLIENT_REVOKE_PATH}`;
+      const dpopProof = yield* dpopKeyPair.signProof({
+        method: "POST",
+        url,
+        nowMs: yield* nowMs,
+        accessToken,
+      });
+      const body = encodeRevokeClientRequestBody({ sessionId });
+      if (Option.isNone(body)) {
+        return yield* new NativeChatTransportError({ reason: "invalid-target", url });
+      }
+      const response = yield* requestOverProxiedTls({
+        proxyFor: options.proxyFor,
+        host: validated.chatHost,
+        path: CLIENT_REVOKE_PATH,
+        method: "POST",
+        headers: {
+          Authorization: `DPoP ${Redacted.value(accessToken)}`,
+          DPoP: dpopProof,
+          "Content-Type": "application/json",
+        },
+        body: body.value,
+        forbidOrigin: true,
+        tlsCa: options.tlsCa,
+        timeout,
+      });
+      if (response.status === 404) return false;
+      if (response.status !== 200) {
+        return yield* new NativeChatTransportError({
+          reason: "http-status",
+          status: response.status,
+          url,
+        });
+      }
+      const decoded = decodeRevokeClientResponse(response.body);
+      if (Option.isNone(decoded)) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "client session revocation response failed schema validation",
+        });
+      }
+      return decoded.value.revoked;
+    }),
+
+    issueWebSocketTicket: Effect.fn("NativeChatTransport.issueWebSocketTicket")(function* (
+      target: EnvironmentChatTarget,
+      accessToken: Redacted.Redacted<string>,
+      dpopKeyPair: DpopKeyPair,
+    ) {
+      const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
+      const url = `${validated.chatOrigin}${WS_TICKET_RPC_PATH}`;
+      const dpopProof = yield* dpopKeyPair.signProof({
+        method: "POST",
+        url,
+        nowMs: yield* nowMs,
+        accessToken,
+      });
+      const response = yield* requestOverProxiedTls({
+        proxyFor: options.proxyFor,
+        host: validated.chatHost,
+        path: WS_TICKET_RPC_PATH,
+        method: "POST",
+        headers: {
+          Authorization: `DPoP ${Redacted.value(accessToken)}`,
+          DPoP: dpopProof,
+        },
+        forbidOrigin: true,
+        tlsCa: options.tlsCa,
+        timeout,
+      });
+      if (response.status !== 200) {
+        return yield* new NativeChatTransportError({
+          reason: "http-status",
+          status: response.status,
+          url,
+        });
+      }
+      const decoded = decodeWsTicketResponse(response.body);
+      if (Option.isNone(decoded)) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "WebSocket ticket response failed schema validation",
+        });
+      }
+      const expiresAtMs = parseUtcTimestampMs(decoded.value.expiresAt);
+      if (decoded.value.ticket.trim() === "" || expiresAtMs === undefined) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "WebSocket ticket or expiry is invalid",
+        });
+      }
+      if (expiresAtMs <= (yield* nowMs)) {
+        return yield* new NativeChatTransportError({
+          reason: "invalid-response",
+          url,
+          detail: "WebSocket ticket is already expired",
+        });
+      }
+      return {
+        ticket: Redacted.make(decoded.value.ticket, { label: "wsTicket" }),
+        expiresAtMs,
+      } satisfies WebSocketTicket;
+    }),
+
+    connectWebSocket: Effect.fn("NativeChatTransport.connectWebSocket")(function* (
+      target: EnvironmentChatTarget,
+      ticket: WebSocketTicket,
+      dpopKeyPair: DpopKeyPair,
+    ) {
+      const validated = yield* validateEnvironmentTarget(target, options.proxyFor);
+      const htu = `${validated.chatOrigin}${WS_PATH}`;
+      const dpopProof = yield* dpopKeyPair.signProof({
+        method: "GET",
+        url: htu,
+        nowMs: yield* nowMs,
+        accessToken: ticket.ticket,
+      });
+      const query = new URLSearchParams({
+        wsTicket: Redacted.value(ticket.ticket),
+        dpop: dpopProof,
+      });
+      const pathWithQuery = `${WS_PATH}?${query.toString()}`;
+      return yield* openProxiedWebSocket({
+        proxyFor: options.proxyFor,
+        host: validated.chatHost,
+        pathWithQuery,
+        headers: {
+          DPoP: dpopProof,
+        },
+        tlsCa: options.tlsCa,
+        timeout,
+      });
+    }),
+  };
+};
