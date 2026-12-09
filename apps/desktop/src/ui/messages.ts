@@ -44,6 +44,12 @@ export interface Text {
     readonly ownNetworks: string;
     // The sign-in button's words in a narrow window.
     readonly signInShort: string;
+    // Another account than the last one signed in (AuthClient.otherAccount), and what to do.
+    readonly otherAccount: string;
+    readonly otherAccountAction: string;
+    // The action in a narrow strip, where it stands for the state.
+    readonly otherAccountActionShort: string;
+    readonly otherAccountHelp: string;
     readonly copy: string;
     readonly copied: string;
     readonly copyFailed: string;
@@ -551,6 +557,11 @@ const cs: Text = {
     tryAgain: "Zkusit znovu",
     ownNetworks: "Přihlaste se účtem Lazurio, ať aplikace zná sítě vašich Organizací.",
     signInShort: "Přihlásit se",
+    otherAccount: "Přihlášen jiný účet než minule",
+    otherAccountAction: "Odhlásit a zkusit znovu",
+    otherAccountActionShort: "Odhlásit",
+    otherAccountHelp:
+      "Přihlášený účet: {name}. Když to není ten, kterým jste se chtěli přihlásit, odhlaste se a přihlaste se znovu.",
     copy: "Kopírovat adresu",
     copied: "Zkopírováno",
     copyFailed: "Kopírování selhalo",
@@ -1043,6 +1054,11 @@ const en: Text = {
     tryAgain: "Try again",
     ownNetworks: "Sign in with your Lazurio account so the app knows your Organizations' networks.",
     signInShort: "Sign in",
+    otherAccount: "Another account than last time",
+    otherAccountAction: "Sign out and try again",
+    otherAccountActionShort: "Sign out",
+    otherAccountHelp:
+      "Signed-in account: {name}. If it is not the one you meant to sign in with, sign out and sign in again.",
     copy: "Copy address",
     copied: "Copied",
     copyFailed: "Copy failed",

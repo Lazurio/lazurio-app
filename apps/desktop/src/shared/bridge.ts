@@ -285,6 +285,9 @@ export interface AppStatus {
   // No network of the Organization, and none joined in its place: a stable build with neither IT's
   // policy, the person's setting nor a list from their account, or an account whose list is empty.
   readonly networkMissing: boolean;
+  // After a sign-in of another account than the last one on this computer: its name, empty when
+  // unknown (AuthClient.otherAccount); absent otherwise.
+  readonly otherAccount?: string;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";

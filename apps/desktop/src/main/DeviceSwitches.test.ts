@@ -70,6 +70,7 @@ const fakeAuth = (initial: AuthState) =>
         yield* SubscriptionRef.set(state, "signedIn");
       }),
       signInElsewhere: Effect.die("no sign-in elsewhere here"),
+      otherAccount: Effect.succeedNone,
       networks: Effect.succeed([]),
       nativeChatPairingToken: Effect.fail(
         new NativeChatPairingAuthError({ reason: "scope-not-granted" }),

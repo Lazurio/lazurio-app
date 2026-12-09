@@ -31,11 +31,24 @@ export const byControlServerSentence = (names: ReadonlyArray<string>, words: Tex
 export const networkHelpOf = (
   status: Pick<
     AppStatus,
-    "tailnetSource" | "account" | "networksProblem" | "networksSkipped" | "tailnets"
+    | "tailnetSource"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "tailnets"
+    | "otherAccount"
   >,
   text: Text,
 ): { readonly message: string; readonly detail: string } => {
   const step = networkBarStep(status);
+  if (step === "other-account") {
+    const name =
+      status.otherAccount === undefined || status.otherAccount === "" ? "?" : status.otherAccount;
+    return {
+      message: text.networkBarSteps.otherAccount,
+      detail: text.networkBarSteps.otherAccountHelp.replace("{name}", name),
+    };
+  }
   if (step === "not-read" && status.networksProblem !== null) {
     return {
       message: notReadSentence(status.networksProblem, text),

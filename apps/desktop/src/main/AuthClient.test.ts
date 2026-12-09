@@ -157,7 +157,11 @@ interface FakeAuth {
     returnState: string | undefined;
     idTokenNonce: string | undefined;
     // The person's names the ID token carries, if any.
-    idTokenNames: { readonly name?: string; readonly preferred_username?: string };
+    idTokenNames: {
+      readonly name?: string;
+      readonly preferred_username?: string;
+      readonly sub?: string;
+    };
     // The ID token of a sign-in: a valid one, none, an expired one, one issued later than now,
     // or one whose authorized party is another client.
     idToken: "valid" | "missing" | "expired" | "issued-later" | "other-party";
@@ -586,6 +590,39 @@ const signInThroughBrowser = (client: AuthClientShape, opened: Queue.Queue<strin
     yield* Fiber.join(signingIn);
     return { address, page };
   });
+
+describe("AuthClient.otherAccount", () => {
+  it.effect("says once another account than the last one on this computer signed in", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lastAccount = (yield* Path.Path).join(
+          (yield* Path.Path).dirname(sessionPath),
+          "last-account",
+        );
+        const auth = yield* client();
+        // The first sign-in on this computer: nothing to compare with.
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        // Only a fingerprint of the account is kept, never its subject.
+        const kept = yield* fileSystem.readFileString(lastAccount);
+        assert.notInclude(kept, "person-1");
+        // The sign-out keeps it; another account's sign-in says so, with its name.
+        yield* auth.signOut;
+        assert.isTrue(yield* fileSystem.exists(lastAccount));
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // A sign-out ends it, and the same account again says nothing.
+        yield* auth.signOut;
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+      }),
+    ),
+  );
+});
 
 describe("AuthClient.signInElsewhere", () => {
   it.effect(

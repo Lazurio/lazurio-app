@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
-import { columnPage } from "./local-page.ts";
+import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
@@ -23,6 +23,8 @@ let app: ElectronApplication;
 const output: Array<string> = [];
 const directoryReads: Array<{ readonly scope: string; readonly aud: unknown }> = [];
 let signIns = 0;
+// The account the next sign-in brings.
+let subject = "e2e-person";
 
 const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const claimsOf = (token: string): Record<string, unknown> =>
@@ -40,7 +42,8 @@ const idToken = (nonce: string) =>
       iss: issuer,
       aud: "lazurio-app",
       azp: "lazurio-app",
-      sub: "e2e-person",
+      sub: subject,
+      name: subject === "e2e-person" ? "Bob Novák" : "Alena Dvořáková",
       nonce,
       iat: 1_600_000_000,
       exp: 4_102_444_800,
@@ -197,5 +200,60 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
       .waitFor({ state: "detached" });
     assert.strictEqual(signIns, 1);
     assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
+  });
+
+  it("says in the strip's label that another account than last time signed in, with its name", async () => {
+    const strip = await localPage(app, "view=tabs");
+    await strip.evaluate(() => window.lazurio.signOut());
+    subject = "e2e-person-2";
+    const shell = await columnPage(app);
+    const from = output.join("").length;
+    await shell.locator('[data-action="networks-sign-in-elsewhere"]').click();
+    const offeredNow = await new Promise<string>((resolve) => {
+      const check = () => {
+        const match = /lazurio-app-e2e sign-in-offered (\S+)/u.exec(output.join("").slice(from));
+        if (match?.[1] === undefined) return;
+        app.process().stdout?.off("data", check);
+        resolve(match[1]);
+      };
+      app.process().stdout?.on("data", check);
+      check();
+    });
+    // @effect-diagnostics-next-line globalFetch:off - The other browser, outside the app and Effect.
+    await fetch(offeredNow);
+    const label = strip.locator('[data-strip-label="network"][data-network-step="other-account"]');
+    await label.waitFor();
+    assert.match(await label.innerText(), /Another account than last time|jiný účet než minule/u);
+    await label.locator('[data-action="status-bubble"]').click();
+    const bubble = strip.locator('[data-bubble-item="network"]');
+    await bubble.waitFor();
+    assert.match(await bubble.innerText(), /Alena Dvořáková/u);
+    assert.strictEqual(await bubble.locator('[data-action="account-sign-in-again"]').count(), 1);
+    // The label stays whole inside the strip at narrow and normal widths, as network-sign-in checks,
+    // with the status column closed as a person has it.
+    await strip.keyboard.press("Escape");
+    await strip.evaluate(() => window.lazurio.setStatusPanel(false));
+    for (const width of [390, 600, 1280]) {
+      await app.evaluate(({ BaseWindow }, wanted) => {
+        const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+        main?.setSize(wanted, 800);
+      }, width);
+      await strip.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
+      const fit = await strip.evaluate(() => ({
+        height: document.querySelector(".tabs")?.scrollHeight ?? 0,
+        label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+        window: innerWidth,
+      }));
+      assert.isAtMost(fit.height, 40, `the strip at ${width} px`);
+      assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
+      const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
+      if (shots !== undefined && shots !== "") {
+        await strip.screenshot({ path: NodePath.join(shots, `other-account-${width}.png`) });
+      }
+    }
+    const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
+    if (shots !== undefined && shots !== "") {
+      await strip.screenshot({ path: NodePath.join(shots, "other-account-label.png") });
+    }
   });
 });

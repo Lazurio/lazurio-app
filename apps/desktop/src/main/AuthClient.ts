@@ -236,6 +236,9 @@ export interface AuthClientShape {
   // The signed-in person's name from the sign-in's ID token (`name`, else `preferred_username`),
   // when it carried one; none when signed out.
   readonly accountName: Effect.Effect<Option.Option<string>>;
+  // After a sign-in of another account than the last one on this computer: that account's name
+  // (empty when its ID token named none), for the strip's label; none otherwise and once signed out.
+  readonly otherAccount: Effect.Effect<Option.Option<string>>;
   // The current state, then every change.
   readonly changes: Stream.Stream<AuthState>;
   // One at a time, within its time limit; a sign-out or an interruption cancels it.
@@ -298,6 +301,7 @@ const IdTokenClaims = Schema.Struct({
   iat: Schema.Number,
   name: Schema.optional(Schema.String),
   preferred_username: Schema.optional(Schema.String),
+  sub: Schema.optional(Schema.String),
 });
 const decodeIdTokenClaims = Schema.decodeUnknownOption(Schema.fromJsonString(IdTokenClaims));
 
@@ -635,9 +639,32 @@ export const layer = (options: AuthClientOptions) =>
       );
 
       // Ends the session in memory and on disk. Callers hold the lock.
+      // The last account signed in on this computer, kept only as a fingerprint of its subject at
+      // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
+      const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
+      let otherAccount: Option.Option<string> = Option.none();
+      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
+        subject: string | undefined,
+        name: string | undefined,
+      ) {
+        if (subject === undefined || subject === "") return Option.none<string>();
+        const fingerprint = yield* s256(`${issuer}\n${subject}`);
+        const last = yield* fileSystem
+          .readFileString(lastAccountPath)
+          .pipe(Effect.option, Effect.map(Option.map((text) => text.trim())));
+        yield* fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
+          Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
+          Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
+        );
+        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint
+          ? Option.some(name ?? "")
+          : Option.none<string>();
+      });
+
       const endSession = Effect.gen(function* () {
         const ended = session;
         session = Option.none();
+        otherAccount = Option.none();
         const removed = yield* removeSession;
         if (Option.isSome(ended)) yield* SubscriptionRef.set(state, "signedOut");
         return { ended, removed };
@@ -792,7 +819,12 @@ export const layer = (options: AuthClientOptions) =>
           return yield* new SignInError({ reason: "nonce-mismatch" });
         }
         const name = claims.value.name ?? claims.value.preferred_username;
-        return { tokens: tokens.value, refreshToken: tokens.value.refresh_token, name };
+        return {
+          tokens: tokens.value,
+          refreshToken: tokens.value.refresh_token,
+          name,
+          subject: claims.value.sub,
+        };
       });
 
       let signingIn = false;
@@ -847,7 +879,7 @@ export const layer = (options: AuthClientOptions) =>
           return yield* new SignInError({ reason: "invalid-callback" });
         }
 
-        const { tokens, refreshToken, name } = yield* exchange(
+        const { tokens, refreshToken, name, subject } = yield* exchange(
           found,
           code,
           redirectUri,
@@ -868,6 +900,7 @@ export const layer = (options: AuthClientOptions) =>
               if (generation !== started) return yield* new SignInError({ reason: "cancelled" });
               session = Option.some(next);
               yield* saveSession(next);
+              otherAccount = yield* noteAccount(subject, next.name);
               yield* SubscriptionRef.set(state, "signedIn");
             }),
           ),
@@ -938,6 +971,7 @@ export const layer = (options: AuthClientOptions) =>
       return AuthClient.of({
         state: SubscriptionRef.get(state),
         sessionId: Effect.sync(() => Option.map(session, (current) => current.sessionId)),
+        otherAccount: Effect.sync(() => otherAccount),
         accountName: Effect.sync(() =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
         ),

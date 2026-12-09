@@ -46,6 +46,8 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
   const words = text.tabs.label;
   if (failed) return words.signInFailed;
   switch (step) {
+    case "other-account":
+      return text.networkBarSteps.otherAccount;
     case "sign-in":
     case "sign-in-again":
       return words.notSignedIn;
@@ -97,6 +99,18 @@ export function StripLabel({
       .finally(() => setStopping(false));
   };
   const step = network.step;
+  // Another account than last time: sign out and sign in again. The strip says it short, the
+  // bubble in full.
+  const otherAccountButton = (words: string) => (
+    <button
+      type="button"
+      className="tabs__action tabs__action--primary"
+      data-action="account-sign-in-again"
+      onClick={() => void window.lazurio.signOut().then(() => network.signIn())}
+    >
+      {words}
+    </button>
+  );
   // While the sign-in waits in the browser, only its address can be copied, once it has one.
   const networkAction =
     step === undefined ? null : network.signingIn ? (
@@ -114,6 +128,8 @@ export function StripLabel({
               : text.networkBarSteps.copy}
         </button>
       ) : null
+    ) : step === "other-account" ? (
+      otherAccountButton(text.networkBarSteps.otherAccountActionShort)
     ) : offersSignIn(step) ? (
       <button
         type="button"
@@ -184,13 +200,22 @@ export function StripLabel({
           <p>
             {network.signingIn
               ? text.networkBarSteps.signingIn
-              : signIn && !network.failed
-                ? bubble.networkSignIn
-                : step === "empty"
-                  ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
-                  : networkHelpOf(status, text).message}
+              : step === "other-account"
+                ? text.networkBarSteps.otherAccountHelp.replace(
+                    "{name}",
+                    status.otherAccount === undefined || status.otherAccount === ""
+                      ? "?"
+                      : status.otherAccount,
+                  )
+                : signIn && !network.failed
+                  ? bubble.networkSignIn
+                  : step === "empty"
+                    ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
+                    : networkHelpOf(status, text).message}
           </p>
-          {networkAction}
+          {step === "other-account"
+            ? otherAccountButton(text.networkBarSteps.otherAccountAction)
+            : networkAction}
           <button
             type="button"
             className="tabs__link"
