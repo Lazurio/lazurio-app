@@ -159,7 +159,7 @@ const restarts = () =>
   NodeFS.existsSync(restartsFile())
     ? NodeFS.readFileSync(restartsFile(), "utf8")
         .split("\n")
-        .filter((line) => line === "restart").length
+        .filter((line) => line.startsWith("restart")).length
     : 0;
 const restartsAtAnswer: Array<number> = [];
 

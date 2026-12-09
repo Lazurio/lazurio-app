@@ -289,10 +289,15 @@ const testHooks = Effect.gen(function* () {
     nativeChatEnvironments,
     // The real quit of a restart, without the new process a test cannot follow.
     restartApp: (args: ReadonlyArray<string>) =>
-      restartGate.request(args, () =>
+      restartGate.request(args, (merged) =>
         Effect.sync(() => {
           // A line in a file as well: a quit may cut off the output, never a synchronous write.
-          NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, "restart\n");
+          NodeFS.appendFileSync(
+            `${Electron.app.getPath("userData")}/e2e-restarts`,
+            merged.includes(SIGN_OUT_UNREVOKED_ARG)
+              ? `restart ${SIGN_OUT_UNREVOKED_ARG}\n`
+              : "restart\n",
+          );
           process.stdout.write("lazurio-app-e2e restart app\n");
           Electron.app.quit();
         }),
@@ -1425,8 +1430,8 @@ const program = Effect.gen(function* () {
       ),
     ),
   );
-  // The window follows AuthClient: a later attempt in this run that revokes the token ends the
-  // warning, whenever that came.
+  // The window follows AuthClient, a cheap read each second: a later attempt in this run that
+  // revokes the token ends the warning, whenever that came.
   yield* auth.signOutUnrevoked.pipe(
     Effect.flatMap((unrevoked) =>
       Effect.sync(() => {
@@ -1436,7 +1441,7 @@ const program = Effect.gen(function* () {
         broadcastStatus();
       }),
     ),
-    Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
+    Effect.repeat(Schedule.spaced("1 second")),
     Effect.forkScoped,
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
