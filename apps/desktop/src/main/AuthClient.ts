@@ -232,6 +232,8 @@ export interface AuthClientOptions {
   // nativeChatPairingToken may refresh single-scope pairing tokens.
   readonly nativeChatEnabled?: boolean;
   readonly signInTimeout?: Duration.Input;
+  // Tests only: how long a sign-out waits for Lazurio Auth's answer to its revocation.
+  readonly revocationWithin?: Duration.Input;
 }
 
 export interface AuthClientShape {
@@ -535,6 +537,9 @@ export const layer = (options: AuthClientOptions) =>
         ? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE, NATIVE_CHAT_PAIRING_SCOPE]
         : [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
       const requestedScopes = options.scopes ?? defaultScopes;
+      const revocationWithin = Duration.fromInputUnsafe(
+        options.revocationWithin ?? REVOCATION_WITHIN,
+      );
       const signInTimeout = Duration.fromInputUnsafe(
         options.signInTimeout ?? DEFAULT_SIGN_IN_TIMEOUT,
       );
@@ -1112,7 +1117,7 @@ export const layer = (options: AuthClientOptions) =>
           );
           return response.status === 200 ? "revoked" : `status ${response.status}`;
         },
-        Effect.timeoutOption(REVOCATION_WITHIN),
+        Effect.timeoutOption(revocationWithin),
         Effect.map(Option.getOrElse(() => "no answer")),
         Effect.orElseSucceed(() => "unreachable"),
       );
