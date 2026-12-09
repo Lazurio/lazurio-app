@@ -619,8 +619,11 @@ export const layer = (options: AuthClientOptions) =>
               .pipe(Effect.andThen(fileSystem.writeFileString(unrevokedMarkPath, "")))
           : fileSystem.remove(unrevokedMarkPath, { force: true })
         ).pipe(
+          Effect.as(true),
           Effect.catch(() =>
-            Effect.logWarning("auth: the mark of an unrevoked sign-out could not be changed"),
+            Effect.logError("auth: the mark of an unrevoked sign-out could not be changed").pipe(
+              Effect.as(false),
+            ),
           ),
         );
 
@@ -1238,6 +1241,12 @@ export const layer = (options: AuthClientOptions) =>
               const kept = Option.isSome(session)
                 ? yield* leaveToRevoke(Redacted.value(session.value.refreshToken))
                 : true;
+              // Not kept: the warning is marked before Auth is asked, so a quit while it answers
+              // leaves it for the next start; the revocation, once through, removes it.
+              if (!kept && Option.isSome(session)) {
+                unrevokedAtSignOut = Option.some(Redacted.value(session.value.refreshToken));
+                yield* markUnrevoked(true);
+              }
               return { ...(yield* endSession), kept };
             }),
           );
@@ -1258,11 +1267,7 @@ export const layer = (options: AuthClientOptions) =>
             revoked = outcome === "revoked";
           }
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
-          if (!kept && !revoked && Option.isSome(ended)) {
-            unrevokedAtSignOut = Option.some(Redacted.value(ended.value.refreshToken));
-            yield* markUnrevoked(true);
-            return yield* new SignOutError({ reason: "revocation-not-saved" });
-          }
+          if (!kept && !revoked) return yield* new SignOutError({ reason: "revocation-not-saved" });
         }).pipe(Effect.withSpan("AuthClient.signOut")),
         signOutUnrevoked: Effect.sync(() => Option.isSome(unrevokedAtSignOut) || unrevokedEarlier),
         revokeLeftOver: Effect.gen(function* () {

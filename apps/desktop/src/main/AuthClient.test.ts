@@ -176,6 +176,9 @@ interface FakeAuth {
     // Called when a refresh has used its token; its answer waits for the gate.
     onRefresh: () => void;
     refreshGate: Promise<void> | undefined;
+    // Called when a revocation arrives; its answer waits for the gate.
+    onRevoke: () => void;
+    revokeGate: Promise<void> | undefined;
   };
 }
 
@@ -236,6 +239,8 @@ const fakeAuth = Effect.acquireRelease(
         exchangeGate: undefined,
         onRefresh: () => {},
         refreshGate: undefined,
+        onRevoke: () => {},
+        revokeGate: undefined,
       },
     };
     const idToken = (nonce: string) => {
@@ -417,6 +422,8 @@ const fakeAuth = Effect.acquireRelease(
         return json(response, 400, { error: "unsupported_grant_type" });
       }
       if (request.method === "POST" && path === "/protocol/revoke") {
+        fake.settings.onRevoke();
+        if (fake.settings.revokeGate !== undefined) await fake.settings.revokeGate;
         if (fake.settings.revokeStatus !== 200) {
           response.writeHead(fake.settings.revokeStatus);
           return response.end();
@@ -791,6 +798,25 @@ describe("AuthClient's mark of an unrevoked sign-out", () => {
         yield* signInThroughBrowser(later, opened);
         assert.isFalse(yield* later.signOutUnrevoked);
         assert.isFalse(yield* (yield* client()).signOutUnrevoked);
+      }),
+    ),
+  );
+
+  it.effect("keeps the warning when the app quits while Auth has not answered yet", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        const asked = yield* Deferred.make<void>();
+        fake.settings.onRevoke = () => Deferred.doneUnsafe(asked, Effect.void);
+        fake.settings.revokeGate = new Promise<void>(() => {});
+        yield* Effect.forkChild(Effect.flip(auth.signOut));
+        yield* Deferred.await(asked);
+        // The app quits while the revocation waits: an ordinary next start says so.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(yield* later.signOutUnrevoked);
       }),
     ),
   );
