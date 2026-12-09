@@ -195,7 +195,7 @@ export function NativeChatView(props: NativeChatViewProps) {
                   <dd className="native-chat__numeric">{genNumber}</dd>
                   {snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing" ? (
                     <>
-                      <dt>{text.threadHeading}</dt>
+                      <dt>{text.activeThreadsLabel}</dt>
                       <dd className="native-chat__numeric">
                         {formatThreadCount(activeThreads.length, locale, text)}
                       </dd>
@@ -229,6 +229,7 @@ export function NativeChatView(props: NativeChatViewProps) {
                           <li key={threadId}>
                             <button
                               type="button"
+                              aria-pressed={threadId === activeThread}
                               className={
                                 threadId === activeThread
                                   ? "native-chat__pill native-chat__pill--active"
@@ -269,7 +270,7 @@ export function NativeChatView(props: NativeChatViewProps) {
                       }}
                     >
                       <label className="native-chat__field">
-                        <span>{text.threadIdLabel}</span>
+                        <span>{text.addThreadLabel}</span>
                         <input
                           type="text"
                           autoComplete="off"
@@ -312,7 +313,11 @@ export function NativeChatView(props: NativeChatViewProps) {
                       }}
                     >
                       <label className="native-chat__field">
-                        <span>{text.messageLabel}</span>
+                        <span>
+                          {activeThread === ""
+                            ? text.messageLabelNoThread
+                            : text.messageLabelSelected.replace("{thread}", activeThread)}
+                        </span>
                         <input
                           type="text"
                           autoComplete="off"
@@ -353,7 +358,11 @@ export function NativeChatView(props: NativeChatViewProps) {
                     disabled={props.busy}
                     onClick={() => void props.onDisconnect(snapshot.environmentId)}
                   >
-                    {text.disconnectButton}
+                    {snapshot.state.phase === "refused" ||
+                    snapshot.state.phase === "needs-sign-in" ||
+                    snapshot.state.phase === "idle"
+                      ? text.removeButton
+                      : text.disconnectButton}
                   </button>
                 </div>
               </li>

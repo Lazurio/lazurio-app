@@ -238,12 +238,15 @@ export interface NativeChatText {
   readonly connectButton: string;
   readonly connectingButton: string;
   readonly disconnectButton: string;
+  readonly removeButton: string;
   readonly generationLabel: string;
-  readonly threadHeading: string;
-  readonly threadIdLabel: string;
+  readonly activeThreadsLabel: string;
+  readonly addThreadLabel: string;
   readonly threadIdPlaceholder: string;
   readonly subscribeButton: string;
-  readonly messageLabel: string;
+  // {thread} is the currently selected thread ID.
+  readonly messageLabelSelected: string;
+  readonly messageLabelNoThread: string;
   readonly messagePlaceholder: string;
   readonly sendButton: string;
   readonly activeThreadsEmpty: string;
@@ -948,12 +951,14 @@ const cs: Text = {
     connectButton: "Připojit Prostředí",
     connectingButton: "Připojování…",
     disconnectButton: "Odpojit",
+    removeButton: "Odebrat",
     generationLabel: "Generace přihlášení",
-    threadHeading: "Vlákna a zprávy",
-    threadIdLabel: "Identifikátor vlákna",
+    activeThreadsLabel: "Odebíraná vlákna",
+    addThreadLabel: "Přidat další vlákno",
     threadIdPlaceholder: "např. thread-1",
     subscribeButton: "Odebírat vlákno",
-    messageLabel: "Zpráva",
+    messageLabelSelected: "Zpráva do vlákna {thread}",
+    messageLabelNoThread: "Zpráva (nejdřív přidejte vlákno)",
     messagePlaceholder: "Napište zprávu pro vybrané vlákno…",
     sendButton: "Odeslat zprávu",
     activeThreadsEmpty: "Zatím neodebíráte žádné vlákno.",
@@ -1434,12 +1439,14 @@ const en: Text = {
     connectButton: "Connect Environment",
     connectingButton: "Connecting…",
     disconnectButton: "Disconnect",
+    removeButton: "Remove",
     generationLabel: "Credential generation",
-    threadHeading: "Threads and messages",
-    threadIdLabel: "Thread ID",
+    activeThreadsLabel: "Subscribed threads",
+    addThreadLabel: "Add another thread",
     threadIdPlaceholder: "e.g. thread-1",
     subscribeButton: "Subscribe thread",
-    messageLabel: "Message",
+    messageLabelSelected: "Message to thread {thread}",
+    messageLabelNoThread: "Message (subscribe to a thread first)",
     messagePlaceholder: "Write a message for the selected thread…",
     sendButton: "Send message",
     activeThreadsEmpty: "No subscribed threads yet.",

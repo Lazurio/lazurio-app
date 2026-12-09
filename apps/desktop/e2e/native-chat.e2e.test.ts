@@ -57,15 +57,33 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     const hasChatBridge = await column.evaluate(() => "lazurioChat" in window);
     assert.isFalse(hasChatBridge);
 
-    // No native-chat webContents was opened and no persist:lazurio-chat partition was created.
-    const mainCheck = await app.evaluate(({ webContents }) => {
+    // No native-chat webContents, zero lazurio:chat-* IPC handlers, no Chat menu item, and no partition.
+    const mainCheck = await app.evaluate(({ ipcMain, Menu, webContents }) => {
       const urls = webContents.getAllWebContents().map((wc) => wc.getURL());
+      const handlers = [
+        ...((
+          ipcMain as unknown as { readonly _invokeHandlers?: ReadonlyMap<string, unknown> }
+        )._invokeHandlers?.keys() ?? []),
+      ];
+      const menuLabels: Array<string> = [];
+      const walk = (items: ReadonlyArray<Electron.MenuItem>) => {
+        for (const item of items) {
+          if (item.label !== "") menuLabels.push(item.label);
+          if (item.submenu !== undefined && item.submenu !== null) walk(item.submenu.items);
+        }
+      };
+      const appMenu = Menu.getApplicationMenu();
+      if (appMenu !== null) walk(appMenu.items);
       return {
         urls,
         hasNativeChatView: urls.some((url) => url.includes("view=native-chat")),
+        chatHandlers: handlers.filter((channel) => channel.startsWith("lazurio:chat-")),
+        chatMenuLabels: menuLabels.filter((label) => /chat/iu.test(label)),
       };
     });
     assert.isFalse(mainCheck.hasNativeChatView);
+    assert.deepStrictEqual(mainCheck.chatHandlers, []);
+    assert.deepStrictEqual(mainCheck.chatMenuLabels, []);
 
     const chatPartitionDir = NodePath.join(userData, "Partitions", "lazurio-chat");
     assert.isFalse(NodeFS.existsSync(chatPartitionDir));
@@ -95,11 +113,10 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     // Regular shell column still never sees window.lazurioChat.
     assert.isFalse(await column.evaluate(() => "lazurioChat" in window));
 
-    // Verify partition isolation AND preload isolation on the live Native Chat view.
-    const isolation = await app.evaluate(async ({ session, webContents }) => {
-      const chatContents = webContents
-        .getAllWebContents()
-        .find((wc) => wc.getURL().includes("view=native-chat"));
+    // Verify partition isolation, preload isolation, exact 5 IPC handlers, and Chat menu item.
+    const isolation = await app.evaluate(async ({ ipcMain, Menu, session, webContents }) => {
+      const allContents = webContents.getAllWebContents();
+      const chatContents = allContents.find((wc) => wc.getURL().includes("view=native-chat"));
       if (chatContents === undefined) throw new Error("no Native Chat view");
       const remoteSession = session.fromPartition("persist:lazurio-remote");
       const defaultSession = session.defaultSession;
@@ -107,6 +124,28 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
       const chatPath = chatSession.getStoragePath();
       const remotePath = remoteSession.getStoragePath();
       const defaultPath = defaultSession.getStoragePath();
+
+      const nonChatInChatPartition = allContents
+        .filter((wc) => wc !== chatContents)
+        .some((wc) => wc.session === chatSession);
+
+      const chatHandlers = [
+        ...((
+          ipcMain as unknown as { readonly _invokeHandlers?: ReadonlyMap<string, unknown> }
+        )._invokeHandlers?.keys() ?? []),
+      ]
+        .filter((channel) => channel.startsWith("lazurio:chat-"))
+        .sort();
+
+      const menuLabels: Array<string> = [];
+      const walk = (items: ReadonlyArray<Electron.MenuItem>) => {
+        for (const item of items) {
+          if (item.label !== "") menuLabels.push(item.label);
+          if (item.submenu !== undefined && item.submenu !== null) walk(item.submenu.items);
+        }
+      };
+      const appMenu = Menu.getApplicationMenu();
+      if (appMenu !== null) walk(appMenu.items);
 
       const globals = (await chatContents.executeJavaScript(
         `(async () => {
@@ -128,6 +167,9 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
         distinctFromDefault: chatSession !== defaultSession && chatPath !== defaultPath,
         chatPathEndsWithChat:
           typeof chatPath === "string" && chatPath.replaceAll("\\", "/").endsWith("/lazurio-chat"),
+        nonChatInChatPartition,
+        chatHandlers,
+        hasChatMenuItem: menuLabels.some((label) => /chat/iu.test(label)),
         globals,
       };
     });
@@ -135,6 +177,15 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     assert.isTrue(isolation.distinctFromRemote);
     assert.isTrue(isolation.distinctFromDefault);
     assert.isTrue(isolation.chatPathEndsWithChat);
+    assert.isFalse(isolation.nonChatInChatPartition);
+    assert.deepStrictEqual(isolation.chatHandlers, [
+      "lazurio:chat-connect",
+      "lazurio:chat-disconnect",
+      "lazurio:chat-send-message",
+      "lazurio:chat-state",
+      "lazurio:chat-subscribe-thread",
+    ]);
+    assert.isTrue(isolation.hasChatMenuItem);
     assert.isFalse(isolation.globals.hasLazurio);
     assert.isTrue(isolation.globals.hasLazurioChat);
     assert.deepStrictEqual(isolation.globals.chatKeys, [
