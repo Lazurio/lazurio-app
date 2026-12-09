@@ -366,9 +366,14 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
   const slots = new Map<string, EnvironmentSlot>();
   const failedWipePaths = new Set<string>();
+  const inFlightTempPaths = new Set<string>();
+  const storageLock = yield* Semaphore.make(1);
+  let wipeRetryFiber: Option.Option<Fiber.Fiber<unknown, unknown>> = Option.none();
+  let wipeRetryAttempt = 0;
   let probeSeq = 0;
   let globalSignOutEpoch = 0;
   let signedOut = (yield* options.auth.state) === "signedOut";
+  let schedulePendingWipeRetry: () => Effect.Effect<void> = () => Effect.void;
 
   const snapshotOf = (slot: EnvironmentSlot) =>
     SubscriptionRef.get(slot.stateRef).pipe(
@@ -461,25 +466,40 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         }),
     });
     const tempPath = `${slot.sessionPath}.new`;
-    yield* Effect.gen(function* () {
-      yield* fileSystem.makeDirectory(path.dirname(slot.sessionPath), {
-        recursive: true,
-        mode: 0o700,
-      });
-      yield* fileSystem.remove(tempPath, { force: true });
-      yield* fileSystem.writeFile(tempPath, sealed, { mode: 0o600 });
-      yield* fileSystem.rename(tempPath, slot.sessionPath);
-      yield* fileSystem.remove(`${slot.sessionPath}.revoked`, { force: true }).pipe(Effect.ignore);
-      failedWipePaths.delete(slot.sessionPath);
-    }).pipe(
-      Effect.tapError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
-      Effect.mapError(
-        () =>
-          new NativeChatSessionError({
-            reason: "persist-failed",
-            environmentId: slot.target.environmentId,
-            detail: "atomic write of sealed Chat credential failed",
+    yield* storageLock.withPermits(1)(
+      Effect.sync(() => {
+        inFlightTempPaths.add(tempPath);
+      }).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(path.dirname(slot.sessionPath), {
+              recursive: true,
+              mode: 0o700,
+            });
+            yield* fileSystem.remove(tempPath, { force: true });
+            yield* fileSystem.writeFile(tempPath, sealed, { mode: 0o600 });
+            yield* fileSystem.rename(tempPath, slot.sessionPath);
+            yield* fileSystem
+              .remove(`${slot.sessionPath}.revoked`, { force: true })
+              .pipe(Effect.ignore);
+            failedWipePaths.delete(slot.sessionPath);
+            failedWipePaths.delete(tempPath);
           }),
+        ),
+        Effect.tapError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlightTempPaths.delete(tempPath);
+          }),
+        ),
+        Effect.mapError(
+          () =>
+            new NativeChatSessionError({
+              reason: "persist-failed",
+              environmentId: slot.target.environmentId,
+              detail: "atomic write of sealed Chat credential failed",
+            }),
+        ),
       ),
     );
   });
@@ -534,6 +554,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     // Deletion failed: also attempt empty-byte overwrite so ciphertext is destroyed if writable.
     yield* fileSystem.writeFile(filePath, new Uint8Array(0), { mode: 0o600 }).pipe(Effect.ignore);
     failedWipePaths.add(filePath);
+    yield* schedulePendingWipeRetry();
     const detail =
       removed._tag === "Failure"
         ? `failed to remove sealed Chat credential: ${String(removed.failure)}`
@@ -550,6 +571,8 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       if (!dirExists) return;
       const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
       if (entries._tag === "Failure") {
+        failedWipePaths.add(options.storageDir);
+        yield* schedulePendingWipeRetry();
         options.onCredentialWipeFailed?.(
           undefined,
           options.storageDir,
@@ -1731,103 +1754,155 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   }).pipe(Effect.withSpan("NativeChatSession.handleSignOut"));
 
   const retryPendingWipes = Effect.fn("NativeChatSession.retryPendingWipes")(function* () {
-    const candidates = new Set<string>(failedWipePaths);
-    const dirExists = yield* fileSystem
-      .exists(options.storageDir)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (dirExists) {
-      const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
-      if (entries._tag === "Success") {
-        failedWipePaths.delete(options.storageDir);
-        const entrySet = new Set(entries.success);
-        const hasCredentialFiles = entries.success.some(
-          (entry) => entry.endsWith(".chat.sealed") || entry.endsWith(".chat.sealed.new"),
-        );
-        // If storageDir is not writable while credential files are present, derive pending-wipe
-        // state fail-closed across restarts so the warning stays visible and pairing is refused
-        // until write access recovers and the leftover file is cleanly removed.
-        const storageWritable = hasCredentialFiles ? yield* isStorageWritable() : true;
-        for (const entry of entries.success) {
-          if (entry.endsWith(".chat.sealed.new")) {
-            candidates.add(path.join(options.storageDir, entry));
-          } else if (entry.endsWith(".chat.sealed.revoked")) {
-            const sealedEntry = entry.slice(0, -".revoked".length);
-            const sealedPath = path.join(options.storageDir, sealedEntry);
-            if (entrySet.has(sealedEntry)) {
-              candidates.add(sealedPath);
-              candidates.add(`${sealedPath}.new`);
-            } else {
-              // Orphan fence whose credential file is already gone: clean it up quietly.
-              yield* fileSystem
-                .remove(path.join(options.storageDir, entry), { force: true })
-                .pipe(Effect.ignore);
-            }
-          } else if (entry.endsWith(".chat.sealed")) {
-            const sealedPath = path.join(options.storageDir, entry);
-            if (!storageWritable) {
-              candidates.add(sealedPath);
-              candidates.add(`${sealedPath}.new`);
-            } else {
-              // A 0-byte .chat.sealed file is leftover residue from an earlier failed wipe (when the
-              // directory was read-only so a .revoked fence could not be written, yet the file was
-              // truncated to destroy ciphertext). Always retry removing it.
-              const info = yield* fileSystem.stat(sealedPath).pipe(Effect.result);
-              if (info._tag === "Success" && Number(info.success.size) === 0) {
-                candidates.add(sealedPath);
-                candidates.add(`${sealedPath}.new`);
+    const clean = yield* storageLock.withPermits(1)(
+      Effect.gen(function* () {
+        const candidates = new Set<string>(failedWipePaths);
+        const dirExists = yield* fileSystem
+          .exists(options.storageDir)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (dirExists) {
+          const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
+          if (entries._tag === "Success") {
+            failedWipePaths.delete(options.storageDir);
+            const entrySet = new Set(entries.success);
+            const hasCredentialFiles = entries.success.some(
+              (entry) =>
+                entry.endsWith(".chat.sealed") ||
+                (entry.endsWith(".chat.sealed.new") &&
+                  !inFlightTempPaths.has(path.join(options.storageDir, entry))),
+            );
+            // If storageDir is not writable while credential files are present, derive pending-wipe
+            // state fail-closed across restarts so the warning stays visible and pairing is refused
+            // until write access recovers and the leftover file is cleanly removed.
+            const storageWritable = hasCredentialFiles ? yield* isStorageWritable() : true;
+            for (const entry of entries.success) {
+              if (entry.endsWith(".chat.sealed.new")) {
+                const tempPath = path.join(options.storageDir, entry);
+                if (!inFlightTempPaths.has(tempPath)) {
+                  candidates.add(tempPath);
+                }
+              } else if (entry.endsWith(".chat.sealed.revoked")) {
+                const sealedEntry = entry.slice(0, -".revoked".length);
+                const sealedPath = path.join(options.storageDir, sealedEntry);
+                if (entrySet.has(sealedEntry)) {
+                  candidates.add(sealedPath);
+                  if (!inFlightTempPaths.has(`${sealedPath}.new`)) {
+                    candidates.add(`${sealedPath}.new`);
+                  }
+                } else {
+                  // Orphan fence whose credential file is already gone: clean it up quietly.
+                  yield* fileSystem
+                    .remove(path.join(options.storageDir, entry), { force: true })
+                    .pipe(Effect.ignore);
+                }
+              } else if (entry.endsWith(".chat.sealed")) {
+                const sealedPath = path.join(options.storageDir, entry);
+                if (!storageWritable) {
+                  candidates.add(sealedPath);
+                  if (!inFlightTempPaths.has(`${sealedPath}.new`)) {
+                    candidates.add(`${sealedPath}.new`);
+                  }
+                } else {
+                  // A 0-byte .chat.sealed file is leftover residue from an earlier failed wipe
+                  // (when the directory was read-only so a .revoked fence could not be written, yet
+                  // the file was truncated to destroy ciphertext). Always retry removing it.
+                  const info = yield* fileSystem.stat(sealedPath).pipe(Effect.result);
+                  if (info._tag === "Success" && Number(info.success.size) === 0) {
+                    candidates.add(sealedPath);
+                    if (!inFlightTempPaths.has(`${sealedPath}.new`)) {
+                      candidates.add(`${sealedPath}.new`);
+                    }
+                  }
+                }
               }
             }
+          } else {
+            failedWipePaths.add(options.storageDir);
+            options.onCredentialWipeFailed?.(
+              undefined,
+              options.storageDir,
+              `failed to scan Chat credential directory: ${String(entries.failure)}`,
+            );
+            return false;
           }
         }
-      } else {
-        failedWipePaths.add(options.storageDir);
-        options.onCredentialWipeFailed?.(
-          undefined,
-          options.storageDir,
-          `failed to scan Chat credential directory: ${String(entries.failure)}`,
-        );
-        return false;
-      }
-    }
 
-    for (const candidate of candidates) {
-      if (candidate === options.storageDir) continue;
-      let ownerEnvId: string | undefined;
-      for (const slot of slots.values()) {
-        if (slot.sessionPath === candidate || `${slot.sessionPath}.new` === candidate) {
-          ownerEnvId = slot.target.environmentId;
-          break;
+        for (const candidate of candidates) {
+          if (candidate === options.storageDir || inFlightTempPaths.has(candidate)) continue;
+          let ownerEnvId: string | undefined;
+          for (const slot of slots.values()) {
+            if (slot.sessionPath === candidate || `${slot.sessionPath}.new` === candidate) {
+              ownerEnvId = slot.target.environmentId;
+              break;
+            }
+          }
+          const wipeError = yield* removePersistedFile(candidate, ownerEnvId);
+          if (Option.isSome(wipeError) && ownerEnvId !== undefined) {
+            slots.get(ownerEnvId)?.wipeErrors.push(wipeError.value);
+          }
         }
-      }
-      const wipeError = yield* removePersistedFile(candidate, ownerEnvId);
-      if (Option.isSome(wipeError) && ownerEnvId !== undefined) {
-        slots.get(ownerEnvId)?.wipeErrors.push(wipeError.value);
-      }
-    }
 
-    // If a slot's files are now cleanly wiped, clear its wipeFailed badge while keeping its phase.
-    for (const slot of slots.values()) {
-      const slotStillFailing =
-        failedWipePaths.has(slot.sessionPath) || failedWipePaths.has(`${slot.sessionPath}.new`);
-      if (slotStillFailing) continue;
-      const currentState = yield* SubscriptionRef.get(slot.stateRef);
-      if (currentState.phase === "idle" && currentState.wipeFailed === true) {
-        yield* SubscriptionRef.set(slot.stateRef, { phase: "idle" });
-      } else if (currentState.phase === "needs-sign-in" && currentState.wipeFailed === true) {
-        yield* SubscriptionRef.set(slot.stateRef, {
-          phase: "needs-sign-in",
-          reason: currentState.reason,
-        });
-      } else if (currentState.phase === "refused" && currentState.wipeFailed === true) {
-        yield* SubscriptionRef.set(slot.stateRef, {
-          phase: "refused",
-          ...(currentState.status === undefined ? {} : { status: currentState.status }),
-          reason: currentState.reason,
-        });
-      }
-    }
+        // Clear slot wipeFailed badges once no pending wipe failures remain (including directory
+        // scan failures and cross-slot wipes).
+        const anyPending = failedWipePaths.size > 0;
+        for (const slot of slots.values()) {
+          const slotStillFailing =
+            anyPending ||
+            failedWipePaths.has(slot.sessionPath) ||
+            failedWipePaths.has(`${slot.sessionPath}.new`);
+          if (slotStillFailing) continue;
+          const currentState = yield* SubscriptionRef.get(slot.stateRef);
+          if (currentState.phase === "idle" && currentState.wipeFailed === true) {
+            yield* SubscriptionRef.set(slot.stateRef, { phase: "idle" });
+          } else if (currentState.phase === "needs-sign-in" && currentState.wipeFailed === true) {
+            yield* SubscriptionRef.set(slot.stateRef, {
+              phase: "needs-sign-in",
+              reason: currentState.reason,
+            });
+          } else if (currentState.phase === "refused" && currentState.wipeFailed === true) {
+            yield* SubscriptionRef.set(slot.stateRef, {
+              phase: "refused",
+              ...(currentState.status === undefined ? {} : { status: currentState.status }),
+              reason: currentState.reason,
+            });
+          }
+        }
 
-    return failedWipePaths.size === 0;
+        return !anyPending;
+      }),
+    );
+
+    if (clean) {
+      wipeRetryAttempt = 0;
+      const scheduled = wipeRetryFiber;
+      wipeRetryFiber = Option.none();
+      yield* cancelFiber(scheduled);
+    } else {
+      yield* schedulePendingWipeRetry();
+    }
+    return clean;
+  });
+
+  // Schedules a single non-overlapping bounded backoff retry (15s -> 30s -> 60s -> 120s) while any
+  // credential wipe or directory scan remains unresolved during the same run.
+  schedulePendingWipeRetry = Effect.fn("NativeChatSession.schedulePendingWipeRetry")(function* () {
+    if (failedWipePaths.size === 0 || Option.isSome(wipeRetryFiber)) return;
+    wipeRetryAttempt += 1;
+    const delayMs = backoffDelayMs(wipeRetryAttempt);
+    let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
+    const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (Option.isSome(wipeRetryFiber) && wipeRetryFiber.value === selfFiber) {
+            wipeRetryFiber = Option.none();
+          }
+          return failedWipePaths.size === 0 ? Effect.void : retryPendingWipes().pipe(Effect.asVoid);
+        }),
+      ),
+      Effect.forkIn(managerScope),
+    );
+    selfFiber = fiber;
+    wipeRetryFiber = Option.some(fiber);
   });
 
   if (signedOut) {
@@ -1858,22 +1933,27 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   yield* Scope.addFinalizer(
     managerScope,
     Effect.suspend(() =>
-      Effect.forEach(
-        [...slots.values()],
-        (slot) =>
-          Effect.gen(function* () {
-            yield* cancelFiber(slot.schedulerFiber);
-            yield* cancelFiber(slot.expiryFiber);
-            yield* cancelFiberNonBlocking(slot.inFlightRenewal);
-            yield* cancelFiberNonBlocking(slot.inFlightSwap);
-            yield* cancelFiberNonBlocking(slot.inFlightConnect);
-            yield* closeActiveWs(slot, 1000, "manager closed");
-            if (Option.isSome(slot.activeCredential)) {
-              slot.activeCredential.value.keyPair.destroy();
-            }
-          }),
-        { concurrency: "unbounded" },
-      ),
+      Effect.gen(function* () {
+        const pendingWipe = wipeRetryFiber;
+        wipeRetryFiber = Option.none();
+        yield* cancelFiber(pendingWipe);
+        yield* Effect.forEach(
+          [...slots.values()],
+          (slot) =>
+            Effect.gen(function* () {
+              yield* cancelFiber(slot.schedulerFiber);
+              yield* cancelFiber(slot.expiryFiber);
+              yield* cancelFiberNonBlocking(slot.inFlightRenewal);
+              yield* cancelFiberNonBlocking(slot.inFlightSwap);
+              yield* cancelFiberNonBlocking(slot.inFlightConnect);
+              yield* closeActiveWs(slot, 1000, "manager closed");
+              if (Option.isSome(slot.activeCredential)) {
+                slot.activeCredential.value.keyPair.destroy();
+              }
+            }),
+          { concurrency: "unbounded" },
+        );
+      }),
     ),
   );
 
@@ -1912,11 +1992,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       });
     }
 
-    // Retry any pending failed or fenced credential wipes before attempting a new connection.
+    // Retry any pending failed or fenced credential wipes (or unresolved directory scans) before
+    // attempting a new connection; fail closed for every Environment while any wipe is unresolved.
     yield* retryPendingWipes();
-    const slotWipeStillFailing =
-      failedWipePaths.has(slot.sessionPath) || failedWipePaths.has(`${slot.sessionPath}.new`);
-    if (slotWipeStillFailing) {
+    if (failedWipePaths.size > 0) {
       const currentState = yield* SubscriptionRef.get(slot.stateRef);
       const nextState =
         currentState.phase === "idle" ||
