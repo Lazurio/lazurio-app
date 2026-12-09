@@ -39,6 +39,7 @@ pub mod lazurio {
 }
 
 pub mod channel;
+pub mod close_fds;
 pub mod device;
 pub mod engine;
 pub mod engine_log;
