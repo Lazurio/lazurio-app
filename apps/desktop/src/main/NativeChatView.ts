@@ -4,9 +4,9 @@ import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
 import { hardenSession } from "./Hardening.ts";
-import { redact } from "./LogFile.ts";
 import { REMOTE_PARTITION } from "./MainWindow.ts";
 import {
+  NativeChatSessionError,
   type NativeChatEnvironmentSnapshot,
   type NativeChatSessionShape,
   type NativeChatState,
@@ -14,9 +14,9 @@ import {
 import { EnvironmentChatTargetSchema, type EnvironmentChatTarget } from "./NativeChatTransport.ts";
 import { destinationOf, LOCAL_ORIGIN } from "./Navigation.ts";
 
-// Isolated Native Chat partition (`persist:lazurio-chat`, distinct from `persist:lazurio-remote`
-// and defaultSession) and narrow IPC bridge seam: enforces registered Chat webContents.id + live
-// `lazurio-app://shell` main frame authorization and exposes zero tokens, tickets, or private keys.
+// Isolated Native Chat partition (`persist:lazurio-chat`, verified distinct from
+// `persist:lazurio-remote` and `defaultSession`) and narrow IPC bridge seam: enforces live
+// registered Chat webContents.id + `lazurio-app://shell/` main frame and allowlisted outputs only.
 
 export const CHAT_PARTITION = "persist:lazurio-chat";
 
@@ -31,7 +31,12 @@ export const MAX_CHAT_IPC_PAYLOAD_BYTES = 1024 * 1024;
 export class NativeChatPartitionError extends Schema.TaggedError<NativeChatPartitionError>()(
   "NativeChatPartitionError",
   {
-    reason: Schema.Literals(["shared-with-remote", "shared-with-default", "invalid-partition"]),
+    reason: Schema.Literals([
+      "shared-with-remote",
+      "shared-with-default",
+      "invalid-partition",
+      "session-unavailable",
+    ]),
     partition: Schema.String,
   },
 ) {
@@ -57,6 +62,29 @@ export class NativeChatIpcRefused extends Schema.TaggedError<NativeChatIpcRefuse
   }
 }
 
+// Closed allowlisted error codes returned across IPC: never carries environmentId, URLs, or detail.
+export class NativeChatBridgeError extends Schema.TaggedError<NativeChatBridgeError>()(
+  "NativeChatBridgeError",
+  {
+    code: Schema.Literals([
+      "duplicate-environment",
+      "unknown-environment",
+      "not-connected",
+      "persist-failed",
+      "wipe-failed",
+      "signed-out",
+      "scope-not-granted",
+      "refused",
+      "outage",
+      "unexpected",
+    ]),
+  },
+) {
+  override get message(): string {
+    return `native chat bridge error: ${this.code}`;
+  }
+}
+
 // Narrow WebContentsView options for the isolated Chat view: sandboxed, context-isolated, no Node,
 // no webview tag, and pinned to CHAT_PARTITION (never REMOTE_PARTITION).
 export const chatViewOptions = (
@@ -76,16 +104,39 @@ export const chatViewOptions = (
   },
 });
 
+export interface ChatSessionProvider {
+  readonly fromPartition: (partition: string) => Electron.Session;
+  readonly defaultSession: Electron.Session;
+}
+
 export interface HardenChatSessionOptions {
-  readonly remoteSession?: Electron.Session;
-  readonly defaultSession?: Electron.Session;
+  readonly sessions?: ChatSessionProvider;
   readonly partition?: string;
 }
 
-// Applies Hardening.hardenSession to persist:lazurio-chat and enforces strict session isolation
-// from persist:lazurio-remote and Electron's defaultSession.
+const storagePathOf = (session: Electron.Session): string | null =>
+  typeof session.getStoragePath === "function" ? session.getStoragePath() : null;
+
+const resolveElectronSessions = (
+  partition: string,
+): Effect.Effect<ChatSessionProvider, NativeChatPartitionError> => {
+  const electronSession: typeof Electron.session | undefined = Electron.session;
+  if (
+    electronSession === undefined ||
+    typeof electronSession.fromPartition !== "function" ||
+    electronSession.defaultSession === undefined
+  ) {
+    return Effect.fail(new NativeChatPartitionError({ reason: "session-unavailable", partition }));
+  }
+  return Effect.succeed({
+    fromPartition: (name) => electronSession.fromPartition(name),
+    defaultSession: electronSession.defaultSession,
+  });
+};
+
+// Resolves `persist:lazurio-chat` authoritatively by partition, proves it is distinct (by identity
+// and storage path) from both `persist:lazurio-remote` and `defaultSession`, then hardens it.
 export const hardenChatSession = Effect.fn("NativeChatView.hardenChatSession")(function* (
-  chatSession: Electron.Session,
   options: HardenChatSessionOptions = {},
 ) {
   const partition = options.partition ?? CHAT_PARTITION;
@@ -101,19 +152,41 @@ export const hardenChatSession = Effect.fn("NativeChatView.hardenChatSession")(f
       partition,
     });
   }
-  if (options.remoteSession !== undefined && chatSession === options.remoteSession) {
+  const provider =
+    options.sessions !== undefined ? options.sessions : yield* resolveElectronSessions(partition);
+  const chatSession = provider.fromPartition(partition);
+  const remoteSession = provider.fromPartition(REMOTE_PARTITION);
+  const defaultSession = provider.defaultSession;
+
+  if (chatSession === remoteSession) {
     return yield* new NativeChatPartitionError({
       reason: "shared-with-remote",
       partition,
     });
   }
-  if (options.defaultSession !== undefined && chatSession === options.defaultSession) {
+  if (chatSession === defaultSession) {
+    return yield* new NativeChatPartitionError({
+      reason: "shared-with-default",
+      partition,
+    });
+  }
+  const chatPath = storagePathOf(chatSession);
+  const remotePath = storagePathOf(remoteSession);
+  const defaultPath = storagePathOf(defaultSession);
+  if (chatPath !== null && remotePath !== null && chatPath === remotePath) {
+    return yield* new NativeChatPartitionError({
+      reason: "shared-with-remote",
+      partition,
+    });
+  }
+  if (chatPath !== null && defaultPath !== null && chatPath === defaultPath) {
     return yield* new NativeChatPartitionError({
       reason: "shared-with-default",
       partition,
     });
   }
   yield* hardenSession(chatSession);
+  return chatSession;
 });
 
 export interface ChatIpcFrame {
@@ -166,16 +239,53 @@ export const authorizeChatSender = (
   return { authorized: true };
 };
 
+// Closed public state projection: contains zero free-form error or outage reason strings.
+export type NativeChatBridgeState =
+  | { readonly phase: "idle"; readonly wipeFailed?: boolean }
+  | { readonly phase: "pairing"; readonly generation: number }
+  | {
+      readonly phase: "connected";
+      readonly generation: number;
+      readonly sessionId?: string;
+      readonly activeThreads: ReadonlyArray<string>;
+    }
+  | {
+      readonly phase: "re-pairing";
+      readonly generation: number;
+      readonly activeThreads: ReadonlyArray<string>;
+    }
+  | {
+      readonly phase: "outage";
+      readonly generation: number;
+      readonly attempt: number;
+      readonly retryInMs: number;
+      readonly code: "outage";
+    }
+  | {
+      readonly phase: "needs-sign-in";
+      readonly reason: "scope-not-granted" | "signed-out";
+      readonly wipeFailed?: boolean;
+    }
+  | {
+      readonly phase: "refused";
+      readonly status?: 401 | 403 | 409;
+      readonly reason: "unauthorized" | "forbidden" | "conflict" | "lease-revoked";
+      readonly wipeFailed?: boolean;
+    };
+
 export interface NativeChatBridgeSnapshot {
   readonly environmentId: string;
   readonly chatOrigin: string;
   readonly credentialGeneration: number;
-  readonly state: NativeChatState;
+  readonly state: NativeChatBridgeState;
 }
 
-// Explicit allowlist projection: guarantees no tokens, tickets, cookies, or private keys ever
-// leak across the Chat IPC bridge even if upstream objects gain extra properties.
-const sanitizeState = (state: NativeChatState): NativeChatState => {
+const allowlistedRefusalStatus = (status: number | undefined): 401 | 403 | 409 | undefined =>
+  status === 401 || status === 403 || status === 409 ? status : undefined;
+
+// Explicit allowlist projection: guarantees no tokens, tickets, cookies, private keys, or raw
+// arbitrary error text ever cross the Chat IPC bridge.
+const sanitizeState = (state: NativeChatState): NativeChatBridgeState => {
   switch (state.phase) {
     case "idle":
       return {
@@ -203,7 +313,7 @@ const sanitizeState = (state: NativeChatState): NativeChatState => {
         generation: state.generation,
         attempt: state.attempt,
         retryInMs: state.retryInMs,
-        reason: redact(state.reason),
+        code: "outage",
       };
     case "needs-sign-in":
       return {
@@ -211,13 +321,15 @@ const sanitizeState = (state: NativeChatState): NativeChatState => {
         reason: state.reason,
         ...(state.wipeFailed === true ? { wipeFailed: true } : {}),
       };
-    case "refused":
+    case "refused": {
+      const status = allowlistedRefusalStatus(state.status);
       return {
         phase: "refused",
-        ...(state.status === undefined ? {} : { status: state.status }),
+        ...(status === undefined ? {} : { status }),
         reason: state.reason,
         ...(state.wipeFailed === true ? { wipeFailed: true } : {}),
       };
+    }
   }
 };
 
@@ -229,6 +341,15 @@ export const sanitizeBridgeSnapshot = (
   credentialGeneration: snapshot.credentialGeneration,
   state: sanitizeState(snapshot.state),
 });
+
+const isIpcRefused = Schema.is(NativeChatIpcRefused);
+const isSessionError = Schema.is(NativeChatSessionError);
+
+const mapToPublicBridgeError = (error: unknown): NativeChatIpcRefused | NativeChatBridgeError => {
+  if (isIpcRefused(error)) return error;
+  if (isSessionError(error)) return new NativeChatBridgeError({ code: error.reason });
+  return new NativeChatBridgeError({ code: "unexpected" });
+};
 
 const decodeNoArgument = Schema.decodeUnknownEffect(Schema.Undefined);
 const decodeTarget = Schema.decodeUnknownEffect(EnvironmentChatTargetSchema);
@@ -325,7 +446,7 @@ const electronIpcHost = (): ChatIpcHost => ({
 });
 
 // Serves the narrow, Schema-validated Native Chat IPC seam strictly to registered live Chat views
-// on `lazurio-app://shell/` main frames.
+// on `lazurio-app://shell/` main frames, projecting both outputs and errors to closed allowlists.
 export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBridge")(function* (
   options: NativeChatBridgeOptions,
 ) {
@@ -353,7 +474,14 @@ export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBr
           if (!check.authorized) {
             return run(Effect.fail(new NativeChatIpcRefused({ reason: check.reason })));
           }
-          return run(handler(argument));
+          return run(
+            handler(argument).pipe(
+              Effect.mapError(mapToPublicBridgeError),
+              Effect.catchDefect(() =>
+                Effect.fail(new NativeChatBridgeError({ code: "unexpected" })),
+              ),
+            ),
+          );
         });
       }),
       () => Effect.sync(() => ipc.removeHandler(channel)),

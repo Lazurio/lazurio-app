@@ -9,6 +9,7 @@ import type * as Electron from "electron";
 
 import { REMOTE_PARTITION } from "./MainWindow.ts";
 import {
+  NativeChatSessionError,
   type NativeChatEnvironmentSnapshot,
   type NativeChatSessionShape,
 } from "./NativeChatSession.ts";
@@ -23,6 +24,7 @@ import {
   chatViewOptions,
   hardenChatSession,
   MAX_CHAT_IPC_PAYLOAD_BYTES,
+  NativeChatBridgeError,
   NativeChatIpcRefused,
   NativeChatPartitionError,
   sanitizeBridgeSnapshot,
@@ -31,14 +33,17 @@ import {
   type ChatIpcFrame,
   type ChatIpcHost,
   type ChatSenderCheck,
+  type ChatSessionProvider,
   type HardenChatSessionOptions,
   type NativeChatBridge,
   type NativeChatBridgeOptions,
   type NativeChatBridgeSnapshot,
+  type NativeChatBridgeState,
 } from "./NativeChatView.ts";
 
 const isPartitionError = Schema.is(NativeChatPartitionError);
 const isIpcRefused = Schema.is(NativeChatIpcRefused);
+const isBridgeError = Schema.is(NativeChatBridgeError);
 
 const makeMainFrame = (url: string): ChatIpcFrame => {
   const frame: { url: string; top: ChatIpcFrame | null; parent: ChatIpcFrame | null } = {
@@ -70,7 +75,7 @@ interface RecordedSessionHardening {
   devicePermissionResult: boolean | undefined;
 }
 
-const makeFakeSession = () => {
+const makeFakeSession = (storagePath: string | null = null) => {
   const recorded: RecordedSessionHardening = {
     permissionRequestHandler: false,
     permissionCheckHandler: false,
@@ -79,6 +84,7 @@ const makeFakeSession = () => {
     devicePermissionResult: undefined,
   };
   const session = {
+    getStoragePath: () => storagePath,
     setPermissionRequestHandler: () => {
       recorded.permissionRequestHandler = true;
     },
@@ -136,19 +142,29 @@ describe("NativeChatView partition and session isolation", () => {
   });
 
   it.effect(
-    "hardens persist:lazurio-chat separately and refuses sharing a session with persist:lazurio-remote or defaultSession",
+    "resolves persist:lazurio-chat authoritatively, fails closed with no Electron session, and refuses shared remote/default sessions or storage paths",
     () =>
       Effect.gen(function* () {
-        const chat = makeFakeSession();
-        const remote = makeFakeSession();
-        const defaultSess = makeFakeSession();
+        // Calling with no options outside Electron fails closed with session-unavailable.
+        const noOptionsErr = yield* Effect.flip(hardenChatSession());
+        assert.isTrue(isPartitionError(noOptionsErr));
+        assert.strictEqual(noOptionsErr.reason, "session-unavailable");
 
-        const validOptions: HardenChatSessionOptions = {
-          remoteSession: remote.session,
+        const chat = makeFakeSession("/state/Partitions/lazurio-chat");
+        const remote = makeFakeSession("/state/Partitions/lazurio-remote");
+        const defaultSess = makeFakeSession("/state/Default");
+
+        const validProvider: ChatSessionProvider = {
+          fromPartition: (partition) =>
+            partition === CHAT_PARTITION ? chat.session : remote.session,
           defaultSession: defaultSess.session,
+        };
+        const validOptions: HardenChatSessionOptions = {
+          sessions: validProvider,
           partition: CHAT_PARTITION,
         };
-        yield* hardenChatSession(chat.session, validOptions);
+        const hardened = yield* hardenChatSession(validOptions);
+        assert.strictEqual(hardened, chat.session);
         assert.isTrue(chat.recorded.permissionRequestHandler);
         assert.isTrue(chat.recorded.permissionCheckHandler);
         assert.isTrue(chat.recorded.devicePermissionHandler);
@@ -157,38 +173,70 @@ describe("NativeChatView partition and session isolation", () => {
         assert.isFalse(remote.recorded.permissionRequestHandler);
         assert.isFalse(defaultSess.recorded.permissionRequestHandler);
 
-        // Sharing the exact same session object with remote is refused.
+        // Provider returning remoteSession for CHAT_PARTITION is refused.
         const sharedRemoteErr = yield* Effect.flip(
-          hardenChatSession(remote.session, {
-            remoteSession: remote.session,
-            defaultSession: defaultSess.session,
+          hardenChatSession({
+            sessions: {
+              fromPartition: () => remote.session,
+              defaultSession: defaultSess.session,
+            },
           }),
         );
-        assert.isTrue(isPartitionError(sharedRemoteErr));
         assert.strictEqual(sharedRemoteErr.reason, "shared-with-remote");
+        assert.isFalse(remote.recorded.permissionRequestHandler);
 
-        // Sharing the exact same session object with defaultSession is refused.
+        // Provider returning defaultSession for CHAT_PARTITION is refused.
         const sharedDefaultErr = yield* Effect.flip(
-          hardenChatSession(defaultSess.session, {
-            remoteSession: remote.session,
-            defaultSession: defaultSess.session,
+          hardenChatSession({
+            sessions: {
+              fromPartition: (partition) =>
+                partition === CHAT_PARTITION ? defaultSess.session : remote.session,
+              defaultSession: defaultSess.session,
+            },
           }),
         );
         assert.strictEqual(sharedDefaultErr.reason, "shared-with-default");
+        assert.isFalse(defaultSess.recorded.permissionRequestHandler);
 
-        // Using REMOTE_PARTITION name for chat is refused.
+        // Distinct session objects pointing to the same storage path as remote/default are refused.
+        const aliasedRemote = makeFakeSession("/state/Partitions/lazurio-remote");
+        const aliasedRemoteErr = yield* Effect.flip(
+          hardenChatSession({
+            sessions: {
+              fromPartition: (partition) =>
+                partition === CHAT_PARTITION ? aliasedRemote.session : remote.session,
+              defaultSession: defaultSess.session,
+            },
+          }),
+        );
+        assert.strictEqual(aliasedRemoteErr.reason, "shared-with-remote");
+        assert.isFalse(aliasedRemote.recorded.permissionRequestHandler);
+
+        const aliasedDefault = makeFakeSession("/state/Default");
+        const aliasedDefaultErr = yield* Effect.flip(
+          hardenChatSession({
+            sessions: {
+              fromPartition: (partition) =>
+                partition === CHAT_PARTITION ? aliasedDefault.session : remote.session,
+              defaultSession: defaultSess.session,
+            },
+          }),
+        );
+        assert.strictEqual(aliasedDefaultErr.reason, "shared-with-default");
+        assert.isFalse(aliasedDefault.recorded.permissionRequestHandler);
+
+        // Using REMOTE_PARTITION or an arbitrary partition name is refused before hardening.
         const sharedNameErr = yield* Effect.flip(
-          hardenChatSession(chat.session, {
-            remoteSession: remote.session,
+          hardenChatSession({
+            sessions: validProvider,
             partition: REMOTE_PARTITION,
           }),
         );
         assert.strictEqual(sharedNameErr.reason, "shared-with-remote");
 
-        // Arbitrary unknown partition name is refused.
         const invalidErr = yield* Effect.flip(
-          hardenChatSession(chat.session, {
-            remoteSession: remote.session,
+          hardenChatSession({
+            sessions: validProvider,
             partition: "persist:other",
           }),
         );
@@ -197,7 +245,7 @@ describe("NativeChatView partition and session isolation", () => {
   );
 });
 
-describe("NativeChatView strict IPC authorization and zero-secret bridge", () => {
+describe("NativeChatView strict IPC authorization and allowlisted zero-secret bridge", () => {
   it("authorizes only a live registered Chat webContents.id on a lazurio-app://shell/ main frame", () => {
     const registered = new Set<number>([42]);
     const localMain = makeMainFrame("lazurio-app://shell/index.html?view=chat");
@@ -267,7 +315,7 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
   });
 
   it.effect(
-    "enforces sender authorization, input validation, zero-secret projection, and scope cleanup across all 5 channels",
+    "enforces sender authorization, allowlisted outage/error projection with zero leaked IDs or details, and scope cleanup",
     () =>
       Effect.gen(function* () {
         const secrets = {
@@ -276,6 +324,10 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
           accessToken: "chat-dpop-access-NEVER-LEAK",
           wsTicket: "ws-ticket-secret-NEVER-LEAK",
           dpopPrivateD: "dpop-private-key-d-NEVER-LEAK",
+          arbitraryOutageText: "opaque-upstream-blob-UNMATCHED-BY-REGEX-49182",
+          rejectedEnvId: "env-unknown-SENSITIVE-ID-771",
+          rawTransportDetail: "proxy-detail-secret-TOKEN-9941",
+          rawDefectSecret: "defect-stack-secret-KEY-5510",
         };
 
         const target = {
@@ -298,7 +350,7 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
           ...secrets,
         } as unknown as NativeChatEnvironmentSnapshot;
 
-        // Also verify outage.reason redacts embedded query/header tokens.
+        // Outage states project strictly to allowlisted code: "outage" (zero arbitrary reason text).
         const outageSnapshot: NativeChatEnvironmentSnapshot = {
           environmentId: target.environmentId,
           chatOrigin: target.chatOrigin,
@@ -308,12 +360,17 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
             generation: 2,
             attempt: 1,
             retryInMs: 15_000,
-            reason: `ws failed https://t3code.env-01.example.lazurio.io/ws?wsTicket=${secrets.wsTicket}&dpop=${secrets.dpopPrivateD}`,
+            reason: `${secrets.arbitraryOutageText} wsTicket=${secrets.wsTicket}`,
           },
         };
         const sanitizedOutage: NativeChatBridgeSnapshot = sanitizeBridgeSnapshot(outageSnapshot);
+        const outageState: NativeChatBridgeState = sanitizedOutage.state;
+        assert.strictEqual(outageState.phase, "outage");
+        if (outageState.phase === "outage") {
+          assert.strictEqual(outageState.code, "outage");
+        }
+        assert.notInclude(JSON.stringify(sanitizedOutage), secrets.arbitraryOutageText);
         assert.notInclude(JSON.stringify(sanitizedOutage), secrets.wsTicket);
-        assert.notInclude(JSON.stringify(sanitizedOutage), secrets.dpopPrivateD);
 
         const subscribed: Array<string> = [];
         const sentMessages: Array<string> = [];
@@ -324,19 +381,63 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
           "listSnapshots" | "connect" | "subscribeThread" | "sendThreadMessage" | "disconnect"
         > = {
           listSnapshots: Effect.succeed([pollutedSnapshot]),
-          connect: () => Effect.succeed(pollutedSnapshot),
-          subscribeThread: (envId, threadId) =>
-            Effect.sync(() => {
+          connect: (req) => {
+            if (req.environmentId === "env-fail-outage") {
+              return Effect.fail(
+                new NativeChatSessionError({
+                  reason: "outage",
+                  environmentId: req.environmentId,
+                  detail: secrets.rawTransportDetail,
+                }),
+              );
+            }
+            if (req.environmentId === "env-fail-defect") {
+              return Effect.die(new Error(secrets.rawDefectSecret));
+            }
+            return Effect.succeed(pollutedSnapshot);
+          },
+          subscribeThread: (envId, threadId) => {
+            if (envId === secrets.rejectedEnvId) {
+              return Effect.fail(
+                new NativeChatSessionError({
+                  reason: "unknown-environment",
+                  environmentId: envId,
+                  detail: secrets.rawTransportDetail,
+                }),
+              );
+            }
+            return Effect.sync(() => {
               subscribed.push(`${envId}:${threadId}`);
-            }),
-          sendThreadMessage: (envId, threadId, payload) =>
-            Effect.sync(() => {
+            });
+          },
+          sendThreadMessage: (envId, threadId, payload) => {
+            if (envId === secrets.rejectedEnvId) {
+              return Effect.fail(
+                new NativeChatSessionError({
+                  reason: "unknown-environment",
+                  environmentId: envId,
+                  detail: secrets.rawTransportDetail,
+                }),
+              );
+            }
+            return Effect.sync(() => {
               sentMessages.push(`${envId}:${threadId}:${payload}`);
-            }),
-          disconnect: (envId) =>
-            Effect.sync(() => {
+            });
+          },
+          disconnect: (envId) => {
+            if (envId === secrets.rejectedEnvId) {
+              return Effect.fail(
+                new NativeChatSessionError({
+                  reason: "unknown-environment",
+                  environmentId: envId,
+                  detail: secrets.rawTransportDetail,
+                }),
+              );
+            }
+            return Effect.sync(() => {
               disconnected.push(envId);
-            }),
+            });
+          },
         };
 
         const { host, handlers, invoke } = makeFakeIpcHost();
@@ -359,6 +460,7 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
             assert.isTrue(
               isIpcRefused(new NativeChatIpcRefused({ reason: "unregistered-sender" })),
             );
+            assert.isTrue(isBridgeError(new NativeChatBridgeError({ code: "outage" })));
 
             const authorizedEvent: ChatIpcEvent = {
               sender: { id: 77, isDestroyed: () => false },
@@ -390,8 +492,45 @@ describe("NativeChatView strict IPC authorization and zero-secret bridge", () =>
               }
             }
 
-            // Invalid inputs (foreign host, credentials in URL, empty IDs, oversized payload) are refused
-            // without echoing rejected input values.
+            // Session errors and defects map to closed allowlisted codes without echoing rejected
+            // IDs, arbitrary transport details, or raw defect text.
+            for (const [channel, arg] of [
+              [
+                CHAT_SUBSCRIBE_THREAD_CHANNEL,
+                { environmentId: secrets.rejectedEnvId, threadId: "t1" },
+              ],
+              [
+                CHAT_SEND_MESSAGE_CHANNEL,
+                { environmentId: secrets.rejectedEnvId, threadId: "t1", payload: "hi" },
+              ],
+              [CHAT_DISCONNECT_CHANNEL, { environmentId: secrets.rejectedEnvId }],
+            ] as const) {
+              const err = yield* Effect.flip(invoke(channel, authorizedEvent, arg));
+              assert.include(err, "native chat bridge error: unknown-environment");
+              assert.notInclude(err, secrets.rejectedEnvId);
+              assert.notInclude(err, secrets.rawTransportDetail);
+            }
+
+            const outageErr = yield* Effect.flip(
+              invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
+                environmentId: "env-fail-outage",
+                chatOrigin: target.chatOrigin,
+              }),
+            );
+            assert.include(outageErr, "native chat bridge error: outage");
+            assert.notInclude(outageErr, "env-fail-outage");
+            assert.notInclude(outageErr, secrets.rawTransportDetail);
+
+            const defectErr = yield* Effect.flip(
+              invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
+                environmentId: "env-fail-defect",
+                chatOrigin: target.chatOrigin,
+              }),
+            );
+            assert.include(defectErr, "native chat bridge error: unexpected");
+            assert.notInclude(defectErr, secrets.rawDefectSecret);
+
+            // Invalid inputs are refused without echoing rejected input values.
             const badTargetErr = yield* Effect.flip(
               invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
                 environmentId: "env-bad",
