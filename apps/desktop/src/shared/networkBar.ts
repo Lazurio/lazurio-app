@@ -24,6 +24,7 @@ export interface NetworksProblem {
 // networks (NetworkDirectory), sign in again, the read under way or failed, or an account whose
 // list names no network; "help" where the account plays no part (IT's policy or a setting).
 export type NetworkBarStep =
+  | "sign-out-unfinished"
   | "other-account"
   | "sign-in"
   | "sign-in-again"
@@ -44,8 +45,14 @@ export const networkBarStep = (
     | "networksSkipped"
     | "networksWaitForSignIn"
     | "otherAccount"
+    | "signOutUnrevoked"
   >,
 ): NetworkBarStep => {
+  // A sign-out the Lazurio account did not end yet: the label says so, and its action is still the
+  // sign-in (offersSignIn), which comes first for a signed-out app.
+  if (status.account === "signed-out" && status.signOutUnrevoked !== undefined) {
+    return "sign-out-unfinished";
+  }
   // Networks wait for the account's sign-in whatever their source (SignedOutNetworks).
   if (status.networksWaitForSignIn === true) return "sign-in";
   // Another account than the last one on this computer signed in: the person checks it first,
@@ -77,9 +84,11 @@ export const networkBarShown = (
     | "networksSkipped"
     | "networksWaitForSignIn"
     | "otherAccount"
+    | "signOutUnrevoked"
   >,
 ): boolean =>
   status.networkMissing ||
+  (status.account === "signed-out" && status.signOutUnrevoked !== undefined) ||
   status.networksWaitForSignIn === true ||
   (status.account === "signed-in" && status.otherAccount !== undefined) ||
   (status.account === "signed-in" &&
@@ -88,6 +97,7 @@ export const networkBarShown = (
 // The steps where a sign-in is what the person does next: an empty list offers it to read again
 // once the Admin added the person.
 export const offersSignIn = (step: NetworkBarStep): boolean =>
+  step === "sign-out-unfinished" ||
   step === "sign-in" ||
   step === "sign-in-again" ||
   step === "not-read" ||

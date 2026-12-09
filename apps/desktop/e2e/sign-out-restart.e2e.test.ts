@@ -115,14 +115,23 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
       });
     }
     // The revocation waits until the test lets it answer.
-    case "POST /protocol/openid-connect/revoke":
-      revocations.push(new URLSearchParams(body).get("token") ?? "");
-      revocationAsked.resolve();
-      await revocationAnswer.promise;
-      restartsAtAnswer.push(restarts());
+    case "POST /protocol/openid-connect/revoke": {
+      const token = new URLSearchParams(body).get("token") ?? "";
+      revocations.push(token);
+      note(`auth revocation asked for ${token}`);
+      // Only the latest sign-in's token waits for the test. One an earlier test's quit cut off is
+      // sent again at the start (AuthClient.revokeLeftOver) and answered at once, so it neither
+      // stands in for the sign-out's own request nor holds its revocations.
+      if (token === `refresh-${signIns}`) {
+        revocationAsked.resolve();
+        await revocationAnswer.promise;
+        restartsAtAnswer.push(restarts());
+        note(`auth answers ${token}`);
+      }
       response.writeHead(200);
       response.end();
       return;
+    }
     // The person's list names one network, so a sign-in changes the list in use.
     case "GET /lazurio-network-directory/networks":
       return json(response, 200, {
@@ -155,9 +164,16 @@ const revocationResult = (log: string) =>
 const restartsFile = () => NodePath.join(userData, "e2e-restarts");
 const restarts = () =>
   NodeFS.existsSync(restartsFile())
-    ? NodeFS.readFileSync(restartsFile(), "utf8").split("\n").filter(Boolean).length
+    ? NodeFS.readFileSync(restartsFile(), "utf8")
+        .split("\n")
+        .filter((line) => line.startsWith("restart")).length
     : 0;
 const restartsAtAnswer: Array<number> = [];
+// What happened in which order, for a failure's message: the test's steps and the fake Auth's
+// requests go to the same file as the hook's restarts, so the file's lines keep their order.
+const note = (what: string) => NodeFS.appendFileSync(restartsFile(), `note ${what}\n`);
+const timeline = () =>
+  NodeFS.existsSync(restartsFile()) ? NodeFS.readFileSync(restartsFile(), "utf8") : "(nothing)";
 
 const launch = async () => {
   output.length = 0;
@@ -245,10 +261,12 @@ const signOutWhileARestartWaits = async () => {
   assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
   // The sign-out: Lazurio Auth holds its answer to the revocation, and the agent stops meanwhile.
   const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  note("test signs out");
   void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
   await revocationAsked.promise;
   await strip.evaluate(() => window.lazurio.device.stop()).catch(() => undefined);
   await printed("a restart waits for the sign-out to end", from);
+  note("app says a restart waits for the sign-out");
   assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
   return { from, ended };
 };
@@ -273,33 +291,32 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
   const endings = [
     {
       name: "the person quits",
-      // Revocations so far: the first test's, then one per ending.
-      revoked: 2,
       end: () => app.evaluate(({ app: electron }) => electron.quit()),
     },
     {
       name: "the last window is gone",
-      revoked: 3,
       end: () =>
         app.evaluate(({ BaseWindow }) => {
           for (const window of BaseWindow.getAllWindows()) window.destroy();
         }),
     },
   ];
-  it.each(endings)(
-    "starts nothing again when $name during the sign-out",
-    async ({ end, revoked }) => {
-      await launch();
-      revocationAsked = Promise.withResolvers<void>();
-      revocationAnswer = Promise.withResolvers<void>();
-      const { from, ended } = await signOutWhileARestartWaits();
-      // The app ends first; only then does Lazurio Auth answer the revocation.
-      await end();
-      revocationAnswer.resolve();
-      await ended;
-      assert.strictEqual(restarts(), 0);
-      assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
-      assert.lengthOf(revocations, revoked);
-    },
-  );
+  it.each(endings)("starts nothing again when $name during the sign-out", async ({ name, end }) => {
+    await launch();
+    revocationAsked = Promise.withResolvers<void>();
+    revocationAnswer = Promise.withResolvers<void>();
+    const { from, ended } = await signOutWhileARestartWaits();
+    // The app ends first; only then does Lazurio Auth answer the revocation.
+    note(`test ends the app: ${name}`);
+    await end();
+    note("test lets Auth answer");
+    revocationAnswer.resolve();
+    await ended;
+    note("app process exited");
+    assert.strictEqual(restarts(), 0, timeline());
+    assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
+    // This sign-out's token was revoked. One a quit cut off is sent again at the next start
+    // (AuthClient.revokeLeftOver), so the count alone says nothing.
+    assert.include(revocations, `refresh-${signIns}`);
+  });
 });

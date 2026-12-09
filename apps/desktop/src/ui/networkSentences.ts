@@ -24,6 +24,16 @@ export const skippedSentence = (skipped: ReadonlyArray<string>, words: Text): st
 export const byControlServerSentence = (names: ReadonlyArray<string>, words: Text): string =>
   words.networksByControlServer.replace("{names}", namesOf(names));
 
+// What the person reads of a sign-out the Lazurio account has not ended yet: the app tries again
+// while it still can, otherwise the sign-in expires on its own.
+export const signOutUnfinishedSentence = (
+  variant: "retrying" | "expires" | undefined,
+  text: Text,
+): string =>
+  variant === "retrying"
+    ? text.networkBarSteps.signOutUnfinishedRetrying
+    : text.networkBarSteps.signOutUnfinishedExpires;
+
 // "What to do" for the networks, the explanation under the strip label's "?": for a read not taken
 // its reason, for networks left out which ones, for a read under way or a list without a network
 // that, before the sign-in with the built-in network joined that it brings the person's own, and
@@ -38,10 +48,17 @@ export const networkHelpOf = (
     | "tailnets"
     | "networksWaitForSignIn"
     | "otherAccount"
+    | "signOutUnrevoked"
   >,
   text: Text,
 ): { readonly message: string; readonly detail: string } => {
   const step = networkBarStep(status);
+  if (step === "sign-out-unfinished") {
+    return {
+      message: text.networkBarSteps.signOutUnfinished,
+      detail: signOutUnfinishedSentence(status.signOutUnrevoked, text),
+    };
+  }
   if (step === "other-account") {
     const name =
       status.otherAccount === undefined || status.otherAccount === "" ? "?" : status.otherAccount;
@@ -88,6 +105,7 @@ export const networkBubbleSentence = (
   text: Text,
 ): string => {
   if (network.signingIn) return text.networkBarSteps.signingIn;
+  if (step === "sign-out-unfinished") return networkHelpOf(status, text).detail;
   if ((step === "sign-in" || step === "sign-in-again") && !network.failed) {
     return text.tabs.bubble.networkSignIn;
   }

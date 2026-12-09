@@ -173,6 +173,12 @@ interface FakeAuth {
     // Called when a code reaches the token endpoint; the answer waits for the gate.
     onExchange: () => void;
     exchangeGate: Promise<void> | undefined;
+    // Called when a refresh has used its token; its answer waits for the gate.
+    onRefresh: () => void;
+    refreshGate: Promise<void> | undefined;
+    // Called when a revocation arrives; its answer waits for the gate.
+    onRevoke: () => void;
+    revokeGate: Promise<void> | undefined;
   };
 }
 
@@ -196,6 +202,11 @@ const fakeAuth = Effect.acquireRelease(
     const codes = new Map<string, Authorization>();
     // Each live refresh token with the scope its sign-in granted.
     const refreshTokens = new Map<string, string>();
+    // Each refresh token's sign-in, which its rotations keep. As Keycloak 26.7.3 does
+    // (TokenRevocationEndpoint.revokeClientSession), revoking one detaches the app's client
+    // session, so every token of that sign-in stops working, a rotated one included.
+    const signIns = new Map<string, number>();
+    let signInsSoFar = 0;
     const fake: FakeAuth = {
       issuer: "",
       authorizations: [],
@@ -226,6 +237,10 @@ const fakeAuth = Effect.acquireRelease(
         now: () => 0,
         onExchange: () => {},
         exchangeGate: undefined,
+        onRefresh: () => {},
+        refreshGate: undefined,
+        onRevoke: () => {},
+        revokeGate: undefined,
       },
     };
     const idToken = (nonce: string) => {
@@ -249,6 +264,7 @@ const fakeAuth = Effect.acquireRelease(
       scope: string,
       nonce: string | undefined,
       extraAudience = false,
+      signIn = ++signInsSoFar,
     ) => {
       // Each read's scope brings its own audience; the extra one is the other read's.
       const parts = scope.split(" ");
@@ -274,6 +290,7 @@ const fakeAuth = Effect.acquireRelease(
       fake.secrets.push(accessToken, refreshToken);
       fake.accessTokens.set(accessToken, { scope, audiences });
       refreshTokens.set(refreshToken, granted);
+      signIns.set(refreshToken, signIn);
       return {
         access_token: accessToken,
         token_type: "Bearer",
@@ -390,22 +407,36 @@ const fakeAuth = Effect.acquireRelease(
                       .split(" ")
                       .filter((part) => granted.split(" ").includes(part))
                       .join(" ");
-          return json(
-            response,
-            200,
-            tokens(granted, narrowed, undefined, fake.settings.scopedRefresh === "two-audiences"),
+          // Auth has taken the refresh and rotated its token; only the answer waits for the gate.
+          const answer = tokens(
+            granted,
+            narrowed,
+            undefined,
+            fake.settings.scopedRefresh === "two-audiences",
+            signIns.get(presented),
           );
+          fake.settings.onRefresh();
+          if (fake.settings.refreshGate !== undefined) await fake.settings.refreshGate;
+          return json(response, 200, answer);
         }
         return json(response, 400, { error: "unsupported_grant_type" });
       }
       if (request.method === "POST" && path === "/protocol/revoke") {
+        fake.settings.onRevoke();
+        if (fake.settings.revokeGate !== undefined) await fake.settings.revokeGate;
         if (fake.settings.revokeStatus !== 200) {
           response.writeHead(fake.settings.revokeStatus);
           return response.end();
         }
         const form = new URLSearchParams(body);
-        fake.revoked.push(form.get("token") ?? "");
-        refreshTokens.delete(form.get("token") ?? "");
+        const token = form.get("token") ?? "";
+        fake.revoked.push(token);
+        const ended = signIns.get(token);
+        for (const each of refreshTokens.keys()) {
+          if (each === token || (ended !== undefined && signIns.get(each) === ended)) {
+            refreshTokens.delete(each);
+          }
+        }
         response.writeHead(200);
         return response.end();
       }
@@ -531,6 +562,8 @@ interface Harness {
     overrides?: Partial<AuthClientOptions>,
     // The session's file cannot be removed, as on a read-only or failing disk.
     removeFails?: boolean,
+    // The list of tokens to revoke cannot be written.
+    revocationsWriteFails?: boolean,
   ) => Effect.Effect<AuthClientShape, InvalidIssuerError>;
 }
 
@@ -564,7 +597,25 @@ const withHarness = <A, E>(
             )
           : fileSystem.remove(path, options),
     });
-    const client = (overrides: Partial<AuthClientOptions> = {}, removeFails = false) =>
+    const failingRevocations = FileSystem.FileSystem.of({
+      ...fileSystem,
+      writeFile: (path, data, options) =>
+        path.includes("revocations.sealed")
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "writeFile",
+                pathOrDescriptor: path,
+              }),
+            )
+          : fileSystem.writeFile(path, data, options),
+    });
+    const client = (
+      overrides: Partial<AuthClientOptions> = {},
+      removeFails = false,
+      revocationsWriteFails = false,
+    ) =>
       Effect.service(AuthClient).pipe(
         Effect.provide(
           layer({
@@ -577,7 +628,10 @@ const withHarness = <A, E>(
             ...overrides,
           }).pipe(Layer.provide(FetchHttpClient.layer)),
         ),
-        Effect.provideService(FileSystem.FileSystem, removeFails ? failingRemove : fileSystem),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          removeFails ? failingRemove : revocationsWriteFails ? failingRevocations : fileSystem,
+        ),
         Effect.provide(context),
         Effect.provide(Logger.layer([capture])),
         Effect.provideService(References.MinimumLogLevel, "All"),
@@ -637,6 +691,213 @@ describe("AuthClient.otherAccount", () => {
         assert.isTrue(Option.isNone(yield* auth.otherAccount));
         yield* signInThroughBrowser(auth, opened);
         assert.isTrue(Option.isNone(yield* auth.otherAccount));
+      }),
+    ),
+  );
+});
+
+describe("AuthClient sign-out while a refresh is answered late", () => {
+  it.effect("ends the rotated token too when the app quits before the refresh's answer", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const refreshing = yield* Deferred.make<void>();
+        fake.settings.onRefresh = () => Deferred.doneUnsafe(refreshing, Effect.void);
+        fake.settings.refreshGate = new Promise<void>(() => {});
+        // Auth takes the refresh and rotates the token; its answer never reaches the app.
+        yield* Effect.forkChild(Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN)));
+        yield* Deferred.await(refreshing);
+        const rotated = fake.secrets.filter((secret) => secret.startsWith("refresh-")).at(-1) ?? "";
+        yield* auth.signOut;
+        assert.lengthOf(fake.revoked, 1);
+        assert.notStrictEqual(fake.revoked[0], rotated);
+        // The app quits; the next start is signed out and knows nothing of the rotated token.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+        // Revoking the old token ended the sign-in at Auth: the rotated one refreshes nothing.
+        const status = yield* Effect.promise(() =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off - Someone holding the rotated token.
+          fetch(`${fake.issuer}/protocol/token`, {
+            method: "POST",
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: rotated,
+              client_id: CLIENT_ID,
+            }),
+          }).then((answer) => answer.status),
+        );
+        assert.strictEqual(status, 400);
+      }),
+    ),
+  );
+});
+
+describe("AuthClient sign-out when the token cannot wait for its revocation", () => {
+  it.effect(
+    "signs out at once, says the token was not revoked, and the next start is signed out",
+    () =>
+      withHarness(({ fake, opened, sessionPath, logs, client }) =>
+        Effect.gen(function* () {
+          const auth = yield* client({}, false, true);
+          yield* signInThroughBrowser(auth, opened);
+          fake.settings.revokeStatus = 503;
+          const error = yield* Effect.flip(auth.signOut);
+          assert.isTrue(isSignOutError(error));
+          assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+          assert.notInclude(error.message, "SECRET");
+          assert.strictEqual(yield* auth.state, "signedOut");
+          assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+          assert.lengthOf(fake.revoked, 0);
+          assert.isTrue(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
+          assert.isTrue(yield* auth.signOutUnrevoked);
+          // The token still waits in memory, so this run tries again.
+          assert.isTrue(yield* auth.signOutRetries);
+          // A later attempt in this run that gets through ends the warning.
+          fake.settings.revokeStatus = 200;
+          yield* auth.revokeLeftOver;
+          assert.isFalse(yield* auth.signOutUnrevoked);
+          assert.lengthOf(fake.revoked, 1);
+          fake.settings.revokeStatus = 503;
+          // The app quits: the next start is signed out, with nothing left to revoke.
+          const later = yield* client();
+          assert.strictEqual(yield* later.state, "signedOut");
+          yield* later.revokeLeftOver;
+          assert.lengthOf(fake.revoked, 1);
+        }),
+      ),
+  );
+
+  it.effect("signs out without a word when Lazurio Auth revokes the token at once", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        assert.lengthOf(fake.revoked, 1);
+        assert.isFalse(yield* auth.signOutUnrevoked);
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+      }),
+    ),
+  );
+});
+
+describe("AuthClient's mark of an unrevoked sign-out", () => {
+  it.effect("says it again after a restart or a quit, until the next sign-in", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        yield* Effect.flip(auth.signOut);
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        // A new process, as after the sign-out's restart or a quit and a new start.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(yield* later.signOutUnrevoked);
+        // A new process has no token left to try with: the sign-in expires on its own.
+        assert.isFalse(yield* later.signOutRetries);
+        fake.settings.revokeStatus = 200;
+        yield* signInThroughBrowser(later, opened);
+        assert.isFalse(yield* later.signOutUnrevoked);
+        assert.isFalse(yield* (yield* client()).signOutUnrevoked);
+      }),
+    ),
+  );
+
+  it.effect("keeps the warning when the app quits while Auth has not answered yet", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        const asked = yield* Deferred.make<void>();
+        fake.settings.onRevoke = () => Deferred.doneUnsafe(asked, Effect.void);
+        fake.settings.revokeGate = new Promise<void>(() => {});
+        yield* Effect.forkChild(Effect.flip(auth.signOut));
+        yield* Deferred.await(asked);
+        // The app quits while the revocation waits: an ordinary next start says so.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(yield* later.signOutUnrevoked);
+      }),
+    ),
+  );
+
+  it.effect("says nothing more is tried when Auth answered the revocation with a refusal", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        // Auth answers, but does not revoke: a 404, as before the edge routes the endpoint.
+        fake.settings.revokeStatus = 404;
+        const error = yield* Effect.flip(auth.signOut);
+        assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        assert.isFalse(yield* auth.signOutRetries);
+        const later = yield* client();
+        assert.isTrue(yield* later.signOutUnrevoked);
+        assert.isFalse(yield* later.signOutRetries);
+      }),
+    ),
+  );
+
+  it.effect("counts a token kept only in memory, without a keystore, as not kept", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const withoutKeystore = { keystore: fakeKeystore({ backend: () => "basic_text" }) };
+        const auth = yield* client(withoutKeystore);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        const error = yield* Effect.flip(auth.signOut);
+        assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        assert.isTrue(yield* (yield* client(withoutKeystore)).signOutUnrevoked);
+      }),
+    ),
+  );
+});
+
+describe("AuthClient.dismissOtherAccount and the sign-out", () => {
+  it.effect("brings no session back when the notice closes after the sign-out", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // The person signs out, and the click on "Got it" lands only after it.
+        yield* auth.signOut;
+        yield* auth.dismissOtherAccount;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+      }),
+    ),
+  );
+
+  it.effect("ends the session with its flag when the notice closed before the sign-out", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        // "Got it" first, the sign-out right after; both asked at once as well.
+        yield* Effect.all([auth.dismissOtherAccount, auth.signOut], { concurrency: "unbounded" });
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* later.otherAccount));
       }),
     ),
   );
@@ -1197,7 +1458,75 @@ describe("AuthClient session", () => {
   );
 });
 
+// Where the sign-outs' tokens wait for their revocation, beside the session.
+const revocationsOf = (sessionPath: string) =>
+  `${sessionPath.slice(0, -"session.sealed".length)}revocations.sealed`;
+
 describe("AuthClient sign-out and its revocation", () => {
+  it.effect("ends the session at once while a refresh waits for Lazurio Auth", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const refreshing = yield* Deferred.make<void>();
+        const answer = Promise.withResolvers<void>();
+        fake.settings.onRefresh = () => Deferred.doneUnsafe(refreshing, Effect.void);
+        fake.settings.refreshGate = answer.promise;
+        const handingOver = yield* Effect.forkChild(Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN)));
+        yield* Deferred.await(refreshing);
+        // The refresh holds its lock until Lazurio Auth answers; the sign-out does not wait for it.
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.lengthOf(fake.revoked, 1);
+        // The late answer brings no session back, and its rotated token waits for a revocation.
+        answer.resolve();
+        assert.isTrue(isSignedOut(yield* Fiber.join(handingOver)));
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.deepStrictEqual(fake.handOvers, []);
+        yield* auth.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 2);
+        assert.notStrictEqual(fake.revoked[0], fake.revoked[1]);
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(revocationsOf(sessionPath)));
+      }),
+    ),
+  );
+
+  it.effect("keeps a revocation without an answer sealed, and sends it after a restart", () =>
+    withHarness(({ fake, opened, sessionPath, logs, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.isTrue(
+          logs.some(
+            (line) => line.includes("not revoked at Lazurio Auth") && line.includes("again later"),
+          ),
+        );
+        const fileSystem = yield* FileSystem.FileSystem;
+        const kept = yield* fileSystem.readFileString(revocationsOf(sessionPath));
+        assert.notInclude(kept, "SECRET");
+        // Lazurio Auth still does not answer the next start's attempt; the token stays.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        yield* later.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 0);
+        assert.isTrue(yield* fileSystem.exists(revocationsOf(sessionPath)));
+        fake.settings.revokeStatus = 200;
+        yield* later.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 1);
+        assert.isTrue(fake.revoked[0]?.startsWith("refresh-SECRET-"));
+        assert.isTrue(logs.some((line) => line.includes("an earlier sign-out revoked")));
+        assert.isFalse(yield* fileSystem.exists(revocationsOf(sessionPath)));
+        assert.isFalse(logs.some((line) => line.includes("SECRET")));
+      }),
+    ),
+  );
+
   it.effect("revokes the refresh token at Lazurio Auth and says so", () =>
     withHarness(({ fake, opened, logs, client }) =>
       Effect.gen(function* () {
@@ -1228,6 +1557,8 @@ describe("AuthClient sign-out and its revocation", () => {
           ),
         );
         assert.isFalse(logs.some((line) => line.includes("SECRET")));
+        // A refusal is an answer, so nothing waits to be revoked again.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(revocationsOf(sessionPath)));
         // The next start finds no session to open.
         assert.strictEqual(yield* (yield* client()).state, "signedOut");
       }),

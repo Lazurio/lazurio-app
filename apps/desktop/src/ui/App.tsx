@@ -5,7 +5,12 @@ import type { AppStatus, DeviceStatus } from "../shared/bridge.ts";
 
 import { AgentDesktopSection } from "./AgentDesktopWindow.tsx";
 import { localeOf, messages } from "./messages.ts";
-import { byControlServerSentence, notReadSentence, skippedSentence } from "./networkSentences.ts";
+import {
+  byControlServerSentence,
+  notReadSentence,
+  signOutUnfinishedSentence,
+  skippedSentence,
+} from "./networkSentences.ts";
 import { tailnetLabel } from "./tailnetLabel.ts";
 import { UpdatesSection } from "./UpdatesSection.tsx";
 import { followState } from "./followState.ts";
@@ -218,7 +223,12 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             </button>
           </div>
         ) : null}
-        {signInFailed ? (
+        {current.signOutUnrevoked === undefined ? null : (
+          <p className="shell__reason shell__problem" role="alert" data-sign-out-unrevoked>
+            {signOutUnfinishedSentence(current.signOutUnrevoked, text)}
+          </p>
+        )}
+        {current.signOutUnrevoked !== undefined ? null : signInFailed ? (
           <p className="shell__reason shell__problem" role="alert">
             {text.networksSignInFailed}
           </p>

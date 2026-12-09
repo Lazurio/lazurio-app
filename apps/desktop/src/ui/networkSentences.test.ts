@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import { messages } from "./messages.ts";
-import { networkBubbleSentence, networkHelpOf } from "./networkSentences.ts";
+import {
+  networkBubbleSentence,
+  networkHelpOf,
+  signOutUnfinishedSentence,
+} from "./networkSentences.ts";
 
 describe("networkHelpOf", () => {
   const signedIn = {
@@ -108,5 +112,21 @@ describe("networkBubbleSentence", () => {
   it("does not say the app is signed out, which a session without the scope is not", () => {
     assert.notMatch(messages.cs.tabs.bubble.networkSignIn, /není přihlášen|nepřihlášen/iu);
     assert.notMatch(messages.en.tabs.bubble.networkSignIn, /not signed in|signed out/iu);
+  });
+});
+
+describe("signOutUnfinishedSentence", () => {
+  it("promises another attempt only while one comes, and names no cause it cannot know", () => {
+    for (const text of [messages.cs, messages.en]) {
+      const retrying = signOutUnfinishedSentence("retrying", text);
+      const expires = signOutUnfinishedSentence("expires", text);
+      assert.match(retrying, /zkusí znovu|try again/u);
+      assert.notMatch(expires, /zkusí znovu|try again/u);
+      // The state says only that Auth did not revoke, not why: it may have answered, and a mark
+      // from an earlier run carries no cause.
+      for (const sentence of [retrying, expires]) {
+        assert.notMatch(sentence, /dostupn|reachable|Lazurio Auth/u);
+      }
+    }
   });
 });

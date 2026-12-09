@@ -46,6 +46,8 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
   const words = text.tabs.label;
   if (failed) return words.signInFailed;
   switch (step) {
+    case "sign-out-unfinished":
+      return text.networkBarSteps.signOutUnfinished;
     case "other-account":
       return text.networkBarSteps.otherAccount;
     case "sign-in":

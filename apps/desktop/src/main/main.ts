@@ -289,10 +289,15 @@ const testHooks = Effect.gen(function* () {
     nativeChatEnvironments,
     // The real quit of a restart, without the new process a test cannot follow.
     restartApp: (args: ReadonlyArray<string>) =>
-      restartGate.request(args, () =>
+      restartGate.request(args, (merged) =>
         Effect.sync(() => {
           // A line in a file as well: a quit may cut off the output, never a synchronous write.
-          NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, "restart\n");
+          NodeFS.appendFileSync(
+            `${Electron.app.getPath("userData")}/e2e-restarts`,
+            merged.includes(SIGN_OUT_UNREVOKED_ARG)
+              ? `restart ${SIGN_OUT_UNREVOKED_ARG}\n`
+              : "restart\n",
+          );
           process.stdout.write("lazurio-app-e2e restart app\n");
           Electron.app.quit();
         }),
@@ -501,7 +506,11 @@ const restartOnce = (args: ReadonlyArray<string>) =>
       Electron.app.quit();
     }),
   );
-const argsWithoutHidden = () => process.argv.slice(1).filter((arg) => arg !== "--hidden");
+// The start after a sign-out whose token Lazurio Auth did not revoke and the app could not keep
+// says so again: the restart that stops the networks would otherwise lose the warning.
+const SIGN_OUT_UNREVOKED_ARG = "--sign-out-unrevoked";
+const argsWithoutHidden = () =>
+  process.argv.slice(1).filter((arg) => arg !== "--hidden" && arg !== SIGN_OUT_UNREVOKED_ARG);
 
 // Whether the first start on a Mac offers the guide through macOS's permissions; with false the
 // window shows the steps only after a click on a switch, as before 0.1.9.
@@ -893,6 +902,11 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // A sign-out that Lazurio Auth did not answer, even before a quit, is revoked from the start on.
+  yield* auth.revokeLeftOver.pipe(
+    Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
+    Effect.forkScoped,
+  );
   // Networks belong to the signed-in account (SignedOutNetworks): a packaged app that starts
   // signed out removes their list and states and starts no network, so no node signs in through
   // the browser's single sign-on. Development keeps its own tailnets for its tests.
@@ -997,6 +1011,15 @@ const program = Effect.gen(function* () {
   // The person's sign-out ends whole, the revocation at Lazurio Auth included, before the app
   // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
   let signingOut = false;
+  // The last sign-out left its token unrevoked at Lazurio Auth (AuthClient.signOutUnrevoked).
+  // From the restart's argument, or from AuthClient's mark of an earlier run.
+  let unrevokedByArgument = process.argv.includes(SIGN_OUT_UNREVOKED_ARG);
+  // What the window says of it: undefined, "retrying" or "expires" (AppStatus.signOutUnrevoked).
+  const unrevokedNow = Effect.gen(function* () {
+    if (!(yield* auth.signOutUnrevoked) && !unrevokedByArgument) return undefined;
+    return (yield* auth.signOutRetries) ? ("retrying" as const) : ("expires" as const);
+  });
+  let signOutUnrevoked = yield* unrevokedNow;
   const restartWithoutNetworks = Effect.suspend(() =>
     quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
       ? Effect.void
@@ -1005,7 +1028,15 @@ const program = Effect.gen(function* () {
           Effect.andThen(
             Effect.logInfo("auth: signed out, so the app starts again without networks"),
           ),
-          Effect.andThen(hooks.restartApp(argsWithoutHidden())),
+          Effect.andThen(
+            Effect.suspend(() =>
+              hooks.restartApp(
+                signOutUnrevoked
+                  ? [...argsWithoutHidden(), SIGN_OUT_UNREVOKED_ARG]
+                  : argsWithoutHidden(),
+              ),
+            ),
+          ),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         ),
   );
@@ -1016,8 +1047,18 @@ const program = Effect.gen(function* () {
     Effect.ensuring(
       Effect.suspend(() => {
         signingOut = false;
-        // The sign-out's own restart, then every restart asked for meanwhile: one for all.
-        return restartWithoutNetworks.pipe(Effect.andThen(restartGate.release));
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all. First
+        // the window says whether the token stayed unrevoked.
+        return unrevokedNow.pipe(
+          Effect.flatMap((unrevoked) =>
+            Effect.sync(() => {
+              signOutUnrevoked = unrevoked;
+              broadcastStatus();
+            }),
+          ),
+          Effect.andThen(restartWithoutNetworks),
+          Effect.andThen(restartGate.release),
+        );
       }),
     ),
   );
@@ -1229,6 +1270,7 @@ const program = Effect.gen(function* () {
     networksWaitForSignIn:
       networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
     ...(otherAccount === undefined ? {} : { otherAccount }),
+    ...(signOutUnrevoked === undefined ? {} : { signOutUnrevoked }),
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
@@ -1292,6 +1334,10 @@ const program = Effect.gen(function* () {
       Effect.flatMap(auth.otherAccount, (other) =>
         Effect.sync(() => {
           otherAccount = Option.getOrUndefined(other);
+          if (state === "signedIn") {
+            unrevokedByArgument = false;
+            signOutUnrevoked = undefined;
+          }
           account = state;
           signInAddress.clear();
           if (state === "signedOut") {
@@ -1388,6 +1434,19 @@ const program = Effect.gen(function* () {
         }),
       ),
     ),
+  );
+  // The window follows AuthClient, a cheap read each second: a later attempt in this run that
+  // revokes the token ends the warning, whenever that came.
+  yield* unrevokedNow.pipe(
+    Effect.flatMap((now) =>
+      Effect.sync(() => {
+        if (now === signOutUnrevoked) return;
+        signOutUnrevoked = now;
+        broadcastStatus();
+      }),
+    ),
+    Effect.repeat(Schedule.spaced("1 second")),
+    Effect.forkScoped,
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
   yield* UpdatesIpc.serve(updates);

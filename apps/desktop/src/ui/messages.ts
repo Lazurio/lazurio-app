@@ -46,6 +46,11 @@ export interface Text {
     readonly signInShort: string;
     // Another account than the last one signed in (AuthClient.otherAccount), and what to do.
     readonly otherAccount: string;
+    // A sign-out the Lazurio account has not ended yet (AppStatus.signOutUnrevoked): the label,
+    // and the sentence while the app still tries again or once the sign-in expires on its own.
+    readonly signOutUnfinished: string;
+    readonly signOutUnfinishedRetrying: string;
+    readonly signOutUnfinishedExpires: string;
     readonly otherAccountAction: string;
     // The action in the strip, short so that the label fits at 600 px.
     readonly otherAccountActionShort: string;
@@ -583,6 +588,11 @@ const cs: Text = {
     ownNetworks: "Přihlaste se účtem Lazurio, ať aplikace zná sítě vašich Organizací.",
     signInShort: "Přihlásit se",
     otherAccount: "Přihlášen jiný účet než minule",
+    signOutUnfinished: "Odhlášení nedokončené",
+    signOutUnfinishedRetrying:
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil. Aplikace to zkusí znovu, jinak přihlášení časem vyprší samo.",
+    signOutUnfinishedExpires:
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil. Přihlášení časem vyprší samo.",
     otherAccountAction: "Odhlásit a zkusit znovu",
     otherAccountActionShort: "Odhlásit",
     otherAccountActionNarrow: "Jiný účet · Odhlásit",
@@ -1104,6 +1114,11 @@ const en: Text = {
     ownNetworks: "Sign in with your Lazurio account so the app knows your Organizations' networks.",
     signInShort: "Sign in",
     otherAccount: "A different account than last time",
+    signOutUnfinished: "Sign-out not finished",
+    signOutUnfinishedRetrying:
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet. The app will try again; otherwise the sign-in will expire on its own.",
+    signOutUnfinishedExpires:
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet. The sign-in will expire on its own.",
     otherAccountAction: "Sign out and try again",
     otherAccountActionShort: "Sign out",
     otherAccountActionNarrow: "Other account · Sign out",
