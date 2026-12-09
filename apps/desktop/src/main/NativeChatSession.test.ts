@@ -2079,9 +2079,9 @@ describe("NativeChatSession", () => {
             let lockHeld = false;
             let contendedEntered = false;
             const lockContended = yield* Deferred.make<void>();
-            const observingLock: Pick<Semaphore.Semaphore, "withPermits"> = {
+            const observingLock = {
               withPermits:
-                (permits) =>
+                (permits: number) =>
                 <A, E, R>(effect: Effect.Effect<A, E, R>) =>
                   Effect.suspend(() => {
                     const contended = lockHeld;

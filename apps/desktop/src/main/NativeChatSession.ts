@@ -291,7 +291,11 @@ export interface NativeChatSessionOptions {
   // Injectable clock for deterministic wall-clock jump tests (defaults to Clock.currentTimeMillis).
   readonly nowMs?: Effect.Effect<number>;
   // Injectable storage lock for deterministic concurrency tests (defaults to a fresh 1-permit Semaphore).
-  readonly storageLock?: Pick<Semaphore.Semaphore, "withPermits">;
+  readonly storageLock?: {
+    readonly withPermits: (
+      permits: number,
+    ) => <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  };
   // Optional diagnostic hooks (never receive secrets).
   readonly onStaleRenewalDiscarded?: (environmentId: string, staleGeneration: number) => void;
   readonly onSessionRevoked?: (environmentId: string, revokedSessionId: string) => void;
@@ -440,7 +444,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   const slots = new Map<string, EnvironmentSlot>();
   const failedWipePaths = new Set<string>();
   const inFlightTempPaths = new Set<string>();
-  const storageLock = options.storageLock ?? (yield* Semaphore.make(1));
+  const defaultLock = yield* Semaphore.make(1);
+  const storageLock = options.storageLock ?? {
+    withPermits: (permits: number) => defaultLock.withPermits(permits),
+  };
   let pendingWipeAllCredentials = false;
   let wipeRetryFiber: Option.Option<Fiber.Fiber<unknown, unknown>> = Option.none();
   let wipeRetryAttempt = 0;
