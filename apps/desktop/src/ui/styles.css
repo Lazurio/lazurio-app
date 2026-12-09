@@ -1703,7 +1703,7 @@ body:has(.tabs) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-height: 120px;
+  max-height: 180px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1737,6 +1737,11 @@ body:has(.tabs) {
   border-color: var(--text);
   background: var(--text);
   color: var(--surface);
+}
+
+.native-chat__pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 @media (max-width: 420px) {

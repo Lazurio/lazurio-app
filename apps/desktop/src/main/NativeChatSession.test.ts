@@ -131,6 +131,8 @@ interface Harness {
     pairStatus: number;
     exchangeStatus: number;
     ticketStatus: number;
+    listThreadsStatus: number;
+    listedThreads: ReadonlyArray<{ readonly threadId: string; readonly title: string }>;
     accessTokenTtlMs: number;
     sessionTtlMs: number;
     gateFirstExchange: Deferred.Deferred<void> | undefined;
@@ -162,6 +164,11 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
     pairStatus: 200,
     exchangeStatus: 200,
     ticketStatus: 200,
+    listThreadsStatus: 200,
+    listedThreads: [
+      { threadId: "thread-plan", title: "Quarterly planning" },
+      { threadId: "thread-release", title: "Release preparation" },
+    ],
     accessTokenTtlMs: 5 * 60 * 1000,
     sessionTtlMs: MAX_CHAT_SESSION_TTL_MS,
     gateFirstExchange: undefined,
@@ -288,6 +295,18 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
           ticket: Redacted.make(`ws-ticket-${state.ticketCount}`),
           expiresAtMs: state.nowMs + 30_000,
         };
+      }),
+
+    listThreads: (target, _accessToken, _dpopKeyPair) =>
+      Effect.gen(function* () {
+        if (state.listThreadsStatus !== 200) {
+          return yield* new NativeChatTransportError({
+            reason: "http-status",
+            status: state.listThreadsStatus,
+            url: target.chatOrigin,
+          });
+        }
+        return state.listedThreads;
       }),
 
     connectWebSocket: (_target, _ticket, dpopKeyPair) =>
@@ -2083,6 +2102,92 @@ describe("NativeChatSession", () => {
           assert.isFalse(yield* retryExistsManager.hasPendingWipeFailures);
           assert.isFalse(NodeFS.existsSync(retryExistsFile));
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 6. Thread list loading, automatic recovery after 503, manual refresh for new threads,
+          // and fail-closed credential wipe on 401/403/409 (0252).
+          harness.state.authSessionId = "auth-session-6";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          const threadsManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          const connectedWithThreads = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(connectedWithThreads.state.phase, "connected");
+          if (connectedWithThreads.state.phase === "connected") {
+            assert.isUndefined(connectedWithThreads.state.threadsLoadFailed);
+            assert.deepStrictEqual(connectedWithThreads.state.availableThreads, [
+              { threadId: "thread-plan", title: "Quarterly planning" },
+              { threadId: "thread-release", title: "Release preparation" },
+            ]);
+          }
+
+          // Transient 503 on listThreads during connect keeps WS up, marks threadsLoadFailed=true
+          // (distinct from an empty Environment), and automatically recovers on bounded retry.
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          harness.state.listThreadsStatus = 503;
+          const connectedOn503 = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(connectedOn503.state.phase, "connected");
+          if (connectedOn503.state.phase === "connected") {
+            assert.isTrue(connectedOn503.state.threadsLoadFailed);
+            assert.deepStrictEqual(connectedOn503.state.availableThreads, []);
+          }
+
+          harness.state.listThreadsStatus = 200;
+          yield* TestClock.adjust("15 seconds");
+          yield* Effect.yieldNow;
+          const recoveredSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(recoveredSnap.state.phase, "connected");
+          if (recoveredSnap.state.phase === "connected") {
+            assert.isUndefined(recoveredSnap.state.threadsLoadFailed);
+            assert.deepStrictEqual(recoveredSnap.state.availableThreads, [
+              { threadId: "thread-plan", title: "Quarterly planning" },
+              { threadId: "thread-release", title: "Release preparation" },
+            ]);
+          }
+
+          // Newly created thread appears via refreshThreads without reconnecting or re-pairing.
+          harness.state.listedThreads = [
+            { threadId: "thread-new", title: "Fresh thread" },
+            { threadId: "thread-plan", title: "Quarterly planning" },
+            { threadId: "thread-release", title: "Release preparation" },
+          ];
+          yield* threadsManager.refreshThreads(TARGET.environmentId);
+          const refreshedSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refreshedSnap.state.phase, "connected");
+          if (refreshedSnap.state.phase === "connected") {
+            assert.isUndefined(refreshedSnap.state.threadsLoadFailed);
+            assert.deepStrictEqual(refreshedSnap.state.availableThreads, [
+              { threadId: "thread-new", title: "Fresh thread" },
+              { threadId: "thread-plan", title: "Quarterly planning" },
+              { threadId: "thread-release", title: "Release preparation" },
+            ]);
+          }
+
+          // Hard 403 during refreshThreads fails closed, transitions to refused, and wipes credentials.
+          harness.state.listThreadsStatus = 403;
+          yield* threadsManager.refreshThreads(TARGET.environmentId);
+          const refusedAfterRefresh = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refusedAfterRefresh.state.phase, "refused");
+          if (refusedAfterRefresh.state.phase === "refused") {
+            assert.strictEqual(refusedAfterRefresh.state.status, 403);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // Hard refusals on initial connect listThreads (401, 403, 409) each fail closed and wipe.
+          for (const hardStatus of [401, 403, 409] as const) {
+            harness.state.listThreadsStatus = hardStatus;
+            const refusedListErr = yield* Effect.flip(threadsManager.connect(TARGET));
+            assert.strictEqual(refusedListErr.reason, "refused");
+            assert.strictEqual(refusedListErr.status, hardStatus);
+            assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          }
+          harness.state.listThreadsStatus = 200;
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

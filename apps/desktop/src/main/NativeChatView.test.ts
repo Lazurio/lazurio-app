@@ -253,10 +253,27 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
     const localMain = makeMainFrame("lazurio-app://shell/index.html?view=chat");
 
     const okCheck: ChatSenderCheck = authorizeChatSender(registered, {
-      sender: { id: 42, isDestroyed: () => false },
+      sender: { id: 42, isDestroyed: () => false, mainFrame: localMain },
       senderFrame: localMain,
     });
     assert.deepStrictEqual(okCheck, { authorized: true });
+
+    // Stale or mismatched senderFrame (sender.mainFrame !== senderFrame) is refused.
+    const otherMain = makeMainFrame("lazurio-app://shell/index.html?view=chat");
+    assert.deepStrictEqual(
+      authorizeChatSender(registered, {
+        sender: { id: 42, isDestroyed: () => false, mainFrame: otherMain },
+        senderFrame: localMain,
+      }),
+      { authorized: false, reason: "not-main-frame" },
+    );
+    assert.deepStrictEqual(
+      authorizeChatSender(registered, {
+        sender: { id: 42, isDestroyed: () => false, mainFrame: null },
+        senderFrame: localMain,
+      }),
+      { authorized: false, reason: "not-main-frame" },
+    );
 
     // Destroyed sender is refused even if its id is still registered.
     assert.deepStrictEqual(
@@ -363,6 +380,13 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             generation: 2,
             sessionId: "session-gen-2",
             activeThreads: ["thread-1"],
+            availableThreads: [
+              {
+                threadId: "thread-1",
+                title: "Plánování kvartálu",
+                leakedThreadSecret: secrets.accessToken,
+              },
+            ],
           },
           ...secrets,
         } as unknown as NativeChatEnvironmentSnapshot;
@@ -396,12 +420,14 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
         const subscribed: Array<string> = [];
         const sentMessages: Array<string> = [];
         const disconnected: Array<string> = [];
+        let refreshThreadsCount = 0;
         let pendingWipeFailures = true;
 
         const fakeSession: Pick<
           NativeChatSessionShape,
           | "listSnapshots"
           | "connect"
+          | "refreshThreads"
           | "subscribeThread"
           | "sendThreadMessage"
           | "disconnect"
@@ -424,6 +450,10 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             }
             return Effect.succeed(pollutedSnapshot);
           },
+          refreshThreads: () =>
+            Effect.sync(() => {
+              refreshThreadsCount += 1;
+            }),
           subscribeThread: (envId, threadId) => {
             if (envId === secrets.rejectedEnvId) {
               return Effect.fail(
@@ -494,9 +524,10 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             );
             assert.isTrue(isBridgeError(new NativeChatBridgeError({ code: "outage" })));
 
+            const authorizedMain = makeMainFrame("lazurio-app://shell/index.html?view=chat");
             const authorizedEvent: ChatIpcEvent = {
-              sender: { id: 77, isDestroyed: () => false },
-              senderFrame: makeMainFrame("lazurio-app://shell/index.html?view=chat"),
+              sender: { id: 77, isDestroyed: () => false, mainFrame: authorizedMain },
+              senderFrame: authorizedMain,
             };
             const remoteTabEvent: ChatIpcEvent = {
               sender: { id: 88 },
@@ -600,11 +631,29 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               environmentId: target.environmentId,
             });
             const listed = yield* invoke(CHAT_STATE_CHANNEL, authorizedEvent);
+            assert.strictEqual(refreshThreadsCount, 0);
+            const refreshedListed = yield* invoke(CHAT_STATE_CHANNEL, authorizedEvent, {
+              refresh: true,
+            });
+            assert.strictEqual(refreshThreadsCount, 1);
+            assert.strictEqual(refreshedListed, listed);
+            for (const badStateArg of [{ refresh: "yes" }, { unknown: true }, "bad"]) {
+              const badStateErr = yield* Effect.flip(
+                invoke(CHAT_STATE_CHANNEL, authorizedEvent, badStateArg),
+              );
+              assert.include(badStateErr, "invalid-argument");
+            }
             const parsedView = JSON.parse(listed) as NativeChatBridgeView;
             assert.strictEqual(parsedView.environments.length, 3);
             assert.strictEqual(parsedView.connections.length, 1);
             assert.strictEqual(parsedView.connections[0]?.name, "Pracovní stanice");
             assert.strictEqual(parsedView.connections[0]?.organization, "Ukázková Organizace");
+            assert.strictEqual(parsedView.connections[0]?.state.phase, "connected");
+            if (parsedView.connections[0]?.state.phase === "connected") {
+              assert.deepStrictEqual(parsedView.connections[0].state.availableThreads, [
+                { threadId: "thread-1", title: "Plánování kvartálu" },
+              ]);
+            }
             assert.isTrue(parsedView.pendingWipeWarning);
 
             yield* invoke(CHAT_SUBSCRIBE_THREAD_CHANNEL, authorizedEvent, {
@@ -638,6 +687,26 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             assert.notInclude(wireText, target.chatOrigin);
             assert.notInclude(wireText, "session-gen-2");
             assert.notInclude(wireText, "credentialGeneration");
+
+            const loadFailedProjected = sanitizeBridgeSnapshot(
+              {
+                ...pollutedSnapshot,
+                state: {
+                  phase: "connected",
+                  generation: 2,
+                  activeThreads: [],
+                  availableThreads: [],
+                  threadsLoadFailed: true,
+                },
+              },
+              { name: "Pracovní stanice" },
+            );
+            assert.deepStrictEqual(loadFailedProjected.state, {
+              phase: "connected",
+              activeThreads: [],
+              availableThreads: [],
+              threadsLoadFailed: true,
+            });
 
             // Unregistering immediately revokes IPC access for that view.
             bridge.unregisterChatView(77);

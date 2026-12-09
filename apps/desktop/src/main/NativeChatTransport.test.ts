@@ -36,10 +36,12 @@ import {
   MAX_CHAT_SESSION_TTL_MS,
   NativeChatTransport,
   NativeChatTransportError,
+  ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   PAIRING_PATH,
   PersistedDpopJwkSchema,
   redactUrl,
+  SHELL_SNAPSHOT_PATH,
   TOKEN_EXCHANGE_GRANT_TYPE,
   TOKEN_EXCHANGE_PATH,
   validateEnvironmentTarget,
@@ -123,6 +125,7 @@ interface RecordedRequest {
   readonly authorization: string | undefined;
   readonly contentType: string | undefined;
   readonly dpop: string | undefined;
+  readonly orchestrationProtocol: string | undefined;
   readonly cookie: string | undefined;
   readonly origin: string | undefined;
   readonly body: string;
@@ -146,6 +149,8 @@ interface UpstreamHarness {
     statusByPath: Record<string, number>;
     overridePairingSessionTtlMs: number | undefined;
     overrideTokenType: "DPoP" | "Bearer";
+    overrideShellBody: string | undefined;
+    overrideCompactShellBody: string | undefined;
     expectedOrchestrationProtocol: string;
     wsTicketValue: string;
     wsMode:
@@ -176,6 +181,8 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
             statusByPath: {},
             overridePairingSessionTtlMs: undefined,
             overrideTokenType: "DPoP",
+            overrideShellBody: undefined,
+            overrideCompactShellBody: undefined,
             expectedOrchestrationProtocol: ORCHESTRATION_PROTOCOL_VERSION,
             wsTicketValue: "ws-ticket-secret-value-998877",
             wsMode: "echo",
@@ -194,6 +201,10 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                   authorization: request.headers.authorization,
                   contentType: request.headers["content-type"],
                   dpop: typeof request.headers.dpop === "string" ? request.headers.dpop : undefined,
+                  orchestrationProtocol:
+                    typeof request.headers[ORCHESTRATION_PROTOCOL_HEADER] === "string"
+                      ? request.headers[ORCHESTRATION_PROTOCOL_HEADER]
+                      : undefined,
                   cookie: request.headers.cookie,
                   origin: request.headers.origin,
                   body,
@@ -267,6 +278,114 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
                   return;
                 }
 
+                if (pathOnly === SHELL_SNAPSHOT_PATH) {
+                  response.writeHead(200, headers);
+                  const isCompactQuery = rawUrl.includes("omitOlderSettled=1");
+                  if (isCompactQuery && settings.overrideCompactShellBody !== undefined) {
+                    response.end(settings.overrideCompactShellBody);
+                    return;
+                  }
+                  if (settings.overrideShellBody !== undefined) {
+                    response.end(settings.overrideShellBody);
+                    return;
+                  }
+                  response.end(
+                    JSON.stringify({
+                      schemaVersion: 1,
+                      snapshotSequence: 7,
+                      threads: [
+                        {
+                          id: "thread-older",
+                          title: "  Starší vlákno  ",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T09:00:00Z",
+                          lineage: { parentThreadId: null, relationshipToParent: null },
+                        },
+                        {
+                          id: "thread-newest",
+                          title: "Plánování kvartálu",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:00:00Z",
+                          lineage: { parentThreadId: null, relationshipToParent: null },
+                        },
+                        {
+                          id: "thread-fork",
+                          title: "Větev návrhu",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T10:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: "fork",
+                          },
+                        },
+                        {
+                          id: "thread-subagent",
+                          title: "Subagent child",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: "subagent",
+                          },
+                        },
+                        {
+                          id: "thread-sidechat",
+                          title: "Side chat",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: null,
+                            sideChat: true,
+                          },
+                        },
+                        {
+                          id: "thread-workflow",
+                          title: "Workflow step",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                          lineage: {
+                            parentThreadId: "thread-newest",
+                            relationshipToParent: null,
+                            workflowStep: true,
+                          },
+                        },
+                        {
+                          id: "thread-archived",
+                          title: "Archived",
+                          archivedAt: "2026-12-08T10:00:00Z",
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T11:30:00Z",
+                        },
+                        {
+                          id: "thread-deleted",
+                          title: "Deleted",
+                          archivedAt: null,
+                          deletedAt: "2026-12-08T10:00:00Z",
+                          updatedAt: "2026-12-09T11:30:00Z",
+                        },
+                        {
+                          id: "thread-unsafe-title",
+                          title: "bad\u0007control\u202etitle",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-12-09T08:00:00Z",
+                        },
+                        { malformed: true },
+                      ],
+                      archivedThreads: [],
+                      projects: [],
+                    }),
+                  );
+                  return;
+                }
+
                 response.writeHead(404);
                 response.end();
               });
@@ -294,6 +413,10 @@ const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
               authorization: request.headers.authorization,
               contentType: request.headers["content-type"],
               dpop: typeof request.headers.dpop === "string" ? request.headers.dpop : undefined,
+              orchestrationProtocol:
+                typeof request.headers[ORCHESTRATION_PROTOCOL_HEADER] === "string"
+                  ? request.headers[ORCHESTRATION_PROTOCOL_HEADER]
+                  : undefined,
               cookie: request.headers.cookie,
               origin: request.headers.origin,
               body: "",
@@ -650,6 +773,130 @@ describe("NativeChatTransport", () => {
             assert.strictEqual(clientCloseWire.code, 1000);
             assert.strictEqual(clientCloseWire.reason, "client goodbye");
 
+            // List threads: GET /api/orchestration/shell?omitIdleSubagents=1 with DPoP + protocol version 2
+            // Keeps user forks (relationshipToParent: "fork"), excludes subagents/side-chats/workflow steps,
+            // and never passes omitOlderSettled=1 so older settled conversations stay selectable.
+            const listedThreads = yield* transport.listThreads(
+              TARGET,
+              grant.accessToken,
+              reimported,
+            );
+            assert.deepStrictEqual(listedThreads, [
+              { threadId: "thread-newest", title: "Plánování kvartálu" },
+              { threadId: "thread-fork", title: "Větev návrhu" },
+              { threadId: "thread-older", title: "Starší vlákno" },
+              { threadId: "thread-unsafe-title", title: "" },
+            ]);
+            const threadsReq = upstream.requests.find((req) =>
+              req.url.startsWith(SHELL_SNAPSHOT_PATH),
+            );
+            assert.strictEqual(threadsReq?.method, "GET");
+            assert.strictEqual(threadsReq?.url, `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`);
+            assert.strictEqual(threadsReq?.authorization, "DPoP dpop-access-secret-1");
+            assert.strictEqual(threadsReq?.orchestrationProtocol, ORCHESTRATION_PROTOCOL_VERSION);
+            const threadsDpop = decodeJwtParts(threadsReq?.dpop ?? "");
+            assert.strictEqual(threadsDpop.payload["htm"], "GET");
+            assert.strictEqual(
+              threadsDpop.payload["htu"],
+              `${TARGET.chatOrigin}${SHELL_SNAPSHOT_PATH}`,
+            );
+
+            // Older settled threads and >100 threads are all returned without silent truncation.
+            upstream.settings.overrideShellBody = JSON.stringify({
+              schemaVersion: 1,
+              snapshotSequence: 8,
+              threads: Array.from({ length: 125 }, (_, i) => ({
+                id: `thread-${i + 1}`,
+                title: `Conversation ${i + 1}`,
+                archivedAt: null,
+                deletedAt: null,
+                settledOverride: i < 100 ? "settled" : null,
+                settledAt: i < 100 ? "2026-01-01T00:00:00Z" : null,
+                updatedAt: `2026-01-01T${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z`,
+                lineage: { parentThreadId: null, relationshipToParent: null },
+              })),
+              archivedThreads: [],
+              projects: [],
+            });
+            const manyThreads = yield* transport.listThreads(TARGET, grant.accessToken, reimported);
+            assert.strictEqual(manyThreads.length, 125);
+            assert.deepStrictEqual(manyThreads[0], {
+              threadId: "thread-125",
+              title: "Conversation 125",
+            });
+            assert.deepStrictEqual(manyThreads[124], {
+              threadId: "thread-1",
+              title: "Conversation 1",
+            });
+
+            // When a valid full snapshot exceeds the 4 MiB cap, listThreads automatically falls
+            // back to ?omitIdleSubagents=1&omitOlderSettled=1 with a fresh DPoP proof jti and
+            // recovers active/recent threads under the 4 MiB bound.
+            const oversizedValidShell = `{"threads":[{"id":"t","title":"${"x".repeat(4 * 1024 * 1024 + 64)}"}]}`;
+            upstream.settings.overrideShellBody = oversizedValidShell;
+            upstream.settings.overrideCompactShellBody = JSON.stringify({
+              schemaVersion: 1,
+              snapshotSequence: 9,
+              threads: [
+                {
+                  id: "thread-active-recent",
+                  title: "Active recent conversation",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-12-09T12:00:00Z",
+                  lineage: { parentThreadId: null, relationshipToParent: null },
+                },
+                {
+                  id: "thread-recent-fork",
+                  title: "Recent fork",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-12-09T11:55:00Z",
+                  lineage: {
+                    parentThreadId: "thread-active-recent",
+                    relationshipToParent: "fork",
+                  },
+                },
+              ],
+              archivedThreads: [],
+              projects: [],
+            });
+            const reqCountBeforeFallback = upstream.requests.length;
+            const recoveredThreads = yield* transport.listThreads(
+              TARGET,
+              grant.accessToken,
+              reimported,
+            );
+            assert.deepStrictEqual(recoveredThreads, [
+              { threadId: "thread-active-recent", title: "Active recent conversation" },
+              { threadId: "thread-recent-fork", title: "Recent fork" },
+            ]);
+            const fallbackReqs = upstream.requests.slice(reqCountBeforeFallback);
+            assert.strictEqual(fallbackReqs.length, 2);
+            assert.strictEqual(fallbackReqs[0]?.url, `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1`);
+            assert.strictEqual(
+              fallbackReqs[1]?.url,
+              `${SHELL_SNAPSHOT_PATH}?omitIdleSubagents=1&omitOlderSettled=1`,
+            );
+            const fallbackPrimaryDpop = decodeJwtParts(fallbackReqs[0]?.dpop ?? "");
+            const fallbackCompactDpop = decodeJwtParts(fallbackReqs[1]?.dpop ?? "");
+            assert.notStrictEqual(
+              fallbackPrimaryDpop.payload["jti"],
+              fallbackCompactDpop.payload["jti"],
+            );
+            assert.strictEqual(
+              fallbackCompactDpop.payload["htu"],
+              `${TARGET.chatOrigin}${SHELL_SNAPSHOT_PATH}`,
+            );
+
+            // If even the bounded compact snapshot exceeds 4 MiB, listThreads still fails closed.
+            upstream.settings.overrideCompactShellBody = undefined;
+            const oversizedShellErr = yield* Effect.flip(
+              transport.listThreads(TARGET, grant.accessToken, reimported),
+            );
+            assert.strictEqual(oversizedShellErr.reason, "invalid-response");
+            upstream.settings.overrideShellBody = undefined;
+
             // Revocation: POST /api/auth/clients/revoke
             const revoked = yield* transport.revokeClientSession(
               TARGET,
@@ -679,7 +926,7 @@ describe("NativeChatTransport", () => {
             dpopKey.destroy();
 
             // Verify every hop went strictly through CONNECT proxy with zero cookies & zero Origin
-            assert.strictEqual(proxy.connectTargets.length, 6);
+            assert.strictEqual(proxy.connectTargets.length, 12);
             assert.isTrue(proxy.connectTargets.every((target) => target === `${CHAT_HOST}:443`));
             for (const req of upstream.requests) {
               assert.isUndefined(req.cookie, `unexpected Cookie on ${req.url}`);

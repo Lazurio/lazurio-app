@@ -3,6 +3,7 @@ import { useState } from "react";
 import type {
   NativeChatBridgeApi,
   NativeChatBridgeSnapshot,
+  NativeChatBridgeThread,
   NativeChatBridgeView,
   NativeChatEnvironmentChoice,
 } from "../shared/nativeChatBridge.ts";
@@ -41,8 +42,20 @@ const sampleEnvironments = (locale: Locale): ReadonlyArray<NativeChatEnvironment
         },
       ];
 
+const sampleThreads = (locale: Locale): ReadonlyArray<NativeChatBridgeThread> =>
+  locale === "cs"
+    ? [
+        { threadId: "thread-plan", title: "Plánování kvartálu" },
+        { threadId: "thread-release", title: "Příprava vydání" },
+      ]
+    : [
+        { threadId: "thread-plan", title: "Quarterly planning" },
+        { threadId: "thread-release", title: "Release preparation" },
+      ];
+
 const fixtureViewsFor = (locale: Locale): Record<string, NativeChatBridgeView> => {
   const environments = sampleEnvironments(locale);
+  const threads = sampleThreads(locale);
   const primary = environments[0] ?? {
     environmentId: "env-work-01.example",
     name: "Workstation",
@@ -74,7 +87,8 @@ const fixtureViewsFor = (locale: Locale): Record<string, NativeChatBridgeView> =
           ...(primary.organization === undefined ? {} : { organization: primary.organization }),
           state: {
             phase: "connected",
-            activeThreads: ["thread-1", "thread-2"],
+            activeThreads: ["thread-plan"],
+            availableThreads: threads,
           },
         },
       ],
@@ -88,7 +102,8 @@ const fixtureViewsFor = (locale: Locale): Record<string, NativeChatBridgeView> =
           ...(primary.organization === undefined ? {} : { organization: primary.organization }),
           state: {
             phase: "re-pairing",
-            activeThreads: ["thread-1"],
+            activeThreads: ["thread-plan"],
+            availableThreads: threads.slice(0, 1),
           },
         },
       ],
@@ -153,8 +168,24 @@ const fixtureViewsFor = (locale: Locale): Record<string, NativeChatBridgeView> =
       connections: [],
       pendingWipeWarning: true,
     },
+    "threads-load-failed": {
+      environments,
+      connections: [
+        {
+          environmentId: primary.environmentId,
+          name: primary.name,
+          ...(primary.organization === undefined ? {} : { organization: primary.organization }),
+          state: {
+            phase: "connected",
+            activeThreads: [],
+            availableThreads: [],
+            threadsLoadFailed: true,
+          },
+        },
+      ],
+    },
     // Worst-case real data: long Czech compound names, long Organization names, large counts,
-    // non-Latin + diacritics thread labels, and simultaneous wipe failure.
+    // non-Latin + diacritics + untitled thread labels, and simultaneous wipe failure.
     worst: {
       environments: [
         {
@@ -185,12 +216,16 @@ const fixtureViewsFor = (locale: Locale): Record<string, NativeChatBridgeView> =
           organization: "Nejdelší-Organizace-na-světě-bez-mezer-0123456789abcdef",
           state: {
             phase: "connected",
-            activeThreads: [
-              "vlákno-čeština-ěščřžýáíéůú",
-              "thread-日本語-🚀-000000000000000000000000000000",
-              "t-3",
-              "t-4",
-              "t-5",
+            activeThreads: ["t-cs"],
+            availableThreads: [
+              { threadId: "t-cs", title: "Vlákno čeština ěščřžýáíéůú" },
+              {
+                threadId: "t-jp",
+                title: "日本語の長いスレッド名 🚀 000000000000000000000000000000",
+              },
+              { threadId: "t-untitled", title: "" },
+              { threadId: "t-4", title: "Krátké" },
+              { threadId: "t-5", title: "Páté vlákno" },
             ],
           },
         },
@@ -240,7 +275,11 @@ const createInteractiveRejectBridge = (): NativeChatBridgeApi => {
       organization: "Example Organization",
       state: {
         phase: "connected",
-        activeThreads: ["thread-1"],
+        activeThreads: ["thread-plan"],
+        availableThreads: [
+          { threadId: "thread-plan", title: "Quarterly planning" },
+          { threadId: "thread-release", title: "Release preparation" },
+        ],
       },
     },
   ];

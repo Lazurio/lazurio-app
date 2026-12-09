@@ -216,6 +216,7 @@ export interface ChatIpcEvent {
   readonly sender: {
     readonly id: number;
     readonly isDestroyed?: () => boolean;
+    readonly mainFrame?: ChatIpcFrame | null;
   };
   readonly senderFrame: ChatIpcFrame | null;
 }
@@ -235,7 +236,8 @@ export type ChatSenderCheck =
       readonly reason: Exclude<NativeChatIpcRefused["reason"], "invalid-argument">;
     };
 
-// Checks live registered Chat webContents.id AND exact `lazurio-app://shell/` main frame.
+// Checks live registered Chat webContents.id, live `sender.mainFrame` identity (when available),
+// top-level main frame (`parent === null`, `top === frame`), and exact `lazurio-app://shell/` URL.
 export const authorizeChatSender = (
   registeredChatWebContentsIds: ReadonlySet<number>,
   event: ChatIpcEvent,
@@ -247,7 +249,12 @@ export const authorizeChatSender = (
     return { authorized: false, reason: "unregistered-sender" };
   }
   const frame = event.senderFrame;
-  if (frame === null || frame.parent !== null || frame.top !== frame) {
+  if (
+    frame === null ||
+    frame.parent !== null ||
+    frame.top !== frame ||
+    (event.sender.mainFrame !== undefined && event.sender.mainFrame !== frame)
+  ) {
     return { authorized: false, reason: "not-main-frame" };
   }
   if (destinationOf(frame.url)._tag !== "Local" || !frame.url.startsWith(`${LOCAL_ORIGIN}/`)) {
@@ -274,11 +281,21 @@ const sanitizeState = (state: NativeChatState): NativeChatBridgeState => {
       return {
         phase: "connected",
         activeThreads: [...state.activeThreads],
+        availableThreads: state.availableThreads.map(({ threadId, title }) => ({
+          threadId,
+          title,
+        })),
+        ...(state.threadsLoadFailed === true ? { threadsLoadFailed: true } : {}),
       };
     case "re-pairing":
       return {
         phase: "re-pairing",
         activeThreads: [...state.activeThreads],
+        availableThreads: state.availableThreads.map(({ threadId, title }) => ({
+          threadId,
+          title,
+        })),
+        ...(state.threadsLoadFailed === true ? { threadsLoadFailed: true } : {}),
       };
     case "outage":
       return {
@@ -324,7 +341,14 @@ const mapToPublicBridgeError = (error: unknown): NativeChatIpcRefused | NativeCh
   return new NativeChatBridgeError({ code: "unexpected" });
 };
 
-const decodeNoArgument = Schema.decodeUnknownEffect(Schema.Undefined);
+const decodeGetStateInput = Schema.decodeUnknownEffect(
+  Schema.UndefinedOr(
+    Schema.Struct({
+      refresh: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  { onExcessProperty: "error" },
+);
 const decodeSubscribeInput = Schema.decodeUnknownEffect(
   Schema.Struct({
     environmentId: Schema.String,
@@ -359,6 +383,7 @@ export interface NativeChatBridgeOptions {
     NativeChatSessionShape,
     | "listSnapshots"
     | "connect"
+    | "refreshThreads"
     | "subscribeThread"
     | "sendThreadMessage"
     | "disconnect"
@@ -433,13 +458,17 @@ export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBr
     sanitizeBridgeSnapshot(snapshot, catalog.labelOf(snapshot.environmentId, snapshot.chatOrigin));
 
   yield* registerChannel(CHAT_STATE_CHANNEL, (argument) =>
-    decodeNoArgument(argument).pipe(
+    decodeGetStateInput(argument).pipe(
       Effect.mapError(() => invalidArgument),
-      Effect.andThen(
-        Effect.all({
-          snapshots: options.session.listSnapshots,
-          pendingWipeWarning: options.session.hasPendingWipeFailures,
-        }),
+      Effect.flatMap((input) =>
+        (input?.refresh === true ? options.session.refreshThreads() : Effect.void).pipe(
+          Effect.andThen(
+            Effect.all({
+              snapshots: options.session.listSnapshots,
+              pendingWipeWarning: options.session.hasPendingWipeFailures,
+            }),
+          ),
+        ),
       ),
       Effect.map(({ snapshots, pendingWipeWarning }): NativeChatBridgeView => ({
         environments: catalog.listAvailable(),
