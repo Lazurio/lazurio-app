@@ -441,11 +441,13 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     signInExplained = false;
     signInTarget = undefined;
     clearCallbackHistory = false;
+    const retry = lastShown ?? options.startAddress;
+    const host = hostOf(retry);
     log(Effect.logError("page renderer gone", { reason: details.reason }));
     showProblem(
-      { kind: "crashed" },
+      host === "" ? { kind: "crashed" } : { kind: "crashed", host },
       { outcome: "crashed", reason: details.reason },
-      lastShown ?? options.startAddress,
+      retry,
     );
   });
   // One attempt at a time: the next waits until the previous load has finished or failed, so a

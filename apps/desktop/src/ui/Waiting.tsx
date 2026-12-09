@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { AppStatus } from "../shared/bridge.ts";
 import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import {
+  pageKindOf,
   problemOf,
   reasonOf,
   servingTailnetOf,
@@ -193,13 +194,13 @@ const wordsOf = (
       };
     case "failed":
       return {
-        title: page.failedTitle,
+        title: page.failedTitles[pageKindOf(problem.host)],
         lead: withHost(page.reasons[reasonOf(problem.code)], problem.host),
         code: page.code.replace("{code}", String(problem.code)),
       };
     case "proxy":
       return {
-        title: page.failedTitle,
+        title: page.failedTitles[pageKindOf(problem.host)],
         lead: withHost(page.proxyLead, problem.host),
         code: page.code.replace("{code}", "407"),
       };
@@ -232,6 +233,9 @@ const wordsOf = (
         code: page.code.replace("{code}", String(problem.code)),
       };
     case "crashed":
-      return { title: page.crashedTitle, lead: page.crashedLead };
+      return {
+        title: page.crashedTitles[pageKindOf(problem.host)],
+        lead: page.crashedLead,
+      };
   }
 };

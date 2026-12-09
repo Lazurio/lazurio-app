@@ -24,7 +24,10 @@ export type PageProblem =
   | { readonly kind: "sign-in-required" }
   // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
   | { readonly kind: "sign-in-callback-refused" }
-  | { readonly kind: "crashed" };
+  | { readonly kind: "crashed"; readonly host?: string };
+
+// What kind of Lazurio page a host belongs to, for the cover's heading (never a look-alike).
+export type PageKind = "environment" | "application" | "overview" | "page";
 
 const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
   "accounts.google.com": "Google",
@@ -32,6 +35,22 @@ const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
 };
 
 const normalizeHost = (host: string): string => host.toLowerCase().replace(/\.+$/u, "");
+
+const isSubdomainOf = (name: string, domain: string): boolean => {
+  const suffix = `.${domain}`;
+  if (!name.endsWith(suffix)) return false;
+  const prefix = name.slice(0, -suffix.length);
+  return prefix.length > 0 && !prefix.startsWith(".") && !prefix.endsWith(".");
+};
+
+export const pageKindOf = (host: string | undefined): PageKind => {
+  if (host === undefined || host === "") return "page";
+  const name = normalizeHost(host);
+  if (name === "dashboard.lazurio.ai") return "overview";
+  if (isSubdomainOf(name, "lazurio.app")) return "application";
+  if (isSubdomainOf(name, "lazurio.io")) return "environment";
+  return "page";
+};
 
 // Human-readable service name for a refused external sign-in provider host.
 export const signInProviderName = (host: string): string => {
@@ -41,11 +60,9 @@ export const signInProviderName = (host: string): string => {
 
 export const problemQuery = (problem: PageProblem): string => {
   const query = new URLSearchParams({ problem: problem.kind });
-  if (
-    problem.kind !== "crashed" &&
-    problem.kind !== "sign-in-required" &&
-    problem.kind !== "sign-in-callback-refused"
-  ) {
+  if (problem.kind === "crashed") {
+    if (problem.host !== undefined && problem.host !== "") query.set("host", problem.host);
+  } else if (problem.kind !== "sign-in-required" && problem.kind !== "sign-in-callback-refused") {
     query.set("host", problem.host);
   }
   if (problem.kind === "failed" || problem.kind === "waiting" || problem.kind === "network") {
@@ -88,8 +105,9 @@ export const problemOf = (search: string): PageProblem | undefined => {
       return { kind, host };
     case "sign-in-required":
     case "sign-in-callback-refused":
-    case "crashed":
       return { kind };
+    case "crashed":
+      return host === "" ? { kind } : { kind, host };
     default:
       return undefined;
   }

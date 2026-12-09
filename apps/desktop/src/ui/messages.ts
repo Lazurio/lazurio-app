@@ -3,7 +3,7 @@
 
 import type { NetworksProblemCode } from "../shared/networkBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
-import type { FailureReason } from "../shared/pageProblem.ts";
+import type { FailureReason, PageKind } from "../shared/pageProblem.ts";
 import type { TabApp } from "../shared/tabTitle.ts";
 
 // What to do about a node that did not start (ADR 0003): the lead before the files it names, and
@@ -144,7 +144,7 @@ interface PageText {
   readonly retrying: string;
   // To the window's first page, the Overview (#68).
   readonly back: string;
-  readonly failedTitle: string;
+  readonly failedTitles: Readonly<Record<PageKind, string>>;
   readonly reasons: Readonly<Record<FailureReason, string>>;
   readonly code: string;
   readonly proxyLead: string;
@@ -163,7 +163,7 @@ interface PageText {
   // An Environment's oauth2-proxy callback returned HTTP 403.
   readonly signInCallbackRefusedTitle: string;
   readonly signInCallbackRefusedLead: string;
-  readonly crashedTitle: string;
+  readonly crashedTitles: Readonly<Record<PageKind, string>>;
   // A load failed while the Organization's network is not set up (#81).
   readonly networkTitle: string;
   readonly crashedLead: string;
@@ -663,7 +663,12 @@ const cs: Text = {
     retry: "Zkusit znovu",
     retrying: "Zkouším znovu…",
     back: "Zpět na Přehled",
-    failedTitle: "Prostředí se nenačetlo",
+    failedTitles: {
+      environment: "Prostředí se nenačetlo",
+      application: "Aplikace se nenačetla",
+      overview: "Přehled se nenačetl",
+      page: "Stránka se nenačetla",
+    },
     reasons: {
       certificate: "Zabezpečené spojení s {host} se nepodařilo ověřit.",
       connection: "Spojení s {host} se přerušilo nebo nevzniklo.",
@@ -688,9 +693,14 @@ const cs: Text = {
     signInRequiredContinue: "Pokračovat na přihlášení",
     signInCallbackRefusedTitle: "Přihlášení se nedokončilo",
     signInCallbackRefusedLead: "Přihlášení do Prostředí se nepodařilo dokončit. Zkuste to znovu.",
-    crashedTitle: "Stránka Prostředí přestala fungovat",
+    crashedTitles: {
+      environment: "Stránka Prostředí přestala fungovat",
+      application: "Aplikace přestala fungovat",
+      overview: "Přehled přestal fungovat",
+      page: "Stránka přestala fungovat",
+    },
     networkTitle: "Síť vaší Organizace zatím není nastavená",
-    crashedLead: "Načtěte ji prosím znovu.",
+    crashedLead: "Načtěte stránku znovu.",
     persists: "Když se to opakuje, otevřete stav aplikace, zkopírujte ho a pošlete podpoře.",
   },
   updates: {
@@ -1197,7 +1207,12 @@ const en: Text = {
     retry: "Try again",
     retrying: "Trying again…",
     back: "Back to the Overview",
-    failedTitle: "The Environment did not load",
+    failedTitles: {
+      environment: "The Environment did not load",
+      application: "The Application did not load",
+      overview: "The Overview did not load",
+      page: "The page did not load",
+    },
     reasons: {
       certificate: "The secure connection to {host} could not be verified.",
       connection: "The connection to {host} broke or could not be made.",
@@ -1222,7 +1237,12 @@ const en: Text = {
     signInRequiredContinue: "Continue to sign-in",
     signInCallbackRefusedTitle: "Sign-in did not finish",
     signInCallbackRefusedLead: "Signing in to the Environment did not finish. Please try again.",
-    crashedTitle: "The Environment's page stopped working",
+    crashedTitles: {
+      environment: "The Environment's page stopped working",
+      application: "The Application stopped working",
+      overview: "The Overview stopped working",
+      page: "The page stopped working",
+    },
     networkTitle: "Your Organization's network is not set up yet",
     crashedLead: "Please load it again.",
     persists: "If it keeps happening, open the app's status, copy it and send it to support.",
