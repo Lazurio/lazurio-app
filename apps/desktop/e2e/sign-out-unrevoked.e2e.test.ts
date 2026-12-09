@@ -144,11 +144,14 @@ const networksLeft = () => NodeFS.existsSync(directoryFile()) || NodeFS.existsSy
 // The restarts the app's hook wrote to a file (main.ts), with the warning's argument when it went.
 const restartsFile = () => NodePath.join(userData, "e2e-restarts");
 
-const launch = async () => {
+const launch = async (lang?: string) => {
   output.length = 0;
   NodeFS.rmSync(restartsFile(), { force: true });
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, "..")],
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      ...(lang === undefined ? [] : [`--lang=${lang}`]),
+    ],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
     env: {
       ...process.env,
@@ -219,7 +222,9 @@ const blockRevocations = () =>
   });
 // The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
 // the test opens it as the person would, then reads the warning there.
-// The strip's label says it without the column, whole at narrow and normal widths, with its reason.
+// The strip's label says it without the column, at narrow and normal widths: nothing wraps out of
+// the strip's 40 px, the label and its "?" stay inside the window, a tab keeps 96 px to be read,
+// and the label carries the reason.
 const labelSaysIt = async () => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.setStatusPanel(false));
@@ -236,15 +241,30 @@ const labelSaysIt = async () => {
     const fit = await strip.evaluate(() => ({
       height: document.querySelector(".tabs")?.scrollHeight ?? 0,
       label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+      help:
+        document
+          .querySelector('.tabs__label [data-action="status-bubble"]')
+          ?.getBoundingClientRect().right ?? Infinity,
+      tabs: document.querySelector(".tabs__strip")?.clientWidth ?? 0,
       window: innerWidth,
     }));
-    assert.isAtMost(fit.height, 40, `the strip at ${width} px`);
-    assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
+    const at = `${width} px: ${JSON.stringify(fit)}`;
+    assert.isAtMost(fit.height, 40, `the strip at ${at}`);
+    assert.isAtMost(fit.label, fit.window, `the label at ${at}`);
+    assert.isAtMost(fit.help, fit.window, `the "?" at ${at}`);
+    assert.isAtLeast(fit.tabs, 96, `the tabs at ${at}`);
     assert.match(
       await label.innerText(),
-      /Sign-out not finished|Odhlášení nedokončené/u,
+      /Sign-out not finished|Unfinished|Odhlášení nedokončené|Nedokončeno/u,
       `the reason at ${width} px`,
     );
+    const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
+    if (shots !== undefined && shots !== "") {
+      const lang = await strip.evaluate(() => document.documentElement.lang);
+      await strip.screenshot({
+        path: NodePath.join(shots, `sign-out-unfinished-${lang}-${width}.png`),
+      });
+    }
   }
 };
 const warned = async () => {
@@ -281,6 +301,12 @@ describe("Lazurio App GEN4's sign-out whose token is neither kept nor revoked", 
     const sentence = await afterRestart.innerText();
     assert.match(sentence, /expire on its own|vyprší samo/u);
     assert.notMatch(sentence, /try again|zkusí znovu/u);
+    // The longer Czech words fit too: a new start in Czech reads the same mark.
+    await app.close();
+    await launch("cs");
+    await labelSaysIt();
+    await app.close();
+    await launch();
     assert.notInclude(output.join(""), "auth: signed in");
   });
 

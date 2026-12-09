@@ -144,7 +144,16 @@ export function StripLabel({
         data-action="networks-sign-in"
         onClick={network.signIn}
       >
-        {signInLabel(step, network.failed, text, "short")}
+        {step === "sign-out-unfinished" && !network.failed ? (
+          <>
+            <span className="tabs__wide">{signInLabel(step, network.failed, text, "short")}</span>
+            <span className="tabs__narrow">
+              {text.networkBarSteps.signOutUnfinishedActionNarrow}
+            </span>
+          </>
+        ) : (
+          signInLabel(step, network.failed, text, "short")
+        )}
       </button>
     ) : null;
   const status = network.status;

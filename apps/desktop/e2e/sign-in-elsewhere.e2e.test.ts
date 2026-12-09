@@ -9,7 +9,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
-import { _electron, type ElectronApplication } from "playwright-core";
+import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
@@ -146,8 +146,17 @@ beforeAll(async () => {
   if (address === null || typeof address === "string") throw new Error("no port");
   issuer = `http://127.0.0.1:${address.port}/realms/workspace`;
   userData = temporaryUserData();
+  await launch();
+});
+
+// The app in the system's language, or in the one given.
+const launch = async (lang?: string) => {
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, ".."), "--show-status"],
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      "--show-status",
+      ...(lang === undefined ? [] : [`--lang=${lang}`]),
+    ],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
     env: {
       ...process.env,
@@ -160,7 +169,7 @@ beforeAll(async () => {
   });
   app.process().stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
   await app.firstWindow();
-});
+};
 
 afterAll(async () => {
   await app?.close();
@@ -194,6 +203,42 @@ const signInOnAnotherComputer = async (address: string) => {
   await shell.locator('[data-action="networks-finish-sign-in"]').click();
   // Signed in, the column no longer offers a sign-in.
   await shell.locator('[data-action="networks-sign-in-elsewhere"]').waitFor({ state: "detached" });
+};
+
+// The strip with the status column closed, at narrow and normal widths, as network-sign-in checks:
+// nothing wraps out of its 40 px, the label and its "?" stay inside the window, a tab keeps 96 px,
+// and the label says why.
+const fitsWithReason = async (strip: Page, lang: string) => {
+  await strip.evaluate(() => window.lazurio.setStatusPanel(false));
+  const label = strip.locator('[data-strip-label="network"][data-network-step="other-account"]');
+  for (const width of [390, 600, 1280]) {
+    await app.evaluate(({ BaseWindow }, wanted) => {
+      const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+      main?.setSize(wanted, 800);
+    }, width);
+    await strip.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
+    const fit = await strip.evaluate(() => ({
+      height: document.querySelector(".tabs")?.scrollHeight ?? 0,
+      label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+      help:
+        document
+          .querySelector('.tabs__label [data-action="status-bubble"]')
+          ?.getBoundingClientRect().right ?? Infinity,
+      tabs: document.querySelector(".tabs__strip")?.clientWidth ?? 0,
+      window: innerWidth,
+    }));
+    const at = `${lang} at ${width} px: ${JSON.stringify(fit)}`;
+    assert.isAtMost(fit.height, 40, `the strip, ${at}`);
+    assert.isAtMost(fit.label, fit.window, `the label, ${at}`);
+    assert.isAtMost(fit.help, fit.window, `the "?", ${at}`);
+    assert.isAtLeast(fit.tabs, 96, `the tabs, ${at}`);
+    // At every width the label says why: in a narrow strip its action carries the reason.
+    assert.match(await label.innerText(), /account|účet/u, `the reason, ${at}`);
+    const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
+    if (shots !== undefined && shots !== "") {
+      await strip.screenshot({ path: NodePath.join(shots, `other-account-${lang}-${width}.png`) });
+    }
+  }
 };
 
 describe("Lazurio App GEN4's sign-in in another browser", () => {
@@ -253,38 +298,22 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
     await bubble.waitFor();
     assert.match(await bubble.innerText(), /Alena Dvořáková/u);
     assert.strictEqual(await bubble.locator('[data-action="account-sign-in-again"]').count(), 1);
-    // The label stays whole inside the strip at narrow and normal widths, as network-sign-in checks,
-    // with the status column closed as a person has it.
     await strip.keyboard.press("Escape");
-    await strip.evaluate(() => window.lazurio.setStatusPanel(false));
-    for (const width of [390, 600, 1280]) {
-      await app.evaluate(({ BaseWindow }, wanted) => {
-        const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
-        main?.setSize(wanted, 800);
-      }, width);
-      await strip.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
-      const fit = await strip.evaluate(() => ({
-        height: document.querySelector(".tabs")?.scrollHeight ?? 0,
-        label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
-        window: innerWidth,
-      }));
-      assert.isAtMost(fit.height, 40, `the strip at ${width} px`);
-      assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
-      // At every width the label says why: in a narrow strip its action carries the reason.
-      assert.match(await label.innerText(), /account|účet/u, `the reason at ${width} px`);
-      const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
-      if (shots !== undefined && shots !== "") {
-        await strip.screenshot({ path: NodePath.join(shots, `other-account-${width}.png`) });
-      }
-    }
-    const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
-    if (shots !== undefined && shots !== "") {
-      await strip.screenshot({ path: NodePath.join(shots, "other-account-label.png") });
-    }
+    await fitsWithReason(strip, "en");
+    // The longer Czech words fit too: a new start in Czech keeps the notice, sealed with the session.
+    await app.close();
+    await launch("cs");
+    const czech = await localPage(app, "view=tabs");
+    const czechLabel = czech.locator(
+      '[data-strip-label="network"][data-network-step="other-account"]',
+    );
+    await czechLabel.waitFor();
+    assert.match(await czechLabel.innerText(), /Jiný účet|jiný účet/u);
+    await fitsWithReason(czech, "cs");
     // "Got it" in the bubble closes the notice.
-    await label.locator('[data-action="status-bubble"]').click();
-    await strip.locator('[data-action="account-notice-dismiss"]').click();
-    await label.waitFor({ state: "detached" });
-    assert.strictEqual(await strip.locator('[data-network-step="other-account"]').count(), 0);
+    await czechLabel.locator('[data-action="status-bubble"]').click();
+    await czech.locator('[data-action="account-notice-dismiss"]').click();
+    await czechLabel.waitFor({ state: "detached" });
+    assert.strictEqual(await czech.locator('[data-network-step="other-account"]').count(), 0);
   });
 });

@@ -1291,20 +1291,6 @@ button.tabs__note-text:focus-visible {
     min-width: 0;
   }
 
-  /* Another account than last time comes before a readable tab too: its reason must show. */
-  .tabs:has([data-network-step="other-account"]) .tabs__strip {
-    min-width: 0;
-  }
-
-  /* A sign-out not finished keeps its reason beside the sign-in, and the tabs give way. */
-  .tabs__label[data-network-step="sign-out-unfinished"] .tabs__state {
-    display: inline-flex;
-  }
-
-  .tabs:has([data-network-step="sign-out-unfinished"]) .tabs__strip {
-    min-width: 0;
-  }
-
   .tabs__label {
     padding-left: 0;
   }
