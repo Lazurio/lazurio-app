@@ -29,6 +29,7 @@ export function Bubble({
   // At the strip's end, or from a point at the left (a tab's left edge).
   readonly place: { readonly end: true } | { readonly left: number };
   // The data-action of the button that opens and closes it: a press there is no press elsewhere.
+  // Another button that toggles it too names it in data-bubble-toggle.
   readonly toggle: string;
   readonly name: string;
   readonly onClose: () => void;
@@ -58,7 +59,8 @@ export function Bubble({
       const target = event.target;
       if (!(target instanceof Element)) return onClose();
       if (bubble.current?.contains(target) === true) return;
-      if (target.closest(`[data-action="${toggle}"]`) !== null) return;
+      const toggles = `[data-action="${toggle}"], [data-bubble-toggle="${toggle}"]`;
+      if (target.closest(toggles) !== null) return;
       onClose();
     };
     const escape = (event: KeyboardEvent) => {

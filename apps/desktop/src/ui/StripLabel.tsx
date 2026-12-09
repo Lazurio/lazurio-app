@@ -336,6 +336,7 @@ export function StripLabel({
               type="button"
               className="tabs__action tabs__narrow"
               data-action="status-reason"
+              data-bubble-toggle="status-bubble"
               aria-expanded={open}
               aria-haspopup="dialog"
               onClick={toggle}

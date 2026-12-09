@@ -282,6 +282,11 @@ const reasonOpensTheBubble = async (strip: Page, label: Locator) => {
   assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
   await strip.keyboard.press("Escape");
   await bubble.waitFor({ state: "detached" });
+  // A second click on the same button closes it again, as "?" does.
+  await reason.click();
+  await bubble.waitFor();
+  await reason.click();
+  await bubble.waitFor({ state: "detached" });
   await reason.focus();
   await strip.keyboard.press("Enter");
   await bubble.waitFor();

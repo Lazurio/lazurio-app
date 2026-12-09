@@ -250,6 +250,11 @@ const fitsWithReason = async (strip: Page, lang: string) => {
       assert.strictEqual(await bubble.locator('[data-action="account-notice-dismiss"]').count(), 1);
       await strip.keyboard.press("Escape");
       await bubble.waitFor({ state: "detached" });
+      // A second click on the same button closes it again, as "?" does.
+      await reason.click();
+      await bubble.waitFor();
+      await reason.click();
+      await bubble.waitFor({ state: "detached" });
       await reason.focus();
       await strip.keyboard.press("Enter");
       await bubble.waitFor();
