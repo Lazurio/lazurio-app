@@ -504,7 +504,11 @@ const restartOnce = (args: ReadonlyArray<string>) =>
       Electron.app.quit();
     }),
   );
-const argsWithoutHidden = () => process.argv.slice(1).filter((arg) => arg !== "--hidden");
+// The start after a sign-out whose token Lazurio Auth did not revoke and the app could not keep
+// says so again: the restart that stops the networks would otherwise lose the warning.
+const SIGN_OUT_UNREVOKED_ARG = "--sign-out-unrevoked";
+const argsWithoutHidden = () =>
+  process.argv.slice(1).filter((arg) => arg !== "--hidden" && arg !== SIGN_OUT_UNREVOKED_ARG);
 
 // Whether the first start on a Mac offers the guide through macOS's permissions; with false the
 // window shows the steps only after a click on a switch, as before 0.1.9.
@@ -1006,7 +1010,7 @@ const program = Effect.gen(function* () {
   // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
   let signingOut = false;
   // The last sign-out left its token unrevoked at Lazurio Auth (AuthClient.signOutUnrevoked).
-  let signOutUnrevoked = false;
+  let signOutUnrevoked = process.argv.includes(SIGN_OUT_UNREVOKED_ARG);
   const restartWithoutNetworks = Effect.suspend(() =>
     quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
       ? Effect.void
@@ -1015,7 +1019,15 @@ const program = Effect.gen(function* () {
           Effect.andThen(
             Effect.logInfo("auth: signed out, so the app starts again without networks"),
           ),
-          Effect.andThen(hooks.restartApp(argsWithoutHidden())),
+          Effect.andThen(
+            Effect.suspend(() =>
+              hooks.restartApp(
+                signOutUnrevoked
+                  ? [...argsWithoutHidden(), SIGN_OUT_UNREVOKED_ARG]
+                  : argsWithoutHidden(),
+              ),
+            ),
+          ),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         ),
   );
@@ -1410,6 +1422,22 @@ const program = Effect.gen(function* () {
         }),
       ),
     ),
+  );
+  // A later attempt in this run that revokes the sign-out's token ends the window's warning.
+  let unrevokedSeen = false;
+  yield* auth.signOutUnrevoked.pipe(
+    Effect.flatMap((unrevoked) =>
+      Effect.sync(() => {
+        if (unrevoked) unrevokedSeen = true;
+        else if (unrevokedSeen) {
+          unrevokedSeen = false;
+          signOutUnrevoked = false;
+          broadcastStatus();
+        }
+      }),
+    ),
+    Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
+    Effect.forkScoped,
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
   yield* UpdatesIpc.serve(updates);

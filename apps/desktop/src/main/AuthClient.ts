@@ -604,7 +604,9 @@ export const layer = (options: AuthClientOptions) =>
       const revocationsPath = path.join(path.dirname(options.sessionPath), "revocations.sealed");
       // The refresh tokens of sign-outs that Lazurio Auth has not answered yet.
       let unrevoked: ReadonlyArray<string> = [];
-      let lastSignOutUnrevoked = false;
+      // The token of the last sign-out that was neither revoked nor kept, until a later attempt
+      // in this run revokes it or a sign-in starts anew.
+      let unrevokedAtSignOut: Option.Option<string> = Option.none();
 
       const writeSealed = Effect.fn("AuthClient.writeSealed")(function* (
         file: string,
@@ -1033,7 +1035,7 @@ export const layer = (options: AuthClientOptions) =>
                 : signedIn;
               session = Option.some(next);
               yield* saveSession(next);
-              lastSignOutUnrevoked = false;
+              unrevokedAtSignOut = Option.none();
               yield* SubscriptionRef.set(state, "signedIn");
             }),
           ),
@@ -1112,6 +1114,14 @@ export const layer = (options: AuthClientOptions) =>
               return saveRevocations();
             }),
           );
+        }
+        if (
+          Option.isSome(unrevokedAtSignOut) &&
+          outcomes.some(
+            ([token, outcome]) => token === unrevokedAtSignOut.value && outcome === "revoked",
+          )
+        ) {
+          unrevokedAtSignOut = Option.none();
         }
         return new Map(outcomes);
       }, revoking.withPermits(1));
@@ -1226,12 +1236,12 @@ export const layer = (options: AuthClientOptions) =>
             revoked = outcome === "revoked";
           }
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
-          if (!kept && !revoked) {
-            lastSignOutUnrevoked = true;
+          if (!kept && !revoked && Option.isSome(ended)) {
+            unrevokedAtSignOut = Option.some(Redacted.value(ended.value.refreshToken));
             return yield* new SignOutError({ reason: "revocation-not-saved" });
           }
         }).pipe(Effect.withSpan("AuthClient.signOut")),
-        signOutUnrevoked: Effect.sync(() => lastSignOutUnrevoked),
+        signOutUnrevoked: Effect.sync(() => Option.isSome(unrevokedAtSignOut)),
         revokeLeftOver: Effect.gen(function* () {
           if (unrevoked.length === 0) return;
           for (const outcome of (yield* revokeNow()).values()) {
