@@ -76,6 +76,8 @@ const WS_CLOSE_UNAUTHORIZED = 4401;
 const WS_CLOSE_FORBIDDEN = 4403;
 const WS_CLOSE_CONFLICT = 4409;
 const WS_RPC_TIMEOUT = Duration.seconds(15);
+// Bounded total wait across all `getThreadFamily` metadata lookups during one search.
+export const WS_RPC_FAMILY_BUDGET_MS = 2_000;
 
 export { NativeChatPairingAuthError };
 
@@ -263,6 +265,7 @@ interface EnvironmentSlot {
   schedulerFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   expiryFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   threadsRetryFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  searchFamilyFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   wsWatcherFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   wsReaderFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   staleRenewalsDiscarded: number;
@@ -867,10 +870,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     slot.expiryFiber = Option.none();
     const threadsRetry = slot.threadsRetryFiber;
     slot.threadsRetryFiber = Option.none();
+    const searchFamily = slot.searchFamilyFiber;
+    slot.searchFamilyFiber = Option.none();
 
     yield* cancelFiber(scheduler);
     yield* cancelFiber(expiry);
     yield* cancelFiber(threadsRetry);
+    yield* cancelFiberNonBlocking(searchFamily);
     yield* cancelFiberNonBlocking(renewal);
     yield* cancelFiberNonBlocking(swap);
     yield* cancelFiberNonBlocking(inFlightConnect);
@@ -1265,6 +1271,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     requestId: string,
     encodedRequest: string,
     ws: NativeChatWebSocket,
+    timeout: Duration.Duration = WS_RPC_TIMEOUT,
   ) {
     const deferred = yield* Deferred.make<WsRpcWaitOutcome>();
     slot.pendingRpcRequests.set(requestId, deferred);
@@ -1275,7 +1282,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       }
       return yield* Deferred.await(deferred).pipe(
         Effect.timeoutOrElse({
-          duration: WS_RPC_TIMEOUT,
+          duration: timeout,
           orElse: () => Effect.succeed({ _tag: "Timeout" } satisfies WsRpcWaitOutcome),
         }),
       );
@@ -1736,6 +1743,22 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                       if (pending !== undefined) {
                         slot.pendingRpcRequests.delete(frame.requestId);
                         yield* Deferred.succeed(pending, frame.outcome);
+                      } else if (
+                        frame.outcome._tag === "Failure" &&
+                        frame.outcome.authStatus !== undefined &&
+                        !signedOut &&
+                        Option.isSome(slot.activeCredential) &&
+                        slot.activeCredential.value === credential &&
+                        Option.isSome(slot.activeWs) &&
+                        slot.activeWs.value.ws === ws
+                      ) {
+                        // Catch late 401/403/409 replies after an RPC wait already timed out.
+                        yield* applyClassification(
+                          slot,
+                          classifyHttpStatus(frame.outcome.authStatus),
+                          true,
+                          "none",
+                        ).pipe(Effect.ignore, Effect.forkIn(managerScope));
                       }
                     }
                   }),
@@ -2267,6 +2290,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       schedulerFiber: Option.none(),
       expiryFiber: Option.none(),
       threadsRetryFiber: Option.none(),
+      searchFamilyFiber: Option.none(),
       wsWatcherFiber: Option.none(),
       wsReaderFiber: Option.none(),
       staleRenewalsDiscarded: 0,
@@ -2498,6 +2522,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               yield* cancelFiber(slot.schedulerFiber);
               yield* cancelFiber(slot.expiryFiber);
               yield* cancelFiber(slot.threadsRetryFiber);
+              yield* cancelFiber(slot.searchFamilyFiber);
               yield* cancelFiberNonBlocking(slot.inFlightRenewal);
               yield* cancelFiberNonBlocking(slot.inFlightSwap);
               yield* cancelFiberNonBlocking(slot.inFlightConnect);
@@ -2664,6 +2689,9 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const trimmed = rawQuery.trim().slice(0, THREAD_SEARCH_MAX_LENGTH);
     if (trimmed === "") {
       slot.searchSeq += 1;
+      const previousFamily = slot.searchFamilyFiber;
+      slot.searchFamilyFiber = Option.none();
+      yield* cancelFiberNonBlocking(previousFamily);
       yield* slot.swapLock.withPermits(1)(
         Effect.uninterruptible(
           Effect.gen(function* () {
@@ -2686,6 +2714,9 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const startedWipeEpoch = slot.wipeEpoch;
     slot.searchSeq += 1;
     const startedSearchSeq = slot.searchSeq;
+    const previousFamily = slot.searchFamilyFiber;
+    slot.searchFamilyFiber = Option.none();
+    yield* cancelFiberNonBlocking(previousFamily);
     const isCredentialFenced = () =>
       signedOut ||
       globalSignOutEpoch !== startedSignOutEpoch ||
@@ -2720,7 +2751,6 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       const parsed = parseSearchThreadsResponse(outcome.value, slot.availableThreads);
       if (Option.isSome(parsed)) {
         let resolvedTitles: Option.Option<ReadonlyMap<string, string>> = Option.none();
-        const resolvedShells = new Map<string, NativeChatThreadSummary>();
         if (parsed.value.unresolvedMatchIds.length > 0) {
           slot.rpcSeq += 1;
           const titlesRequestId = `titles-${slot.rpcSeq}`;
@@ -2745,85 +2775,16 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               resolvedTitles = parseThreadTitlesResult(titlesOutcome.value);
             }
           }
-
-          // Resolve real thread `updatedAt` via bounded `getThreadFamily` calls (prioritizing
-          // colliding titles so disambiguation gets last-activity timestamps, never `messageCreatedAt`).
-          const titlesMap = Option.getOrUndefined(resolvedTitles);
-          const candidateIds =
-            titlesMap !== undefined
-              ? parsed.value.unresolvedMatchIds.filter((id) => titlesMap.has(id))
-              : parsed.value.unresolvedMatchIds;
-          const titleCounts = new Map<string, number>();
-          const seenForCount = new Set<string>();
-          const countTitle = (id: string, title: string) => {
-            if (seenForCount.has(id)) return;
-            seenForCount.add(id);
-            const normalized = title.trim();
-            titleCounts.set(normalized, (titleCounts.get(normalized) ?? 0) + 1);
-          };
-          for (const entry of matchLocalThreadTitles(
-            slot.availableThreads,
-            trimmed,
-            WS_RPC_PAGE_LIMIT,
-          )) {
-            countTitle(entry.threadId, entry.title);
-          }
-          for (const entry of parsed.value.serverThreads) {
-            countTitle(entry.threadId, entry.title);
-          }
-          for (const entry of parsed.value.matchedThreads) {
-            countTitle(entry.threadId, entry.title);
-          }
-          for (const id of candidateIds) {
-            countTitle(id, titlesMap?.get(id) ?? "");
-          }
-          const collidingIds: Array<string> = [];
-          const uniqueIds: Array<string> = [];
-          for (const id of candidateIds) {
-            const title = (titlesMap?.get(id) ?? "").trim();
-            if ((titleCounts.get(title) ?? 0) > 1) {
-              collidingIds.push(id);
-            } else {
-              uniqueIds.push(id);
-            }
-          }
-          const prioritizedIds = [...collidingIds, ...uniqueIds];
-          let familyLookups = 0;
-          for (const threadId of prioritizedIds) {
-            if (familyLookups >= MAX_THREAD_FAMILY_LOOKUPS) break;
-            if (resolvedShells.has(threadId)) continue;
-            if (isResultStale()) return;
-            slot.rpcSeq += 1;
-            const familyRequestId = `family-${slot.rpcSeq}`;
-            const familyEncoded = encodeGetThreadFamilyRpcRequest(familyRequestId, threadId);
-            if (Option.isNone(familyEncoded)) continue;
-            familyLookups += 1;
-            const familyOutcome = yield* sendWsRpc(slot, familyRequestId, familyEncoded.value, ws);
-            if (isCredentialFenced()) return;
-            if (familyOutcome._tag === "Failure" && familyOutcome.authStatus !== undefined) {
-              yield* applyClassification(
-                slot,
-                classifyHttpStatus(familyOutcome.authStatus),
-                true,
-                "none",
-              ).pipe(Effect.ignore);
-              return;
-            }
-            if (isResultStale()) return;
-            if (familyOutcome._tag === "Success") {
-              const familyThreads = parseThreadFamilyResult(familyOutcome.value);
-              if (Option.isSome(familyThreads)) {
-                for (const entry of familyThreads.value) {
-                  resolvedShells.set(entry.threadId, entry);
-                }
-              }
-            }
-          }
         }
-        yield* slot.swapLock.withPermits(1)(
+
+        // Publish local + `getThreadTitles` results immediately so slow or unresponsive
+        // `getThreadFamily` lookups never block the search UI.
+        const parsedResponse = parsed.value;
+        const finalResolvedTitles = resolvedTitles;
+        const published = yield* slot.swapLock.withPermits(1)(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              if (isResultStale()) return;
+              if (isResultStale()) return false;
               const localMatches = matchLocalThreadTitles(
                 slot.availableThreads,
                 trimmed,
@@ -2831,16 +2792,154 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               );
               const results = combineSearchThreadsResults({
                 localMatches,
-                response: parsed.value,
-                resolvedTitles,
-                resolvedShells,
+                response: parsedResponse,
+                resolvedTitles: finalResolvedTitles,
                 limit: WS_RPC_PAGE_LIMIT,
               });
               slot.search = { query: trimmed, results };
               yield* syncConnectedState(slot);
+              return true;
             }),
           ),
         );
+        if (!published || parsedResponse.unresolvedMatchIds.length === 0) {
+          return;
+        }
+
+        // Enrich unresolved search hits with real thread `updatedAt` in the background via bounded
+        // `getThreadFamily` calls (prioritizing colliding titles, never using `messageCreatedAt`).
+        const titlesMap = Option.getOrUndefined(finalResolvedTitles);
+        const candidateIds =
+          titlesMap !== undefined
+            ? parsedResponse.unresolvedMatchIds.filter((id) => titlesMap.has(id))
+            : parsedResponse.unresolvedMatchIds;
+        if (candidateIds.length === 0) {
+          return;
+        }
+        const titleCounts = new Map<string, number>();
+        const seenForCount = new Set<string>();
+        const countTitle = (id: string, title: string) => {
+          if (seenForCount.has(id)) return;
+          seenForCount.add(id);
+          const normalized = title.trim();
+          titleCounts.set(normalized, (titleCounts.get(normalized) ?? 0) + 1);
+        };
+        for (const entry of matchLocalThreadTitles(
+          slot.availableThreads,
+          trimmed,
+          WS_RPC_PAGE_LIMIT,
+        )) {
+          countTitle(entry.threadId, entry.title);
+        }
+        for (const entry of parsedResponse.serverThreads) {
+          countTitle(entry.threadId, entry.title);
+        }
+        for (const entry of parsedResponse.matchedThreads) {
+          countTitle(entry.threadId, entry.title);
+        }
+        for (const id of candidateIds) {
+          countTitle(id, titlesMap?.get(id) ?? "");
+        }
+        const collidingIds: Array<string> = [];
+        const uniqueIds: Array<string> = [];
+        for (const id of candidateIds) {
+          const title = (titlesMap?.get(id) ?? "").trim();
+          if ((titleCounts.get(title) ?? 0) > 1) {
+            collidingIds.push(id);
+          } else {
+            uniqueIds.push(id);
+          }
+        }
+        const prioritizedIds = [...collidingIds, ...uniqueIds];
+        const resolvedShells = new Map<string, NativeChatThreadSummary>();
+        let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
+        const enrichFiber = yield* Effect.gen(function* () {
+          const familyDeadlineMs = (yield* Clock.currentTimeMillis) + WS_RPC_FAMILY_BUDGET_MS;
+          let familyLookups = 0;
+          for (const threadId of prioritizedIds) {
+            if (familyLookups >= MAX_THREAD_FAMILY_LOOKUPS) break;
+            if (resolvedShells.has(threadId)) continue;
+            if (isResultStale()) return;
+            const remainingMs = familyDeadlineMs - (yield* Clock.currentTimeMillis);
+            if (remainingMs <= 0) break;
+            slot.rpcSeq += 1;
+            const familyRequestId = `family-${slot.rpcSeq}`;
+            const familyEncoded = encodeGetThreadFamilyRpcRequest(familyRequestId, threadId);
+            if (Option.isNone(familyEncoded)) continue;
+            familyLookups += 1;
+            const familyOutcome = yield* sendWsRpc(
+              slot,
+              familyRequestId,
+              familyEncoded.value,
+              ws,
+              Duration.millis(remainingMs),
+            );
+            if (isCredentialFenced()) return;
+            if (familyOutcome._tag === "Failure" && familyOutcome.authStatus !== undefined) {
+              yield* applyClassification(
+                slot,
+                classifyHttpStatus(familyOutcome.authStatus),
+                true,
+                "none",
+              ).pipe(Effect.ignore, Effect.forkIn(managerScope));
+              return;
+            }
+            if (isResultStale()) return;
+            if (familyOutcome._tag === "Timeout" || familyOutcome._tag === "Closed") break;
+            if (familyOutcome._tag === "Success") {
+              const familyThreads = parseThreadFamilyResult(familyOutcome.value);
+              if (Option.isSome(familyThreads) && familyThreads.value.length > 0) {
+                for (const entry of familyThreads.value) {
+                  resolvedShells.set(entry.threadId, entry);
+                }
+                yield* slot.swapLock.withPermits(1)(
+                  Effect.uninterruptible(
+                    Effect.gen(function* () {
+                      if (isResultStale()) return;
+                      const updatedAvailable: Array<NativeChatThreadSummary> = [];
+                      for (const existing of slot.availableThreads) {
+                        const enriched =
+                          existing.updatedAt === undefined
+                            ? resolvedShells.get(existing.threadId)
+                            : undefined;
+                        updatedAvailable.push(enriched ?? existing);
+                      }
+                      slot.availableThreads = updatedAvailable;
+                      const localMatches = matchLocalThreadTitles(
+                        slot.availableThreads,
+                        trimmed,
+                        WS_RPC_PAGE_LIMIT,
+                      );
+                      const results = combineSearchThreadsResults({
+                        localMatches,
+                        response: parsedResponse,
+                        resolvedTitles: finalResolvedTitles,
+                        resolvedShells,
+                        limit: WS_RPC_PAGE_LIMIT,
+                      });
+                      slot.search = { query: trimmed, results };
+                      yield* syncConnectedState(slot);
+                    }),
+                  ),
+                );
+              }
+            }
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (
+                Option.isSome(slot.searchFamilyFiber) &&
+                slot.searchFamilyFiber.value === selfFiber
+              ) {
+                slot.searchFamilyFiber = Option.none();
+              }
+            }),
+          ),
+          Effect.forkIn(managerScope),
+        );
+        selfFiber = enrichFiber;
+        slot.searchFamilyFiber = Option.some(enrichFiber);
         return;
       }
     }

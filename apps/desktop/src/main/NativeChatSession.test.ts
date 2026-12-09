@@ -31,6 +31,7 @@ import {
   NativeChatSession,
   NativeChatSessionError,
   RETRY_BACKOFF_MS,
+  WS_RPC_FAMILY_BUDGET_MS,
   type NativeChatEnvironmentSnapshot,
   type NativeChatPairingAuth,
   type NativeChatSessionDiagnostics,
@@ -2643,6 +2644,20 @@ describe("NativeChatSession", () => {
             assert.strictEqual(truncatedSnap.state.availableThreads.length, 50);
           }
           yield* threadsManager.searchThreads(TARGET.environmentId, "Release");
+          const truncatedChanges = yield* threadsManager.changes(TARGET.environmentId);
+          const enrichedRelease = yield* truncatedChanges.pipe(
+            Stream.filter(
+              (state) =>
+                state.phase === "connected" &&
+                state.search?.results.some(
+                  (entry) =>
+                    entry.threadId === "thread-active-release" &&
+                    entry.updatedAt === "2026-12-09T14:20:00Z",
+                ) === true,
+            ),
+            Stream.runHead,
+          );
+          assert.isTrue(Option.isSome(enrichedRelease));
           const truncatedSearchSnap = yield* threadsManager.snapshot(TARGET.environmentId);
           assert.strictEqual(truncatedSearchSnap.state.phase, "connected");
           if (truncatedSearchSnap.state.phase === "connected") {
@@ -2794,6 +2809,7 @@ describe("NativeChatSession", () => {
           const familyCalls: Array<string> = [];
           let familyMode: "normal" | "non-auth-error" | "auth-refuse" = "normal";
           let heldFamilyDeferred: Deferred.Deferred<() => void> | undefined;
+          let heldFamilySuccessDeferred: Deferred.Deferred<() => void> | undefined;
 
           harness.state.onWsSend = (raw, reply) => {
             const parsed = JSON.parse(raw) as {
@@ -2968,40 +2984,47 @@ describe("NativeChatSession", () => {
                 return;
               }
               if (threadId === "thread-root-a" || threadId === "thread-fork-a") {
-                // One family response carries both root and fork with real last-activity timestamps.
-                reply(
-                  JSON.stringify({
-                    _tag: "Exit",
-                    requestId: parsed.id,
-                    exit: {
-                      _tag: "Success",
-                      value: {
-                        snapshotSequence: 30,
-                        threads: [
-                          {
-                            id: "thread-root-a",
-                            title: "Root discussion",
-                            archivedAt: null,
-                            deletedAt: null,
-                            updatedAt: "2026-12-08T16:10:00Z",
-                            lineage: { parentThreadId: null, relationshipToParent: null },
-                          },
-                          {
-                            id: "thread-fork-a",
-                            title: "Root discussion",
-                            archivedAt: null,
-                            deletedAt: null,
-                            updatedAt: "2026-12-09T17:45:00Z",
-                            lineage: {
-                              parentThreadId: "thread-root-a",
-                              relationshipToParent: "fork",
+                const sendForkReply = () =>
+                  reply(
+                    JSON.stringify({
+                      _tag: "Exit",
+                      requestId: parsed.id,
+                      exit: {
+                        _tag: "Success",
+                        value: {
+                          snapshotSequence: 30,
+                          threads: [
+                            {
+                              id: "thread-root-a",
+                              title: "Root discussion",
+                              archivedAt: null,
+                              deletedAt: null,
+                              updatedAt: "2026-12-08T16:10:00Z",
+                              lineage: { parentThreadId: null, relationshipToParent: null },
                             },
-                          },
-                        ],
+                            {
+                              id: "thread-fork-a",
+                              title: "Root discussion",
+                              archivedAt: null,
+                              deletedAt: null,
+                              updatedAt: "2026-12-09T17:45:00Z",
+                              lineage: {
+                                parentThreadId: "thread-root-a",
+                                relationshipToParent: "fork",
+                              },
+                            },
+                          ],
+                        },
                       },
-                    },
-                  }),
-                );
+                    }),
+                  );
+                if (heldFamilySuccessDeferred !== undefined) {
+                  const targetDeferred = heldFamilySuccessDeferred;
+                  heldFamilySuccessDeferred = undefined;
+                  Deferred.doneUnsafe(targetDeferred, Exit.succeed(sendForkReply));
+                  return;
+                }
+                sendForkReply();
                 return;
               }
               reply(
@@ -3034,10 +3057,34 @@ describe("NativeChatSession", () => {
           };
 
           yield* manager.connect(TARGET);
+          const stateChanges = yield* manager.changes(TARGET.environmentId);
+          const awaitState = (predicate: (state: NativeChatState) => boolean) =>
+            stateChanges.pipe(Stream.filter(predicate), Stream.runHead);
 
-          // 1. Sibling fork reuses first `getThreadFamily` response (1 RPC for 2 threads) and uses
-          // real `updatedAt` instead of `messageCreatedAt`.
+          // 1. Held/delayed `getThreadFamily` does NOT delay `searchThreads`: title-only results
+          // publish immediately (no `messageCreatedAt`), and real `updatedAt` arrives asynchronously
+          // with sibling-fork reuse (1 RPC for 2 threads).
+          const forkGate = yield* Deferred.make<() => void>();
+          heldFamilySuccessDeferred = forkGate;
           yield* manager.searchThreads(TARGET.environmentId, "Forked family");
+          const immediateSnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(immediateSnap.state.phase, "connected");
+          if (immediateSnap.state.phase === "connected") {
+            assert.deepStrictEqual(immediateSnap.state.search?.results, [
+              { threadId: "thread-root-a", title: "Root discussion" },
+              { threadId: "thread-fork-a", title: "Root discussion" },
+            ]);
+          }
+          const deliverForkFamily = yield* Deferred.await(forkGate);
+          deliverForkFamily();
+          yield* awaitState(
+            (state) =>
+              state.phase === "connected" &&
+              state.search?.results.some(
+                (entry) =>
+                  entry.threadId === "thread-fork-a" && entry.updatedAt === "2026-12-09T17:45:00Z",
+              ) === true,
+          );
           const forkedSnap = yield* manager.snapshot(TARGET.environmentId);
           assert.strictEqual(forkedSnap.state.phase, "connected");
           if (forkedSnap.state.phase === "connected") {
@@ -3056,7 +3103,7 @@ describe("NativeChatSession", () => {
           }
           assert.deepStrictEqual(familyCalls, ["thread-root-a"]);
 
-          // 2. Non-auth `getThreadFamily` error falls back to `getThreadTitles` with NO `updatedAt`
+          // 2. Non-auth `getThreadFamily` error keeps `getThreadTitles` results with NO `updatedAt`
           // (never substituting `messageCreatedAt`).
           familyMode = "non-auth-error";
           yield* manager.searchThreads(TARGET.environmentId, "Fallback only");
@@ -3077,6 +3124,12 @@ describe("NativeChatSession", () => {
           familyMode = "normal";
           familyCalls.length = 0;
           yield* manager.searchThreads(TARGET.environmentId, "Many hits");
+          yield* awaitState(
+            (state) =>
+              state.phase === "connected" &&
+              (state.search?.results.filter((entry) => entry.updatedAt !== undefined).length ??
+                0) === MAX_THREAD_FAMILY_LOOKUPS,
+          );
           const manySnap = yield* manager.snapshot(TARGET.environmentId);
           assert.strictEqual(manySnap.state.phase, "connected");
           assert.strictEqual(familyCalls.length, MAX_THREAD_FAMILY_LOOKUPS);
@@ -3100,37 +3153,70 @@ describe("NativeChatSession", () => {
             assert.isUndefined(byId.get(`thread-many-${MAX_THREAD_FAMILY_LOOKUPS - 1}`)?.updatedAt);
           }
 
-          // 4. Immediate 403 on `getThreadFamily` fails closed (0252 wipe + WS close 1000).
+          // 4. Immediate 403 on background `getThreadFamily` fails closed (0252 wipe + WS close 1000).
           const immediateWs = harness.sockets.at(-1);
           assert.isDefined(immediateWs);
           familyMode = "auth-refuse";
           yield* manager.searchThreads(TARGET.environmentId, "Refuse family");
-          const refusedImmediate = yield* manager.snapshot(TARGET.environmentId);
-          assert.strictEqual(refusedImmediate.state.phase, "refused");
+          yield* awaitState((state) => state.phase === "refused");
           if (immediateWs !== undefined) {
             const wsCloseInfo = yield* immediateWs.ws.awaitClose;
             assert.strictEqual(wsCloseInfo.code, 1000);
           }
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
 
-          // 5. Delayed 403 on `getThreadFamily` after clearing search still revokes active session.
+          // 5. Delayed 403 on `getThreadFamily` after clearing search stops further lookups and
+          // still revokes the active session.
           familyMode = "normal";
           yield* manager.connect(TARGET);
           const delayedWs = harness.sockets.at(-1);
           assert.isDefined(delayedWs);
+          familyCalls.length = 0;
           const familyGate = yield* Deferred.make<() => void>();
           heldFamilyDeferred = familyGate;
-          const delayedFiber = yield* Effect.forkChild(
-            manager.searchThreads(TARGET.environmentId, "Refuse family"),
-          );
+          yield* manager.searchThreads(TARGET.environmentId, "Many hits");
           const deliverRefusal = yield* Deferred.await(familyGate);
           yield* manager.searchThreads(TARGET.environmentId, "");
+          assert.strictEqual(familyCalls.length, 1);
           deliverRefusal();
-          yield* Fiber.await(delayedFiber);
-          const refusedDelayed = yield* manager.snapshot(TARGET.environmentId);
-          assert.strictEqual(refusedDelayed.state.phase, "refused");
+          yield* awaitState((state) => state.phase === "refused");
           if (delayedWs !== undefined) {
             const wsCloseInfo = yield* delayedWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 6. Unresponsive `getThreadFamily` does NOT delay search results, stops on the first
+          // timeout within `WS_RPC_FAMILY_BUDGET_MS`, and still revokes on a late 403 afterward.
+          yield* manager.connect(TARGET);
+          const timeoutWs = harness.sockets.at(-1);
+          assert.isDefined(timeoutWs);
+          familyCalls.length = 0;
+          const timeoutGate = yield* Deferred.make<() => void>();
+          heldFamilyDeferred = timeoutGate;
+          yield* manager.searchThreads(TARGET.environmentId, "Many hits");
+          // Results are already published immediately before `getThreadFamily` responds or times out.
+          const promptSnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(promptSnap.state.phase, "connected");
+          if (promptSnap.state.phase === "connected") {
+            assert.strictEqual(
+              promptSnap.state.search?.results.length,
+              MAX_THREAD_FAMILY_LOOKUPS + 2,
+            );
+            assert.isTrue(
+              (promptSnap.state.search?.results ?? []).every(
+                (entry) => entry.title !== "" && entry.updatedAt === undefined,
+              ),
+            );
+          }
+          const deliverLateRefusal = yield* Deferred.await(timeoutGate);
+          yield* TestClock.adjust(Duration.millis(WS_RPC_FAMILY_BUDGET_MS));
+          assert.strictEqual(familyCalls.length, 1);
+          // Late 403 for the timed-out `getThreadFamily` request still revokes the live credential.
+          deliverLateRefusal();
+          yield* awaitState((state) => state.phase === "refused");
+          if (timeoutWs !== undefined) {
+            const wsCloseInfo = yield* timeoutWs.ws.awaitClose;
             assert.strictEqual(wsCloseInfo.code, 1000);
           }
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
