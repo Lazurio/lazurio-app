@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -2231,6 +2232,8 @@ describe("NativeChatSession", () => {
           let searchAuthRefuse = false;
           let titlesAuthRefuse = false;
           let countAuthRefuse = false;
+          let heldSearchDeferred: Deferred.Deferred<() => void> | undefined;
+          let heldTitlesDeferred: Deferred.Deferred<() => void> | undefined;
           harness.state.onWsSend = (raw, reply) => {
             const parsed = JSON.parse(raw) as {
               _tag?: string;
@@ -2306,6 +2309,29 @@ describe("NativeChatSession", () => {
               );
             } else if (parsed.tag === "orchestration.searchThreads") {
               assert.isUndefined(payload["titlesOnly"]);
+              if (heldSearchDeferred !== undefined) {
+                const targetDeferred = heldSearchDeferred;
+                heldSearchDeferred = undefined;
+                const reqId = parsed.id;
+                Deferred.doneUnsafe(
+                  targetDeferred,
+                  Exit.succeed(() =>
+                    reply(
+                      JSON.stringify({
+                        _tag: "Exit",
+                        requestId: reqId,
+                        exit: {
+                          _tag: "Failure",
+                          cause: [
+                            { _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } },
+                          ],
+                        },
+                      }),
+                    ),
+                  ),
+                );
+                return;
+              }
               if (searchAuthRefuse) {
                 reply(
                   JSON.stringify({
@@ -2418,6 +2444,29 @@ describe("NativeChatSession", () => {
                 }),
               );
             } else if (parsed.tag === "orchestration.getThreadTitles") {
+              if (heldTitlesDeferred !== undefined) {
+                const targetDeferred = heldTitlesDeferred;
+                heldTitlesDeferred = undefined;
+                const reqId = parsed.id;
+                Deferred.doneUnsafe(
+                  targetDeferred,
+                  Exit.succeed(() =>
+                    reply(
+                      JSON.stringify({
+                        _tag: "Exit",
+                        requestId: reqId,
+                        exit: {
+                          _tag: "Failure",
+                          cause: [
+                            { _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } },
+                          ],
+                        },
+                      }),
+                    ),
+                  ),
+                );
+                return;
+              }
               if (titlesAuthRefuse) {
                 reply(
                   JSON.stringify({
@@ -2635,6 +2684,50 @@ describe("NativeChatSession", () => {
           assert.strictEqual(countRefusedState.state.phase, "refused");
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
           countAuthRefuse = false;
+
+          // Delayed 403 from an earlier `orchestration.searchThreads` after clearing search still
+          // revokes the active credential (0252 wipe + WS close 1000).
+          yield* threadsManager.connect(TARGET);
+          const delayedSearchWs = harness.sockets.at(-1);
+          assert.isDefined(delayedSearchWs);
+          const searchGate = yield* Deferred.make<() => void>();
+          heldSearchDeferred = searchGate;
+          const delayedSearchFiber = yield* Effect.forkChild(
+            threadsManager.searchThreads(TARGET.environmentId, "Delayed search"),
+          );
+          const deliverSearchRefusal = yield* Deferred.await(searchGate);
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          deliverSearchRefusal();
+          yield* Fiber.await(delayedSearchFiber);
+          const delayedSearchRefused = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(delayedSearchRefused.state.phase, "refused");
+          if (delayedSearchWs !== undefined) {
+            const wsCloseInfo = yield* delayedSearchWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // Delayed 403 from an earlier `orchestration.getThreadTitles` after clearing search still
+          // revokes the active credential (0252 wipe + WS close 1000).
+          yield* threadsManager.connect(TARGET);
+          const delayedTitlesWs = harness.sockets.at(-1);
+          assert.isDefined(delayedTitlesWs);
+          const titlesGate = yield* Deferred.make<() => void>();
+          heldTitlesDeferred = titlesGate;
+          const delayedTitlesFiber = yield* Effect.forkChild(
+            threadsManager.searchThreads(TARGET.environmentId, "Unresolved active"),
+          );
+          const deliverTitlesRefusal = yield* Deferred.await(titlesGate);
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          deliverTitlesRefusal();
+          yield* Fiber.await(delayedTitlesFiber);
+          const delayedTitlesRefused = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(delayedTitlesRefused.state.phase, "refused");
+          if (delayedTitlesWs !== undefined) {
+            const wsCloseInfo = yield* delayedTitlesWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
 
           assert.isTrue(
             rpcRequests.some(

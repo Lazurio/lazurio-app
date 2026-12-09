@@ -2683,13 +2683,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const startedWipeEpoch = slot.wipeEpoch;
     slot.searchSeq += 1;
     const startedSearchSeq = slot.searchSeq;
-    const isFenced = () =>
+    const isCredentialFenced = () =>
       signedOut ||
       globalSignOutEpoch !== startedSignOutEpoch ||
       slot.wipeEpoch !== startedWipeEpoch ||
-      slot.searchSeq !== startedSearchSeq ||
       Option.isNone(slot.activeCredential) ||
       slot.activeCredential.value !== credential;
+    const isResultStale = () => isCredentialFenced() || slot.searchSeq !== startedSearchSeq;
 
     slot.rpcSeq += 1;
     const requestId = `search-${slot.rpcSeq}`;
@@ -2702,14 +2702,16 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     if (Option.isNone(encoded)) return;
 
     const outcome = yield* sendWsRpc(slot, requestId, encoded.value, ws);
-    if (isFenced()) return;
+    if (isCredentialFenced()) return;
 
+    // Authorization refusal applies to the active credential even if search was cleared or superseded.
     if (outcome._tag === "Failure" && outcome.authStatus !== undefined) {
       yield* applyClassification(slot, classifyHttpStatus(outcome.authStatus), true, "none").pipe(
         Effect.ignore,
       );
       return;
     }
+    if (isResultStale()) return;
 
     if (outcome._tag === "Success") {
       const parsed = parseSearchThreadsResponse(outcome.value, slot.availableThreads);
@@ -2724,7 +2726,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           );
           if (Option.isSome(titlesEncoded)) {
             const titlesOutcome = yield* sendWsRpc(slot, titlesRequestId, titlesEncoded.value, ws);
-            if (isFenced()) return;
+            if (isCredentialFenced()) return;
             if (titlesOutcome._tag === "Failure" && titlesOutcome.authStatus !== undefined) {
               yield* applyClassification(
                 slot,
@@ -2734,6 +2736,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               ).pipe(Effect.ignore);
               return;
             }
+            if (isResultStale()) return;
             if (titlesOutcome._tag === "Success") {
               resolvedTitles = parseThreadTitlesResult(titlesOutcome.value);
             }
@@ -2742,7 +2745,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         yield* slot.swapLock.withPermits(1)(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              if (isFenced()) return;
+              if (isResultStale()) return;
               const localMatches = matchLocalThreadTitles(
                 slot.availableThreads,
                 trimmed,
@@ -2766,7 +2769,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     yield* slot.swapLock.withPermits(1)(
       Effect.uninterruptible(
         Effect.gen(function* () {
-          if (isFenced()) return;
+          if (isResultStale()) return;
           slot.search = { query: trimmed, results: [], failed: true };
           yield* syncConnectedState(slot);
         }),

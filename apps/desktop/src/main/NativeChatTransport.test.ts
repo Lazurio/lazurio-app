@@ -947,8 +947,8 @@ describe("NativeChatTransport", () => {
             );
 
             // If even the bounded compact snapshot exceeds 4 MiB, listThreads keeps the 4 MiB cap
-            // intact and returns snapshotTruncated=true so NativeChatSession uses bounded WS RPC
-            // pagination and search to reach all conversations without raising the HTTP cap.
+            // intact and returns snapshotTruncated=true so NativeChatSession seeds bounded WS RPC
+            // older-settled paging and message/title search without raising the HTTP cap.
             upstream.settings.overrideCompactShellBody = undefined;
             const truncatedResult = yield* transport.listThreads(
               TARGET,
