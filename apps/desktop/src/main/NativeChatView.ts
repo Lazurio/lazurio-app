@@ -341,25 +341,14 @@ const mapToPublicBridgeError = (error: unknown): NativeChatIpcRefused | NativeCh
   return new NativeChatBridgeError({ code: "unexpected" });
 };
 
-const decodeGetStateInput = (
-  argument: unknown,
-): Effect.Effect<{ readonly refresh: boolean }, NativeChatIpcRefused> => {
-  if (argument === undefined) {
-    return Effect.succeed({ refresh: false });
-  }
-  if (typeof argument !== "object" || argument === null || Array.isArray(argument)) {
-    return Effect.fail(invalidArgument);
-  }
-  const keys = Object.keys(argument);
-  if (!keys.every((key) => key === "refresh")) {
-    return Effect.fail(invalidArgument);
-  }
-  const refreshValue = (argument as { readonly refresh?: unknown }).refresh;
-  if (refreshValue !== undefined && typeof refreshValue !== "boolean") {
-    return Effect.fail(invalidArgument);
-  }
-  return Effect.succeed({ refresh: refreshValue === true });
-};
+const decodeGetStateInput = Schema.decodeUnknownEffect(
+  Schema.UndefinedOr(
+    Schema.Struct({
+      refresh: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  { onExcessProperty: "error" },
+);
 const decodeSubscribeInput = Schema.decodeUnknownEffect(
   Schema.Struct({
     environmentId: Schema.String,
@@ -470,8 +459,9 @@ export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBr
 
   yield* registerChannel(CHAT_STATE_CHANNEL, (argument) =>
     decodeGetStateInput(argument).pipe(
-      Effect.flatMap(({ refresh }) =>
-        (refresh ? options.session.refreshThreads() : Effect.void).pipe(
+      Effect.mapError(() => invalidArgument),
+      Effect.flatMap((input) =>
+        (input?.refresh === true ? options.session.refreshThreads() : Effect.void).pipe(
           Effect.andThen(
             Effect.all({
               snapshots: options.session.listSnapshots,
