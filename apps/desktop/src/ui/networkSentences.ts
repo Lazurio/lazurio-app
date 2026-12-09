@@ -31,7 +31,12 @@ export const byControlServerSentence = (names: ReadonlyArray<string>, words: Tex
 export const networkHelpOf = (
   status: Pick<
     AppStatus,
-    "tailnetSource" | "account" | "networksProblem" | "networksSkipped" | "tailnets"
+    | "tailnetSource"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "tailnets"
+    | "networksWaitForSignIn"
   >,
   text: Text,
 ): { readonly message: string; readonly detail: string } => {
@@ -50,6 +55,10 @@ export const networkHelpOf = (
   }
   if (step === "empty") {
     return { message: text.networkBarSteps.empty, detail: text.networkEmptyHelp };
+  }
+  // Networks that wait for the sign-in exist; they are not missing (SignedOutNetworks).
+  if (status.networksWaitForSignIn === true) {
+    return { message: text.networkBarSteps.ownNetworks, detail: text.networksSignInHint };
   }
   const message =
     step === "reading"

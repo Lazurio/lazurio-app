@@ -72,6 +72,7 @@ import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
 import * as ShellNames from "./ShellNames.ts";
 import * as SignInAddress from "./SignInAddress.ts";
+import * as SignedOutNetworks from "./SignedOutNetworks.ts";
 import * as SignInIpc from "./SignInIpc.ts";
 import * as Tailnet from "./Tailnet.ts";
 import * as ReleaseFeed from "./ReleaseFeed.ts";
@@ -131,6 +132,8 @@ const testHooks = Effect.gen(function* () {
       downloads: Option.none<string>(),
       revealFile: undefined,
       nativeChatEnvironments: [] as ReadonlyArray<string>,
+      // The app's own restart (restartOnce); a test reads a line instead of a new process.
+      restartApp: (args: ReadonlyArray<string>) => restartOnce(args),
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -282,6 +285,10 @@ const testHooks = Effect.gen(function* () {
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    restartApp: (_args: ReadonlyArray<string>) =>
+      Effect.sync(() => {
+        process.stdout.write("lazurio-app-e2e restart app\n");
+      }),
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -864,12 +871,21 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // Networks belong to the signed-in account (SignedOutNetworks): a packaged app that starts
+  // signed out removes their list and states and starts no network, so no node signs in through
+  // the browser's single sign-on. Development keeps its own tailnets for its tests.
+  const accountHoldsNetworks =
+    Electron.app.isPackaged ||
+    (yield* Config.Boolean("LAZURIO_APP_E2E_NETWORK_MISSING").pipe(Config.withDefault(false)));
+  const networkPaths = { directory: yield* savedDirectoryPath(), stateRoot };
+  const networksWaitForSignIn = accountHoldsNetworks && (yield* auth.state) === "signedOut";
+  if (networksWaitForSignIn) yield* SignedOutNetworks.clear(networkPaths);
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
   const tailnetHelper = helpers.find((helper) => helper.status.name === "lazurio-tailnet");
   const tailnets: Tailnet.Tailnets =
-    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection)
+    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection) && !networksWaitForSignIn
       ? yield* Tailnet.run({
           connection: tailnetHelper.connection.value,
           tailnets: joining.tailnets,
@@ -1156,6 +1172,8 @@ const program = Effect.gen(function* () {
     helpers: helpers.map((helper) => helper.status),
     tailnets: tailnets.current(),
     networkMissing: joining.networkMissing,
+    networksWaitForSignIn:
+      networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
@@ -1224,7 +1242,38 @@ const program = Effect.gen(function* () {
           networksProblem = null;
         }
         broadcastStatus();
-      }),
+      }).pipe(
+        // A sign-out: the networks' list and states go; when the networks run, the app starts
+        // again so the nodes stop, and the next start finds it signed out and starts none.
+        Effect.andThen(
+          state === "signedOut" && accountHoldsNetworks
+            ? SignedOutNetworks.clear(networkPaths).pipe(
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    quitting || restartRequested || networksWaitForSignIn
+                      ? Effect.void
+                      : Effect.logInfo(
+                          "auth: signed out, so the app starts again without networks",
+                        ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
+                  ),
+                ),
+              )
+            : // A sign-in of an app that started without networks: those of IT's policy or the
+              // person's setting start with the next start; the directory's restart on its own.
+              state === "signedIn" &&
+                networksWaitForSignIn &&
+                joining.source !== "lazurio-auth" &&
+                joining.source !== "built-in"
+              ? Effect.suspend(() =>
+                  quitting || restartRequested
+                    ? Effect.void
+                    : Effect.logInfo(
+                        "auth: signed in, so the app starts again with its networks",
+                      ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
+                )
+              : Effect.void,
+        ),
+      ),
     ),
     Effect.forkScoped,
   );
@@ -1611,7 +1660,7 @@ const program = Effect.gen(function* () {
         page = outcome;
         broadcastStatus();
       },
-      networkMissing: () => joining.networkMissing,
+      networkMissing: () => joining.networkMissing || networksWaitForSignIn,
       servingTailnet: (address) => Tailnet.servingTailnet(joining.tailnets, address),
       servedByTailnet: (address) => {
         const url = URL.parse(address);

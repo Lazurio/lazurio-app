@@ -1,7 +1,8 @@
-// End-to-end: a build with only the built-in list whose network runs (Lazurio Example in a
-// nightly). Neither the strip's label, its "?" nor the status column says that the network is not
-// set up or offers to sign in "again": they offer the sign-in that brings the person's own
-// networks, and the column lists the running network. The fake tailnet helper (e2e/fake-tailnet-helper.ts) runs it.
+// End-to-end: a build with only the built-in list (Lazurio Example in a nightly), signed out. The
+// networks belong to the signed-in account (SignedOutNetworks), so the built-in network waits for the
+// sign-in and no node signs in by itself. Neither the strip's label, its "?" nor the status column
+// says that the network is not set up or offers to sign in "again": they offer the sign-in that
+// brings the person's own networks. The fake tailnet helper (e2e/fake-tailnet-helper.ts) is ready.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server is the page and the helper's cue.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its fixture on disk.
@@ -65,12 +66,9 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
 
-describe("Lazurio App GEN4 with only the built-in network, running", () => {
+describe("Lazurio App GEN4 with only the built-in network, signed out", () => {
   it("offers the sign-in for the person's own networks in the strip and the status column", async () => {
     const shell = await columnPage(app);
-    await shell.locator('[data-tailnet="example"][data-state="running"]').waitFor({
-      state: "attached",
-    });
     const strip = await localPage(app, "view=tabs");
     const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
@@ -104,5 +102,7 @@ describe("Lazurio App GEN4 with only the built-in network, running", () => {
     assert.match(words, /Sign in with Lazurio|Přihlásit se účtem Lazurio/u);
     assert.notMatch(words, /again|znovu/u);
     assert.strictEqual(await shell.locator("[data-network-missing]").count(), 0);
+    // Signed out, the built-in network waits: no node of it runs or signs in.
+    assert.strictEqual(await shell.locator('[data-tailnet="example"]').count(), 0);
   });
 });

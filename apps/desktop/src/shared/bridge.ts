@@ -283,6 +283,9 @@ export interface AppStatus {
   // No network of the Organization, and none joined in its place: a stable build with neither IT's
   // policy, the person's setting nor a list from their account, or an account whose list is empty.
   readonly networkMissing: boolean;
+  // The networks wait for the account's sign-in: a packaged app signed out starts none of them,
+  // whatever their source (SignedOutNetworks).
+  readonly networksWaitForSignIn?: boolean;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";

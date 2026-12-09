@@ -35,8 +35,13 @@ export type NetworkBarStep =
 // The account and the latest read come first: an empty list saved earlier says "no network" only
 // while the account is signed in and its latest read did not fail.
 export const networkBarStep = (
-  status: Pick<AppStatus, "tailnetSource" | "account" | "networksProblem" | "networksSkipped">,
+  status: Pick<
+    AppStatus,
+    "tailnetSource" | "account" | "networksProblem" | "networksSkipped" | "networksWaitForSignIn"
+  >,
 ): NetworkBarStep => {
+  // Networks wait for the account's sign-in whatever their source (SignedOutNetworks).
+  if (status.networksWaitForSignIn === true) return "sign-in";
   if (status.tailnetSource !== "built-in" && status.tailnetSource !== "lazurio-auth") {
     return "help";
   }
@@ -55,9 +60,13 @@ export const networkBarStep = (
 // Whether the strip's label says something about the networks: the Organization's network is missing, or the
 // account's latest read was not taken or left networks out, even while other networks are joined.
 export const networkBarShown = (
-  status: Pick<AppStatus, "networkMissing" | "account" | "networksProblem" | "networksSkipped">,
+  status: Pick<
+    AppStatus,
+    "networkMissing" | "account" | "networksProblem" | "networksSkipped" | "networksWaitForSignIn"
+  >,
 ): boolean =>
   status.networkMissing ||
+  status.networksWaitForSignIn === true ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));
 

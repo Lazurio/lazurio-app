@@ -123,6 +123,34 @@ describe("networkBarStep for networks left out", () => {
   });
 });
 
+describe("networks that wait for the account's sign-in", () => {
+  it("offers the sign-in whatever the networks' source, while the app is signed out", () => {
+    for (const tailnetSource of ["policy", "user-setting", "lazurio-auth", "built-in"] as const) {
+      assert.strictEqual(
+        networkBarStep({
+          tailnetSource,
+          account: "signed-out",
+          networksWaitForSignIn: true,
+          networksProblem: null,
+          networksSkipped: [],
+        }),
+        "sign-in",
+      );
+    }
+    // A policy's networks that run (signed in) keep IT's help.
+    assert.strictEqual(
+      networkBarStep({
+        tailnetSource: "policy",
+        account: "signed-in",
+        networksWaitForSignIn: false,
+        networksProblem: null,
+        networksSkipped: [],
+      }),
+      "help",
+    );
+  });
+});
+
 describe("networkBarShown", () => {
   const joined = {
     networkMissing: false,
