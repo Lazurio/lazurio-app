@@ -751,6 +751,8 @@ describe("AuthClient sign-out when the token cannot wait for its revocation", ()
           assert.lengthOf(fake.revoked, 0);
           assert.isTrue(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
           assert.isTrue(yield* auth.signOutUnrevoked);
+          // The token still waits in memory, so this run tries again.
+          assert.isTrue(yield* auth.signOutRetries);
           // A later attempt in this run that gets through ends the warning.
           fake.settings.revokeStatus = 200;
           yield* auth.revokeLeftOver;
@@ -794,6 +796,8 @@ describe("AuthClient's mark of an unrevoked sign-out", () => {
         const later = yield* client();
         assert.strictEqual(yield* later.state, "signedOut");
         assert.isTrue(yield* later.signOutUnrevoked);
+        // A new process has no token left to try with: the sign-in expires on its own.
+        assert.isFalse(yield* later.signOutRetries);
         fake.settings.revokeStatus = 200;
         yield* signInThroughBrowser(later, opened);
         assert.isFalse(yield* later.signOutUnrevoked);

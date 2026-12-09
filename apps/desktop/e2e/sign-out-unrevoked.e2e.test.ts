@@ -234,9 +234,11 @@ const labelSaysIt = async () => {
     }, width);
     await strip.waitForFunction((wanted) => Math.abs(innerWidth - wanted) < 40, width);
     const fit = await strip.evaluate(() => ({
+      height: document.querySelector(".tabs")?.scrollHeight ?? 0,
       label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
       window: innerWidth,
     }));
+    assert.isAtMost(fit.height, 40, `the strip at ${width} px`);
     assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
     assert.match(
       await label.innerText(),
@@ -273,7 +275,12 @@ describe("Lazurio App GEN4's sign-out whose token is neither kept nor revoked", 
     // The next process says it, in the strip's label and the column, with no token left to revoke.
     await launch();
     await labelSaysIt();
-    await (await warned()).waitFor();
+    const afterRestart = await warned();
+    await afterRestart.waitFor();
+    // Nothing tries again in this process: the sign-in expires on its own.
+    const sentence = await afterRestart.innerText();
+    assert.match(sentence, /expire on its own|vyprší samo/u);
+    assert.notMatch(sentence, /try again|zkusí znovu/u);
     assert.notInclude(output.join(""), "auth: signed in");
   });
 
@@ -285,7 +292,10 @@ describe("Lazurio App GEN4's sign-out whose token is neither kept nor revoked", 
     revokeStatus = 503;
     const strip = await localPage(app, "view=tabs");
     await strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
-    await (await warned()).waitFor();
+    const sameRun = await warned();
+    await sameRun.waitFor();
+    // This run still holds the token and tries again.
+    assert.match(await sameRun.innerText(), /try again|zkusí znovu/u);
     // Auth answers again: the next attempt (every 15 s) revokes the token and the warning goes.
     revokeStatus = 200;
     await (await warned()).waitFor({ state: "detached" });
