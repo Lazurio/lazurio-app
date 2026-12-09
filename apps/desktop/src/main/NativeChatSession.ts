@@ -1740,6 +1740,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       if (entries._tag === "Success") {
         failedWipePaths.delete(options.storageDir);
         const entrySet = new Set(entries.success);
+        const hasCredentialFiles = entries.success.some(
+          (entry) => entry.endsWith(".chat.sealed") || entry.endsWith(".chat.sealed.new"),
+        );
+        // If storageDir is not writable while credential files are present, derive pending-wipe
+        // state fail-closed across restarts so the warning stays visible and pairing is refused
+        // until write access recovers and the leftover file is cleanly removed.
+        const storageWritable = hasCredentialFiles ? yield* isStorageWritable() : true;
         for (const entry of entries.success) {
           if (entry.endsWith(".chat.sealed.new")) {
             candidates.add(path.join(options.storageDir, entry));
@@ -1756,14 +1763,19 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 .pipe(Effect.ignore);
             }
           } else if (entry.endsWith(".chat.sealed")) {
-            // A 0-byte .chat.sealed file is leftover residue from an earlier failed wipe (when the
-            // directory was read-only so a .revoked fence could not be written, yet the file was
-            // truncated to destroy ciphertext). Always retry removing it.
             const sealedPath = path.join(options.storageDir, entry);
-            const info = yield* fileSystem.stat(sealedPath).pipe(Effect.result);
-            if (info._tag === "Success" && Number(info.success.size) === 0) {
+            if (!storageWritable) {
               candidates.add(sealedPath);
               candidates.add(`${sealedPath}.new`);
+            } else {
+              // A 0-byte .chat.sealed file is leftover residue from an earlier failed wipe (when the
+              // directory was read-only so a .revoked fence could not be written, yet the file was
+              // truncated to destroy ciphertext). Always retry removing it.
+              const info = yield* fileSystem.stat(sealedPath).pipe(Effect.result);
+              if (info._tag === "Success" && Number(info.success.size) === 0) {
+                candidates.add(sealedPath);
+                candidates.add(`${sealedPath}.new`);
+              }
             }
           }
         }

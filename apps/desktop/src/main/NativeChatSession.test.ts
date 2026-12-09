@@ -1308,8 +1308,9 @@ describe("NativeChatSession", () => {
           assert.isTrue(filesAfterReadOnlyWipe.some((f) => f.endsWith(".chat.sealed")));
           assert.isFalse(filesAfterReadOnlyWipe.some((f) => f.endsWith(".chat.sealed.revoked")));
 
-          // 2A. Still read-only after restart (even with same authSessionId): writability probe
-          // fails closed and refuses to restore (attempts fresh pair, fails persist cleanly).
+          // 2A. Still read-only after restart (even with same authSessionId and no .revoked fence):
+          // startup derives pending-wipe state from non-writable storageDir + credential file,
+          // keeps the warning visible, and refuses to pair fail-closed with wipe-failed.
           harness.state.authSessionId = "auth-session-1";
           yield* SubscriptionRef.set(harness.authRef, "signedIn");
           const pairCountBeforeRoRestart = harness.state.pairCount;
@@ -1322,9 +1323,10 @@ describe("NativeChatSession", () => {
             resolveSessionId: harness.resolveSessionId,
             nowMs: Effect.sync(() => harness.state.nowMs),
           }).pipe(Effect.provide(failingFsLayer));
+          assert.isTrue(yield* stillRoManager.hasPendingWipeFailures);
           const roConnectErr = yield* Effect.flip(stillRoManager.connect(TARGET));
-          assert.strictEqual(roConnectErr.reason, "persist-failed");
-          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoRestart + 1);
+          assert.strictEqual(roConnectErr.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoRestart);
 
           // 2B. FS remounted read-write after restart + new sign-in ("auth-session-2"):
           // authSessionId mismatch refuses to restore the intact stale file and pairs fresh.
@@ -1650,6 +1652,48 @@ describe("NativeChatSession", () => {
           }).pipe(Effect.provide(retryFsLayer));
           assert.isFalse(yield* startupRecovered.hasPendingWipeFailures);
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 8D. Restart with a read-only storage directory and an intact `.chat.sealed` file (no
+          // `.revoked` fence and non-zero bytes): startup derives pending-wipe warning and refuses
+          // pairing; once write access is restored, retry deletes the file and clears the warning.
+          yield* startupRecovered.connect(TARGET);
+          assert.isTrue(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed")));
+          assert.isFalse(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".revoked")));
+
+          readOnlyFs = true;
+          const pairCountBeforeRoDirRestart = harness.state.pairCount;
+          const roDirRestarted = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          assert.isTrue(yield* roDirRestarted.hasPendingWipeFailures);
+          const roDirConnectErr = yield* Effect.flip(roDirRestarted.connect(TARGET));
+          assert.strictEqual(roDirConnectErr.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoDirRestart);
+          const roDirSnap = yield* roDirRestarted.snapshot(TARGET.environmentId);
+          assert.strictEqual(roDirSnap.state.phase, "idle");
+          if (roDirSnap.state.phase === "idle") {
+            assert.isTrue(roDirSnap.state.wipeFailed);
+          }
+
+          // Restore write access: pending wipe deletes the leftover file and clears the warning.
+          readOnlyFs = false;
+          assert.isTrue(yield* roDirRestarted.retryPendingWipes);
+          assert.isFalse(yield* roDirRestarted.hasPendingWipeFailures);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          const roDirClearedSnap = yield* roDirRestarted.snapshot(TARGET.environmentId);
+          assert.strictEqual(roDirClearedSnap.state.phase, "idle");
+          if (roDirClearedSnap.state.phase === "idle") {
+            assert.isUndefined(roDirClearedSnap.state.wipeFailed);
+          }
+          const roDirReconnected = yield* roDirRestarted.connect(TARGET);
+          assert.strictEqual(roDirReconnected.state.phase, "connected");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoDirRestart + 1);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
