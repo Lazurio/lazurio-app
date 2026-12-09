@@ -18,8 +18,10 @@ export type PageProblem =
   // The app does not open the address, or opened it in the system's browser instead.
   | { readonly kind: "refused"; readonly host: string }
   | { readonly kind: "browser"; readonly host: string }
-  // An in-window sign-in tried to leave for another identity provider (such as Google or Apple).
+  // An in-window sign-in tried to leave for Google or Apple social sign-in.
   | { readonly kind: "sign-in-provider"; readonly host: string }
+  // GitHub redirected an in-window sign-in to another foreign HTTP(S) host.
+  | { readonly kind: "sign-in-external"; readonly host: string }
   // An in-window sign-in reached GitHub's login form; the cover explains why before uncovering it.
   | { readonly kind: "sign-in-required" }
   // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
@@ -102,6 +104,7 @@ export const problemOf = (search: string): PageProblem | undefined => {
     case "refused":
     case "browser":
     case "sign-in-provider":
+    case "sign-in-external":
       return { kind, host };
     case "sign-in-required":
     case "sign-in-callback-refused":

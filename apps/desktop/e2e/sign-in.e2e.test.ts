@@ -455,14 +455,46 @@ describe("Lazurio App GEN4 sign-in", () => {
     assert.isTrue(afterGoogleHelp.remoteVisible);
     assert.isFalse(afterGoogleHelp.coverVisible);
 
-    // Redirecting to a third-party SSO host behaves as on main (opens browser without social cover).
+    // Redirecting from GitHub to a foreign host during sign-in shows the external sign-in cover
+    // without opening the system browser, and Back to GitHub sign-in uncovers login intact.
     const beforeSso = mark();
-    const ssoOpened = outputLine(`lazurio-app-e2e system-browser ${ORG_SSO_AUTH}`, beforeSso);
+    const ssoRefused = outputLine(`lazurio-app-e2e refused main ${ORG_SSO_AUTH}`, beforeSso);
     await inRemotePage(`document.querySelector("#sso-form").submit(); true`);
-    await ssoOpened;
-    const afterSso = await readViews();
-    assert.isTrue(afterSso.remoteVisible);
-    assert.isFalse(afterSso.coverVisible);
+    await ssoRefused;
+
+    const ssoCovered = await waitForCover("sign-in-external");
+    assert.isFalse(ssoCovered.remoteVisible);
+    assert.isTrue(ssoCovered.coverVisible);
+    assert.include(ssoCovered.coverUrl, "problem=sign-in-external");
+    assert.include(ssoCovered.coverUrl, "host=sso.corp.example");
+    assert.notInclude(output.join("").slice(beforeSso), "lazurio-app-e2e system-browser");
+
+    const ssoCover = await waitForCoverPage("sign-in-external");
+    await ssoCover.locator('main[data-problem="sign-in-external"]').waitFor();
+    const ssoText = await ssoCover.locator("main").innerText();
+    assert.include(ssoText, "sso.corp.example");
+    assert.match(ssoText, /Organization's Admin|Admina své Organizace/u);
+    assert.match(
+      await ssoCover.locator('[data-action="page-retry"]').innerText(),
+      /Back to GitHub sign-in|Zpět na přihlášení GitHubu/u,
+    );
+
+    const loginLoadsBeforeSsoBack = requests.filter(
+      (request) => request === "GET github.com/login",
+    ).length;
+    await ssoCover.locator('[data-action="page-retry"]').click();
+    await ssoCover.evaluate(() => window.lazurio.status());
+    const afterSsoBack = await readViews();
+    assert.isTrue(afterSsoBack.remoteVisible);
+    assert.isFalse(afterSsoBack.coverVisible);
+    assert.strictEqual(
+      requests.filter((request) => request === "GET github.com/login").length,
+      loginLoadsBeforeSsoBack,
+    );
+    assert.strictEqual(
+      (await remoteShows(GITHUB_LOGIN)).url,
+      `${GITHUB_LOGIN}?return_to=%2Flogin%2Foauth%2Fauthorize`,
+    );
 
     // Clicking an ordinary link outside github.com still opens the browser without covering login.
     const beforeHelp = mark();

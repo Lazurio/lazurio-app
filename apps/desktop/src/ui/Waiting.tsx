@@ -60,6 +60,7 @@ export function Waiting() {
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
       problem.kind === "sign-in-provider" ||
+      problem.kind === "sign-in-external" ||
       problem.kind === "sign-in-required" ||
       problem.kind === "network" ? null : (
         <p>{text.page.persists}</p>
@@ -112,7 +113,7 @@ export function Waiting() {
           >
             {retrying
               ? text.page.retrying
-              : problem?.kind === "sign-in-provider"
+              : problem?.kind === "sign-in-provider" || problem?.kind === "sign-in-external"
                 ? text.page.signInProviderBack
                 : problem?.kind === "sign-in-required"
                   ? text.page.signInRequiredContinue
@@ -215,6 +216,11 @@ const wordsOf = (
         lead: page.signInProviderLead.replace("{service}", service),
       };
     }
+    case "sign-in-external":
+      return {
+        title: withHost(page.signInExternalTitle, problem.host),
+        lead: withHost(page.signInExternalLead, problem.host),
+      };
     case "sign-in-required":
       return {
         title: page.signInRequiredTitle,

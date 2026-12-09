@@ -11,6 +11,7 @@ import {
   track,
   type Frame,
   type NavigationStep,
+  type SignInRefusal,
   type Tracked,
   type ViewKind,
   windowOpenOf,
@@ -65,8 +66,8 @@ const views = new WeakMap<Electron.WebContents, Tracked>();
 export interface MainFrameRefusal {
   readonly address: string;
   readonly step: "Navigate" | "Redirect" | "WindowOpen";
-  // The view left an in-window sign-in for another identity provider (such as Google or Apple).
-  readonly signInProvider: boolean;
+  // Set when the view left an in-window sign-in for Google/Apple or another foreign domain.
+  readonly signInRefusal?: SignInRefusal;
 }
 const refusalListeners = new WeakMap<Electron.WebContents, (refusal: MainFrameRefusal) => void>();
 
@@ -174,7 +175,11 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
     if (open === "SystemBrowser") observer.openExternally(url);
     if (open === "SignInProvider") {
       observer.refused(url, "main");
-      refusalListeners.get(contents)?.({ address: url, step: "WindowOpen", signInProvider: true });
+      refusalListeners.get(contents)?.({
+        address: url,
+        step: "WindowOpen",
+        signInRefusal: "provider",
+      });
       Effect.runFork(
         Effect.logWarning("navigation refused", {
           host: hostOf(url),
@@ -198,7 +203,7 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   // Moves the view's state on by one of Electron's reports and says whether it may proceed.
   const advance = (event: NavigationStep) => {
     const tracked = views.get(contents);
-    if (tracked === undefined) return { allowed: false, leftSignInForProvider: false };
+    if (tracked === undefined) return { allowed: false, signInRefusal: undefined };
     const outcome = step(tracked, event);
     views.set(contents, outcome.tracked);
     // No page of a finished sign-in stays in the view's history, for a page's history.back().
@@ -213,12 +218,12 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
     if (outcome.allowed) return;
     event.preventDefault();
     observer.refused(request.address, request.frame);
-    const signInProvider = outcome.leftSignInForProvider;
+    const { signInRefusal } = outcome;
     if (request.frame === "main") {
       refusalListeners.get(contents)?.({
         address: request.address,
         step: request._tag,
-        signInProvider,
+        ...(signInRefusal === undefined ? {} : { signInRefusal }),
       });
     }
     Effect.runFork(
@@ -228,11 +233,11 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
         step: request._tag,
       }),
     );
-    // Suppress opening an external sign-in provider's OAuth URL in the system browser: its OAuth
-    // state belongs to this window's session, so continuing in the browser is a dead end.
+    // Suppress opening an external sign-in handoff URL in the system browser: its state belongs to
+    // this window's session, so continuing in the browser is a dead end.
     if (
       request.frame === "main" &&
-      !signInProvider &&
+      signInRefusal === undefined &&
       destinationOf(request.address)._tag === "SystemBrowser"
     ) {
       observer.openExternally(request.address);
