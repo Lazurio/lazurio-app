@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -72,9 +73,22 @@ func moveInheritedFDHigh(t *testing.T, fd int) {
 		target = capLimit - minFallbackHeadroomFD
 	}
 	// F_DUPFD duplicates to the lowest free descriptor >= target with FD_CLOEXEC cleared.
-	highFD, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD, target) //nolint:gosec // fd is 3.
-	if err != nil {
-		t.Fatalf("F_DUPFD(%d, %d): %v", fd, target, err)
+	// On macOS, XNU enforces kern.maxfilesperproc even when RLIMIT_NOFILE is higher or unlimited,
+	// returning EINVAL for targets above the kernel cap; step down until the kernel accepts it.
+	highFD := -1
+	for candidate := target; candidate >= 32; candidate /= 2 {
+		dupFD, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD, candidate) //nolint:gosec // fd is 3.
+		if err == nil {
+			highFD = dupFD
+			target = candidate
+			break
+		}
+		if !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.EMFILE) {
+			t.Fatalf("F_DUPFD(%d, %d): %v", fd, candidate, err)
+		}
+	}
+	if highFD < 0 {
+		t.Fatalf("F_DUPFD(%d) failed down to fd 32", fd)
 	}
 	if err := unix.Close(fd); err != nil {
 		t.Fatalf("close original fd %d: %v", fd, err)

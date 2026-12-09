@@ -91,6 +91,7 @@ mod tests {
     use std::net::TcpListener;
     use std::process::{Command, Stdio};
 
+    use nix::errno::Errno;
     use nix::fcntl::{FcntlArg, FdFlag, fcntl};
     use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
 
@@ -175,7 +176,24 @@ mod tests {
         }
 
         // F_DUPFD duplicates to the lowest free descriptor >= target with FD_CLOEXEC cleared.
-        let high_fd = fcntl(&listener, FcntlArg::F_DUPFD(target)).expect("dup listener to high fd");
+        // On macOS, XNU enforces kern.maxfilesperproc even when RLIMIT_NOFILE is higher or
+        // unlimited, returning EINVAL for targets above the kernel cap; step down until accepted.
+        let mut high_fd = None;
+        let mut candidate = target;
+        while candidate >= 32 {
+            match fcntl(&listener, FcntlArg::F_DUPFD(candidate)) {
+                Ok(fd) => {
+                    high_fd = Some(fd);
+                    target = candidate;
+                    break;
+                }
+                Err(Errno::EINVAL | Errno::EMFILE) => {
+                    candidate /= 2;
+                }
+                Err(err) => panic!("dup listener to high fd {candidate}: {err}"),
+            }
+        }
+        let high_fd = high_fd.expect("dup listener to high fd failed down to fd 32");
         assert!(
             high_fd >= target,
             "expected dup fd >= {target}, got {high_fd}"
