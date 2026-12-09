@@ -27,7 +27,7 @@ const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
   "appleid.apple.com": "Apple",
 };
 
-// Human-readable service name for a refused external sign-in provider host (#220).
+// Human-readable service name for a refused external sign-in provider host.
 export const signInProviderName = (host: string): string => {
   const normalized = host.toLowerCase().replace(/\.+$/u, "");
   return SIGN_IN_PROVIDERS[normalized] ?? normalized;

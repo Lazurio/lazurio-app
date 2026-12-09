@@ -147,7 +147,7 @@ interface PageText {
   readonly refusedLead: string;
   readonly browserTitle: string;
   readonly browserLead: string;
-  // An in-window sign-in tried to leave for an external provider such as Google or Apple (#220).
+  // An in-window sign-in tried to leave for an external provider such as Google or Apple.
   readonly signInProviderTitle: string;
   readonly signInProviderLead: string;
   readonly signInProviderBack: string;

@@ -162,9 +162,9 @@ export const isExternalSignInProvider = (address: string): boolean => {
   return url !== null && !isUnder(nameOf(url.hostname.toLowerCase()), GITHUB_HOST);
 };
 
-// A window a page opens (#82): a tab for a page of Lazurio, or an empty tab its page navigates
+// A window a page opens: a tab for a page of Lazurio, or an empty tab its page navigates
 // under the tab's own guard (the Launchpad's start of an app); the system's browser for any other
-// page, except an external sign-in provider during an in-window sign-in (#220); nothing else.
+// page, except an external sign-in provider during an in-window sign-in; nothing else.
 // Inside a sign-in no page opens a tab (ADR 0002).
 export type WindowOpen = "Tab" | "SystemBrowser" | "SignInProvider" | "Refused";
 

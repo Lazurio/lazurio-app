@@ -310,8 +310,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     options.outcome(outcome);
   };
   // A refused navigation ends without any failure: a page that shows stays as it is, except when
-  // an in-window sign-in tried an external provider (#220), or in place of nothing / the app's
-  // cover page where the reason must show.
+  // an in-window sign-in tried an external provider, or in place of nothing / the app's cover page
+  // where the reason must show.
   onMainFrameRefused(contents, (refused) => {
     if (refused.signInProvider) {
       showProblem(

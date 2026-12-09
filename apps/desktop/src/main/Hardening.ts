@@ -225,7 +225,7 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
       }),
     );
     // Suppress opening an external sign-in provider's OAuth URL in the system browser: its OAuth
-    // state belongs to this window's session, so continuing in the browser is a dead end (#220).
+    // state belongs to this window's session, so continuing in the browser is a dead end.
     if (
       request.frame === "main" &&
       !signInProvider &&
