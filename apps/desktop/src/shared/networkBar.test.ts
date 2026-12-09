@@ -151,6 +151,23 @@ describe("networks that wait for the account's sign-in", () => {
   });
 });
 
+describe("another account than last time", () => {
+  it("shows its step first, whatever the networks' source", () => {
+    for (const tailnetSource of ["policy", "lazurio-auth", "built-in"] as const) {
+      const status = {
+        tailnetSource,
+        networkMissing: false,
+        account: "signed-in" as const,
+        otherAccount: "Alena",
+        networksProblem: null,
+        networksSkipped: [],
+      };
+      assert.strictEqual(networkBarStep(status), "other-account");
+      assert.isTrue(networkBarShown(status));
+    }
+  });
+});
+
 describe("networkBarShown", () => {
   const joined = {
     networkMissing: false,

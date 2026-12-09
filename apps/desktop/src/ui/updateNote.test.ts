@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import { messages } from "./messages.ts";
-import { updateNoteOf } from "./updateNote.ts";
+import { labelNamesFailed, readableNow, updateNoteOf } from "./updateNote.ts";
 
 const text = messages.en;
 const ready = (version: string) =>
@@ -38,5 +38,34 @@ describe("updateNoteOf", () => {
     assert.strictEqual(note.reason, "ready");
     assert.include(note.sentence, "Lazurio App 0.1.14 is waiting to install");
     assert.include(note.sentence, "Lazurio App 0.1.15 installs the next time");
+  });
+});
+
+describe("labelNamesFailed", () => {
+  const waits = { version: "0.1.14", reason: "failed" } as const;
+  it("is true when the label names the version that did not install", () => {
+    const note = updateNoteOf({ updateWaits: waits, updates: idle }, text);
+    assert.isTrue(labelNamesFailed(note, waits));
+  });
+
+  it("is false when a newer ready update takes the label and the failure is only in the bubble", () => {
+    const note = updateNoteOf({ updateWaits: waits, updates: ready("0.1.15") }, text);
+    assert.strictEqual(note.version, "0.1.15");
+    assert.isFalse(labelNamesFailed(note, waits));
+  });
+
+  it("is false without an update that did not install", () => {
+    const note = updateNoteOf({ updateWaits: null, updates: ready("0.1.15") }, text);
+    assert.isFalse(labelNamesFailed(note, null));
+  });
+});
+
+describe("readableNow", () => {
+  const element = (visible: boolean) => ({ checkVisibility: () => visible });
+  it("needs a visible page and an element no style hides", () => {
+    assert.isTrue(readableNow({ visibilityState: "visible" }, element(true)));
+    // A narrow strip hides the label's version beside an action (styles.css, max-width 559px).
+    assert.isFalse(readableNow({ visibilityState: "visible" }, element(false)));
+    assert.isFalse(readableNow({ visibilityState: "hidden" }, element(true)));
   });
 });

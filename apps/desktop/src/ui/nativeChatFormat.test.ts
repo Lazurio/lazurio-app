@@ -3,8 +3,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { messages } from "./messages.ts";
 import {
   formatBridgeActionError,
+  formatLoadOlderThreadsButton,
   formatOutageHint,
   formatThreadCount,
+  formatThreadLabels,
   hasWipeFailure,
   stateDetailOf,
 } from "./nativeChatFormat.ts";
@@ -119,6 +121,51 @@ describe("nativeChatFormat", () => {
     assert.strictEqual(
       formatBridgeActionError(new Error("something unexpected"), messages.en.nativeChat),
       messages.en.nativeChat.actionErrors.unexpected,
+    );
+  });
+
+  it("disambiguates duplicate thread titles using localized timestamps and ordinals without exposing threadIds", () => {
+    const csLabels = formatThreadLabels(
+      [
+        { threadId: "id-unique", title: "Jedinečné vlákno", updatedAt: "2026-12-09T10:00:00Z" },
+        { threadId: "id-dup-1", title: "Plánování", updatedAt: "2026-12-09T10:30:00Z" },
+        { threadId: "id-dup-2", title: "Plánování", updatedAt: "2026-12-08T14:15:00Z" },
+        { threadId: "id-same-min-1", title: "Stejný čas", updatedAt: "2026-12-09T09:00:00Z" },
+        { threadId: "id-same-min-2", title: "Stejný čas", updatedAt: "2026-12-09T09:00:00Z" },
+        { threadId: "id-untitled-1", title: "" },
+        { threadId: "id-untitled-2", title: "   " },
+      ],
+      "cs",
+      messages.cs.nativeChat.untitledThread,
+      "UTC",
+    );
+    assert.strictEqual(csLabels.get("id-unique"), "Jedinečné vlákno");
+    assert.notStrictEqual(csLabels.get("id-dup-1"), csLabels.get("id-dup-2"));
+    assert.include(csLabels.get("id-dup-1") ?? "", "Plánování · ");
+    assert.include(csLabels.get("id-dup-2") ?? "", "Plánování · ");
+    assert.include(csLabels.get("id-dup-1") ?? "", "\u00a0");
+    assert.notInclude((csLabels.get("id-dup-1") ?? "").split(" · ")[1] ?? "", " ");
+    assert.notInclude(csLabels.get("id-dup-1") ?? "", "(#");
+    assert.notStrictEqual(csLabels.get("id-same-min-1"), csLabels.get("id-same-min-2"));
+    assert.include(csLabels.get("id-same-min-1") ?? "", "(#1)");
+    assert.include(csLabels.get("id-same-min-2") ?? "", "(#2)");
+    assert.strictEqual(csLabels.get("id-untitled-1"), "Vlákno bez názvu (#1)");
+    assert.strictEqual(csLabels.get("id-untitled-2"), "Vlákno bez názvu (#2)");
+    for (const [id, label] of csLabels.entries()) {
+      assert.notInclude(label, id);
+    }
+
+    assert.strictEqual(
+      formatLoadOlderThreadsButton(42, "cs", messages.cs.nativeChat),
+      "Načíst starší vlákna (zbývá 42)",
+    );
+    assert.strictEqual(
+      formatLoadOlderThreadsButton(undefined, "en", messages.en.nativeChat),
+      "Load older threads",
+    );
+    assert.strictEqual(
+      formatLoadOlderThreadsButton(12, "en", messages.en.nativeChat),
+      "Load older threads (12 remaining)",
     );
   });
 });

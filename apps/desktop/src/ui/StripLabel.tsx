@@ -12,7 +12,7 @@ import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
 import { networkHelpOf } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
-import { updateNoteOf } from "./updateNote.ts";
+import { labelNamesFailed, readableNow, updateNoteOf } from "./updateNote.ts";
 import { followState } from "./followState.ts";
 
 // The label at the end of the tab strip (variant B of the window's messages, prototypes-lazurio#179):
@@ -46,6 +46,8 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
   const words = text.tabs.label;
   if (failed) return words.signInFailed;
   switch (step) {
+    case "other-account":
+      return text.networkBarSteps.otherAccount;
     case "sign-in":
     case "sign-in-again":
       return words.notSignedIn;
@@ -97,6 +99,18 @@ export function StripLabel({
       .finally(() => setStopping(false));
   };
   const step = network.step;
+  // Another account than last time: sign out and sign in again. The strip says it short, the
+  // bubble in full.
+  const otherAccountButton = (words: ReactNode) => (
+    <button
+      type="button"
+      className="tabs__action tabs__action--primary"
+      data-action="account-sign-in-again"
+      onClick={() => void window.lazurio.signOut().then(() => network.signIn())}
+    >
+      {words}
+    </button>
+  );
   // While the sign-in waits in the browser, only its address can be copied, once it has one.
   const networkAction =
     step === undefined ? null : network.signingIn ? (
@@ -114,6 +128,13 @@ export function StripLabel({
               : text.networkBarSteps.copy}
         </button>
       ) : null
+    ) : step === "other-account" ? (
+      otherAccountButton(
+        <>
+          <span className="tabs__wide">{text.networkBarSteps.otherAccountActionShort}</span>
+          <span className="tabs__narrow">{text.networkBarSteps.otherAccountActionNarrow}</span>
+        </>,
+      )
     ) : offersSignIn(step) ? (
       <button
         type="button"
@@ -184,13 +205,34 @@ export function StripLabel({
           <p>
             {network.signingIn
               ? text.networkBarSteps.signingIn
-              : signIn && !network.failed
-                ? bubble.networkSignIn
-                : step === "empty"
-                  ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
-                  : networkHelpOf(status, text).message}
+              : step === "other-account"
+                ? text.networkBarSteps.otherAccountHelp.replace(
+                    "{name}",
+                    status.otherAccount === undefined || status.otherAccount === ""
+                      ? "?"
+                      : status.otherAccount,
+                  )
+                : signIn && !network.failed
+                  ? bubble.networkSignIn
+                  : step === "empty"
+                    ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
+                    : networkHelpOf(status, text).message}
           </p>
-          {networkAction}
+          {step === "other-account" ? (
+            <>
+              {otherAccountButton(text.networkBarSteps.otherAccountAction)}
+              <button
+                type="button"
+                className="tabs__action"
+                data-action="account-notice-dismiss"
+                onClick={() => void window.lazurio.dismissOtherAccount()}
+              >
+                {text.networkBarSteps.otherAccountDismiss}
+              </button>
+            </>
+          ) : (
+            networkAction
+          )}
           <button
             type="button"
             className="tabs__link"
@@ -207,7 +249,9 @@ export function StripLabel({
       items.push(
         <li key="update" data-bubble-item="update">
           <strong>{bubble.updateTitle}</strong>
-          <p>{update.sentence}</p>
+          <SaysFailure failed={status.updateWaits !== null} as="p">
+            {update.sentence}
+          </SaysFailure>
           {installs ? installButton : null}
         </li>,
       );
@@ -307,10 +351,14 @@ export function StripLabel({
           data-has-action={installs}
           role="status"
         >
-          <span className="tabs__state">
+          <SaysFailure
+            failed={labelNamesFailed(update, status.updateWaits)}
+            as="span"
+            className="tabs__state"
+          >
             <span className="tabs__state-dot" aria-hidden="true" />
             {words.version.replace("{version}", update.version)}
-          </span>
+          </SaysFailure>
           {installs ? installButton : null}
           {help(text, open, toggle)}
         </div>
@@ -318,4 +366,51 @@ export function StripLabel({
     }
     return null;
   }
+}
+
+// Text that says the update that did not install. Once the person can read it, in a visible page
+// and not hidden by the narrow strip's style, the app counts the failure as seen; a hidden window
+// does not count, and the next show, resize or change tries again.
+function SaysFailure(props: {
+  readonly failed: boolean;
+  readonly as: "p" | "span";
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const { failed } = props;
+  useEffect(() => {
+    if (!failed || element === null) return;
+    let asking = false;
+    let counted = false;
+    const check = () => {
+      if (asking || counted || !readableNow(document, element)) return;
+      asking = true;
+      void window.lazurio
+        .updateWaitsShown()
+        .then((done) => {
+          counted = done;
+        })
+        .finally(() => {
+          asking = false;
+        });
+    };
+    check();
+    const resized = new ResizeObserver(check);
+    resized.observe(document.documentElement);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      resized.disconnect();
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [failed, element]);
+  return props.as === "p" ? (
+    <p ref={setElement} className={props.className}>
+      {props.children}
+    </p>
+  ) : (
+    <span ref={setElement} className={props.className}>
+      {props.children}
+    </span>
+  );
 }

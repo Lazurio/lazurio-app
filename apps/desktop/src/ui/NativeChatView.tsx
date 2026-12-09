@@ -7,7 +7,13 @@ import type {
 } from "../shared/nativeChatBridge.ts";
 
 import type { Locale, NativeChatText } from "./messages.ts";
-import { formatThreadCount, hasWipeFailure, stateDetailOf } from "./nativeChatFormat.ts";
+import {
+  formatLoadOlderThreadsButton,
+  formatThreadCount,
+  formatThreadLabels,
+  hasWipeFailure,
+  stateDetailOf,
+} from "./nativeChatFormat.ts";
 
 export interface NativeChatViewProps {
   readonly view: NativeChatBridgeView;
@@ -19,6 +25,8 @@ export interface NativeChatViewProps {
   readonly fixtureState?: string;
   readonly onRefresh: () => void;
   readonly onConnect: (environmentId: string) => Promise<boolean>;
+  readonly onLoadOlderThreads?: (environmentId: string) => Promise<boolean>;
+  readonly onSearchThreads?: (environmentId: string, query: string) => Promise<boolean>;
   readonly onSubscribeThread: (environmentId: string, threadId: string) => Promise<boolean>;
   readonly onSendMessage: (
     environmentId: string,
@@ -49,23 +57,18 @@ const phaseTone = (phase: NativeChatBridgeSnapshot["state"]["phase"]): string =>
 const threadChoicesOf = (
   availableThreads: ReadonlyArray<NativeChatBridgeThread>,
   activeThreads: ReadonlyArray<string>,
-  untitledLabel: string,
-): ReadonlyArray<{ readonly threadId: string; readonly title: string }> => {
+): ReadonlyArray<NativeChatBridgeThread> => {
   const seen = new Set<string>();
-  const list: Array<{ readonly threadId: string; readonly title: string }> = [];
+  const list: Array<NativeChatBridgeThread> = [];
   for (const entry of availableThreads) {
     if (seen.has(entry.threadId)) continue;
     seen.add(entry.threadId);
-    const trimmed = entry.title.trim();
-    list.push({
-      threadId: entry.threadId,
-      title: trimmed === "" ? untitledLabel : trimmed,
-    });
+    list.push(entry);
   }
   for (const threadId of activeThreads) {
     if (seen.has(threadId)) continue;
     seen.add(threadId);
-    list.push({ threadId, title: untitledLabel });
+    list.push({ threadId, title: "" });
   }
   return list;
 };
@@ -74,6 +77,8 @@ export function NativeChatView(props: NativeChatViewProps) {
   const { text, locale, view, bridgeAvailable } = props;
   const { environments, connections } = view;
   const [messageInputs, setMessageInputs] = useState<Record<string, string>>({});
+  const [searchInputs, setSearchInputs] = useState<Record<string, string>>({});
+  const [searchHints, setSearchHints] = useState<Record<string, boolean>>({});
   const [selectedThreads, setSelectedThreads] = useState<Record<string, string>>({});
 
   if (!bridgeAvailable) {
@@ -207,22 +212,41 @@ export function NativeChatView(props: NativeChatViewProps) {
               const threadsLoadFailed =
                 (snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing") &&
                 snapshot.state.threadsLoadFailed === true;
+              const threadsSnapshotTruncated =
+                (snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing") &&
+                snapshot.state.threadsSnapshotTruncated === true;
+              const hasOlderThreads =
+                (snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing") &&
+                snapshot.state.hasOlderThreads === true;
+              const olderThreadsCount =
+                snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing"
+                  ? snapshot.state.olderThreadsCount
+                  : undefined;
+              const olderThreadsLoadFailed =
+                (snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing") &&
+                snapshot.state.olderThreadsLoadFailed === true;
+              const activeSearch =
+                snapshot.state.phase === "connected" || snapshot.state.phase === "re-pairing"
+                  ? snapshot.state.search
+                  : undefined;
               const activeThreadSet = new Set(activeThreads);
-              const threadChoices = threadChoicesOf(
-                availableThreads,
-                activeThreads,
-                text.untitledThread,
-              );
+              const threadChoices = threadChoicesOf(availableThreads, activeThreads);
+              const allKnownThreads =
+                activeSearch === undefined
+                  ? threadChoices
+                  : [...threadChoices, ...activeSearch.results];
+              const threadLabels = formatThreadLabels(allKnownThreads, locale, text.untitledThread);
               const canMessage = snapshot.state.phase === "connected";
               const messageDraft = messageInputs[snapshot.environmentId] ?? "";
+              const searchDraft = searchInputs[snapshot.environmentId] ?? activeSearch?.query ?? "";
+              const searchTooShort = searchHints[snapshot.environmentId] === true;
               const explicitSelection = selectedThreads[snapshot.environmentId];
               const resolvedSelection =
                 explicitSelection !== undefined && activeThreadSet.has(explicitSelection)
                   ? explicitSelection
                   : (activeThreads[0] ?? "");
-              const selectedEntry = threadChoices.find(
-                (entry) => entry.threadId === resolvedSelection,
-              );
+              const selectedLabel =
+                resolvedSelection === "" ? undefined : threadLabels.get(resolvedSelection);
               const isTerminalState =
                 snapshot.state.phase === "refused" ||
                 snapshot.state.phase === "needs-sign-in" ||
@@ -272,7 +296,8 @@ export function NativeChatView(props: NativeChatViewProps) {
 
                   {(snapshot.state.phase === "connected" ||
                     snapshot.state.phase === "re-pairing") &&
-                  (!threadsLoadFailed || threadChoices.length > 0) ? (
+                  (!threadsLoadFailed || threadChoices.length > 0) &&
+                  (!threadsSnapshotTruncated || threadChoices.length > 0) ? (
                     <dl className="native-chat__facts">
                       <dt>{text.threadsLabel}</dt>
                       <dd className="native-chat__numeric">
@@ -308,8 +333,153 @@ export function NativeChatView(props: NativeChatViewProps) {
                           {text.threadsLoadFailed}
                         </p>
                       ) : null}
-                      {threadChoices.length === 0 ? (
-                        threadsLoadFailed ? null : (
+                      {threadsSnapshotTruncated ? (
+                        <p
+                          className="native-chat__banner"
+                          role="status"
+                          data-testid={`native-chat-snapshot-truncated-${snapshot.environmentId}`}
+                        >
+                          {text.threadsSnapshotTruncated}
+                        </p>
+                      ) : null}
+
+                      <form
+                        className="native-chat__inline-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (!canMessage || props.busy || props.onSearchThreads === undefined)
+                            return;
+                          const trimmed = searchDraft.trim();
+                          if (trimmed === "") {
+                            setSearchHints((prev) => ({
+                              ...prev,
+                              [snapshot.environmentId]: false,
+                            }));
+                            void props.onSearchThreads(snapshot.environmentId, "");
+                            return;
+                          }
+                          if (trimmed.length < 2) {
+                            setSearchHints((prev) => ({ ...prev, [snapshot.environmentId]: true }));
+                            return;
+                          }
+                          setSearchHints((prev) => ({ ...prev, [snapshot.environmentId]: false }));
+                          void props.onSearchThreads(snapshot.environmentId, trimmed);
+                        }}
+                      >
+                        <label className="native-chat__field">
+                          <span>{text.searchThreadsLabel}</span>
+                          <input
+                            type="search"
+                            autoComplete="off"
+                            enterKeyHint="search"
+                            data-testid={`native-chat-search-input-${snapshot.environmentId}`}
+                            placeholder={text.searchThreadsPlaceholder}
+                            value={searchDraft}
+                            onChange={(event) => {
+                              const nextValue = event.target.value;
+                              setSearchInputs((prev) => ({
+                                ...prev,
+                                [snapshot.environmentId]: nextValue,
+                              }));
+                              if (nextValue.trim().length >= 2 || nextValue.trim() === "") {
+                                setSearchHints((prev) => ({
+                                  ...prev,
+                                  [snapshot.environmentId]: false,
+                                }));
+                              }
+                            }}
+                          />
+                        </label>
+                        <div className="native-chat__search-actions">
+                          <button
+                            type="submit"
+                            className="native-chat__button native-chat__button--secondary"
+                            data-testid={`native-chat-search-submit-${snapshot.environmentId}`}
+                            disabled={!canMessage || props.busy || searchDraft.trim() === ""}
+                          >
+                            {text.searchThreadsButton}
+                          </button>
+                          {activeSearch === undefined ? null : (
+                            <button
+                              type="button"
+                              className="native-chat__button native-chat__button--secondary"
+                              data-testid={`native-chat-search-clear-${snapshot.environmentId}`}
+                              disabled={!canMessage || props.busy}
+                              onClick={() => {
+                                setSearchInputs((prev) => ({
+                                  ...prev,
+                                  [snapshot.environmentId]: "",
+                                }));
+                                setSearchHints((prev) => ({
+                                  ...prev,
+                                  [snapshot.environmentId]: false,
+                                }));
+                                void props.onSearchThreads?.(snapshot.environmentId, "");
+                              }}
+                            >
+                              {text.clearSearchButton}
+                            </button>
+                          )}
+                        </div>
+                      </form>
+
+                      {searchTooShort ? (
+                        <p className="native-chat__empty-inline" role="status">
+                          {text.searchThreadsTooShort}
+                        </p>
+                      ) : null}
+
+                      {activeSearch !== undefined ? (
+                        activeSearch.failed === true ? (
+                          <p
+                            className="native-chat__banner native-chat__banner--problem"
+                            role="alert"
+                            data-testid={`native-chat-search-failed-${snapshot.environmentId}`}
+                          >
+                            {text.searchThreadsFailed}
+                          </p>
+                        ) : activeSearch.results.length === 0 ? (
+                          <p
+                            className="native-chat__empty-inline"
+                            data-testid={`native-chat-search-empty-${snapshot.environmentId}`}
+                          >
+                            {text.searchThreadsEmpty}
+                          </p>
+                        ) : (
+                          <ul
+                            className="native-chat__thread-pills"
+                            data-testid={`native-chat-search-results-${snapshot.environmentId}`}
+                          >
+                            {activeSearch.results.map((thread) => {
+                              const isSelected = thread.threadId === resolvedSelection;
+                              const label =
+                                threadLabels.get(thread.threadId) ?? text.untitledThread;
+                              return (
+                                <li key={thread.threadId}>
+                                  <button
+                                    type="button"
+                                    aria-pressed={isSelected}
+                                    data-testid={`native-chat-search-thread-${snapshot.environmentId}-${thread.threadId}`}
+                                    disabled={
+                                      props.busy ||
+                                      (!activeThreadSet.has(thread.threadId) && !canMessage)
+                                    }
+                                    className={
+                                      isSelected
+                                        ? "native-chat__pill native-chat__pill--active"
+                                        : "native-chat__pill"
+                                    }
+                                    onClick={() => chooseThread(thread.threadId)}
+                                  >
+                                    {label}
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )
+                      ) : threadChoices.length === 0 ? (
+                        threadsLoadFailed || threadsSnapshotTruncated ? null : (
                           <p className="native-chat__empty-inline">{text.threadsEmpty}</p>
                         )
                       ) : (
@@ -319,6 +489,7 @@ export function NativeChatView(props: NativeChatViewProps) {
                         >
                           {threadChoices.map((thread) => {
                             const isSelected = thread.threadId === resolvedSelection;
+                            const label = threadLabels.get(thread.threadId) ?? text.untitledThread;
                             return (
                               <li key={thread.threadId}>
                                 <button
@@ -336,7 +507,7 @@ export function NativeChatView(props: NativeChatViewProps) {
                                   }
                                   onClick={() => chooseThread(thread.threadId)}
                                 >
-                                  {thread.title}
+                                  {label}
                                 </button>
                               </li>
                             );
@@ -344,7 +515,32 @@ export function NativeChatView(props: NativeChatViewProps) {
                         </ul>
                       )}
 
-                      {threadChoices.length === 0 ? null : (
+                      {olderThreadsLoadFailed ? (
+                        <p
+                          className="native-chat__banner native-chat__banner--problem"
+                          role="alert"
+                          data-testid={`native-chat-older-load-failed-${snapshot.environmentId}`}
+                        >
+                          {text.olderThreadsLoadFailed}
+                        </p>
+                      ) : null}
+
+                      {hasOlderThreads && activeSearch === undefined ? (
+                        <div className="native-chat__older-row">
+                          <button
+                            type="button"
+                            className="native-chat__button native-chat__button--secondary"
+                            data-testid={`native-chat-load-older-${snapshot.environmentId}`}
+                            disabled={!canMessage || props.busy}
+                            onClick={() => void props.onLoadOlderThreads?.(snapshot.environmentId)}
+                          >
+                            {formatLoadOlderThreadsButton(olderThreadsCount, locale, text)}
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {threadChoices.length === 0 &&
+                      (activeSearch?.results.length ?? 0) === 0 ? null : (
                         <form
                           className="native-chat__inline-form"
                           onSubmit={(event) => {
@@ -372,12 +568,9 @@ export function NativeChatView(props: NativeChatViewProps) {
                         >
                           <label className="native-chat__field">
                             <span>
-                              {selectedEntry === undefined
+                              {selectedLabel === undefined
                                 ? text.messageLabelNoThread
-                                : text.messageLabelSelected.replace(
-                                    "{thread}",
-                                    selectedEntry.title,
-                                  )}
+                                : text.messageLabelSelected.replace("{thread}", selectedLabel)}
                             </span>
                             <input
                               type="text"

@@ -13,7 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { planNightly, planStable, type ReleasePlan } from "./lib/release-plan.ts";
+import { planNightly, planStable, runsByItself, type ReleasePlan } from "./lib/release-plan.ts";
 
 const Releases = Schema.Array(
   Schema.Struct({
@@ -75,7 +75,7 @@ const program = Effect.gen(function* () {
   const plan: ReleasePlan =
     channel === "nightly"
       ? yield* planNightly({
-          scheduled: event === "schedule",
+          scheduled: runsByItself(event),
           publishing,
           baseVersion: (yield* decodeDesktopPackage(
             yield* fileSystem.readFileString(

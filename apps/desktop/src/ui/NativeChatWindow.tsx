@@ -110,6 +110,26 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
           await bridge.connect({ environmentId });
         })
       }
+      onLoadOlderThreads={(environmentId) =>
+        runAction(
+          async () => {
+            if (bridge === undefined) return;
+            const next = await bridge.getState({ loadOlderFor: environmentId });
+            setView(next);
+          },
+          { refreshAfter: false },
+        )
+      }
+      onSearchThreads={(environmentId, query) =>
+        runAction(
+          async () => {
+            if (bridge === undefined) return;
+            const next = await bridge.getState({ search: { environmentId, query } });
+            setView(next);
+          },
+          { refreshAfter: false },
+        )
+      }
       onSubscribeThread={(environmentId, threadId) =>
         runAction(async () => {
           if (bridge === undefined) return;

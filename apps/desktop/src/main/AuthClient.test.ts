@@ -159,7 +159,11 @@ interface FakeAuth {
     returnState: string | undefined;
     idTokenNonce: string | undefined;
     // The person's names the ID token carries, if any.
-    idTokenNames: { readonly name?: string; readonly preferred_username?: string };
+    idTokenNames: {
+      readonly name?: string;
+      readonly preferred_username?: string;
+      readonly sub?: string;
+    };
     // The ID token of a sign-in: a valid one, none, an expired one, one issued later than now,
     // or one whose authorized party is another client.
     idToken: "valid" | "missing" | "expired" | "issued-later" | "other-party";
@@ -600,6 +604,134 @@ const signInThroughBrowser = (client: AuthClientShape, opened: Queue.Queue<strin
     yield* Fiber.join(signingIn);
     return { address, page };
   });
+
+describe("AuthClient.otherAccount", () => {
+  it.effect("says once another account than the last one on this computer signed in", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lastAccount = (yield* Path.Path).join(
+          (yield* Path.Path).dirname(sessionPath),
+          "last-account",
+        );
+        const auth = yield* client();
+        // The first sign-in on this computer: nothing to compare with.
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        // Only a fingerprint of the account is kept, never its subject.
+        const kept = yield* fileSystem.readFileString(lastAccount);
+        assert.notInclude(kept, "person-1");
+        // The sign-out keeps it; another account's sign-in says so, with its name.
+        yield* auth.signOut;
+        assert.isTrue(yield* fileSystem.exists(lastAccount));
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // A restart keeps saying it, sealed with the session; the next sign-in decides anew.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedIn");
+        assert.deepStrictEqual(yield* later.otherAccount, Option.some("Alena Dvořáková"));
+        assert.notInclude(yield* fileSystem.readFileString(sessionPath), "otherAccount");
+        // Closed in the bubble, it stays closed after a restart too.
+        yield* later.dismissOtherAccount;
+        assert.isTrue(Option.isNone(yield* later.otherAccount));
+        const closed = yield* client();
+        assert.strictEqual(yield* closed.state, "signedIn");
+        assert.isTrue(Option.isNone(yield* closed.otherAccount));
+        // A sign-out ends it, and the same account again says nothing.
+        yield* auth.signOut;
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+      }),
+    ),
+  );
+});
+
+describe("AuthClient.signInElsewhere", () => {
+  it.effect(
+    "offers the address for another browser with prompt=login and opens no browser here",
+    () =>
+      withHarness(({ opened, client }) =>
+        Effect.gen(function* () {
+          const offered = yield* Queue.unbounded<string>();
+          const auth = yield* client({
+            offerAddress: (address) => Queue.offer(offered, address).pipe(Effect.asVoid),
+          });
+          const signingIn = yield* Effect.forkChild(auth.signInElsewhere);
+          const address = yield* Queue.take(offered);
+          assert.strictEqual(new URL(address).searchParams.get("prompt"), "login");
+          assert.strictEqual(yield* Queue.size(opened), 0);
+          // Another browser finishes it; its return reaches this computer's loopback.
+          yield* browse(address);
+          yield* Fiber.join(signingIn);
+          assert.strictEqual(yield* auth.state, "signedIn");
+          assert.strictEqual(yield* Queue.size(opened), 0);
+        }),
+      ),
+  );
+
+  it.effect("finishes with the return address a browser on another computer ended on", () =>
+    withHarness(({ client }) =>
+      Effect.gen(function* () {
+        const offered = yield* Queue.unbounded<string>();
+        const auth = yield* client({
+          offerAddress: (address) => Queue.offer(offered, address).pipe(Effect.asVoid),
+        });
+        const signingIn = yield* Effect.forkChild(auth.signInElsewhere);
+        const address = yield* Queue.take(offered);
+        // The other computer's browser stops at its own 127.0.0.1: the address is all it has.
+        const ended = yield* Effect.promise(() =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off - The other computer's browser.
+          fetch(address, { redirect: "manual" }).then(
+            (response) => response.headers.get("location") ?? "",
+          ),
+        );
+        assert.strictEqual(new URL(ended).hostname, "127.0.0.1");
+        // An address of another loopback port, or no address at all, finishes nothing.
+        const other = new URL(ended);
+        other.port = String(Number(other.port) === 1 ? 2 : 1);
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(other.toString()))),
+          "invalid-callback",
+        );
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere("not an address"))),
+          "invalid-callback",
+        );
+        // The right port and path with another sign-in's state is refused, and this one waits on.
+        const stale = new URL(ended);
+        stale.searchParams.set("state", "another-sign-in");
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(stale.toString()))),
+          "invalid-callback",
+        );
+        yield* auth.finishElsewhere(ended);
+        yield* Fiber.join(signingIn);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        // Once finished, nothing waits for an address any more.
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(ended))),
+          "cancelled",
+        );
+      }),
+    ),
+  );
+
+  it.effect("runs one sign-in at a time, here or elsewhere", () =>
+    withHarness(({ opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({ offerAddress: () => Effect.void });
+        const here = yield* Effect.forkChild(auth.signIn);
+        yield* Queue.take(opened);
+        const elsewhere = yield* Effect.flip(auth.signInElsewhere);
+        assert.strictEqual(signInReason(elsewhere), "in-progress");
+        yield* Fiber.interrupt(here);
+      }),
+    ),
+  );
+});
 
 describe("AuthClient.signIn", () => {
   it.effect("signs in through the system's browser with PKCE S256, state and nonce", () =>

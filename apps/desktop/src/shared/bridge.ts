@@ -37,6 +37,7 @@ export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
 export const NETWORK_HELP_CHANNEL = "lazurio:network-help";
 // Ends, for this run, the strip's label that says an update waits (UpdateNotInstalled).
 export const DISMISS_UPDATE_WAITS_CHANNEL = "lazurio:dismiss-update-waits";
+export const UPDATE_WAITS_SHOWN_CHANNEL = "lazurio:update-waits-shown";
 // Copies the sign-in address of a tailnet that waits for sign-in; the address stays in the main
 // process.
 export const COPY_TAILNET_SIGN_IN_CHANNEL = "lazurio:copy-tailnet-sign-in";
@@ -53,7 +54,13 @@ export const TABS_CHANNEL = "lazurio:tabs";
 export const TABS_CHANGED_CHANNEL = "lazurio:tabs-changed";
 export const TAB_COMMAND_CHANNEL = "lazurio:tab-command";
 export const SIGN_IN_CHANNEL = "lazurio:sign-in";
+// A sign-in for a browser elsewhere: the address only, no browser here opens (AuthClient).
+export const SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:sign-in-elsewhere";
+// The return address the other browser ended on, brought here by the person.
+export const FINISH_SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:finish-sign-in-elsewhere";
 export const SIGN_OUT_CHANNEL = "lazurio:sign-out";
+// Closes the notice of another account than last time, until the next such sign-in.
+export const DISMISS_OTHER_ACCOUNT_CHANNEL = "lazurio:dismiss-other-account";
 // Copies the address of the account's sign-in under way, for a browser other than the system's.
 export const COPY_SIGN_IN_CHANNEL = "lazurio:copy-sign-in";
 
@@ -286,6 +293,9 @@ export interface AppStatus {
   // The networks wait for the account's sign-in: a packaged app signed out starts none of them,
   // whatever their source (SignedOutNetworks).
   readonly networksWaitForSignIn?: boolean;
+  // After a sign-in of another account than the last one on this computer: its name, empty when
+  // unknown (AuthClient.otherAccount); absent otherwise.
+  readonly otherAccount?: string;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";
@@ -369,6 +379,10 @@ export interface LazurioBridge {
   // Says in a dialog of the system why the Organization's network is missing and what to do.
   readonly showNetworkHelp: () => Promise<void>;
   readonly dismissUpdateWaits: () => Promise<void>;
+  // The strip showed the update that did not install, in its label or its bubble, while the
+  // window could be seen: later starts keep quiet about it. False when the main window was hidden
+  // or minimized, so the strip says it again once it shows.
+  readonly updateWaitsShown: () => Promise<boolean>;
   // Copies the sign-in address of a tailnet that waits for sign-in to the clipboard; fails when
   // the app holds none.
   readonly copyTailnetSignIn: (tailnet: string) => Promise<void>;
@@ -380,8 +394,14 @@ export interface LazurioBridge {
   readonly firstPage: () => Promise<void>;
   // Signs in to Lazurio in the system's browser; the app then joins the person's networks.
   readonly signIn: () => Promise<void>;
+  // Starts the sign-in for a browser elsewhere; copySignIn then copies its address.
+  readonly signInElsewhere: () => Promise<void>;
+  // Finishes that sign-in with the address the other browser ended on (127.0.0.1 of this computer).
+  readonly finishSignInElsewhere: (address: string) => Promise<void>;
   // Copies the address of the sign-in under way; refused while none waits.
   readonly copySignIn: () => Promise<void>;
+  // Closes the notice of another account than last time; it stays closed after a restart.
+  readonly dismissOtherAccount: () => Promise<void>;
   // Signs out of the app's Lazurio account, with or without Agent Desktop.
   readonly signOut: () => Promise<void>;
   // Agent Desktop. Only the app's local windows have it, never a remote page.
