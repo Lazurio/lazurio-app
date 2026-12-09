@@ -1,5 +1,5 @@
 import type { AppStatus } from "../shared/bridge.ts";
-import { networkBarStep, type NetworksProblem } from "../shared/networkBar.ts";
+import { networkBarStep, type NetworkBarStep, type NetworksProblem } from "../shared/networkBar.ts";
 import type { Text } from "./messages.ts";
 
 // The sentences about the latest read of the person's networks, for the "network" page,
@@ -71,4 +71,21 @@ export const networkHelpOf = (
         ? text.networkBarSteps.ownNetworks
         : text.page.networkTitle;
   return { message, detail: text.networkMissing };
+};
+
+// What the strip's bubble says about the networks. A sign-in and a sign-in again share one
+// sentence, true for both: a session without the networks' scope is signed in, yet finds no
+// networks until it signs in again.
+export const networkBubbleSentence = (
+  step: NetworkBarStep,
+  network: { readonly signingIn: boolean; readonly failed: boolean },
+  status: Parameters<typeof networkHelpOf>[0],
+  text: Text,
+): string => {
+  if (network.signingIn) return text.networkBarSteps.signingIn;
+  if ((step === "sign-in" || step === "sign-in-again") && !network.failed) {
+    return text.tabs.bubble.networkSignIn;
+  }
+  if (step === "empty") return `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`;
+  return networkHelpOf(status, text).message;
 };

@@ -74,7 +74,7 @@ describe("Lazurio App GEN4 with only the built-in network, running", () => {
     const strip = await localPage(app, "view=tabs");
     const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
-    assert.match(await network.innerText(), /Not signed in|Nepřihlášeno/u);
+    assert.match(await network.innerText(), /Networks not connected|Sítě nepřipojené/u);
     assert.notMatch(await network.innerText(), /not set up|není nastavená|again|znovu/u);
     // Its "?" and "What to do" there: the system's dialog, which the test records instead of showing.
     await app.evaluate(({ dialog }) => {
