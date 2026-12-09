@@ -8,6 +8,7 @@ import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -120,6 +121,7 @@ const testHooks = Effect.gen(function* () {
       tailnetHelper: Option.none<Helpers.HelperBinary>(),
       deviceHelper: Option.none<Helpers.HelperBinary>(),
       authIssuer: Option.none<string>(),
+      revocationWithin: Option.none<number>(),
       openBrowser: openInSystemBrowser,
       helperStarted: (_name: string, _pid: number) => {},
       fixtures: false,
@@ -136,6 +138,8 @@ const testHooks = Effect.gen(function* () {
       // The app's own restart (restartOnce); a test reads a line instead of a new process.
       restartApp: (args: ReadonlyArray<string>) => restartOnce(args),
       signInOffered: undefined as ((address: string) => void) | undefined,
+      // How the program's end began, for a test's order of events; nothing in the app.
+      programEnds: (_how: string) => {},
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -178,6 +182,10 @@ const testHooks = Effect.gen(function* () {
         })
       : Option.none<Helpers.HelperBinary>();
   const authIssuer = yield* Config.option(Config.String("LAZURIO_APP_E2E_AUTH_ISSUER"));
+  // A test that holds Lazurio Auth's answer for a while lets the sign-out wait longer than 5 s.
+  const revocationWithin = yield* Config.option(
+    Config.Number("LAZURIO_APP_E2E_REVOCATION_WITHIN_MS"),
+  );
   const observer: Hardening.NavigationObserver = {
     openExternally: (url) => {
       process.stdout.write(`lazurio-app-e2e system-browser ${url}\n`);
@@ -284,9 +292,13 @@ const testHooks = Effect.gen(function* () {
     tailnetHelper,
     deviceHelper,
     authIssuer,
+    revocationWithin,
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    // The program's end in the same file as the restarts, so their order shows.
+    programEnds: (how: string) =>
+      NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, `ends ${how}\n`),
     // The real quit of a restart, without the new process a test cannot follow.
     restartApp: (args: ReadonlyArray<string>) =>
       restartGate.request(args, (merged) =>
@@ -882,6 +894,10 @@ const program = Effect.gen(function* () {
         ...Option.match(hooks.authIssuer, {
           onNone: () => ({}),
           onSome: (issuer) => ({ issuer }),
+        }),
+        ...Option.match(hooks.revocationWithin, {
+          onNone: () => ({}),
+          onSome: (millis) => ({ revocationWithin: Duration.millis(millis) }),
         }),
         keystore,
         sessionPath: path.join(Electron.app.getPath("userData"), "auth", "session.sealed"),
@@ -1504,17 +1520,19 @@ const program = Effect.gen(function* () {
   // opening the window failing. Closing the window hides it (Lifecycle.closeStep), so the app and
   // Agent Desktop run on.
   const quitRequested = yield* Deferred.make<void>();
-  const endProgram = () => {
+  const endProgram = (how: string) => () => {
     // The app ends from here on, also without a before-quit (the last window gone): no restart.
+    hooks.programEnds(how);
     restartGate.quit();
     Deferred.doneUnsafe(quitRequested, Effect.void);
   };
+  const endByLastWindow = endProgram("window-all-closed");
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Only a window that is truly gone gets here; the app then has nothing to show.
-      Electron.app.on("window-all-closed", endProgram);
+      Electron.app.on("window-all-closed", endByLastWindow);
     }),
-    () => Effect.sync(() => Electron.app.off("window-all-closed", endProgram)),
+    () => Effect.sync(() => Electron.app.off("window-all-closed", endByLastWindow)),
   );
   yield* hooks.startGate;
   // Every quit while the program runs goes through its end (Lifecycle.beforeQuitStep): a
@@ -1537,7 +1555,7 @@ const program = Effect.gen(function* () {
           ),
         );
         if (step === "end-program") {
-          endProgram();
+          endProgram("before-quit")();
           return;
         }
         // An install that does not start (the channel changed meanwhile) lets the quit through.
