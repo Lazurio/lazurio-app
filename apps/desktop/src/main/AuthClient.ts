@@ -936,12 +936,13 @@ export const layer = (options: AuthClientOptions) =>
           );
           if (Option.isSome(ended)) {
             yield* Effect.logInfo("auth: signed out");
-            // Best effort: the session at Lazurio Auth ends on its own when this fails. After a
-            // restart the app has not discovered the endpoints yet, so it does here.
-            yield* Effect.gen(function* () {
+            // Lazurio Auth detaches the app's client from the person's session (RFC 7009, 200). A
+            // failure is logged and blocks nothing: the person is signed out here at once, and the
+            // token is gone from this computer. After a restart the endpoints are discovered here.
+            const revoked = yield* Effect.gen(function* () {
               const found = yield* discover();
-              if (found.revocation === undefined) return;
-              yield* send(
+              if (found.revocation === undefined) return "no revocation endpoint";
+              const response = yield* send(
                 HttpClientRequest.post(found.revocation).pipe(
                   HttpClientRequest.bodyUrlParams({
                     token: Redacted.value(ended.value.refreshToken),
@@ -950,7 +951,19 @@ export const layer = (options: AuthClientOptions) =>
                   }),
                 ),
               );
-            }).pipe(Effect.timeoutOption(REVOCATION_WITHIN), Effect.ignore);
+              return response.status === 200 ? "revoked" : `status ${response.status}`;
+            }).pipe(
+              Effect.timeoutOption(REVOCATION_WITHIN),
+              Effect.map(Option.getOrElse(() => "no answer")),
+              Effect.orElseSucceed(() => "unreachable"),
+            );
+            if (revoked === "revoked") {
+              yield* Effect.logInfo("auth: the sign-out revoked at Lazurio Auth");
+            } else {
+              yield* Effect.logError("auth: the sign-out was not revoked at Lazurio Auth", {
+                outcome: revoked,
+              });
+            }
           }
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
         }).pipe(Effect.withSpan("AuthClient.signOut")),
