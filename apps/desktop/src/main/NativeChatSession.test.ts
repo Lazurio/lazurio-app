@@ -1712,6 +1712,7 @@ describe("NativeChatSession", () => {
 
           let failRemove = false;
           let failReadDir = false;
+          let failExistsDir = false;
           let removeAttempts = 0;
           let wipeFailuresSeen = 0;
           let waitForWipeFailuresTarget = Number.POSITIVE_INFINITY;
@@ -1726,6 +1727,20 @@ describe("NativeChatSession", () => {
             Effect.map(FileSystem.FileSystem, (realFs) =>
               FileSystem.makeNoop({
                 ...realFs,
+                exists: (targetPath) => {
+                  if (failExistsDir && targetPath === storageDir) {
+                    return Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "exists",
+                        pathOrDescriptor: targetPath,
+                        description: "simulated directory existence-check failure",
+                      }),
+                    );
+                  }
+                  return realFs.exists(targetPath);
+                },
                 readDirectory: (targetPath, opts) => {
                   if (failReadDir && targetPath === storageDir) {
                     return Effect.fail(
@@ -1991,6 +2006,82 @@ describe("NativeChatSession", () => {
           assert.isTrue(yield* signedOutScanFailManager.retryPendingWipes);
           assert.isFalse(yield* signedOutScanFailManager.hasPendingWipeFailures);
           assert.isFalse(NodeFS.existsSync(unregisteredSealed));
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 5A. Existence-check error during sign-out (nonempty unfenced credential, no registered
+          // slot): fails closed instead of treating error as absence; recovery wipes the file.
+          const signOutExistsFile = NodePath.join(
+            storageDir,
+            "unregistered-exists-signout.chat.sealed",
+          );
+          NodeFS.writeFileSync(signOutExistsFile, "nonempty-sealed-signout-exists");
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          harness.state.authSessionId = undefined;
+          failExistsDir = true;
+          const signOutExistsManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* signOutExistsManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(signOutExistsFile));
+
+          harness.state.authSessionId = "auth-session-4";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          const connectDuringExistsErr = yield* Effect.flip(signOutExistsManager.connect(TARGET_B));
+          assert.strictEqual(connectDuringExistsErr.reason, "wipe-failed");
+          assert.isTrue(NodeFS.existsSync(signOutExistsFile));
+
+          failExistsDir = false;
+          assert.isTrue(yield* signOutExistsManager.retryPendingWipes);
+          assert.isFalse(yield* signOutExistsManager.hasPendingWipeFailures);
+          assert.isFalse(NodeFS.existsSync(signOutExistsFile));
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 5B. Transient existence-check error during retry AFTER a failed sign-out readDirectory
+          // scan must NOT clear pendingWipeAllCredentials: once access recovers, the nonempty
+          // unfenced credential for an unregistered Environment is still wiped.
+          const retryExistsFile = NodePath.join(
+            storageDir,
+            "unregistered-exists-retry.chat.sealed",
+          );
+          NodeFS.writeFileSync(retryExistsFile, "nonempty-sealed-retry-exists");
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          harness.state.authSessionId = undefined;
+          failReadDir = true;
+          const retryExistsManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* retryExistsManager.hasPendingWipeFailures);
+
+          // User signs back in; readDirectory would now succeed, but exists(storageDir) errors
+          // transiently during retry -> must retain pendingWipeAllCredentials and stay fail-closed.
+          harness.state.authSessionId = "auth-session-5";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          failReadDir = false;
+          failExistsDir = true;
+          assert.isFalse(yield* retryExistsManager.retryPendingWipes);
+          assert.isTrue(yield* retryExistsManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(retryExistsFile));
+
+          // Access fully recovers -> retry scans storageDir, removes the nonempty credential, and
+          // clears the warning.
+          failExistsDir = false;
+          assert.isTrue(yield* retryExistsManager.retryPendingWipes);
+          assert.isFalse(yield* retryExistsManager.hasPendingWipeFailures);
+          assert.isFalse(NodeFS.existsSync(retryExistsFile));
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),

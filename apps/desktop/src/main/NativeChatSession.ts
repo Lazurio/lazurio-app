@@ -542,9 +542,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     }
     const removed = yield* fileSystem.remove(filePath, { force: true }).pipe(Effect.result);
     if (removed._tag === "Success") {
-      const stillExists = yield* fileSystem
-        .exists(filePath)
-        .pipe(Effect.orElseSucceed(() => false));
+      const stillExists = yield* fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => true));
       if (!stillExists) {
         failedWipePaths.delete(filePath);
         if (filePath.endsWith(".chat.sealed")) {
@@ -569,10 +567,23 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     function* () {
       yield* storageLock.withPermits(1)(
         Effect.gen(function* () {
-          const dirExists = yield* fileSystem
-            .exists(options.storageDir)
-            .pipe(Effect.orElseSucceed(() => false));
-          if (!dirExists) return;
+          const dirExists = yield* fileSystem.exists(options.storageDir).pipe(Effect.result);
+          if (dirExists._tag === "Failure") {
+            pendingWipeAllCredentials = true;
+            failedWipePaths.add(options.storageDir);
+            yield* schedulePendingWipeRetry();
+            options.onCredentialWipeFailed?.(
+              undefined,
+              options.storageDir,
+              `failed to check Chat credential directory: ${String(dirExists.failure)}`,
+            );
+            return;
+          }
+          if (!dirExists.success) {
+            failedWipePaths.delete(options.storageDir);
+            pendingWipeAllCredentials = false;
+            return;
+          }
           const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
           if (entries._tag === "Failure") {
             pendingWipeAllCredentials = true;
@@ -1767,10 +1778,18 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const clean = yield* storageLock.withPermits(1)(
       Effect.gen(function* () {
         const candidates = new Set<string>(failedWipePaths);
-        const dirExists = yield* fileSystem
-          .exists(options.storageDir)
-          .pipe(Effect.orElseSucceed(() => false));
-        if (dirExists) {
+        const dirExists = yield* fileSystem.exists(options.storageDir).pipe(Effect.result);
+        if (dirExists._tag === "Failure") {
+          if (signedOut) pendingWipeAllCredentials = true;
+          failedWipePaths.add(options.storageDir);
+          options.onCredentialWipeFailed?.(
+            undefined,
+            options.storageDir,
+            `failed to check Chat credential directory: ${String(dirExists.failure)}`,
+          );
+          return false;
+        }
+        if (dirExists.success) {
           const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
           if (entries._tag === "Success") {
             failedWipePaths.delete(options.storageDir);
@@ -1829,6 +1848,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               }
             }
           } else {
+            if (signedOut) pendingWipeAllCredentials = true;
             failedWipePaths.add(options.storageDir);
             options.onCredentialWipeFailed?.(
               undefined,
@@ -1837,6 +1857,9 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             );
             return false;
           }
+        } else {
+          // Directory is confirmed absent.
+          failedWipePaths.delete(options.storageDir);
         }
 
         for (const candidate of candidates) {
