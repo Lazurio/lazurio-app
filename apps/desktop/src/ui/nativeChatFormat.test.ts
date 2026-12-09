@@ -143,6 +143,8 @@ describe("nativeChatFormat", () => {
     assert.notStrictEqual(csLabels.get("id-dup-1"), csLabels.get("id-dup-2"));
     assert.include(csLabels.get("id-dup-1") ?? "", "Plánování · ");
     assert.include(csLabels.get("id-dup-2") ?? "", "Plánování · ");
+    assert.include(csLabels.get("id-dup-1") ?? "", "\u00a0");
+    assert.notInclude((csLabels.get("id-dup-1") ?? "").split(" · ")[1] ?? "", " ");
     assert.notInclude(csLabels.get("id-dup-1") ?? "", "(#");
     assert.notStrictEqual(csLabels.get("id-same-min-1"), csLabels.get("id-same-min-2"));
     assert.include(csLabels.get("id-same-min-1") ?? "", "(#1)");

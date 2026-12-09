@@ -65,7 +65,9 @@ export const formatThreadLabels = (
     if ((baseCounts.get(base) ?? 0) > 1 && entry.updatedAt !== undefined) {
       const parsedMs = Date.parse(entry.updatedAt);
       if (Number.isFinite(parsedMs)) {
-        candidate = `${base} · ${timeFormatter.format(parsedMs)}`;
+        // Keep date and time together on one line with non-breaking spaces.
+        const formatted = timeFormatter.format(parsedMs).replace(/ /gu, "\u00a0");
+        candidate = `${base} · ${formatted}`;
       }
     }
     candidateById.set(entry.threadId, candidate);

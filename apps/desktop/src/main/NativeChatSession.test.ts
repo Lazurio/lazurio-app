@@ -2421,10 +2421,16 @@ describe("NativeChatSession", () => {
               "thread-search-hit",
             );
           }
+          const truncatedWs = harness.sockets.at(-1);
+          assert.isDefined(truncatedWs);
           searchAuthRefuse = true;
           yield* threadsManager.searchThreads(TARGET.environmentId, "revoked check");
           const refusedOnWsRpc = yield* threadsManager.snapshot(TARGET.environmentId);
           assert.strictEqual(refusedOnWsRpc.state.phase, "refused");
+          if (truncatedWs !== undefined) {
+            const wsCloseInfo = yield* truncatedWs.ws.awaitClose;
+            assert.strictEqual(wsCloseInfo.code, 1000);
+          }
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
           assert.isTrue(
             rpcRequests.some((req) => req.tag === "orchestration.getOlderSettledThreads"),
