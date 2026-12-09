@@ -301,22 +301,28 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
         }),
     },
   ];
-  it.each(endings)("starts nothing again when $name during the sign-out", async ({ name, end }) => {
-    await launch();
-    revocationAsked = Promise.withResolvers<void>();
-    revocationAnswer = Promise.withResolvers<void>();
-    const { from, ended } = await signOutWhileARestartWaits();
-    // The app ends first; only then does Lazurio Auth answer the revocation.
-    note(`test ends the app: ${name}`);
-    await end();
-    note("test lets Auth answer");
-    revocationAnswer.resolve();
-    await ended;
-    note("app process exited");
-    assert.strictEqual(restarts(), 0, timeline());
-    assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
-    // This sign-out's token was revoked. One a quit cut off is sent again at the next start
-    // (AuthClient.revokeLeftOver), so the count alone says nothing.
-    assert.include(revocations, `refresh-${signIns}`);
-  });
+  // The last window's way runs three times: on macOS it failed now and then.
+  const runs = [...endings, endings[1], endings[1]].map((ending, index) => ({ ...ending, index }));
+  it.each(runs)(
+    "starts nothing again when $name during the sign-out ($index)",
+    async ({ name, end }) => {
+      await launch();
+      revocationAsked = Promise.withResolvers<void>();
+      revocationAnswer = Promise.withResolvers<void>();
+      const { from, ended } = await signOutWhileARestartWaits();
+      // The app ends first; only then does Lazurio Auth answer the revocation.
+      note(`test ends the app: ${name}`);
+      await end();
+      note("test lets Auth answer");
+      revocationAnswer.resolve();
+      await ended;
+      note("app process exited");
+      process.stdout.write(`timeline of "${name}":\n${timeline()}\n`);
+      assert.strictEqual(restarts(), 0, timeline());
+      assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
+      // This sign-out's token was revoked. One a quit cut off is sent again at the next start
+      // (AuthClient.revokeLeftOver), so the count alone says nothing.
+      assert.include(revocations, `refresh-${signIns}`);
+    },
+  );
 });

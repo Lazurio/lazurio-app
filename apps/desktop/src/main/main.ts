@@ -136,6 +136,8 @@ const testHooks = Effect.gen(function* () {
       // The app's own restart (restartOnce); a test reads a line instead of a new process.
       restartApp: (args: ReadonlyArray<string>) => restartOnce(args),
       signInOffered: undefined as ((address: string) => void) | undefined,
+      // How the program's end began, for a test's order of events; nothing in the app.
+      programEnds: (_how: string) => {},
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -287,6 +289,9 @@ const testHooks = Effect.gen(function* () {
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    // The program's end in the same file as the restarts, so their order shows.
+    programEnds: (how: string) =>
+      NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, `ends ${how}\n`),
     // The real quit of a restart, without the new process a test cannot follow.
     restartApp: (args: ReadonlyArray<string>) =>
       restartGate.request(args, (merged) =>
@@ -1504,17 +1509,19 @@ const program = Effect.gen(function* () {
   // opening the window failing. Closing the window hides it (Lifecycle.closeStep), so the app and
   // Agent Desktop run on.
   const quitRequested = yield* Deferred.make<void>();
-  const endProgram = () => {
+  const endProgram = (how: string) => () => {
     // The app ends from here on, also without a before-quit (the last window gone): no restart.
+    hooks.programEnds(how);
     restartGate.quit();
     Deferred.doneUnsafe(quitRequested, Effect.void);
   };
+  const endByLastWindow = endProgram("window-all-closed");
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Only a window that is truly gone gets here; the app then has nothing to show.
-      Electron.app.on("window-all-closed", endProgram);
+      Electron.app.on("window-all-closed", endByLastWindow);
     }),
-    () => Effect.sync(() => Electron.app.off("window-all-closed", endProgram)),
+    () => Effect.sync(() => Electron.app.off("window-all-closed", endByLastWindow)),
   );
   yield* hooks.startGate;
   // Every quit while the program runs goes through its end (Lifecycle.beforeQuitStep): a
@@ -1537,7 +1544,7 @@ const program = Effect.gen(function* () {
           ),
         );
         if (step === "end-program") {
-          endProgram();
+          endProgram("before-quit")();
           return;
         }
         // An install that does not start (the channel changed meanwhile) lets the quit through.
