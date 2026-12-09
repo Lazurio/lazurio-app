@@ -2,8 +2,6 @@
 // hands every other address to the system's browser; ADR 0002 for the sign-in). Pure, so every
 // case is a unit test.
 
-import { isKnownSignInProviderHost } from "../shared/pageProblem.ts";
-
 export const LOCAL_SCHEME = "lazurio-app";
 export const LOCAL_HOST = "shell";
 export const LOCAL_ORIGIN = `${LOCAL_SCHEME}://${LOCAL_HOST}`;
@@ -156,39 +154,47 @@ export const mayLoad = (view: ViewState | undefined, address: string, frame: Fra
   return frame === "main" && view.kind === "Lazurio" && view.signingIn && isGitHubSignIn(address);
 };
 
-// Whether an address is a third-party web host outside GitHub and Lazurio.
-const isThirdPartyWebAddress = (address: string): boolean => {
-  if (destinationOf(address)._tag !== "SystemBrowser") return false;
-  const url = URL.parse(address);
-  return url !== null && !isUnder(nameOf(url.hostname.toLowerCase()), GITHUB_HOST);
+const GOOGLE_SIGN_IN_HOST = "accounts.google.com";
+const APPLE_SIGN_IN_HOST = "appleid.apple.com";
+
+const isGoogleSignInPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return (
+    lower.startsWith("/o/oauth2/") ||
+    lower === "/signin" ||
+    lower.startsWith("/signin/") ||
+    lower === "/v3/signin" ||
+    lower.startsWith("/v3/signin/") ||
+    lower === "/servicelogin" ||
+    lower === "/accountchooser"
+  );
 };
 
-// Whether a refused address during an in-window sign-in is another identity provider:
-// a server redirect to any host outside GitHub (covers Google, Apple and Organization SSO),
-// or a direct navigation / popup to a known provider host (Google, Apple). Plain clicks on
-// ordinary external links keep opening in the system browser.
-export const isExternalSignInProvider = (
-  address: string,
-  via: "Navigate" | "Redirect" | "WindowOpen",
-): boolean => {
-  if (!isThirdPartyWebAddress(address)) return false;
-  if (via === "Redirect") return true;
-  const url = URL.parse(address);
-  return url !== null && isKnownSignInProviderHost(url.hostname);
+const isAppleSignInPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return lower === "/auth" || lower.startsWith("/auth/");
+};
+
+// Whether an address is a Google or Apple social sign-in handoff inside an in-window sign-in.
+// Ordinary pages on those hosts (such as help or privacy links) and other external destinations
+// stay normal system-browser opens.
+export const isExternalSignInProvider = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  const host = nameOf(url.hostname.toLowerCase());
+  if (host === GOOGLE_SIGN_IN_HOST) return isGoogleSignInPath(url.pathname);
+  if (host === APPLE_SIGN_IN_HOST) return isAppleSignInPath(url.pathname);
+  return false;
 };
 
 // A window a page opens: a tab for a page of Lazurio, or an empty tab its page navigates
 // under the tab's own guard (the Launchpad's start of an app); the system's browser for any other
-// page, except a known external sign-in provider during an in-window sign-in; nothing else.
+// page, except a Google or Apple social sign-in handoff during an in-window sign-in; nothing else.
 // Inside a sign-in no page opens a tab (ADR 0002).
 export type WindowOpen = "Tab" | "SystemBrowser" | "SignInProvider" | "Refused";
 
 export const windowOpenOf = (opener: ViewState | undefined, address: string): WindowOpen => {
-  if (
-    opener?.kind === "Lazurio" &&
-    opener.signingIn &&
-    isExternalSignInProvider(address, "WindowOpen")
-  ) {
+  if (opener?.kind === "Lazurio" && opener.signingIn && isExternalSignInProvider(address)) {
     return "SignInProvider";
   }
   const destination = destinationOf(address)._tag;
@@ -275,7 +281,7 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
         false,
         event.frame === "main" &&
           tracked.shown.signingIn &&
-          isExternalSignInProvider(event.address, "Navigate"),
+          isExternalSignInProvider(event.address),
       );
     }
     case "Redirect": {
@@ -288,7 +294,7 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
           false,
           { ...tracked, underWay: undefined },
           false,
-          from.signingIn && isExternalSignInProvider(event.address, "Redirect"),
+          from.signingIn && isExternalSignInProvider(event.address),
         );
       }
       return outcome(true, {

@@ -367,10 +367,12 @@ describe("the guard's steps, in Electron's order", () => {
     assert.deepStrictEqual(local.refused, [`Navigate ${LOGIN}`]);
   });
 
-  it("flags external sign-in redirects and Google/Apple clicks while keeping ordinary links in the browser", () => {
+  it("flags Google and Apple sign-in handoffs during sign-in while keeping help links, SSO redirects and normal pages in the browser", () => {
     const onGitHub = run(toGitHub).tracked;
     const googleAuth = "https://accounts.google.com/o/oauth2/v2/auth?client_id=gh";
+    const googleHelp = "https://accounts.google.com/help";
     const appleAuth = "https://appleid.apple.com/auth/authorize?client_id=gh";
+    const applePrivacy = "https://appleid.apple.com/privacy";
     const orgSso = "https://sso.corp.example/saml/login";
     const socialStart = "https://github.com/sessions/social/google";
     const ssoStart = "https://github.com/sessions/saml/consume";
@@ -387,20 +389,31 @@ describe("the guard's steps, in Electron's order", () => {
     assert.isTrue(redirectedToGoogle.leftSignInForProvider);
     assert.isTrue(redirectedToGoogle.tracked.shown.signingIn);
 
-    // Redirect from GitHub's sign-in to an Organization's SSO provider.
-    const startedSso = step(onGitHub, start(ssoStart));
-    const navigatedSso = step(startedSso.tracked, navigate(ssoStart));
-    const redirectedToSso = step(navigatedSso.tracked, redirect(orgSso));
-    assert.isFalse(redirectedToSso.allowed);
-    assert.isTrue(redirectedToSso.leftSignInForProvider);
-
-    // Direct navigation from GitHub's login page to known providers (Google, Apple).
+    // Direct navigation from GitHub's login page to Google/Apple sign-in endpoints.
     const navigatedToGoogle = step(step(onGitHub, start(googleAuth)).tracked, navigate(googleAuth));
     assert.isFalse(navigatedToGoogle.allowed);
     assert.isTrue(navigatedToGoogle.leftSignInForProvider);
     const navigatedToApple = step(step(onGitHub, start(appleAuth)).tracked, navigate(appleAuth));
     assert.isFalse(navigatedToApple.allowed);
     assert.isTrue(navigatedToApple.leftSignInForProvider);
+
+    // Non-sign-in pages on accounts.google.com / appleid.apple.com stay normal browser opens.
+    const clickedGoogleHelp = step(step(onGitHub, start(googleHelp)).tracked, navigate(googleHelp));
+    assert.isFalse(clickedGoogleHelp.allowed);
+    assert.isFalse(clickedGoogleHelp.leftSignInForProvider);
+    const clickedApplePrivacy = step(
+      step(onGitHub, start(applePrivacy)).tracked,
+      navigate(applePrivacy),
+    );
+    assert.isFalse(clickedApplePrivacy.allowed);
+    assert.isFalse(clickedApplePrivacy.leftSignInForProvider);
+
+    // Third-party Organization SSO redirect behaves as on main (opens system browser, no social cover).
+    const startedSso = step(onGitHub, start(ssoStart));
+    const navigatedSso = step(startedSso.tracked, navigate(ssoStart));
+    const redirectedToSso = step(navigatedSso.tracked, redirect(orgSso));
+    assert.isFalse(redirectedToSso.allowed);
+    assert.isFalse(redirectedToSso.leftSignInForProvider);
 
     // Clicking an ordinary external link outside github.com still opens in the system browser.
     const clickedExternal = step(
@@ -434,34 +447,24 @@ describe("the guard's steps, in Electron's order", () => {
 });
 
 describe("isExternalSignInProvider", () => {
-  it("matches third-party redirects and known provider navigations while excluding GitHub, Lazurio and plain links", () => {
-    assert.isTrue(
-      isExternalSignInProvider("https://accounts.google.com/o/oauth2/v2/auth", "Redirect"),
-    );
-    assert.isTrue(
-      isExternalSignInProvider("https://accounts.google.com/o/oauth2/v2/auth", "Navigate"),
-    );
-    assert.isTrue(isExternalSignInProvider("https://appleid.apple.com/auth/authorize", "Navigate"));
-    assert.isTrue(
-      isExternalSignInProvider("https://appleid.apple.com/auth/authorize", "WindowOpen"),
-    );
-    assert.isTrue(
-      isExternalSignInProvider("https://login.microsoftonline.com/common/oauth2", "Redirect"),
-    );
-    assert.isFalse(
-      isExternalSignInProvider("https://login.microsoftonline.com/common/oauth2", "Navigate"),
-    );
-    assert.isFalse(isExternalSignInProvider("https://example.com/privacy", "Navigate"));
-    assert.isFalse(isExternalSignInProvider("https://example.com/privacy", "WindowOpen"));
-    assert.isTrue(isExternalSignInProvider("https://evil-github.com/login", "Redirect"));
-    assert.isFalse(isExternalSignInProvider("https://github.com/password_reset", "Redirect"));
-    assert.isFalse(isExternalSignInProvider("https://github.com./password_reset", "Redirect"));
-    assert.isFalse(isExternalSignInProvider("https://docs.github.com/en/site-policy", "Redirect"));
-    assert.isFalse(
-      isExternalSignInProvider("https://auth.lazurio.ai/realms/workspace", "Redirect"),
-    );
-    assert.isFalse(isExternalSignInProvider("https://user:pass@accounts.google.com/", "Redirect"));
-    assert.isFalse(isExternalSignInProvider("javascript:alert(1)", "Redirect"));
+  it("matches only Google and Apple sign-in paths over HTTPS and excludes non-auth pages and other hosts", () => {
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com/o/oauth2/v2/auth"));
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com/v3/signin/identifier"));
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com/ServiceLogin"));
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com./AccountChooser"));
+    assert.isTrue(isExternalSignInProvider("https://appleid.apple.com/auth/authorize"));
+    assert.isFalse(isExternalSignInProvider("https://accounts.google.com/help"));
+    assert.isFalse(isExternalSignInProvider("https://accounts.google.com/TOS"));
+    assert.isFalse(isExternalSignInProvider("https://appleid.apple.com/privacy"));
+    assert.isFalse(isExternalSignInProvider("https://accounts.google.com:8443/o/oauth2/v2/auth"));
+    assert.isFalse(isExternalSignInProvider("http://accounts.google.com/o/oauth2/v2/auth"));
+    assert.isFalse(isExternalSignInProvider("https://sso.corp.example/saml/login"));
+    assert.isFalse(isExternalSignInProvider("https://example.com/privacy"));
+    assert.isFalse(isExternalSignInProvider("https://github.com/password_reset"));
+    assert.isFalse(isExternalSignInProvider("https://docs.github.com/en/site-policy"));
+    assert.isFalse(isExternalSignInProvider("https://auth.lazurio.ai/realms/workspace"));
+    assert.isFalse(isExternalSignInProvider("https://user:pass@accounts.google.com/o/oauth2/auth"));
+    assert.isFalse(isExternalSignInProvider("javascript:alert(1)"));
   });
 });
 
@@ -556,6 +559,14 @@ describe("windowOpenOf", () => {
     assert.strictEqual(
       windowOpenOf(signingIn, "https://appleid.apple.com/auth/authorize"),
       "SignInProvider",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://accounts.google.com/help"),
+      "SystemBrowser",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://appleid.apple.com/privacy"),
+      "SystemBrowser",
     );
     assert.strictEqual(windowOpenOf(signingIn, "https://example.com/privacy"), "SystemBrowser");
     assert.strictEqual(

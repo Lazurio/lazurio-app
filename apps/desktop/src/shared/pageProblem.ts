@@ -29,9 +29,6 @@ const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
 
 const normalizeHost = (host: string): string => host.toLowerCase().replace(/\.+$/u, "");
 
-export const isKnownSignInProviderHost = (host: string): boolean =>
-  Object.hasOwn(SIGN_IN_PROVIDERS, normalizeHost(host));
-
 // Human-readable service name for a refused external sign-in provider host.
 export const signInProviderName = (host: string): string => {
   const normalized = normalizeHost(host);

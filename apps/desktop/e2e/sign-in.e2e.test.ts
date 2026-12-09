@@ -21,6 +21,8 @@ const AUTH = "https://auth.lazurio.ai/realms/workspace";
 const GITHUB = "https://github.com";
 const GITHUB_LOGIN = `${GITHUB}/login`;
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth?client_id=e2e";
+const GOOGLE_HELP = "https://accounts.google.com/help";
+const ORG_SSO_AUTH = "https://sso.corp.example/saml/login";
 const GITHUB_PASSWORD_RESET = `${GITHUB}/password_reset`;
 const EXTERNAL_HELP_LINK = "https://example.com/help";
 const HOSTS = ["launchpad.e2e.lazurio.io", "env.e2e.lazurio.io", "auth.lazurio.ai", "github.com"];
@@ -113,13 +115,18 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
         [
           `<form id="password-form" method="post" action="/session"><button>Sign in</button></form>`,
           `<form id="google-form" method="post" action="/sessions/social/google"><button>Continue with Google</button></form>`,
+          `<form id="sso-form" method="post" action="/sessions/saml/sso"><button>SSO</button></form>`,
           `<a id="forgot-password" href="${GITHUB_PASSWORD_RESET}">Forgot password?</a>`,
+          `<a id="google-help" href="${GOOGLE_HELP}">Google help</a>`,
           `<a id="external-help" href="${EXTERNAL_HELP_LINK}">External help</a>`,
         ].join(""),
       );
       return;
     case "github.com/sessions/social/google":
       redirect(response, 302, GOOGLE_AUTH);
+      return;
+    case "github.com/sessions/saml/sso":
+      redirect(response, 302, ORG_SSO_AUTH);
       return;
     case "github.com/session":
       githubSession = true;
@@ -321,7 +328,7 @@ describe("Lazurio App GEN4 sign-in", () => {
     await cover.locator('main[data-problem="sign-in-provider"]').waitFor();
     const text = await cover.locator("main").innerText();
     assert.include(text, "Google");
-    assert.include(text, "GitHub");
+    assert.match(text, /GitHub email and password|e-mailem a heslem k GitHubu/u);
 
     // Returning to GitHub uncovers the intact login page without reloading.
     await cover.locator('[data-action="page-retry"]').click();
@@ -343,6 +350,27 @@ describe("Lazurio App GEN4 sign-in", () => {
     assert.isTrue(afterForgot.remoteVisible);
     assert.isFalse(afterForgot.coverVisible);
 
+    // Clicking a non-sign-in page on accounts.google.com opens the browser without covering login.
+    const beforeGoogleHelp = mark();
+    const googleHelpOpened = outputLine(
+      `lazurio-app-e2e system-browser ${GOOGLE_HELP}`,
+      beforeGoogleHelp,
+    );
+    await inRemotePage(`document.querySelector("#google-help").click(); true`);
+    await googleHelpOpened;
+    const afterGoogleHelp = await readViews();
+    assert.isTrue(afterGoogleHelp.remoteVisible);
+    assert.isFalse(afterGoogleHelp.coverVisible);
+
+    // Redirecting to a third-party SSO host behaves as on main (opens browser without social cover).
+    const beforeSso = mark();
+    const ssoOpened = outputLine(`lazurio-app-e2e system-browser ${ORG_SSO_AUTH}`, beforeSso);
+    await inRemotePage(`document.querySelector("#sso-form").submit(); true`);
+    await ssoOpened;
+    const afterSso = await readViews();
+    assert.isTrue(afterSso.remoteVisible);
+    assert.isFalse(afterSso.coverVisible);
+
     // Clicking an ordinary link outside github.com still opens the browser without covering login.
     const beforeHelp = mark();
     const helpOpened = outputLine(
@@ -361,7 +389,11 @@ describe("Lazurio App GEN4 sign-in", () => {
     await inRemotePage(`document.querySelector("#password-form").submit(); true`);
     const shown = await remoteShows(LAUNCHPAD);
     assert.deepStrictEqual(
-      requests.filter((request) => request !== "POST github.com/sessions/social/google"),
+      requests.filter(
+        (request) =>
+          request !== "POST github.com/sessions/social/google" &&
+          request !== "POST github.com/sessions/saml/sso",
+      ),
       [
         "GET launchpad.e2e.lazurio.io/",
         "GET env.e2e.lazurio.io/oauth2/start",
