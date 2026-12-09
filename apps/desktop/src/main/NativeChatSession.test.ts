@@ -1941,6 +1941,57 @@ describe("NativeChatSession", () => {
           assert.isFalse(
             NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")),
           );
+
+          // 4. Sign-out (including startup while signed out) with a failed directory scan and a
+          // nonempty, unfenced credential for an unregistered Environment (no registered slot):
+          // retains wipe-all intent across scan failure (even if signed back in before recovery)
+          // and removes the nonempty credential once the scan succeeds.
+          const unregisteredSealed = NodePath.join(storageDir, "unregistered-env.chat.sealed");
+          NodeFS.writeFileSync(unregisteredSealed, "nonempty-sealed-credential-bytes");
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+          assert.isFalse(NodeFS.existsSync(`${unregisteredSealed}.revoked`));
+
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          harness.state.authSessionId = undefined;
+          failReadDir = true;
+          const signedOutScanFailManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* signedOutScanFailManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+
+          // Even after signing back in before the directory scan recovers, connect() fails closed
+          // while scan still fails, and once scan succeeds (even with remove failing first!) the
+          // nonempty unfenced credential is still targeted and deleted before warning clears.
+          harness.state.authSessionId = "auth-session-3";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          const signedInWhileScanFails = yield* Effect.flip(
+            signedOutScanFailManager.connect(TARGET_B),
+          );
+          assert.strictEqual(signedInWhileScanFails.reason, "wipe-failed");
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+
+          // Scan recovers while remove still fails -> pending wipe transitions to the file itself
+          // and keeps warning visible until removal actually succeeds.
+          failReadDir = false;
+          failRemove = true;
+          assert.isFalse(yield* signedOutScanFailManager.retryPendingWipes);
+          assert.isTrue(yield* signedOutScanFailManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+
+          // Remove recovers -> retry removes the nonempty unregistered credential & clears warning.
+          failRemove = false;
+          assert.isTrue(yield* signedOutScanFailManager.retryPendingWipes);
+          assert.isFalse(yield* signedOutScanFailManager.hasPendingWipeFailures);
+          assert.isFalse(NodeFS.existsSync(unregisteredSealed));
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

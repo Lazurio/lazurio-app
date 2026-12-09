@@ -368,12 +368,14 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   const failedWipePaths = new Set<string>();
   const inFlightTempPaths = new Set<string>();
   const storageLock = yield* Semaphore.make(1);
+  let pendingWipeAllCredentials = false;
   let wipeRetryFiber: Option.Option<Fiber.Fiber<unknown, unknown>> = Option.none();
   let wipeRetryAttempt = 0;
   let probeSeq = 0;
   let globalSignOutEpoch = 0;
   let signedOut = (yield* options.auth.state) === "signedOut";
   let schedulePendingWipeRetry: () => Effect.Effect<void> = () => Effect.void;
+  const hasUnresolvedWipe = () => failedWipePaths.size > 0 || pendingWipeAllCredentials;
 
   const snapshotOf = (slot: EnvironmentSlot) =>
     SubscriptionRef.get(slot.stateRef).pipe(
@@ -565,33 +567,41 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
   const wipeAllPersistedCredentials = Effect.fn("NativeChatSession.wipeAllPersistedCredentials")(
     function* () {
-      const dirExists = yield* fileSystem
-        .exists(options.storageDir)
-        .pipe(Effect.orElseSucceed(() => false));
-      if (!dirExists) return;
-      const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
-      if (entries._tag === "Failure") {
-        failedWipePaths.add(options.storageDir);
-        yield* schedulePendingWipeRetry();
-        options.onCredentialWipeFailed?.(
-          undefined,
-          options.storageDir,
-          `failed to scan Chat credential directory: ${String(entries.failure)}`,
-        );
-        return;
-      }
-      for (const entry of entries.success) {
-        if (!entry.endsWith(".chat.sealed") && !entry.endsWith(".chat.sealed.new")) continue;
-        const filePath = path.join(options.storageDir, entry);
-        const wipeError = yield* removePersistedFile(filePath, undefined);
-        if (Option.isSome(wipeError)) {
-          for (const slot of slots.values()) {
-            if (slot.sessionPath === filePath || `${slot.sessionPath}.new` === filePath) {
-              slot.wipeErrors.push(wipeError.value);
+      yield* storageLock.withPermits(1)(
+        Effect.gen(function* () {
+          const dirExists = yield* fileSystem
+            .exists(options.storageDir)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!dirExists) return;
+          const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
+          if (entries._tag === "Failure") {
+            pendingWipeAllCredentials = true;
+            failedWipePaths.add(options.storageDir);
+            yield* schedulePendingWipeRetry();
+            options.onCredentialWipeFailed?.(
+              undefined,
+              options.storageDir,
+              `failed to scan Chat credential directory: ${String(entries.failure)}`,
+            );
+            return;
+          }
+          failedWipePaths.delete(options.storageDir);
+          for (const entry of entries.success) {
+            if (!entry.endsWith(".chat.sealed") && !entry.endsWith(".chat.sealed.new")) continue;
+            const filePath = path.join(options.storageDir, entry);
+            if (inFlightTempPaths.has(filePath)) continue;
+            const wipeError = yield* removePersistedFile(filePath, undefined);
+            if (Option.isSome(wipeError)) {
+              for (const slot of slots.values()) {
+                if (slot.sessionPath === filePath || `${slot.sessionPath}.new` === filePath) {
+                  slot.wipeErrors.push(wipeError.value);
+                }
+              }
             }
           }
-        }
-      }
+          pendingWipeAllCredentials = false;
+        }),
+      );
     },
   );
 
@@ -1771,10 +1781,12 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 (entry.endsWith(".chat.sealed.new") &&
                   !inFlightTempPaths.has(path.join(options.storageDir, entry))),
             );
-            // If storageDir is not writable while credential files are present, derive pending-wipe
-            // state fail-closed across restarts so the warning stays visible and pairing is refused
-            // until write access recovers and the leftover file is cleanly removed.
-            const storageWritable = hasCredentialFiles ? yield* isStorageWritable() : true;
+            // If a prior sign-out directory scan failed (or we are currently signed out), wipe EVERY
+            // persisted credential file found by this scan (including nonempty, unfenced files for
+            // unregistered Environments) before clearing the pending wipe-all intent.
+            const wipeAllNow = signedOut || pendingWipeAllCredentials;
+            const storageWritable =
+              hasCredentialFiles && !wipeAllNow ? yield* isStorageWritable() : true;
             for (const entry of entries.success) {
               if (entry.endsWith(".chat.sealed.new")) {
                 const tempPath = path.join(options.storageDir, entry);
@@ -1797,7 +1809,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 }
               } else if (entry.endsWith(".chat.sealed")) {
                 const sealedPath = path.join(options.storageDir, entry);
-                if (!storageWritable) {
+                if (wipeAllNow || !storageWritable) {
                   candidates.add(sealedPath);
                   if (!inFlightTempPaths.has(`${sealedPath}.new`)) {
                     candidates.add(`${sealedPath}.new`);
@@ -1841,10 +1853,14 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             slots.get(ownerEnvId)?.wipeErrors.push(wipeError.value);
           }
         }
+        // Only clear pending wipe-all intent after a successful directory scan (or confirmed
+        // absence of storageDir) AND after every discovered file has been attempted; any file that
+        // failed removal now sits in failedWipePaths and keeps hasUnresolvedWipe() true.
+        pendingWipeAllCredentials = false;
 
         // Clear slot wipeFailed badges once no pending wipe failures remain (including directory
         // scan failures and cross-slot wipes).
-        const anyPending = failedWipePaths.size > 0;
+        const anyPending = hasUnresolvedWipe();
         for (const slot of slots.values()) {
           const slotStillFailing =
             anyPending ||
@@ -1886,7 +1902,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   // Schedules a single non-overlapping bounded backoff retry (15s -> 30s -> 60s -> 120s) while any
   // credential wipe or directory scan remains unresolved during the same run.
   schedulePendingWipeRetry = Effect.fn("NativeChatSession.schedulePendingWipeRetry")(function* () {
-    if (failedWipePaths.size === 0 || Option.isSome(wipeRetryFiber)) return;
+    if (!hasUnresolvedWipe() || Option.isSome(wipeRetryFiber)) return;
     wipeRetryAttempt += 1;
     const delayMs = backoffDelayMs(wipeRetryAttempt);
     let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
@@ -1896,7 +1912,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           if (Option.isSome(wipeRetryFiber) && wipeRetryFiber.value === selfFiber) {
             wipeRetryFiber = Option.none();
           }
-          return failedWipePaths.size === 0 ? Effect.void : retryPendingWipes().pipe(Effect.asVoid);
+          return !hasUnresolvedWipe() ? Effect.void : retryPendingWipes().pipe(Effect.asVoid);
         }),
       ),
       Effect.forkIn(managerScope),
@@ -1995,7 +2011,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     // Retry any pending failed or fenced credential wipes (or unresolved directory scans) before
     // attempting a new connection; fail closed for every Environment while any wipe is unresolved.
     yield* retryPendingWipes();
-    if (failedWipePaths.size > 0) {
+    if (hasUnresolvedWipe()) {
       const currentState = yield* SubscriptionRef.get(slot.stateRef);
       const nextState =
         currentState.phase === "idle" ||
@@ -2221,7 +2237,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     subscribeThread,
     sendThreadMessage,
     disconnect,
-    hasPendingWipeFailures: Effect.sync(() => failedWipePaths.size > 0),
+    hasPendingWipeFailures: Effect.sync(hasUnresolvedWipe),
     retryPendingWipes: retryPendingWipes(),
     handleSystemWake,
     handleSignOut,
