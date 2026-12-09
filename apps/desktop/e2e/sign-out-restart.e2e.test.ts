@@ -288,21 +288,22 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
   });
 
   // Two ways out: the person's Quit (before-quit), and the last window gone (window-all-closed).
-  const endings = [
-    {
-      name: "the person quits",
-      end: () => app.evaluate(({ app: electron }) => electron.quit()),
-    },
-    {
-      name: "the last window is gone",
-      end: () =>
-        app.evaluate(({ BaseWindow }) => {
-          for (const window of BaseWindow.getAllWindows()) window.destroy();
-        }),
-    },
-  ];
   // The last window's way runs three times: on macOS it failed now and then.
-  const runs = [...endings, endings[1], endings[1]].map((ending, index) => ({ ...ending, index }));
+  const quits = {
+    name: "the person quits",
+    end: () => app.evaluate(({ app: electron }) => electron.quit()),
+  };
+  const lastWindow = {
+    name: "the last window is gone",
+    end: () =>
+      app.evaluate(({ BaseWindow }) => {
+        for (const window of BaseWindow.getAllWindows()) window.destroy();
+      }),
+  };
+  const runs = [quits, lastWindow, lastWindow, lastWindow].map((ending, index) => ({
+    ...ending,
+    index,
+  }));
   it.each(runs)(
     "starts nothing again when $name during the sign-out ($index)",
     async ({ name, end }) => {
