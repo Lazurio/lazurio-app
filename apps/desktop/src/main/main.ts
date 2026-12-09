@@ -1129,9 +1129,10 @@ const program = Effect.gen(function* () {
     );
     yield* Effect.logInfo("updates: quiet install on", { idleSeconds: threshold });
   }
-  // The start after a quit that could not install the update says so, once: in the window's bar,
-  // which needs no permission, and as a notice, which a Mac may not show.
-  const notInstalled = yield* updates.takeNotice;
+  // The start after a quit that could not install the update says so: in the window's bar, which
+  // needs no permission, and as a notice, which a Mac may not show. Each start says it again until
+  // the strip showed it (updateWaitsShown), since another label may hold the strip for a whole run.
+  const notInstalled = updates.unnoticed();
   let updateWaits = Option.getOrNull(notInstalled);
   if (Option.isSome(notInstalled)) {
     const words = messages[localeOf(Electron.app.getLocale())].updates;
@@ -1496,7 +1497,18 @@ const program = Effect.gen(function* () {
     dismissUpdateWaits: Effect.sync(() => {
       updateWaits = null;
       broadcastStatus();
-    }),
+    }).pipe(Effect.andThen(updates.markNoticed)),
+    // The strip reports when its label or bubble showed the update that did not install (StripLabel);
+    // only a main window the person can see counts.
+    updateWaitsShown: Effect.suspend(() =>
+      updateWaits !== null &&
+      Option.isSome(mainWindow) &&
+      !mainWindow.value.isDestroyed() &&
+      mainWindow.value.isVisible() &&
+      !mainWindow.value.isMinimized()
+        ? updates.markNoticed.pipe(Effect.as(true))
+        : Effect.succeed(false),
+    ),
     networkHelp: Effect.promise(async () => {
       const options = {
         type: "info" as const,

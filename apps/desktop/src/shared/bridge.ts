@@ -37,6 +37,7 @@ export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
 export const NETWORK_HELP_CHANNEL = "lazurio:network-help";
 // Ends, for this run, the strip's label that says an update waits (UpdateNotInstalled).
 export const DISMISS_UPDATE_WAITS_CHANNEL = "lazurio:dismiss-update-waits";
+export const UPDATE_WAITS_SHOWN_CHANNEL = "lazurio:update-waits-shown";
 // Copies the sign-in address of a tailnet that waits for sign-in; the address stays in the main
 // process.
 export const COPY_TAILNET_SIGN_IN_CHANNEL = "lazurio:copy-tailnet-sign-in";
@@ -366,6 +367,10 @@ export interface LazurioBridge {
   // Says in a dialog of the system why the Organization's network is missing and what to do.
   readonly showNetworkHelp: () => Promise<void>;
   readonly dismissUpdateWaits: () => Promise<void>;
+  // The strip showed the update that did not install, in its label or its bubble, while the
+  // window could be seen: later starts keep quiet about it. False when the main window was hidden
+  // or minimized, so the strip says it again once it shows.
+  readonly updateWaitsShown: () => Promise<boolean>;
   // Copies the sign-in address of a tailnet that waits for sign-in to the clipboard; fails when
   // the app holds none.
   readonly copyTailnetSignIn: (tailnet: string) => Promise<void>;
