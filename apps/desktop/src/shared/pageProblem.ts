@@ -18,7 +18,20 @@ export type PageProblem =
   // The app does not open the address, or opened it in the system's browser instead.
   | { readonly kind: "refused"; readonly host: string }
   | { readonly kind: "browser"; readonly host: string }
+  // An in-window sign-in tried to leave for another identity provider (such as Google or Apple).
+  | { readonly kind: "sign-in-provider"; readonly host: string }
   | { readonly kind: "crashed" };
+
+const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
+  "accounts.google.com": "Google",
+  "appleid.apple.com": "Apple",
+};
+
+// Human-readable service name for a refused external sign-in provider host (#220).
+export const signInProviderName = (host: string): string => {
+  const normalized = host.toLowerCase().replace(/\.+$/u, "");
+  return SIGN_IN_PROVIDERS[normalized] ?? normalized;
+};
 
 export const problemQuery = (problem: PageProblem): string => {
   const query = new URLSearchParams({ problem: problem.kind });
@@ -59,6 +72,7 @@ export const problemOf = (search: string): PageProblem | undefined => {
     case "proxy":
     case "refused":
     case "browser":
+    case "sign-in-provider":
       return { kind, host };
     case "crashed":
       return { kind };

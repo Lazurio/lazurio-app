@@ -289,8 +289,12 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // The address of the app's page in the page's place, while it shows or loads.
   let covered: string | undefined;
   let lastShown: string | undefined;
+  // When an in-window sign-in tried an external provider while GitHub's page was already shown,
+  // Retry uncovers that intact sign-in page directly instead of reloading it.
+  let uncoverOnRetry = false;
 
   const uncover = () => {
+    uncoverOnRetry = false;
     covered = undefined;
     options.coverChanged(undefined);
   };
@@ -301,12 +305,22 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   const showProblem = (problem: PageProblem, outcome: PageOutcome, retry: string) => {
     pending = undefined;
     retryAddress = retry;
+    uncoverOnRetry = problem.kind === "sign-in-provider" && lastShown !== undefined;
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
     options.outcome(outcome);
   };
-  // A refused navigation ends without any failure: a page that shows stays as it is, but in place
-  // of nothing or of the app's page (a Retry refused, review of #66) the reason must show.
+  // A refused navigation ends without any failure: a page that shows stays as it is, except when
+  // an in-window sign-in tried an external provider (#220), or in place of nothing / the app's
+  // cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
+    if (refused.signInProvider) {
+      showProblem(
+        { kind: "sign-in-provider", host: hostOf(refused.address) },
+        { outcome: "refused", inBrowser: false },
+        lastShown ?? options.startAddress,
+      );
+      return;
+    }
     const inBrowser = destinationOf(refused.address)._tag === "SystemBrowser";
     if (lastShown === undefined && inBrowser && options.leftForBrowser !== undefined) {
       options.outcome({ outcome: "refused", inBrowser });
@@ -346,6 +360,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       log(Effect.logWarning("page waits for its tailnet", { host, code }));
       pending = address;
       retryAddress = address;
+      uncoverOnRetry = false;
       const tailnet = options.servingTailnet(address);
       const problem = { kind: "waiting" as const, code, host };
       showCover(
@@ -387,6 +402,10 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   );
   const retry = async () => {
     if (contents.isDestroyed()) return;
+    if (uncoverOnRetry && lastShown !== undefined) {
+      uncover();
+      return;
+    }
     const address = retryAddress ?? (contents.getURL() || options.startAddress);
     await contents.loadURL(address).catch(() => undefined);
   };
@@ -398,6 +417,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       if (contents.isDestroyed()) return;
       pending = undefined;
       retryAddress = undefined;
+      uncoverOnRetry = false;
       await contents.loadURL(options.firstAddress).catch(() => undefined);
     },
     reload: () => {
