@@ -46,7 +46,10 @@ beforeAll(async () => {
   firstAddress = remoteUrl;
   userData = temporaryUserData();
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, "..")],
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      "--host-resolver-rules=MAP deals.example-org.lazurio.app ~NOTFOUND",
+    ],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
     env: {
       ...process.env,
@@ -128,6 +131,10 @@ describe("Lazurio App GEN4 when the window's page does not show", () => {
     const covered = await viewsOnceShowing("cover");
     assert.isFalse(covered.remoteVisible);
     assert.include(covered.coverUrl, "problem=failed");
+    assert.match(
+      await cover.locator("main h1").innerText(),
+      /The page did not load|Stránka se nenačetla/u,
+    );
     assert.match(await cover.locator("main").innerText(), /-324/u);
     assert.deepStrictEqual((await cover.evaluate(() => window.lazurio.status())).page, {
       outcome: "failed",
@@ -208,5 +215,31 @@ describe("Lazurio App GEN4 when the window's page does not show", () => {
     assert.strictEqual(await shown, firstAddress);
     const after = await viewsOnceShowing("page");
     assert.isTrue(after.remoteVisible);
+  });
+
+  it("names a failed Organization Application as an Application, not an Environment", async () => {
+    const failed = app.evaluate(({ BaseWindow }) => {
+      const remote = BaseWindow.getAllWindows()[0]?.contentView.children[1] as
+        | Electron.WebContentsView
+        | undefined;
+      const result = new Promise<void>((resolve) => {
+        remote?.webContents.once("did-fail-load", () => resolve());
+      });
+      void remote?.webContents
+        .loadURL("https://deals.example-org.lazurio.app/")
+        .catch(() => undefined);
+      return result;
+    });
+    await failed;
+    const cover = coverPage();
+    await cover.waitForURL(
+      (url) => url.searchParams.get("host") === "deals.example-org.lazurio.app",
+    );
+    await cover.locator('main[data-problem="failed"]').waitFor();
+    await viewsOnceShowing("cover");
+    assert.match(
+      await cover.locator("main h1").innerText(),
+      /The Application did not load|Aplikace se nenačetla/u,
+    );
   });
 });
