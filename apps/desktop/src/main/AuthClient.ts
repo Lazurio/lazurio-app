@@ -37,6 +37,9 @@ export const DEVICE_ENTRY_SCOPE = "lazurio-device-entry";
 // The optional scope whose access token Lazurio Auth takes for the person's network directory
 // (Auth, docs/network-directory-read.md).
 export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
+// The optional scope whose access token Lazurio Auth issues for native Chat pairing with an
+// Environment's Launchpad. Requested only when nativeChatEnabled is true; kept in main process.
+export const NATIVE_CHAT_PAIRING_SCOPE = "lazurio-native-chat-pairing";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
 const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
@@ -167,6 +170,21 @@ export class NetworkDirectoryError extends Schema.TaggedError<NetworkDirectoryEr
   }
 }
 
+export class NativeChatPairingAuthError extends Schema.TaggedError<NativeChatPairingAuthError>()(
+  "NativeChatPairingAuthError",
+  {
+    // scope-not-granted: feature flag off, session lacks lazurio-native-chat-pairing, issuer
+    // rejected the scope, or refreshed token lacks the exact single scope and single audience.
+    reason: Schema.Literals(["scope-not-granted", "unauthorized", "unavailable", "unexpected"]),
+    status: Schema.optional(Schema.Number),
+  },
+) {
+  override get message(): string {
+    const status = this.status === undefined ? "" : ` (HTTP ${this.status})`;
+    return `native chat pairing auth: ${this.reason}${status}`;
+  }
+}
+
 // One network of the person's directory as Auth answers it: its name, its control server and,
 // when Auth knows them all, the DNS suffixes of the person's Organizations it serves, or, for a
 // personal network, of the person's own Personal Environments in it.
@@ -200,13 +218,19 @@ export interface AuthClientOptions {
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
   // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
-  // lazurio-network-directory, each read then refreshing for exactly its own.
+  // lazurio-network-directory (plus lazurio-native-chat-pairing only when nativeChatEnabled is true).
   readonly scopes?: ReadonlyArray<string>;
+  // Off by default: when true, sign-in also requests lazurio-native-chat-pairing and
+  // nativeChatPairingToken may refresh single-scope pairing tokens.
+  readonly nativeChatEnabled?: boolean;
   readonly signInTimeout?: Duration.Input;
 }
 
 export interface AuthClientShape {
   readonly state: Effect.Effect<AuthState>;
+  // Opaque identifier of the active sign-in session (changes on every new sign-in; none while
+  // signed out). Binds persisted Native Chat credentials across restarts.
+  readonly sessionId: Effect.Effect<Option.Option<string>>;
   // The signed-in person's name from the sign-in's ID token (`name`, else `preferred_username`),
   // when it carried one; none when signed out.
   readonly accountName: Effect.Effect<Option.Option<string>>;
@@ -226,6 +250,12 @@ export interface AuthClientShape {
   readonly networks: Effect.Effect<
     ReadonlyArray<DirectoryNetwork>,
     NetworkDirectoryError | SignedOutError | AuthUnreachableError
+  >;
+  // Refreshes a single-scope, single-audience access token for native Chat pairing, kept strictly
+  // in the main process. Fails with scope-not-granted without signing out when disabled or absent.
+  readonly nativeChatPairingToken: Effect.Effect<
+    Redacted.Redacted<string>,
+    NativeChatPairingAuthError | SignedOutError | AuthUnreachableError
   >;
 }
 
@@ -251,6 +281,7 @@ const TokenResponse = Schema.Struct({
 });
 type TokenResponse = typeof TokenResponse.Type;
 const decodeTokenResponse = Schema.decodeUnknownOption(TokenResponse);
+const decodeTokenError = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const IdTokenClaims = Schema.Struct({
   iss: Schema.String,
@@ -301,6 +332,7 @@ const decodeHandOverRefusal = Schema.decodeUnknownOption(
 // verified by Auth, which takes it.
 const AccessTokenClaims = Schema.Struct({
   aud: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+  scope: Schema.optional(Schema.String),
 });
 const decodeAccessTokenClaims = Schema.decodeUnknownOption(
   Schema.fromJsonString(AccessTokenClaims),
@@ -311,6 +343,8 @@ const SessionRecord = Schema.Struct({
   clientId: Schema.String,
   refreshToken: Schema.String,
   scope: Schema.String,
+  // Opaque sign-in session identifier; legacy sealed records without one get one on open.
+  sessionId: Schema.optional(Schema.String),
   // The person's name for the window, sealed with the session; sessions before it have none.
   name: Schema.optional(Schema.String),
 });
@@ -379,6 +413,7 @@ interface Endpoints {
 interface Session {
   readonly refreshToken: Redacted.Redacted<string>;
   readonly scope: string;
+  readonly sessionId: string;
   readonly name?: string;
 }
 
@@ -447,7 +482,11 @@ export const layer = (options: AuthClientOptions) =>
       const http = yield* HttpClient.HttpClient;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const requestedScopes = options.scopes ?? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const nativeChatEnabled = options.nativeChatEnabled === true;
+      const defaultScopes = nativeChatEnabled
+        ? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE, NATIVE_CHAT_PAIRING_SCOPE]
+        : [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const requestedScopes = options.scopes ?? defaultScopes;
       const signInTimeout = Duration.fromInputUnsafe(
         options.signInTimeout ?? DEFAULT_SIGN_IN_TIMEOUT,
       );
@@ -512,6 +551,35 @@ export const layer = (options: AuthClientOptions) =>
       // Refreshes and sign-outs one at a time, so a rotated refresh token is never used twice.
       const lock = yield* Semaphore.make(1);
 
+      const saveSession = Effect.fn("AuthClient.saveSession")(
+        function* (saved: Session) {
+          if (!persists) return;
+          const text = encodeSessionRecord({
+            issuer,
+            clientId: CLIENT_ID,
+            refreshToken: Redacted.value(saved.refreshToken),
+            scope: saved.scope,
+            sessionId: saved.sessionId,
+            ...(saved.name === undefined ? {} : { name: saved.name }),
+          });
+          if (Option.isNone(text)) return yield* Effect.fail("not encoded");
+          const sealed = yield* Effect.try({
+            try: () => options.keystore.seal(text.value),
+            catch: () => "not sealed",
+          });
+          const next = `${options.sessionPath}.new`;
+          yield* fileSystem.makeDirectory(path.dirname(options.sessionPath), { recursive: true });
+          yield* fileSystem.remove(next, { force: true });
+          yield* fileSystem.writeFile(next, sealed, { mode: 0o600 });
+          yield* fileSystem.rename(next, options.sessionPath);
+        },
+        Effect.catch(() =>
+          Effect.logWarning(
+            "auth: the session could not be saved, so it lasts only while the app runs",
+          ),
+        ),
+      );
+
       const openSession = Effect.gen(function* () {
         if (!persists) return Option.none<Session>();
         const exists = yield* fileSystem
@@ -535,40 +603,22 @@ export const layer = (options: AuthClientOptions) =>
           );
           return Option.none<Session>();
         }
-        return Option.some<Session>({
+        const existingSessionId = opened.value.sessionId?.trim();
+        const restoredSessionId =
+          existingSessionId !== undefined && existingSessionId.length > 0
+            ? existingSessionId
+            : randomToken();
+        const restored: Session = {
           refreshToken: Redacted.make(opened.value.refreshToken),
           scope: opened.value.scope,
+          sessionId: restoredSessionId,
           ...(opened.value.name === undefined ? {} : { name: opened.value.name }),
-        });
+        };
+        if (restoredSessionId !== opened.value.sessionId) {
+          yield* saveSession(restored);
+        }
+        return Option.some<Session>(restored);
       });
-
-      const saveSession = Effect.fn("AuthClient.saveSession")(
-        function* (saved: Session) {
-          if (!persists) return;
-          const text = encodeSessionRecord({
-            issuer,
-            clientId: CLIENT_ID,
-            refreshToken: Redacted.value(saved.refreshToken),
-            scope: saved.scope,
-            ...(saved.name === undefined ? {} : { name: saved.name }),
-          });
-          if (Option.isNone(text)) return yield* Effect.fail("not encoded");
-          const sealed = yield* Effect.try({
-            try: () => options.keystore.seal(text.value),
-            catch: () => "not sealed",
-          });
-          const next = `${options.sessionPath}.new`;
-          yield* fileSystem.makeDirectory(path.dirname(options.sessionPath), { recursive: true });
-          yield* fileSystem.remove(next, { force: true });
-          yield* fileSystem.writeFile(next, sealed, { mode: 0o600 });
-          yield* fileSystem.rename(next, options.sessionPath);
-        },
-        Effect.catch(() =>
-          Effect.logWarning(
-            "auth: the session could not be saved, so it lasts only while the app runs",
-          ),
-        ),
-      );
 
       // Whether no sealed session is left on disk.
       const removeSession = fileSystem.remove(options.sessionPath, { force: true }).pipe(
@@ -604,7 +654,17 @@ export const layer = (options: AuthClientOptions) =>
             }),
           ),
         ).pipe(Effect.mapError(() => unreachable()));
-        if (response.status === 400 || response.status === 401) {
+        if (response.status === 400) {
+          const tokenError = decodeTokenError(yield* jsonOf(response));
+          if (Option.isSome(tokenError) && tokenError.value.error === "invalid_scope") {
+            // Issuer rejected only the requested optional scope; preserve the active Auth session.
+            return Option.none();
+          }
+          yield* Effect.logWarning("auth: Lazurio Auth refused the refresh token, so signed out");
+          yield* endSession;
+          return yield* new SignedOutError();
+        }
+        if (response.status === 401) {
           yield* Effect.logWarning("auth: Lazurio Auth refused the refresh token, so signed out");
           yield* endSession;
           return yield* new SignedOutError();
@@ -629,12 +689,16 @@ export const layer = (options: AuthClientOptions) =>
         const audience = Option.map(claims, ({ aud }) =>
           aud === undefined ? [] : typeof aud === "string" ? [aud] : aud,
         );
+        const jwtScope = Option.flatMap(claims, ({ scope: claimScope }) =>
+          Option.fromNullishOr(claimScope),
+        );
         yield* Effect.logDebug("auth: scoped access token refreshed");
-        return {
+        return Option.some({
           token: Redacted.make(tokens.value.access_token),
           scope: tokens.value.scope,
+          jwtScope,
           audiences: Option.getOrElse(audience, () => []),
-        };
+        });
       });
 
       // A token for one call of one read: exactly the read's scope and its one audience, which
@@ -645,7 +709,9 @@ export const layer = (options: AuthClientOptions) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             if (Option.isNone(session)) return yield* new SignedOutError();
-            const scoped = yield* refresh(session.value, scope);
+            const refreshed = yield* refresh(session.value, scope);
+            if (Option.isNone(refreshed)) return Option.none<Redacted.Redacted<string>>();
+            const scoped = refreshed.value;
             return scopesOf(scoped.scope ?? "").has(scope) &&
               scoped.audiences.length === 1 &&
               scoped.audiences[0] === scope
@@ -778,6 +844,7 @@ export const layer = (options: AuthClientOptions) =>
         const next: Session = {
           refreshToken: Redacted.make(refreshToken),
           scope: tokens.scope ?? ["openid", ...requestedScopes].join(" "),
+          sessionId: randomToken(),
           ...(name === undefined || name.trim() === "" ? {} : { name: name.trim() }),
         };
         // A sign-out since the start wins, whenever it came.
@@ -842,6 +909,7 @@ export const layer = (options: AuthClientOptions) =>
 
       return AuthClient.of({
         state: SubscriptionRef.get(state),
+        sessionId: Effect.sync(() => Option.map(session, (current) => current.sessionId)),
         accountName: Effect.sync(() =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
         ),
@@ -984,6 +1052,46 @@ export const layer = (options: AuthClientOptions) =>
             ),
           ];
         }).pipe(Effect.withSpan("AuthClient.networks")),
+        nativeChatPairingToken: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!nativeChatEnabled || !scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {
+            return yield* new NativeChatPairingAuthError({ reason: "scope-not-granted" });
+          }
+          const token = yield* lock.withPermits(1)(
+            Effect.gen(function* () {
+              if (Option.isNone(session)) return yield* new SignedOutError();
+              if (!scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {
+                return Option.none<Redacted.Redacted<string>>();
+              }
+              const refreshed = yield* refresh(session.value, NATIVE_CHAT_PAIRING_SCOPE);
+              if (Option.isNone(refreshed)) return Option.none<Redacted.Redacted<string>>();
+              const scoped = refreshed.value;
+              const grantedScopes = scopesOf(scoped.scope ?? "");
+              const jwtScopesOk = Option.match(scoped.jwtScope, {
+                onNone: () => true,
+                onSome: (claimScope) => {
+                  const parsed = scopesOf(claimScope);
+                  return parsed.size === 1 && parsed.has(NATIVE_CHAT_PAIRING_SCOPE);
+                },
+              });
+              return grantedScopes.size === 1 &&
+                grantedScopes.has(NATIVE_CHAT_PAIRING_SCOPE) &&
+                jwtScopesOk &&
+                scoped.audiences.length === 1 &&
+                scoped.audiences[0] === NATIVE_CHAT_PAIRING_SCOPE
+                ? Option.some(
+                    Redacted.make(Redacted.value(scoped.token), {
+                      label: "nativeChatPairingToken",
+                    }),
+                  )
+                : Option.none<Redacted.Redacted<string>>();
+            }),
+          );
+          if (Option.isNone(token)) {
+            return yield* new NativeChatPairingAuthError({ reason: "scope-not-granted" });
+          }
+          return token.value;
+        }).pipe(Effect.withSpan("AuthClient.nativeChatPairingToken")),
       });
     }),
   );

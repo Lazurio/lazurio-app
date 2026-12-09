@@ -30,6 +30,8 @@ import {
   DEVICE_ENTRY_SCOPE,
   HandOverError,
   layer,
+  NATIVE_CHAT_PAIRING_SCOPE,
+  NativeChatPairingAuthError,
   NETWORK_DIRECTORY_SCOPE,
   NetworkDirectoryError,
   type InvalidIssuerError,
@@ -41,6 +43,7 @@ import {
   type HandOver,
 } from "./AuthClient.ts";
 import { openOrOffer } from "./BrowserOpen.ts";
+import type { NativeChatPairingAuth } from "./NativeChatSession.ts";
 import { routed, textOf, unroutable } from "./NetworkDirectory.ts";
 import type { Keystore } from "./NodeKeys.ts";
 import * as TailnetDirectory from "./TailnetDirectory.ts";
@@ -51,6 +54,7 @@ const isUnreachable = Schema.is(AuthUnreachableError);
 const isSignOutError = Schema.is(SignOutError);
 const isHandOverError = Schema.is(HandOverError);
 const isNetworkDirectoryError = Schema.is(NetworkDirectoryError);
+const isNativeChatPairingAuthError = Schema.is(NativeChatPairingAuthError);
 // A sign-in's failure as its reason, or the tag of another error.
 const signInReason = (error: { readonly _tag: string }): string =>
   isSignInError(error) ? error.reason : error._tag;
@@ -139,12 +143,12 @@ interface FakeAuth {
     accessTokenSeconds: number;
     // How a refresh treats its `scope`: narrowing to it, as the contract says; keeping openid
     // beside it, as Keycloak 26.6.2 did; adding another audience; or dropping it.
-    scopedRefresh: "exact" | "keeps-openid" | "two-audiences" | "drops-scope";
+    scopedRefresh: "exact" | "keeps-openid" | "adds-openid" | "two-audiences" | "drops-scope";
     // Refuses this many hand-overs with 401 although their token is right.
     rejectHandOvers: number;
     // The code of a refused hand-over, instead of the table's.
     handOverCode: string | undefined;
-    refresh: "ok" | "reject" | "unavailable";
+    refresh: "ok" | "reject" | "unavailable" | "invalid-scope";
     handOverStatus: number;
     // The network directory's status and body.
     networksStatus: number;
@@ -244,9 +248,11 @@ const fakeAuth = Effect.acquireRelease(
       const extra = parts.includes(NETWORK_DIRECTORY_SCOPE)
         ? DEVICE_ENTRY_SCOPE
         : NETWORK_DIRECTORY_SCOPE;
-      const audiences = [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE].filter(
-        (audience) => parts.includes(audience) || (extraAudience && audience === extra),
-      );
+      const audiences = [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        NATIVE_CHAT_PAIRING_SCOPE,
+      ].filter((audience) => parts.includes(audience) || (extraAudience && audience === extra));
       const accessToken = unsignedJwt({
         jti: next("access"),
         iss: fake.issuer,
@@ -348,6 +354,13 @@ const fakeAuth = Effect.acquireRelease(
             return json(response, 503, { error: "temporarily_unavailable" });
           }
           const granted = refreshTokens.get(presented);
+          if (fake.settings.refresh === "invalid-scope" && granted !== undefined) {
+            fake.refreshScopes.push(form.get("scope"));
+            return json(response, 400, {
+              error: "invalid_scope",
+              error_description: "Invalid scopes: lazurio-native-chat-pairing",
+            });
+          }
           refreshTokens.delete(presented);
           if (fake.settings.refresh === "reject" || granted === undefined) {
             return json(response, 400, {
@@ -362,12 +375,14 @@ const fakeAuth = Effect.acquireRelease(
           const narrowed =
             requested === null || mode === "keeps-openid"
               ? granted
-              : mode === "drops-scope"
-                ? "openid"
-                : requested
-                    .split(" ")
-                    .filter((part) => granted.split(" ").includes(part))
-                    .join(" ");
+              : mode === "adds-openid"
+                ? `openid ${requested}`
+                : mode === "drops-scope"
+                  ? "openid"
+                  : requested
+                      .split(" ")
+                      .filter((part) => granted.split(" ").includes(part))
+                      .join(" ");
           return json(
             response,
             200,
@@ -1669,3 +1684,280 @@ describe.skipIf(CASES_PATH === undefined)(
     );
   },
 );
+
+describe("AuthClient native Chat pairing scope (feature-flagged)", () => {
+  it.effect(
+    "keeps the default authorization URL byte-for-byte identical when nativeChatEnabled is omitted or false",
+    () =>
+      withHarness(({ client, fake, opened }) =>
+        Effect.gen(function* () {
+          // 1. Default (nativeChatEnabled omitted)
+          const defaultClient = yield* client();
+          const defaultSignIn = yield* Effect.forkChild(defaultClient.signIn);
+          const defaultAddress = yield* Queue.take(opened);
+          const defaultUrl = new URL(defaultAddress);
+
+          // Construct the exact byte-for-byte legacy authorization URL using the same per-flow
+          // random parameters (redirect_uri, state, nonce, code_challenge).
+          const expectedLegacy = new URL(`${fake.issuer}/protocol/auth`);
+          expectedLegacy.searchParams.set("response_type", "code");
+          expectedLegacy.searchParams.set("client_id", CLIENT_ID);
+          expectedLegacy.searchParams.set(
+            "redirect_uri",
+            defaultUrl.searchParams.get("redirect_uri") ?? "",
+          );
+          expectedLegacy.searchParams.set(
+            "scope",
+            `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          );
+          expectedLegacy.searchParams.set("state", defaultUrl.searchParams.get("state") ?? "");
+          expectedLegacy.searchParams.set("nonce", defaultUrl.searchParams.get("nonce") ?? "");
+          expectedLegacy.searchParams.set(
+            "code_challenge",
+            defaultUrl.searchParams.get("code_challenge") ?? "",
+          );
+          expectedLegacy.searchParams.set("code_challenge_method", "S256");
+
+          assert.strictEqual(defaultAddress, expectedLegacy.toString());
+          assert.notInclude(defaultAddress, NATIVE_CHAT_PAIRING_SCOPE);
+          yield* browse(defaultAddress);
+          yield* Fiber.join(defaultSignIn);
+
+          // Even signed in, nativeChatPairingToken fails closed with scope-not-granted without
+          // hitting the token endpoint and without signing the user out.
+          const refreshesBefore = fake.refreshScopes.length;
+          const disabledErr = yield* Effect.flip(defaultClient.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(disabledErr));
+          if (isNativeChatPairingAuthError(disabledErr)) {
+            assert.strictEqual(disabledErr.reason, "scope-not-granted");
+          }
+          assert.strictEqual(fake.refreshScopes.length, refreshesBefore);
+          assert.strictEqual(yield* defaultClient.state, "signedIn");
+
+          // 2. Explicit nativeChatEnabled: false produces the exact same parameter set and scope.
+          yield* defaultClient.signOut;
+          const explicitOffClient = yield* client({ nativeChatEnabled: false });
+          const offSignIn = yield* Effect.forkChild(explicitOffClient.signIn);
+          const offAddress = yield* Queue.take(opened);
+          const offUrl = new URL(offAddress);
+          assert.strictEqual(
+            offUrl.searchParams.get("scope"),
+            `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          );
+          assert.deepStrictEqual(
+            [...offUrl.searchParams.keys()],
+            [
+              "response_type",
+              "client_id",
+              "redirect_uri",
+              "scope",
+              "state",
+              "nonce",
+              "code_challenge",
+              "code_challenge_method",
+            ],
+          );
+          assert.notInclude(offAddress, NATIVE_CHAT_PAIRING_SCOPE);
+          yield* browse(offAddress);
+          yield* Fiber.join(offSignIn);
+        }),
+      ),
+  );
+
+  it.effect(
+    "requests lazurio-native-chat-pairing only when nativeChatEnabled is true, issues single-scope/single-audience tokens, and keeps secrets out of logs",
+    () =>
+      withHarness(({ client, fake, opened, logs }) =>
+        Effect.gen(function* () {
+          const flagged = yield* client({ nativeChatEnabled: true });
+          // Compile-time check: AuthClientShape directly satisfies NativeChatPairingAuth.
+          const asPairingAuth: NativeChatPairingAuth = flagged;
+          assert.isTrue(Option.isNone(yield* asPairingAuth.sessionId));
+
+          // Signed-out call returns SignedOutError.
+          const signedOutErr = yield* Effect.flip(asPairingAuth.nativeChatPairingToken);
+          assert.isTrue(isSignedOut(signedOutErr));
+
+          const signInFiber = yield* Effect.forkChild(flagged.signIn);
+          const authorizeAddress = yield* Queue.take(opened);
+          const authorizeUrl = new URL(authorizeAddress);
+          assert.strictEqual(
+            authorizeUrl.searchParams.get("scope"),
+            `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${NATIVE_CHAT_PAIRING_SCOPE}`,
+          );
+          yield* browse(authorizeAddress);
+          yield* Fiber.join(signInFiber);
+
+          const sessionId1 = yield* asPairingAuth.sessionId;
+          assert.isTrue(Option.isSome(sessionId1));
+
+          const pairingToken = yield* asPairingAuth.nativeChatPairingToken;
+          assert.strictEqual(
+            fake.refreshScopes[fake.refreshScopes.length - 1],
+            NATIVE_CHAT_PAIRING_SCOPE,
+          );
+          const rawToken = Redacted.value(pairingToken);
+          assert.isTrue(rawToken.length > 10);
+          const issued = fake.accessTokens.get(rawToken);
+          assert.deepStrictEqual(issued, {
+            scope: NATIVE_CHAT_PAIRING_SCOPE,
+            audiences: [NATIVE_CHAT_PAIRING_SCOPE],
+          });
+          // Refresh token rotation preserves the Auth sign-in sessionId.
+          assert.deepStrictEqual(yield* asPairingAuth.sessionId, sessionId1);
+
+          // Raw pairing token must never appear in any log entry.
+          for (const line of logs) {
+            assert.notInclude(line, rawToken);
+          }
+
+          // Broadened scope (even with single aud) or multiple audiences are refused fail-closed.
+          for (const badMode of [
+            "keeps-openid",
+            "adds-openid",
+            "two-audiences",
+            "drops-scope",
+          ] as const) {
+            fake.settings.scopedRefresh = badMode;
+            const broadenedErr = yield* Effect.flip(asPairingAuth.nativeChatPairingToken);
+            assert.isTrue(
+              isNativeChatPairingAuthError(broadenedErr),
+              `expected failure for ${badMode}`,
+            );
+            if (isNativeChatPairingAuthError(broadenedErr)) {
+              assert.strictEqual(broadenedErr.reason, "scope-not-granted", `mode ${badMode}`);
+            }
+          }
+          fake.settings.scopedRefresh = "exact";
+
+          // Restart preserves sessionId; new sign-in after sign-out generates a distinct sessionId.
+          const restarted = yield* client({ nativeChatEnabled: true });
+          assert.deepStrictEqual(yield* restarted.sessionId, sessionId1);
+          yield* restarted.signOut;
+          assert.isTrue(Option.isNone(yield* restarted.sessionId));
+
+          yield* signInThroughBrowser(restarted, opened);
+          const sessionId2 = yield* restarted.sessionId;
+          assert.isTrue(Option.isSome(sessionId2));
+          if (Option.isSome(sessionId1) && Option.isSome(sessionId2)) {
+            assert.notStrictEqual(sessionId2.value, sessionId1.value);
+          }
+        }),
+      ),
+  );
+
+  it.effect(
+    "returns scope-not-granted without signing out for pre-existing sessions without the scope, invalid_scope responses, or disabled flag",
+    () =>
+      withHarness(({ client, fake, opened }) =>
+        Effect.gen(function* () {
+          // 1. Pre-existing session signed in WITHOUT nativeChatEnabled (no pairing scope).
+          const legacyClient = yield* client();
+          yield* signInThroughBrowser(legacyClient, opened);
+          const legacySessionId = yield* legacyClient.sessionId;
+          assert.isTrue(Option.isSome(legacySessionId));
+
+          // Restart with nativeChatEnabled: true on that pre-existing session.
+          const upgradedClient = yield* client({ nativeChatEnabled: true });
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+          assert.deepStrictEqual(yield* upgradedClient.sessionId, legacySessionId);
+          const refreshesBefore = fake.refreshScopes.length;
+
+          const missingScopeErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(missingScopeErr));
+          if (isNativeChatPairingAuthError(missingScopeErr)) {
+            assert.strictEqual(missingScopeErr.reason, "scope-not-granted");
+          }
+          // Zero token-endpoint call, no sign-out, and existing handOver keeps working.
+          assert.strictEqual(fake.refreshScopes.length, refreshesBefore);
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+          const handOver = yield* upgradedClient.handOver(ENVIRONMENT_ORIGIN);
+          assert.isTrue(Redacted.value(handOver.handOver).length > 0);
+
+          // 2. Fresh sign-in with nativeChatEnabled: true, then issuer answers 400 invalid_scope
+          // on refresh -> returns scope-not-granted WITHOUT signing out or revoking the session.
+          yield* upgradedClient.signOut;
+          yield* signInThroughBrowser(upgradedClient, opened);
+          fake.settings.refresh = "invalid-scope";
+          const invalidScopeErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(invalidScopeErr));
+          if (isNativeChatPairingAuthError(invalidScopeErr)) {
+            assert.strictEqual(invalidScopeErr.reason, "scope-not-granted");
+          }
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+
+          // Primary session remains intact when issuer answers normally again.
+          fake.settings.refresh = "ok";
+          const okToken = yield* upgradedClient.nativeChatPairingToken;
+          assert.isTrue(Redacted.value(okToken).length > 0);
+
+          // 3. Turning the flag back OFF refuses pairing tokens on that same persisted session.
+          const disabledAgain = yield* client({ nativeChatEnabled: false });
+          assert.strictEqual(yield* disabledAgain.state, "signedIn");
+          const refreshesBeforeOff = fake.refreshScopes.length;
+          const offErr = yield* Effect.flip(disabledAgain.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(offErr));
+          if (isNativeChatPairingAuthError(offErr)) {
+            assert.strictEqual(offErr.reason, "scope-not-granted");
+          }
+          assert.strictEqual(fake.refreshScopes.length, refreshesBeforeOff);
+
+          // 4. Outage (503) surfaces AuthUnreachableError without signing out; invalid_grant signs out.
+          fake.settings.refresh = "unavailable";
+          const unreachableErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isUnreachable(unreachableErr));
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+
+          fake.settings.refresh = "reject";
+          const revokedErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isSignedOut(revokedErr));
+          assert.strictEqual(yield* upgradedClient.state, "signedOut");
+          assert.isTrue(Option.isNone(yield* upgradedClient.sessionId));
+        }),
+      ),
+  );
+
+  it.effect(
+    "upgrades a legacy sealed SessionRecord without sessionId on open and persists the synthesized id",
+    () =>
+      withHarness(({ client, fake, opened, sessionPath }) =>
+        Effect.gen(function* () {
+          // Sign in to obtain a real refresh token in FakeAuth, then overwrite the sealed file
+          // with a legacy pre-Kolo-5 record omitting `sessionId`.
+          const initial = yield* client();
+          yield* signInThroughBrowser(initial, opened);
+
+          const fs = yield* FileSystem.FileSystem;
+          const keystore = fakeKeystore();
+          const currentSealed = yield* fs.readFile(sessionPath);
+          const decoded = JSON.parse(keystore.open(currentSealed)) as Record<string, unknown>;
+          delete decoded.sessionId;
+          yield* fs.writeFile(sessionPath, keystore.seal(JSON.stringify(decoded)), { mode: 0o600 });
+
+          // Opening on restart synthesizes a non-empty sessionId and persists it for future restarts.
+          const firstRestart = yield* client({ nativeChatEnabled: true });
+          assert.strictEqual(yield* firstRestart.state, "signedIn");
+          const synthesized = yield* firstRestart.sessionId;
+          assert.isTrue(Option.isSome(synthesized));
+          if (Option.isSome(synthesized)) {
+            assert.isTrue(synthesized.value.length > 0);
+          }
+
+          const secondRestart = yield* client({ nativeChatEnabled: true });
+          assert.deepStrictEqual(yield* secondRestart.sessionId, synthesized);
+
+          // Legacy session has no pairing scope -> scope-not-granted without signing out.
+          const err = yield* Effect.flip(secondRestart.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(err));
+          if (isNativeChatPairingAuthError(err)) {
+            assert.strictEqual(err.reason, "scope-not-granted");
+          }
+          assert.strictEqual(yield* secondRestart.state, "signedIn");
+          // Existing hand-over still works with the upgraded legacy record.
+          const handOver = yield* secondRestart.handOver(ENVIRONMENT_ORIGIN);
+          assert.isTrue(Redacted.value(handOver.handOver).length > 0);
+          assert.strictEqual(fake.handOvers.length, 1);
+        }),
+      ),
+  );
+});

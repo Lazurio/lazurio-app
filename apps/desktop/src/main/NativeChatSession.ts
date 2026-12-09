@@ -16,7 +16,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { AuthState, AuthUnreachableError, SignedOutError } from "./AuthClient.ts";
+import {
+  NativeChatPairingAuthError,
+  type AuthState,
+  type AuthUnreachableError,
+  type SignedOutError,
+} from "./AuthClient.ts";
 import {
   generateDpopKeyPair,
   importDpopKeyPair,
@@ -50,18 +55,7 @@ const WS_CLOSE_UNAUTHORIZED = 4401;
 const WS_CLOSE_FORBIDDEN = 4403;
 const WS_CLOSE_CONFLICT = 4409;
 
-export class NativeChatPairingAuthError extends Schema.TaggedError<NativeChatPairingAuthError>()(
-  "NativeChatPairingAuthError",
-  {
-    reason: Schema.Literals(["scope-not-granted", "unauthorized", "unavailable", "unexpected"]),
-    status: Schema.optional(Schema.Number),
-  },
-) {
-  override get message(): string {
-    const status = this.status === undefined ? "" : ` (HTTP ${this.status})`;
-    return `native chat pairing auth: ${this.reason}${status}`;
-  }
-}
+export { NativeChatPairingAuthError };
 
 export interface NativeChatPairingAuth {
   readonly state: Effect.Effect<AuthState>;

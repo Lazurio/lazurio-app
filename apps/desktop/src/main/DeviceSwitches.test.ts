@@ -18,6 +18,7 @@ import type { EnvironmentNames } from "../shared/environmentName.ts";
 import {
   AuthUnreachableError,
   HandOverError,
+  NativeChatPairingAuthError,
   SignedOutError,
   SignOutError,
   type AuthClientShape,
@@ -54,6 +55,9 @@ const fakeAuth = (initial: AuthState) =>
     let issued = 0;
     const shape: AuthClientShape = {
       state: SubscriptionRef.get(state),
+      sessionId: SubscriptionRef.get(state).pipe(
+        Effect.map((now) => (now === "signedIn" ? Option.some("test-session") : Option.none())),
+      ),
       // The ID token's name, once signed in.
       accountName: SubscriptionRef.get(state).pipe(
         Effect.map((now) => (now === "signedIn" ? Option.some("Bob Novák") : Option.none())),
@@ -66,6 +70,9 @@ const fakeAuth = (initial: AuthState) =>
         yield* SubscriptionRef.set(state, "signedIn");
       }),
       networks: Effect.succeed([]),
+      nativeChatPairingToken: Effect.fail(
+        new NativeChatPairingAuthError({ reason: "scope-not-granted" }),
+      ),
       signOut: Effect.gen(function* () {
         calls.signOut += 1;
         yield* SubscriptionRef.set(state, "signedOut");
