@@ -5,6 +5,7 @@ use std::io;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    lazurio_device::close_fds::close_inherited();
     // Standard output itself, not its lock: the helper writes it from its writer thread.
     let mut output = io::stdout();
     let result = unbuffered_stdin().and_then(|mut input| {
