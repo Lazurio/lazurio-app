@@ -2748,9 +2748,11 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
           // Resolve real thread `updatedAt` via bounded `getThreadFamily` calls (prioritizing
           // colliding titles so disambiguation gets last-activity timestamps, never `messageCreatedAt`).
-          const candidateIds = Option.isSome(resolvedTitles)
-            ? parsed.value.unresolvedMatchIds.filter((id) => resolvedTitles.value.has(id))
-            : parsed.value.unresolvedMatchIds;
+          const titlesMap = Option.getOrUndefined(resolvedTitles);
+          const candidateIds =
+            titlesMap !== undefined
+              ? parsed.value.unresolvedMatchIds.filter((id) => titlesMap.has(id))
+              : parsed.value.unresolvedMatchIds;
           const titleCounts = new Map<string, number>();
           const seenForCount = new Set<string>();
           const countTitle = (id: string, title: string) => {
@@ -2773,17 +2775,12 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             countTitle(entry.threadId, entry.title);
           }
           for (const id of candidateIds) {
-            countTitle(
-              id,
-              Option.isSome(resolvedTitles) ? (resolvedTitles.value.get(id) ?? "") : "",
-            );
+            countTitle(id, titlesMap?.get(id) ?? "");
           }
           const collidingIds: Array<string> = [];
           const uniqueIds: Array<string> = [];
           for (const id of candidateIds) {
-            const title = Option.isSome(resolvedTitles)
-              ? (resolvedTitles.value.get(id) ?? "").trim()
-              : "";
+            const title = (titlesMap?.get(id) ?? "").trim();
             if ((titleCounts.get(title) ?? 0) > 1) {
               collidingIds.push(id);
             } else {
