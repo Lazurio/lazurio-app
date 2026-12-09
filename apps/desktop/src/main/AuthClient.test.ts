@@ -825,6 +825,24 @@ describe("AuthClient's mark of an unrevoked sign-out", () => {
     ),
   );
 
+  it.effect("says nothing more is tried when Auth answered the revocation with a refusal", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        // Auth answers, but does not revoke: a 404, as before the edge routes the endpoint.
+        fake.settings.revokeStatus = 404;
+        const error = yield* Effect.flip(auth.signOut);
+        assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        assert.isFalse(yield* auth.signOutRetries);
+        const later = yield* client();
+        assert.isTrue(yield* later.signOutUnrevoked);
+        assert.isFalse(yield* later.signOutRetries);
+      }),
+    ),
+  );
+
   it.effect("counts a token kept only in memory, without a keystore, as not kept", () =>
     withHarness(({ fake, opened, client }) =>
       Effect.gen(function* () {

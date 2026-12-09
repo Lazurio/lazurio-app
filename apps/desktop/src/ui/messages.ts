@@ -586,9 +586,9 @@ const cs: Text = {
     otherAccount: "Přihlášen jiný účet než minule",
     signOutUnfinished: "Odhlášení nedokončené",
     signOutUnfinishedRetrying:
-      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil, protože nebyl dostupný. Aplikace to zkusí znovu, jinak přihlášení časem vyprší samo.",
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil. Aplikace to zkusí znovu, jinak přihlášení časem vyprší samo.",
     signOutUnfinishedExpires:
-      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil, protože nebyl dostupný. Přihlášení časem vyprší samo.",
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil. Přihlášení časem vyprší samo.",
     otherAccountAction: "Odhlásit a zkusit znovu",
     otherAccountActionShort: "Odhlásit",
     otherAccountActionNarrow: "Jiný účet · Odhlásit",
@@ -1108,9 +1108,9 @@ const en: Text = {
     otherAccount: "A different account than last time",
     signOutUnfinished: "Sign-out not finished",
     signOutUnfinishedRetrying:
-      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet, because it was not reachable. The app will try again; otherwise the sign-in will expire on its own.",
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet. The app will try again; otherwise the sign-in will expire on its own.",
     signOutUnfinishedExpires:
-      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet, because it was not reachable. The sign-in will expire on its own.",
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet. The sign-in will expire on its own.",
     otherAccountAction: "Sign out and try again",
     otherAccountActionShort: "Sign out",
     otherAccountActionNarrow: "Other account · Sign out",
