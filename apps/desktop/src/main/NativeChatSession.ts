@@ -116,6 +116,7 @@ export class NativeChatSessionError extends Schema.TaggedError<NativeChatSession
       "unknown-environment",
       "not-connected",
       "persist-failed",
+      "wipe-failed",
       "signed-out",
       "scope-not-granted",
       "refused",
@@ -135,7 +136,7 @@ export class NativeChatSessionError extends Schema.TaggedError<NativeChatSession
 }
 
 export type NativeChatState =
-  | { readonly phase: "idle" }
+  | { readonly phase: "idle"; readonly wipeFailed?: boolean }
   | { readonly phase: "pairing"; readonly generation: number }
   | {
       readonly phase: "connected";
@@ -158,11 +159,13 @@ export type NativeChatState =
   | {
       readonly phase: "needs-sign-in";
       readonly reason: "scope-not-granted" | "signed-out";
+      readonly wipeFailed?: boolean;
     }
   | {
       readonly phase: "refused";
       readonly status?: number;
       readonly reason: "unauthorized" | "forbidden" | "conflict" | "lease-revoked";
+      readonly wipeFailed?: boolean;
     };
 
 export interface NativeChatEnvironmentSnapshot {
@@ -197,10 +200,13 @@ interface EnvironmentSlot {
   activeWs: Option.Option<{ readonly generation: number; readonly ws: NativeChatWebSocket }>;
   inFlightRenewal: Option.Option<Fiber.Fiber<unknown, unknown>>;
   inFlightSwap: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  inFlightConnect: Option.Option<Fiber.Fiber<unknown, unknown>>;
   schedulerFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  expiryFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   wsWatcherFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   staleRenewalsDiscarded: number;
   revokedSessions: Array<string>;
+  wipeErrors: Array<string>;
 }
 
 export interface NativeChatSessionOptions {
@@ -223,6 +229,11 @@ export interface NativeChatSessionOptions {
   // Optional diagnostic hooks (never receive secrets).
   readonly onStaleRenewalDiscarded?: (environmentId: string, staleGeneration: number) => void;
   readonly onSessionRevoked?: (environmentId: string, revokedSessionId: string) => void;
+  readonly onCredentialWipeFailed?: (
+    environmentId: string | undefined,
+    filePath: string,
+    detail: string,
+  ) => void;
 }
 
 export interface NativeChatSessionDiagnostics {
@@ -230,6 +241,7 @@ export interface NativeChatSessionDiagnostics {
   readonly staleRenewalsDiscarded: number;
   readonly revokedSessions: ReadonlyArray<string>;
   readonly activeKeyDestroyed: boolean | undefined;
+  readonly wipeErrors: ReadonlyArray<string>;
 }
 
 export interface NativeChatSessionShape {
@@ -347,6 +359,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     (backend === undefined || !NO_KEYSTORE.has(backend) || options.allowWithoutKeystore);
 
   const slots = new Map<string, EnvironmentSlot>();
+  const failedWipePaths = new Set<string>();
   let globalSignOutEpoch = 0;
   let signedOut = (yield* options.auth.state) === "signedOut";
 
@@ -448,6 +461,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       yield* fileSystem.remove(tempPath, { force: true });
       yield* fileSystem.writeFile(tempPath, sealed, { mode: 0o600 });
       yield* fileSystem.rename(tempPath, slot.sessionPath);
+      failedWipePaths.delete(slot.sessionPath);
     }).pipe(
       Effect.tapError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
       Effect.mapError(
@@ -461,13 +475,70 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     );
   });
 
-  const removePersistedCredential = (slot: EnvironmentSlot) =>
-    fileSystem.remove(slot.sessionPath, { force: true }).pipe(Effect.ignore);
+  const removePersistedFile = Effect.fn("NativeChatSession.removePersistedFile")(function* (
+    filePath: string,
+    environmentId: string | undefined,
+  ) {
+    const existsBefore = yield* fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => true));
+    if (!existsBefore) {
+      failedWipePaths.delete(filePath);
+      return Option.none<string>();
+    }
+    const removed = yield* fileSystem.remove(filePath, { force: true }).pipe(Effect.result);
+    if (removed._tag === "Success") {
+      const stillExists = yield* fileSystem
+        .exists(filePath)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!stillExists) {
+        failedWipePaths.delete(filePath);
+        return Option.none<string>();
+      }
+    }
+    // Deletion failed: overwrite with empty bytes so stale ciphertext cannot be restored.
+    yield* fileSystem.writeFile(filePath, new Uint8Array(0), { mode: 0o600 }).pipe(Effect.ignore);
+    failedWipePaths.add(filePath);
+    const detail =
+      removed._tag === "Failure"
+        ? `failed to remove sealed Chat credential: ${String(removed.failure)}`
+        : "sealed Chat credential remained on disk after remove";
+    options.onCredentialWipeFailed?.(environmentId, filePath, detail);
+    return Option.some(detail);
+  });
+
+  const wipeAllPersistedCredentials = Effect.fn("NativeChatSession.wipeAllPersistedCredentials")(
+    function* () {
+      const dirExists = yield* fileSystem
+        .exists(options.storageDir)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!dirExists) return;
+      const entries = yield* fileSystem.readDirectory(options.storageDir).pipe(Effect.result);
+      if (entries._tag === "Failure") {
+        options.onCredentialWipeFailed?.(
+          undefined,
+          options.storageDir,
+          `failed to scan Chat credential directory: ${String(entries.failure)}`,
+        );
+        return;
+      }
+      for (const entry of entries.success) {
+        if (!entry.endsWith(".chat.sealed") && !entry.endsWith(".chat.sealed.new")) continue;
+        const filePath = path.join(options.storageDir, entry);
+        const wipeError = yield* removePersistedFile(filePath, undefined);
+        if (Option.isSome(wipeError)) {
+          for (const slot of slots.values()) {
+            if (slot.sessionPath === filePath) {
+              slot.wipeErrors.push(wipeError.value);
+            }
+          }
+        }
+      }
+    },
+  );
 
   const loadPersistedCredential = Effect.fn("NativeChatSession.loadPersistedCredential")(function* (
     slot: EnvironmentSlot,
   ) {
-    if (!persists) return Option.none<ActiveCredential>();
+    if (!persists || failedWipePaths.has(slot.sessionPath)) return Option.none<ActiveCredential>();
     const exists = yield* fileSystem
       .exists(slot.sessionPath)
       .pipe(Effect.orElseSucceed(() => false));
@@ -502,6 +573,17 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     });
   });
 
+  const markWipeFailedState = (state: NativeChatState): NativeChatState => {
+    switch (state.phase) {
+      case "idle":
+      case "needs-sign-in":
+      case "refused":
+        return { ...state, wipeFailed: true };
+      default:
+        return state;
+    }
+  };
+
   // Tears down WS, cancels timers & in-flight ops, wipes disk & destroys key material in memory.
   const wipeSlotCredentials = Effect.fn("NativeChatSession.wipeSlotCredentials")(function* (
     slot: EnvironmentSlot,
@@ -515,15 +597,21 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     slot.inFlightRenewal = Option.none();
     const swap = slot.inFlightSwap;
     slot.inFlightSwap = Option.none();
+    const inFlightConnect = slot.inFlightConnect;
+    slot.inFlightConnect = Option.none();
     const scheduler = slot.schedulerFiber;
     slot.schedulerFiber = Option.none();
+    const expiry = slot.expiryFiber;
+    slot.expiryFiber = Option.none();
 
     yield* cancelFiber(scheduler);
+    yield* cancelFiber(expiry);
     yield* cancelFiberNonBlocking(renewal);
     yield* cancelFiberNonBlocking(swap);
+    yield* cancelFiberNonBlocking(inFlightConnect);
     yield* closeActiveWs(slot, 1000, "session cleared");
 
-    yield* slot.swapLock.withPermits(1)(
+    return yield* slot.swapLock.withPermits(1)(
       Effect.uninterruptible(
         Effect.gen(function* () {
           const previous = slot.activeCredential;
@@ -531,12 +619,85 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           if (Option.isSome(previous)) {
             previous.value.keyPair.destroy();
           }
-          yield* removePersistedCredential(slot);
-          yield* SubscriptionRef.set(slot.stateRef, nextState);
+          const wipeError = yield* removePersistedFile(slot.sessionPath, slot.target.environmentId);
+          yield* removePersistedFile(`${slot.sessionPath}.new`, slot.target.environmentId).pipe(
+            Effect.asVoid,
+          );
+          if (Option.isSome(wipeError)) {
+            slot.wipeErrors.push(wipeError.value);
+          }
+          yield* SubscriptionRef.set(
+            slot.stateRef,
+            Option.isSome(wipeError) ? markWipeFailedState(nextState) : nextState,
+          );
+          return wipeError;
         }),
       ),
     );
   });
+
+  // Independently enforces the <8h session ceiling even across prolonged outages or persist errors.
+  const expireActiveCredential = Effect.fn("NativeChatSession.expireActiveCredential")(function* (
+    slot: EnvironmentSlot,
+    expectedGeneration: number,
+  ) {
+    let shouldClearWs = false;
+    yield* slot.swapLock.withPermits(1)(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (
+            Option.isNone(slot.activeCredential) ||
+            slot.activeCredential.value.generation !== expectedGeneration
+          ) {
+            return;
+          }
+          const expired = slot.activeCredential.value;
+          slot.activeCredential = Option.none();
+          slot.renewalFence += 1;
+          expired.keyPair.destroy();
+          shouldClearWs = true;
+          const wipeError = yield* removePersistedFile(slot.sessionPath, slot.target.environmentId);
+          if (Option.isSome(wipeError)) {
+            slot.wipeErrors.push(wipeError.value);
+          }
+        }),
+      ),
+    );
+    if (shouldClearWs) {
+      const renewal = slot.inFlightRenewal;
+      slot.inFlightRenewal = Option.none();
+      yield* cancelFiberNonBlocking(renewal);
+      yield* closeActiveWs(slot, 1000, "session expired");
+    }
+  });
+
+  const armSessionExpiryEnforcer = Effect.fn("NativeChatSession.armSessionExpiryEnforcer")(
+    function* (slot: EnvironmentSlot, credential: ActiveCredential) {
+      const previous = slot.expiryFiber;
+      slot.expiryFiber = Option.none();
+      yield* cancelFiber(previous);
+      const currentMs = yield* nowMs;
+      const delayMs = Math.min(
+        Math.max(0, credential.sessionExpiresAtMs - currentMs),
+        MAX_CHAT_SESSION_TTL_MS,
+      );
+      const expectedGeneration = credential.generation;
+      let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
+      const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (Option.isSome(slot.expiryFiber) && slot.expiryFiber.value === selfFiber) {
+              slot.expiryFiber = Option.none();
+            }
+            return expireActiveCredential(slot, expectedGeneration);
+          }),
+        ),
+        Effect.forkIn(managerScope),
+      );
+      selfFiber = fiber;
+      slot.expiryFiber = Option.some(fiber);
+    },
+  );
 
   // T3 forbids revoking the currently authenticated session (`current_session_revoke_not_allowed`),
   // so revocation authenticates with `authenticator` (generation N+1) and revokes `superseded`.
@@ -675,7 +836,15 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             ) {
               return Effect.void;
             }
-            return performSilentRePair(slot, true).pipe(Effect.ignore);
+            return Effect.gen(function* () {
+              if (Option.isSome(slot.activeCredential)) {
+                const currentMs = yield* nowMs;
+                if (currentMs >= slot.activeCredential.value.sessionExpiresAtMs) {
+                  yield* expireActiveCredential(slot, slot.activeCredential.value.generation);
+                }
+              }
+              yield* performSilentRePair(slot, true).pipe(Effect.ignore);
+            });
           }),
         ),
         Effect.forkIn(managerScope),
@@ -684,6 +853,58 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       slot.schedulerFiber = Option.some(fiber);
       return retryInMs;
     });
+
+  // Preserves bounded retry and the <8h rotation deadline when a scheduled sealed write fails.
+  const scheduleBoundedMaintenanceRetry = Effect.fn(
+    "NativeChatSession.scheduleBoundedMaintenanceRetry",
+  )(function* (slot: EnvironmentSlot, targetAction: "renew" | "re-pair") {
+    if (Option.isNone(slot.activeCredential) || signedOut) return;
+    const credential = slot.activeCredential.value;
+    const currentMs = yield* nowMs;
+    const msUntilExpiry = Math.max(0, credential.sessionExpiresAtMs - currentMs);
+    if (msUntilExpiry === 0) {
+      yield* expireActiveCredential(slot, credential.generation);
+      return;
+    }
+    slot.outageAttempt += 1;
+    const backoffMs = backoffDelayMs(slot.outageAttempt);
+    const msUntilRePair = Math.max(0, credential.sessionExpiresAtMs - rePairLeadMs - currentMs);
+    const runRePair = targetAction === "re-pair" || msUntilRePair <= backoffMs;
+    const delayMs = runRePair
+      ? Math.min(backoffMs, msUntilExpiry)
+      : Math.min(backoffMs, msUntilRePair);
+    const previousScheduler = slot.schedulerFiber;
+    slot.schedulerFiber = Option.none();
+    yield* cancelFiber(previousScheduler);
+    const generationAtSchedule = credential.generation;
+    const epochAtSchedule = slot.wipeEpoch;
+    const signOutEpochAtSchedule = globalSignOutEpoch;
+    let selfFiber: Fiber.Fiber<unknown, unknown> | undefined;
+    const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (Option.isSome(slot.schedulerFiber) && slot.schedulerFiber.value === selfFiber) {
+            slot.schedulerFiber = Option.none();
+          }
+          if (
+            signedOut ||
+            slot.wipeEpoch !== epochAtSchedule ||
+            globalSignOutEpoch !== signOutEpochAtSchedule ||
+            Option.isNone(slot.activeCredential) ||
+            slot.activeCredential.value.generation !== generationAtSchedule
+          ) {
+            return Effect.void;
+          }
+          return runRePair
+            ? performSilentRePair(slot, true).pipe(Effect.ignore)
+            : performAccessTokenRenewal(slot).pipe(Effect.ignore);
+        }),
+      ),
+      Effect.forkIn(managerScope),
+    );
+    selfFiber = fiber;
+    slot.schedulerFiber = Option.some(fiber);
+  });
 
   const applyClassification = Effect.fn("NativeChatSession.applyClassification")(function* (
     slot: EnvironmentSlot,
@@ -799,59 +1020,176 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     credential: ActiveCredential,
     scheduleRetryOnOutage: boolean,
   ) {
-    const ticketResult = yield* options.transport
-      .issueWebSocketTicket(slot.target, credential.accessToken, credential.keyPair)
-      .pipe(Effect.result);
-    if (ticketResult._tag === "Failure") {
-      return yield* applyClassification(
-        slot,
-        classifyTransportFailure(ticketResult.failure),
-        scheduleRetryOnOutage,
-      );
-    }
-    const wsResult = yield* options.transport
-      .connectWebSocket(slot.target, ticketResult.success, credential.keyPair)
-      .pipe(Effect.result);
-    if (wsResult._tag === "Failure") {
-      return yield* applyClassification(
-        slot,
-        classifyTransportFailure(wsResult.failure),
-        scheduleRetryOnOutage,
-      );
-    }
-    const ws = wsResult.success;
-    const previousWs = slot.activeWs;
-    const previousWatcher = slot.wsWatcherFiber;
-    slot.wsWatcherFiber = Option.none();
-    yield* cancelFiber(previousWatcher);
+    const startedSignOutEpoch = globalSignOutEpoch;
+    const startedWipeEpoch = slot.wipeEpoch;
+    const isFenced = () =>
+      signedOut ||
+      globalSignOutEpoch !== startedSignOutEpoch ||
+      slot.wipeEpoch !== startedWipeEpoch ||
+      Option.isNone(slot.activeCredential) ||
+      slot.activeCredential.value !== credential;
+    const fencedError = () =>
+      new NativeChatSessionError({
+        reason:
+          signedOut || globalSignOutEpoch !== startedSignOutEpoch ? "signed-out" : "not-connected",
+        environmentId: slot.target.environmentId,
+      });
 
-    slot.activeWs = Option.some({ generation: credential.generation, ws });
-    const subscribeResult = yield* resubscribeThreads(slot, ws).pipe(Effect.result);
-    if (subscribeResult._tag === "Failure") {
-      slot.activeWs = Option.none();
-      yield* ws.close(1011, "resubscribe failed");
-      return yield* applyClassification(
-        slot,
-        classifyTransportFailure(subscribeResult.failure),
-        scheduleRetryOnOutage,
+    const connectWork = Effect.gen(function* () {
+      if (isFenced()) return yield* fencedError();
+
+      const ticketResult = yield* options.transport
+        .issueWebSocketTicket(slot.target, credential.accessToken, credential.keyPair)
+        .pipe(Effect.result);
+      if (isFenced()) return yield* fencedError();
+      if (ticketResult._tag === "Failure") {
+        return yield* applyClassification(
+          slot,
+          classifyTransportFailure(ticketResult.failure),
+          scheduleRetryOnOutage,
+        );
+      }
+
+      const ws = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const wsFiber = yield* Effect.uninterruptibleMask((restoreWs) =>
+            restoreWs(
+              options.transport.connectWebSocket(
+                slot.target,
+                ticketResult.success,
+                credential.keyPair,
+              ),
+            ).pipe(
+              Effect.tap((opened) =>
+                isFenced() ? opened.close(1000, "stale connection fenced") : Effect.void,
+              ),
+            ),
+          ).pipe(Effect.forkIn(managerScope));
+          const exit = yield* restore(Fiber.await(wsFiber)).pipe(
+            Effect.onInterrupt(() =>
+              Fiber.interrupt(wsFiber).pipe(Effect.forkIn(managerScope), Effect.asVoid),
+            ),
+          );
+          if (Exit.isFailure(exit)) {
+            if (isFenced()) return yield* fencedError();
+            const failure = Cause.findErrorOption(exit.cause);
+            if (Option.isSome(failure)) {
+              return yield* applyClassification(
+                slot,
+                classifyTransportFailure(failure.value),
+                scheduleRetryOnOutage,
+              );
+            }
+            return yield* fencedError();
+          }
+          const opened = exit.value;
+          if (isFenced()) {
+            yield* opened.close(1000, "stale connection fenced");
+            return yield* fencedError();
+          }
+          return opened;
+        }),
       );
-    }
-    if (Option.isSome(previousWs)) {
-      yield* previousWs.value.ws.close(1000, "superseded generation");
-    }
-    const watcher = yield* ws.awaitClose.pipe(
-      Effect.flatMap((info) => handleWsClose(slot, credential.generation, ws, info)),
-      Effect.forkIn(managerScope),
-    );
-    slot.wsWatcherFiber = Option.some(watcher);
-    slot.outageAttempt = 0;
-    yield* SubscriptionRef.set(slot.stateRef, {
-      phase: "connected",
-      generation: credential.generation,
-      ...(credential.sessionId === undefined ? {} : { sessionId: credential.sessionId }),
-      activeThreads: [...slot.activeThreads],
+      let wsCommitted = false;
+      return yield* Effect.gen(function* () {
+        const installed = yield* slot.swapLock.withPermits(1)(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (isFenced())
+                return Option.none<
+                  Option.Option<{ readonly generation: number; readonly ws: NativeChatWebSocket }>
+                >();
+              const previousWs = slot.activeWs;
+              const previousWatcher = slot.wsWatcherFiber;
+              slot.wsWatcherFiber = Option.none();
+              yield* cancelFiber(previousWatcher);
+              slot.activeWs = Option.some({ generation: credential.generation, ws });
+              return Option.some(previousWs);
+            }),
+          ),
+        );
+        if (Option.isNone(installed)) {
+          return yield* fencedError();
+        }
+        const previousWs = installed.value;
+
+        const subscribeResult = yield* resubscribeThreads(slot, ws).pipe(Effect.result);
+        if (subscribeResult._tag === "Failure") {
+          if (Option.isSome(slot.activeWs) && slot.activeWs.value.ws === ws) {
+            slot.activeWs = Option.none();
+          }
+          yield* ws.close(1011, "resubscribe failed");
+          if (isFenced()) return yield* fencedError();
+          return yield* applyClassification(
+            slot,
+            classifyTransportFailure(subscribeResult.failure),
+            scheduleRetryOnOutage,
+          );
+        }
+
+        const finalized = yield* slot.swapLock.withPermits(1)(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (isFenced() || Option.isNone(slot.activeWs) || slot.activeWs.value.ws !== ws) {
+                if (Option.isSome(slot.activeWs) && slot.activeWs.value.ws === ws) {
+                  slot.activeWs = Option.none();
+                }
+                return false;
+              }
+              const watcher = yield* ws.awaitClose.pipe(
+                Effect.flatMap((info) => handleWsClose(slot, credential.generation, ws, info)),
+                Effect.forkIn(managerScope),
+              );
+              slot.wsWatcherFiber = Option.some(watcher);
+              slot.outageAttempt = 0;
+              wsCommitted = true;
+              yield* SubscriptionRef.set(slot.stateRef, {
+                phase: "connected",
+                generation: credential.generation,
+                ...(credential.sessionId === undefined ? {} : { sessionId: credential.sessionId }),
+                activeThreads: [...slot.activeThreads],
+              });
+              return true;
+            }),
+          ),
+        );
+        if (!finalized) {
+          return yield* fencedError();
+        }
+
+        if (Option.isSome(previousWs)) {
+          yield* previousWs.value.ws.close(1000, "superseded generation");
+        }
+        if (!isFenced()) {
+          yield* scheduleNextMaintenance(slot);
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            wsCommitted ? Effect.void : ws.close(1000, "stale connection fenced"),
+          ),
+        ),
+      );
     });
-    yield* scheduleNextMaintenance(slot);
+
+    const fiber = yield* Effect.forkChild(connectWork);
+    slot.inFlightConnect = Option.some(fiber);
+    const exit = yield* Fiber.await(fiber).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (Option.isSome(slot.inFlightConnect) && slot.inFlightConnect.value === fiber) {
+            slot.inFlightConnect = Option.none();
+          }
+        }),
+      ),
+    );
+    if (Exit.isSuccess(exit)) {
+      return exit.value;
+    }
+    if (Cause.hasInterruptsOnly(exit.cause)) {
+      return yield* fencedError();
+    }
+    return yield* Effect.failCause(exit.cause);
   });
 
   // Atomic generation-checked <8h silent re-pair with fresh ES256 DPoP keypair rotation.
@@ -929,6 +1267,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           );
 
           let keyCommitted = false;
+          let supersededKeyToDestroy: DpopKeyPair | undefined;
           return yield* Effect.gen(function* () {
             const grantResult = yield* options.transport
               .exchangeBootstrap(slot.target, pairResult.success, nextKeyPair)
@@ -992,6 +1331,9 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                   slot.renewalFence += 1;
                   slot.activeCredential = Option.some(nextCredential);
                   keyCommitted = true;
+                  if (Option.isSome(superseded)) {
+                    supersededKeyToDestroy = superseded.value.keyPair;
+                  }
                   slot.lastObservedWallMs = commitNowMs;
                   return { _tag: "Committed" as const, nextCredential, superseded };
                 }),
@@ -1008,7 +1350,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
             if (committed._tag === "PersistFailed") {
               // Partial swap failure: revoke orphan candidate session using still-active gen N if
-              // available, destroy candidate key, and keep gen N intact.
+              // available, destroy candidate key, preserve gen N, and keep bounded retry + <8h deadline.
               yield* revokeSuperseded(slot, committed.nextCredential, committed.previousActive);
               if (committed.previousActive !== undefined && Option.isSome(slot.activeWs)) {
                 yield* SubscriptionRef.set(slot.stateRef, {
@@ -1020,8 +1362,11 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                   activeThreads: [...slot.activeThreads],
                 });
               }
+              yield* scheduleBoundedMaintenanceRetry(slot, "re-pair");
               return yield* committed.error;
             }
+
+            yield* armSessionExpiryEnforcer(slot, committed.nextCredential);
 
             // Step 6: Reconnect Chat WS over helper-backed tailnet transport using generation N+1,
             // resubscribing active threads.
@@ -1049,6 +1394,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             Effect.ensuring(
               Effect.sync(() => {
                 if (!keyCommitted) nextKeyPair.destroy();
+                supersededKeyToDestroy?.destroy();
               }),
             ),
           );
@@ -1157,7 +1503,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           return false;
         }
 
-        const applied = yield* slot.swapLock.withPermits(1)(
+        const renewalOutcome = yield* slot.swapLock.withPermits(1)(
           Effect.gen(function* () {
             // Discard any stale renewal completing for generation <= N or after sign-out/re-pair.
             if (
@@ -1171,7 +1517,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             ) {
               slot.staleRenewalsDiscarded += 1;
               options.onStaleRenewalDiscarded?.(slot.target.environmentId, snapshot.generation);
-              return false;
+              return "stale" as const;
             }
             // Never slide the generation's <8h session ceiling forward during same-key renewal.
             const boundedSessionExpiresAtMs = Math.min(
@@ -1189,16 +1535,21 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               sessionExpiresAtMs: boundedSessionExpiresAtMs,
             };
             const saved = yield* persistCredential(slot, updated).pipe(Effect.result);
-            if (saved._tag === "Failure") return false;
+            if (saved._tag === "Failure") return "persist-failed" as const;
             slot.activeCredential = Option.some(updated);
+            slot.outageAttempt = 0;
             slot.lastObservedWallMs = yield* nowMs;
-            return true;
+            return "applied" as const;
           }),
         );
-        if (applied) {
+        if (renewalOutcome === "applied") {
           yield* scheduleNextMaintenance(slot);
+          return true;
         }
-        return applied;
+        if (renewalOutcome === "persist-failed") {
+          yield* scheduleBoundedMaintenanceRetry(slot, "renew");
+        }
+        return false;
       }),
     ).pipe(
       Effect.onInterrupt(() =>
@@ -1268,10 +1619,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       activeWs: Option.none(),
       inFlightRenewal: Option.none(),
       inFlightSwap: Option.none(),
+      inFlightConnect: Option.none(),
       schedulerFiber: Option.none(),
+      expiryFiber: Option.none(),
       wsWatcherFiber: Option.none(),
       staleRenewalsDiscarded: 0,
       revokedSessions: [],
+      wipeErrors: [],
     };
     slots.set(target.environmentId, slot);
     return slot;
@@ -1285,7 +1639,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       (slot) => wipeSlotCredentials(slot, { phase: "needs-sign-in", reason: "signed-out" }),
       { concurrency: "unbounded" },
     );
+    // Wipe any remaining sealed Chat sessions on disk (including unregistered Environments after restart).
+    yield* wipeAllPersistedCredentials();
   }).pipe(Effect.withSpan("NativeChatSession.handleSignOut"));
+
+  if (signedOut) {
+    yield* wipeAllPersistedCredentials();
+  }
 
   // React to auth sign-out events automatically across all Environments.
   let observedAuthState = yield* options.auth.state;
@@ -1314,8 +1674,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         (slot) =>
           Effect.gen(function* () {
             yield* cancelFiber(slot.schedulerFiber);
+            yield* cancelFiber(slot.expiryFiber);
             yield* cancelFiberNonBlocking(slot.inFlightRenewal);
             yield* cancelFiberNonBlocking(slot.inFlightSwap);
+            yield* cancelFiberNonBlocking(slot.inFlightConnect);
             yield* closeActiveWs(slot, 1000, "manager closed");
             if (Option.isSome(slot.activeCredential)) {
               slot.activeCredential.value.keyPair.destroy();
@@ -1371,20 +1733,31 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           currentMs < candidate.sessionExpiresAtMs - rePairLeadMs &&
           candidate.sessionExpiresAtMs - currentMs <= MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS
         ) {
+          const restoreSignOutEpoch = globalSignOutEpoch;
+          const restoreWipeEpoch = slot.wipeEpoch;
           slot.activeCredential = Option.some(candidate);
           slot.lastObservedWallMs = currentMs;
+          yield* armSessionExpiryEnforcer(slot, candidate);
           const wsResult = yield* connectWebSocketForActive(slot, candidate, false).pipe(
             Effect.result,
           );
           if (wsResult._tag === "Success") {
             return yield* snapshotOf(slot);
           }
+          // If sign-out or disconnect happened during restore, never fall through to re-pair.
+          if (
+            signedOut ||
+            globalSignOutEpoch !== restoreSignOutEpoch ||
+            slot.wipeEpoch !== restoreWipeEpoch
+          ) {
+            return yield* wsResult.failure;
+          }
           // If the restored credential was refused with 403/409, do not re-pair in a loop.
           const afterState = yield* SubscriptionRef.get(slot.stateRef);
           if (afterState.phase === "refused" && afterState.reason !== "unauthorized") {
             return yield* wsResult.failure;
           }
-          if (Option.isSome(slot.activeCredential)) {
+          if (Option.isSome(slot.activeCredential) && slot.activeCredential.value === candidate) {
             slot.activeCredential.value.keyPair.destroy();
             slot.activeCredential = Option.none();
           }
@@ -1470,9 +1843,16 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   const disconnect = Effect.fn("NativeChatSession.disconnect")(function* (environmentId: string) {
     const slot = yield* requireSlot(environmentId);
     const active = slot.activeCredential;
-    yield* wipeSlotCredentials(slot, { phase: "idle" });
+    const wipeError = yield* wipeSlotCredentials(slot, { phase: "idle" });
     if (Option.isSome(active)) {
       active.value.keyPair.destroy();
+    }
+    if (Option.isSome(wipeError)) {
+      return yield* new NativeChatSessionError({
+        reason: "wipe-failed",
+        environmentId,
+        detail: wipeError.value,
+      });
     }
   });
 
@@ -1483,6 +1863,11 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     if (Option.isNone(slot.activeCredential)) return;
     const credential = slot.activeCredential.value;
     const currentMs = yield* nowMs;
+    if (currentMs >= credential.sessionExpiresAtMs) {
+      yield* expireActiveCredential(slot, credential.generation);
+      yield* performSilentRePair(slot, true).pipe(Effect.ignore);
+      return;
+    }
     const backwardJump = currentMs < slot.lastObservedWallMs - CLOCK_BACKWARD_TOLERANCE_MS;
     const unboundedRemaining =
       credential.sessionExpiresAtMs - currentMs > MAX_CHAT_SESSION_TTL_MS + CLOCK_SKEW_MS;
@@ -1521,6 +1906,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         onNone: () => undefined,
         onSome: (credential) => credential.keyPair.isDestroyed(),
       }),
+      wipeErrors: [...slot.wipeErrors],
     } satisfies NativeChatSessionDiagnostics;
   });
 
