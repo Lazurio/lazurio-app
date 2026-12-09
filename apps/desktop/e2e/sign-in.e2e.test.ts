@@ -22,6 +22,7 @@ const GITHUB = "https://github.com";
 const GITHUB_LOGIN = `${GITHUB}/login`;
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth?client_id=e2e";
 const GITHUB_PASSWORD_RESET = `${GITHUB}/password_reset`;
+const EXTERNAL_HELP_LINK = "https://example.com/help";
 const HOSTS = ["launchpad.e2e.lazurio.io", "env.e2e.lazurio.io", "auth.lazurio.ai", "github.com"];
 
 let server: NodeHttps.Server;
@@ -113,6 +114,7 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
           `<form id="password-form" method="post" action="/session"><button>Sign in</button></form>`,
           `<form id="google-form" method="post" action="/sessions/social/google"><button>Continue with Google</button></form>`,
           `<a id="forgot-password" href="${GITHUB_PASSWORD_RESET}">Forgot password?</a>`,
+          `<a id="external-help" href="${EXTERNAL_HELP_LINK}">External help</a>`,
         ].join(""),
       );
       return;
@@ -340,6 +342,18 @@ describe("Lazurio App GEN4 sign-in", () => {
     const afterForgot = await readViews();
     assert.isTrue(afterForgot.remoteVisible);
     assert.isFalse(afterForgot.coverVisible);
+
+    // Clicking an ordinary link outside github.com still opens the browser without covering login.
+    const beforeHelp = mark();
+    const helpOpened = outputLine(
+      `lazurio-app-e2e system-browser ${EXTERNAL_HELP_LINK}`,
+      beforeHelp,
+    );
+    await inRemotePage(`document.querySelector("#external-help").click(); true`);
+    await helpOpened;
+    const afterHelp = await readViews();
+    assert.isTrue(afterHelp.remoteVisible);
+    assert.isFalse(afterHelp.coverVisible);
   });
 
   it("signs in from the Environment over Lazurio Auth and GitHub, and back", async () => {

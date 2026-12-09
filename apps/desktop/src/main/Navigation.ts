@@ -2,6 +2,8 @@
 // hands every other address to the system's browser; ADR 0002 for the sign-in). Pure, so every
 // case is a unit test.
 
+import { isKnownSignInProviderHost } from "../shared/pageProblem.ts";
+
 export const LOCAL_SCHEME = "lazurio-app";
 export const LOCAL_HOST = "shell";
 export const LOCAL_ORIGIN = `${LOCAL_SCHEME}://${LOCAL_HOST}`;
@@ -154,22 +156,39 @@ export const mayLoad = (view: ViewState | undefined, address: string, frame: Fra
   return frame === "main" && view.kind === "Lazurio" && view.signingIn && isGitHubSignIn(address);
 };
 
-// Whether a refused address during an in-window sign-in is another identity provider (such as
-// Google or Apple) rather than a GitHub link like "Forgot password?" (/password_reset).
-export const isExternalSignInProvider = (address: string): boolean => {
+// Whether an address is a third-party web host outside GitHub and Lazurio.
+const isThirdPartyWebAddress = (address: string): boolean => {
   if (destinationOf(address)._tag !== "SystemBrowser") return false;
   const url = URL.parse(address);
   return url !== null && !isUnder(nameOf(url.hostname.toLowerCase()), GITHUB_HOST);
 };
 
+// Whether a refused address during an in-window sign-in is another identity provider:
+// a server redirect to any host outside GitHub (covers Google, Apple and Organization SSO),
+// or a direct navigation / popup to a known provider host (Google, Apple). Plain clicks on
+// ordinary external links keep opening in the system browser.
+export const isExternalSignInProvider = (
+  address: string,
+  via: "Navigate" | "Redirect" | "WindowOpen",
+): boolean => {
+  if (!isThirdPartyWebAddress(address)) return false;
+  if (via === "Redirect") return true;
+  const url = URL.parse(address);
+  return url !== null && isKnownSignInProviderHost(url.hostname);
+};
+
 // A window a page opens: a tab for a page of Lazurio, or an empty tab its page navigates
 // under the tab's own guard (the Launchpad's start of an app); the system's browser for any other
-// page, except an external sign-in provider during an in-window sign-in; nothing else.
+// page, except a known external sign-in provider during an in-window sign-in; nothing else.
 // Inside a sign-in no page opens a tab (ADR 0002).
 export type WindowOpen = "Tab" | "SystemBrowser" | "SignInProvider" | "Refused";
 
 export const windowOpenOf = (opener: ViewState | undefined, address: string): WindowOpen => {
-  if (opener?.kind === "Lazurio" && opener.signingIn && isExternalSignInProvider(address)) {
+  if (
+    opener?.kind === "Lazurio" &&
+    opener.signingIn &&
+    isExternalSignInProvider(address, "WindowOpen")
+  ) {
     return "SignInProvider";
   }
   const destination = destinationOf(address)._tag;
@@ -256,7 +275,7 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
         false,
         event.frame === "main" &&
           tracked.shown.signingIn &&
-          isExternalSignInProvider(event.address),
+          isExternalSignInProvider(event.address, "Navigate"),
       );
     }
     case "Redirect": {
@@ -269,7 +288,7 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
           false,
           { ...tracked, underWay: undefined },
           false,
-          from.signingIn && isExternalSignInProvider(event.address),
+          from.signingIn && isExternalSignInProvider(event.address, "Redirect"),
         );
       }
       return outcome(true, {
