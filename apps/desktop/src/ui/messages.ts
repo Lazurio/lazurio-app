@@ -240,6 +240,18 @@ export interface NativeChatText {
   readonly threadsLabel: string;
   readonly threadsEmpty: string;
   readonly threadsLoadFailed: string;
+  readonly threadsSnapshotTruncated: string;
+  readonly loadOlderThreadsButton: string;
+  // {count} is formatted with Intl.NumberFormat.
+  readonly loadOlderThreadsWithCount: string;
+  readonly olderThreadsLoadFailed: string;
+  readonly searchThreadsLabel: string;
+  readonly searchThreadsPlaceholder: string;
+  readonly searchThreadsButton: string;
+  readonly clearSearchButton: string;
+  readonly searchThreadsTooShort: string;
+  readonly searchThreadsEmpty: string;
+  readonly searchThreadsFailed: string;
   readonly untitledThread: string;
   // {thread} is the human title of the currently selected thread.
   readonly messageLabelSelected: string;
@@ -956,6 +968,18 @@ const cs: Text = {
     threadsEmpty: "V tomto Prostředí zatím nejsou žádná vlákna.",
     threadsLoadFailed:
       "Seznam vláken se teď nepodařilo načíst. Aplikace to zkusí znovu automaticky, nebo můžete stav obnovit ručně.",
+    threadsSnapshotTruncated:
+      "Prostředí má velké množství vláken, takže se celý seznam nenačetl najednou. Použijte vyhledávání podle názvu nebo načtěte starší vlákna po částech.",
+    loadOlderThreadsButton: "Načíst starší vlákna",
+    loadOlderThreadsWithCount: "Načíst starší vlákna (zbývá {count})",
+    olderThreadsLoadFailed: "Starší vlákna se teď nepodařilo načíst. Zkuste to prosím znovu.",
+    searchThreadsLabel: "Hledat vlákno podle názvu",
+    searchThreadsPlaceholder: "Zadejte alespoň 2 znaky…",
+    searchThreadsButton: "Hledat",
+    clearSearchButton: "Zrušit hledání",
+    searchThreadsTooShort: "Pro hledání zadejte alespoň 2 znaky.",
+    searchThreadsEmpty: "Žádné vlákno tomuto hledání neodpovídá.",
+    searchThreadsFailed: "Vyhledávání vláken se teď nezdařilo. Zkuste to prosím znovu.",
     untitledThread: "Vlákno bez názvu",
     messageLabelSelected: "Zpráva do vlákna {thread}",
     messageLabelNoThread: "Zpráva (vyberte vlákno výše)",
@@ -1449,6 +1473,18 @@ const en: Text = {
     threadsEmpty: "No threads in this Environment yet.",
     threadsLoadFailed:
       "Could not load the thread list right now. The app will try again automatically or you can refresh status manually.",
+    threadsSnapshotTruncated:
+      "This Environment has too many threads to load the full list at once. Search by title or load older threads in pages.",
+    loadOlderThreadsButton: "Load older threads",
+    loadOlderThreadsWithCount: "Load older threads ({count} remaining)",
+    olderThreadsLoadFailed: "Could not load older threads right now. Please try again.",
+    searchThreadsLabel: "Search threads by title",
+    searchThreadsPlaceholder: "Enter at least 2 characters…",
+    searchThreadsButton: "Search",
+    clearSearchButton: "Clear search",
+    searchThreadsTooShort: "Enter at least 2 characters to search.",
+    searchThreadsEmpty: "No threads match this search.",
+    searchThreadsFailed: "Thread search failed right now. Please try again.",
     untitledThread: "Untitled thread",
     messageLabelSelected: "Message to thread {thread}",
     messageLabelNoThread: "Message (select a thread above)",

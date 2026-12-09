@@ -82,6 +82,7 @@ interface FakeSocketHandle {
   readonly ws: NativeChatWebSocket;
   readonly sent: Array<string>;
   readonly keyPair: DpopKeyPair;
+  readonly pushMessage: (payload: string) => void;
   readonly serverClose: (code: number, reason: string) => Effect.Effect<void>;
 }
 
@@ -97,6 +98,9 @@ const makeFakeSocket = (keyPair: DpopKeyPair) =>
         closed = true;
         Deferred.doneUnsafe(closedDeferred, Effect.succeed({ code, reason }));
       });
+    const pushMessage = (payload: string) => {
+      if (!closed) Queue.offerUnsafe(inbox, payload);
+    };
     const ws: NativeChatWebSocket = {
       redactedUrl: `wss://t3code.env-session-01.example.lazurio.io/ws`,
       send: (payload) =>
@@ -111,7 +115,7 @@ const makeFakeSocket = (keyPair: DpopKeyPair) =>
       close: (code = 1000, reason = "") => serverClose(code, reason),
       awaitClose: Deferred.await(closedDeferred),
     };
-    return { ws, sent, keyPair, serverClose } satisfies FakeSocketHandle;
+    return { ws, sent, keyPair, pushMessage, serverClose } satisfies FakeSocketHandle;
   });
 
 interface Harness {
@@ -132,7 +136,14 @@ interface Harness {
     exchangeStatus: number;
     ticketStatus: number;
     listThreadsStatus: number;
-    listedThreads: ReadonlyArray<{ readonly threadId: string; readonly title: string }>;
+    listedThreads: ReadonlyArray<{
+      readonly threadId: string;
+      readonly title: string;
+      readonly updatedAt?: string;
+    }>;
+    listedOlderSettled: { readonly before: string; readonly count: number } | undefined;
+    listedSnapshotTruncated: boolean;
+    onWsSend: ((payload: string, reply: (frame: string) => void) => void) | undefined;
     accessTokenTtlMs: number;
     sessionTtlMs: number;
     gateFirstExchange: Deferred.Deferred<void> | undefined;
@@ -169,6 +180,9 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
       { threadId: "thread-plan", title: "Quarterly planning" },
       { threadId: "thread-release", title: "Release preparation" },
     ],
+    listedOlderSettled: undefined,
+    listedSnapshotTruncated: false,
+    onWsSend: undefined,
     accessTokenTtlMs: 5 * 60 * 1000,
     sessionTtlMs: MAX_CHAT_SESSION_TTL_MS,
     gateFirstExchange: undefined,
@@ -306,7 +320,13 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
             url: target.chatOrigin,
           });
         }
-        return state.listedThreads;
+        return {
+          threads: state.listedThreads,
+          ...(state.listedOlderSettled === undefined
+            ? {}
+            : { olderSettled: state.listedOlderSettled }),
+          ...(state.listedSnapshotTruncated ? { snapshotTruncated: true } : {}),
+        };
       }),
 
     connectWebSocket: (_target, _ticket, dpopKeyPair) =>
@@ -325,7 +345,8 @@ const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () 
                 if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
                 yield* Deferred.await(gate);
               }
-              return yield* origSend(payload);
+              yield* origSend(payload);
+              state.onWsSend?.(payload, handle.pushMessage);
             }),
         };
         const wrappedHandle: FakeSocketHandle = { ...handle, ws: wrappedWs };
@@ -2188,6 +2209,229 @@ describe("NativeChatSession", () => {
             assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
           }
           harness.state.listThreadsStatus = 200;
+
+          // 7. Bounded WS RPC pagination of omitted older settled threads + WS search + subscribing
+          // a discovered older thread preserves its human title after clearing search.
+          const rpcRequests: Array<{
+            readonly tag: string;
+            readonly payload: Record<string, unknown>;
+          }> = [];
+          harness.state.listedThreads = [
+            {
+              threadId: "thread-recent",
+              title: "Recent plan",
+              updatedAt: "2026-12-09T11:00:00Z",
+            },
+          ];
+          harness.state.listedOlderSettled = { before: "2026-11-30T00:00:00Z", count: 2 };
+          harness.state.listedSnapshotTruncated = false;
+          let olderPageCalls = 0;
+          let searchAuthRefuse = false;
+          harness.state.onWsSend = (raw, reply) => {
+            const parsed = JSON.parse(raw) as {
+              _tag?: string;
+              id?: string;
+              tag?: string;
+              payload?: Record<string, unknown>;
+            };
+            if (parsed._tag !== "Request" || parsed.id === undefined || parsed.tag === undefined) {
+              return;
+            }
+            rpcRequests.push({ tag: parsed.tag, payload: parsed.payload ?? {} });
+            if (parsed.tag === "orchestration.getOlderSettledThreads") {
+              olderPageCalls += 1;
+              if (olderPageCalls === 1) {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        snapshotSequence: 20,
+                        threads: [
+                          {
+                            id: "thread-omitted-1",
+                            title: "Omitted older thread 1",
+                            archivedAt: null,
+                            deletedAt: null,
+                            updatedAt: "2026-11-20T10:00:00Z",
+                            settledAt: "2026-11-20T10:00:00Z",
+                            lineage: { parentThreadId: null, relationshipToParent: null },
+                          },
+                        ],
+                        counts: [{ projectId: "p1", count: 1 }],
+                      },
+                    },
+                  }),
+                );
+              } else {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        snapshotSequence: 21,
+                        threads: [
+                          {
+                            id: "thread-omitted-2",
+                            title: "Omitted older thread 2",
+                            archivedAt: null,
+                            deletedAt: null,
+                            updatedAt: "2026-11-10T10:00:00Z",
+                            settledAt: "2026-11-10T10:00:00Z",
+                            lineage: { parentThreadId: null, relationshipToParent: null },
+                          },
+                        ],
+                        counts: [{ projectId: "p1", count: 0 }],
+                      },
+                    },
+                  }),
+                );
+              }
+            } else if (parsed.tag === "orchestration.searchThreads") {
+              if (searchAuthRefuse) {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Failure",
+                      cause: [{ _tag: "Fail", error: { _tag: "EnvironmentAuthorizationError" } }],
+                    },
+                  }),
+                );
+                return;
+              }
+              reply(
+                JSON.stringify({
+                  _tag: "Exit",
+                  requestId: parsed.id,
+                  exit: {
+                    _tag: "Success",
+                    value: {
+                      matches: [
+                        { threadId: "thread-search-hit", messageCreatedAt: "2026-10-05T08:00:00Z" },
+                      ],
+                      threads: [
+                        {
+                          id: "thread-search-hit",
+                          title: "Found active conversation",
+                          archivedAt: null,
+                          deletedAt: null,
+                          updatedAt: "2026-10-05T08:00:00Z",
+                          lineage: { parentThreadId: null, relationshipToParent: null },
+                        },
+                      ],
+                    },
+                  },
+                }),
+              );
+            }
+          };
+
+          const compactSnap = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(compactSnap.state.phase, "connected");
+          if (compactSnap.state.phase === "connected") {
+            assert.isTrue(compactSnap.state.hasOlderThreads);
+            assert.strictEqual(compactSnap.state.olderThreadsCount, 2);
+            assert.strictEqual(compactSnap.state.availableThreads.length, 1);
+          }
+
+          yield* threadsManager.loadOlderThreads(TARGET.environmentId);
+          const afterPage1 = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterPage1.state.phase, "connected");
+          if (afterPage1.state.phase === "connected") {
+            assert.isTrue(afterPage1.state.hasOlderThreads);
+            assert.strictEqual(afterPage1.state.olderThreadsCount, 1);
+            assert.deepStrictEqual(
+              afterPage1.state.availableThreads.map((entry) => entry.threadId),
+              ["thread-recent", "thread-omitted-1"],
+            );
+          }
+
+          yield* threadsManager.loadOlderThreads(TARGET.environmentId);
+          const afterPage2 = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterPage2.state.phase, "connected");
+          if (afterPage2.state.phase === "connected") {
+            assert.isUndefined(afterPage2.state.hasOlderThreads);
+            assert.isUndefined(afterPage2.state.olderThreadsCount);
+            assert.deepStrictEqual(
+              afterPage2.state.availableThreads.map((entry) => entry.threadId),
+              ["thread-recent", "thread-omitted-1", "thread-omitted-2"],
+            );
+          }
+
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Found active");
+          const afterSearch = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterSearch.state.phase, "connected");
+          if (afterSearch.state.phase === "connected") {
+            assert.strictEqual(afterSearch.state.search?.query, "Found active");
+            assert.deepStrictEqual(afterSearch.state.search?.results, [
+              {
+                threadId: "thread-search-hit",
+                title: "Found active conversation",
+                updatedAt: "2026-10-05T08:00:00Z",
+              },
+            ]);
+          }
+          // Subscribing to a search hit merges its title into availableThreads even after search clears.
+          yield* threadsManager.subscribeThread(TARGET.environmentId, "thread-search-hit");
+          yield* threadsManager.searchThreads(TARGET.environmentId, "");
+          const afterClearSearch = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(afterClearSearch.state.phase, "connected");
+          if (afterClearSearch.state.phase === "connected") {
+            assert.isUndefined(afterClearSearch.state.search);
+            assert.isTrue(
+              afterClearSearch.state.availableThreads.some(
+                (entry) =>
+                  entry.threadId === "thread-search-hit" &&
+                  entry.title === "Found active conversation",
+              ),
+            );
+          }
+
+          // 8. Compact HTTP snapshot ALSO exceeding 4 MiB (`snapshotTruncated: true`): stays
+          // connected, auto-seeds bounded WS older-settled page, reaches active threads via WS
+          // search, and fails closed (0252) on WS RPC authorization refusal.
+          yield* threadsManager.disconnect(TARGET.environmentId);
+          olderPageCalls = 0;
+          harness.state.listedThreads = [];
+          harness.state.listedOlderSettled = undefined;
+          harness.state.listedSnapshotTruncated = true;
+          const truncatedSnap = yield* threadsManager.connect(TARGET);
+          assert.strictEqual(truncatedSnap.state.phase, "connected");
+          if (truncatedSnap.state.phase === "connected") {
+            assert.isTrue(truncatedSnap.state.threadsSnapshotTruncated);
+            assert.isTrue(truncatedSnap.state.hasOlderThreads);
+            assert.strictEqual(truncatedSnap.state.olderThreadsCount, 1);
+            assert.deepStrictEqual(
+              truncatedSnap.state.availableThreads.map((entry) => entry.threadId),
+              ["thread-omitted-1"],
+            );
+          }
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Found active");
+          const truncatedSearchSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(truncatedSearchSnap.state.phase, "connected");
+          if (truncatedSearchSnap.state.phase === "connected") {
+            assert.strictEqual(
+              truncatedSearchSnap.state.search?.results[0]?.threadId,
+              "thread-search-hit",
+            );
+          }
+          searchAuthRefuse = true;
+          yield* threadsManager.searchThreads(TARGET.environmentId, "revoked check");
+          const refusedOnWsRpc = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(refusedOnWsRpc.state.phase, "refused");
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          assert.isTrue(
+            rpcRequests.some((req) => req.tag === "orchestration.getOlderSettledThreads"),
+          );
+          assert.isTrue(rpcRequests.some((req) => req.tag === "orchestration.searchThreads"));
+          harness.state.onWsSend = undefined;
+          harness.state.listedSnapshotTruncated = false;
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

@@ -1,6 +1,8 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -23,17 +25,27 @@ import {
   type SignedOutError,
 } from "./AuthClient.ts";
 import {
+  decodeWsRpcExitFrames,
+  encodeOlderSettledThreadsRpcRequest,
+  encodeSearchThreadsRpcRequest,
   generateDpopKeyPair,
   importDpopKeyPair,
   MAX_CHAT_SESSION_TTL_MS,
+  parseOlderSettledThreadsPage,
+  parseSearchThreadsResult,
   PersistedDpopJwkSchema,
+  THREAD_SEARCH_MAX_LENGTH,
+  THREAD_SEARCH_MIN_LENGTH,
+  WS_RPC_PAGE_LIMIT,
   type DpopKeyPair,
   type EnvironmentChatTarget,
+  type NativeChatOlderSettledCursor,
   type NativeChatThreadSummary,
   type NativeChatTransportError,
   type NativeChatTransportShape,
   type NativeChatWebSocket,
   type NativeChatWebSocketClose,
+  type WsRpcExitFrame,
 } from "./NativeChatTransport.ts";
 import { NO_KEYSTORE, type Keystore } from "./NodeKeys.ts";
 
@@ -55,6 +67,7 @@ export const RETRY_BACKOFF_MS: ReadonlyArray<number> = [15_000, 30_000, 60_000, 
 const WS_CLOSE_UNAUTHORIZED = 4401;
 const WS_CLOSE_FORBIDDEN = 4403;
 const WS_CLOSE_CONFLICT = 4409;
+const WS_RPC_TIMEOUT = Duration.seconds(15);
 
 export { NativeChatPairingAuthError };
 
@@ -134,6 +147,12 @@ export class NativeChatSessionError extends Schema.TaggedError<NativeChatSession
   }
 }
 
+interface NativeChatSearchState {
+  readonly query: string;
+  readonly results: ReadonlyArray<NativeChatThreadSummary>;
+  readonly failed?: boolean;
+}
+
 export type NativeChatState =
   | { readonly phase: "idle"; readonly wipeFailed?: boolean }
   | { readonly phase: "pairing"; readonly generation: number }
@@ -144,6 +163,11 @@ export type NativeChatState =
       readonly activeThreads: ReadonlyArray<string>;
       readonly availableThreads: ReadonlyArray<NativeChatThreadSummary>;
       readonly threadsLoadFailed?: boolean;
+      readonly threadsSnapshotTruncated?: boolean;
+      readonly hasOlderThreads?: boolean;
+      readonly olderThreadsCount?: number;
+      readonly olderThreadsLoadFailed?: boolean;
+      readonly search?: NativeChatSearchState;
     }
   | {
       readonly phase: "re-pairing";
@@ -151,6 +175,11 @@ export type NativeChatState =
       readonly activeThreads: ReadonlyArray<string>;
       readonly availableThreads: ReadonlyArray<NativeChatThreadSummary>;
       readonly threadsLoadFailed?: boolean;
+      readonly threadsSnapshotTruncated?: boolean;
+      readonly hasOlderThreads?: boolean;
+      readonly olderThreadsCount?: number;
+      readonly olderThreadsLoadFailed?: boolean;
+      readonly search?: NativeChatSearchState;
     }
   | {
       readonly phase: "outage";
@@ -188,6 +217,11 @@ interface ActiveCredential {
   readonly keyPair: DpopKeyPair;
 }
 
+type WsRpcWaitOutcome =
+  | WsRpcExitFrame["outcome"]
+  | { readonly _tag: "Closed" }
+  | { readonly _tag: "Timeout" };
+
 interface EnvironmentSlot {
   readonly target: EnvironmentChatTarget;
   readonly sessionPath: string;
@@ -196,8 +230,16 @@ interface EnvironmentSlot {
   readonly threadsRefreshLock: Semaphore.Semaphore;
   readonly stateRef: SubscriptionRef.SubscriptionRef<NativeChatState>;
   readonly activeThreads: Set<string>;
+  readonly pendingRpcRequests: Map<string, Deferred.Deferred<WsRpcWaitOutcome>>;
   availableThreads: ReadonlyArray<NativeChatThreadSummary>;
   threadsLoadFailed: boolean;
+  threadsSnapshotTruncated: boolean;
+  olderSettledBefore: string | undefined;
+  olderSettledCursor: NativeChatOlderSettledCursor | undefined;
+  olderThreadsCount: number | undefined;
+  olderThreadsLoadFailed: boolean;
+  search: NativeChatSearchState | undefined;
+  rpcSeq: number;
   threadsRetryAttempt: number;
   credentialGeneration: number;
   renewalFence: number;
@@ -213,6 +255,7 @@ interface EnvironmentSlot {
   expiryFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   threadsRetryFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   wsWatcherFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
+  wsReaderFiber: Option.Option<Fiber.Fiber<unknown, unknown>>;
   staleRenewalsDiscarded: number;
   revokedSessions: Array<string>;
   wipeErrors: Array<string>;
@@ -268,6 +311,10 @@ export interface NativeChatSessionShape {
   ) => Effect.Effect<boolean, NativeChatSessionError>;
   // Refreshes the thread list for one or all currently connected Environments over DPoP transport.
   readonly refreshThreads: (environmentId?: string) => Effect.Effect<void>;
+  // Loads the next bounded page (limit 50) of older settled threads over the active WS RPC.
+  readonly loadOlderThreads: (environmentId: string) => Effect.Effect<void>;
+  // Searches threads by title (limit 50) over the active WS RPC; empty query clears search state.
+  readonly searchThreads: (environmentId: string, query: string) => Effect.Effect<void>;
   readonly subscribeThread: (
     environmentId: string,
     threadId: string,
@@ -421,6 +468,76 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         : Effect.void,
     );
 
+  const failPendingRpcRequests = (slot: EnvironmentSlot) =>
+    Effect.suspend(() => {
+      const pending = [...slot.pendingRpcRequests.values()];
+      slot.pendingRpcRequests.clear();
+      return Effect.forEach(pending, (deferred) => Deferred.succeed(deferred, { _tag: "Closed" }), {
+        discard: true,
+      });
+    });
+
+  const buildThreadProjectionFields = (slot: EnvironmentSlot) => ({
+    availableThreads: [...slot.availableThreads],
+    ...(slot.threadsLoadFailed ? { threadsLoadFailed: true } : {}),
+    ...(slot.threadsSnapshotTruncated ? { threadsSnapshotTruncated: true } : {}),
+    ...(slot.olderSettledCursor !== undefined ? { hasOlderThreads: true } : {}),
+    ...(slot.olderSettledCursor !== undefined && slot.olderThreadsCount !== undefined
+      ? { olderThreadsCount: slot.olderThreadsCount }
+      : {}),
+    ...(slot.olderThreadsLoadFailed ? { olderThreadsLoadFailed: true } : {}),
+    ...(slot.search === undefined
+      ? {}
+      : {
+          search: {
+            query: slot.search.query,
+            results: [...slot.search.results],
+            ...(slot.search.failed === true ? { failed: true } : {}),
+          },
+        }),
+  });
+
+  const syncConnectedState = Effect.fn("NativeChatSession.syncConnectedState")(function* (
+    slot: EnvironmentSlot,
+  ) {
+    const current = yield* SubscriptionRef.get(slot.stateRef);
+    if (current.phase === "connected") {
+      yield* SubscriptionRef.set(slot.stateRef, {
+        phase: "connected",
+        generation: current.generation,
+        ...(current.sessionId === undefined ? {} : { sessionId: current.sessionId }),
+        activeThreads: [...slot.activeThreads],
+        ...buildThreadProjectionFields(slot),
+      });
+    } else if (current.phase === "re-pairing") {
+      yield* SubscriptionRef.set(slot.stateRef, {
+        phase: "re-pairing",
+        generation: current.generation,
+        activeThreads: [...slot.activeThreads],
+        ...buildThreadProjectionFields(slot),
+      });
+    }
+  });
+
+  const mergeThreadEntries = (
+    primary: ReadonlyArray<NativeChatThreadSummary>,
+    secondary: ReadonlyArray<NativeChatThreadSummary>,
+  ): ReadonlyArray<NativeChatThreadSummary> => {
+    const merged: Array<NativeChatThreadSummary> = [];
+    const seen = new Set<string>();
+    for (const entry of primary) {
+      if (seen.has(entry.threadId)) continue;
+      seen.add(entry.threadId);
+      merged.push(entry);
+    }
+    for (const entry of secondary) {
+      if (seen.has(entry.threadId)) continue;
+      seen.add(entry.threadId);
+      merged.push(entry);
+    }
+    return merged;
+  };
+
   const closeActiveWs = Effect.fn("NativeChatSession.closeActiveWs")(function* (
     slot: EnvironmentSlot,
     code = 1000,
@@ -429,6 +546,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const watcher = slot.wsWatcherFiber;
     slot.wsWatcherFiber = Option.none();
     yield* cancelFiber(watcher);
+    const reader = slot.wsReaderFiber;
+    slot.wsReaderFiber = Option.none();
+    yield* cancelFiber(reader);
+    yield* failPendingRpcRequests(slot);
     const current = slot.activeWs;
     slot.activeWs = Option.none();
     if (Option.isSome(current)) {
@@ -753,6 +874,12 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           slot.activeCredential = Option.none();
           slot.availableThreads = [];
           slot.threadsLoadFailed = false;
+          slot.threadsSnapshotTruncated = false;
+          slot.olderSettledBefore = undefined;
+          slot.olderSettledCursor = undefined;
+          slot.olderThreadsCount = undefined;
+          slot.olderThreadsLoadFailed = false;
+          slot.search = undefined;
           slot.threadsRetryAttempt = 0;
           if (Option.isSome(previous)) {
             previous.value.keyPair.destroy();
@@ -1124,10 +1251,116 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
   let scheduleThreadsRetry: (slot: EnvironmentSlot) => Effect.Effect<void> = () => Effect.void;
 
-  // Loads human-readable thread titles from the Environment over helper-backed DPoP transport.
-  // Hard refusals (401/403/409) fail closed and wipe (0252); transient errors keep the live WS up,
-  // mark `threadsLoadFailed: true` so the UI distinguishes failure from an empty Environment, and
-  // schedule bounded automatic retries.
+  const sendWsRpc = Effect.fn("NativeChatSession.sendWsRpc")(function* (
+    slot: EnvironmentSlot,
+    requestId: string,
+    encodedRequest: string,
+    ws: NativeChatWebSocket,
+  ) {
+    const deferred = yield* Deferred.make<WsRpcWaitOutcome>();
+    slot.pendingRpcRequests.set(requestId, deferred);
+    return yield* Effect.gen(function* () {
+      const sendResult = yield* ws.send(encodedRequest).pipe(Effect.result);
+      if (sendResult._tag === "Failure") {
+        return { _tag: "Closed" } satisfies WsRpcWaitOutcome;
+      }
+      return yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOrElse({
+          duration: WS_RPC_TIMEOUT,
+          orElse: () => Effect.succeed({ _tag: "Timeout" } satisfies WsRpcWaitOutcome),
+        }),
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (slot.pendingRpcRequests.get(requestId) === deferred) {
+            slot.pendingRpcRequests.delete(requestId);
+          }
+        }),
+      ),
+    );
+  });
+
+  // Fetches one bounded page (limit 50) of older settled threads over the active WS RPC.
+  // Caller must hold `slot.threadsRefreshLock`.
+  const loadOlderSlotThreadsLocked: (
+    slot: EnvironmentSlot,
+    preserve: WipePreserve,
+    scheduleRetryOnOutage: boolean,
+  ) => Effect.Effect<void, NativeChatSessionError> = Effect.fn(
+    "NativeChatSession.loadOlderSlotThreadsLocked",
+  )(function* (slot: EnvironmentSlot, preserve: WipePreserve, scheduleRetryOnOutage: boolean) {
+    if (
+      signedOut ||
+      Option.isNone(slot.activeCredential) ||
+      Option.isNone(slot.activeWs) ||
+      slot.olderSettledCursor === undefined
+    ) {
+      return;
+    }
+    const credential = slot.activeCredential.value;
+    const ws = slot.activeWs.value.ws;
+    const cursor = slot.olderSettledCursor;
+    const startedSignOutEpoch = globalSignOutEpoch;
+    const startedWipeEpoch = slot.wipeEpoch;
+    const isFenced = () =>
+      signedOut ||
+      globalSignOutEpoch !== startedSignOutEpoch ||
+      slot.wipeEpoch !== startedWipeEpoch ||
+      Option.isNone(slot.activeCredential) ||
+      slot.activeCredential.value !== credential;
+
+    slot.rpcSeq += 1;
+    const requestId = `older-${slot.rpcSeq}`;
+    const encoded = encodeOlderSettledThreadsRpcRequest(requestId, cursor, WS_RPC_PAGE_LIMIT);
+    if (Option.isNone(encoded)) return;
+
+    const outcome = yield* sendWsRpc(slot, requestId, encoded.value, ws);
+    if (isFenced()) return;
+
+    if (outcome._tag === "Failure" && outcome.authStatus !== undefined) {
+      return yield* applyClassification(
+        slot,
+        classifyHttpStatus(outcome.authStatus),
+        scheduleRetryOnOutage,
+        preserve,
+      );
+    }
+
+    if (outcome._tag === "Success") {
+      const page = parseOlderSettledThreadsPage(outcome.value);
+      if (Option.isSome(page)) {
+        yield* slot.swapLock.withPermits(1)(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (isFenced()) return;
+              slot.availableThreads = mergeThreadEntries(slot.availableThreads, page.value.threads);
+              slot.olderSettledCursor = page.value.nextCursor;
+              slot.olderThreadsCount =
+                page.value.nextCursor !== undefined ? page.value.remainingCount : undefined;
+              slot.olderThreadsLoadFailed = false;
+              yield* syncConnectedState(slot);
+            }),
+          ),
+        );
+        return;
+      }
+    }
+
+    yield* slot.swapLock.withPermits(1)(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (isFenced()) return;
+          slot.olderThreadsLoadFailed = true;
+          yield* syncConnectedState(slot);
+        }),
+      ),
+    );
+  });
+
+  // Loads thread titles over helper-backed DPoP transport; 401/403/409 fail closed (0252), 5xx
+  // schedules bounded retry, and `snapshotTruncated` seeds bounded WS RPC paging while keeping
+  // WS search available without raising the 4 MiB HTTP cap.
   const refreshSlotThreads: (
     slot: EnvironmentSlot,
     preserve: WipePreserve,
@@ -1156,37 +1389,44 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         if (isFenced()) return;
 
         if (threadsResult._tag === "Success") {
+          const listed = threadsResult.success;
           let pendingRetry: Option.Option<Fiber.Fiber<unknown, unknown>> = Option.none();
+          const currentIso = DateTime.formatIso(DateTime.makeUnsafe(yield* nowMs));
           yield* slot.swapLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.gen(function* () {
                 if (isFenced()) return;
-                slot.availableThreads = threadsResult.success;
+                const preservedActive = slot.availableThreads.filter((entry) =>
+                  slot.activeThreads.has(entry.threadId),
+                );
+                slot.availableThreads = mergeThreadEntries(listed.threads, preservedActive);
                 slot.threadsLoadFailed = false;
+                slot.threadsSnapshotTruncated = listed.snapshotTruncated === true;
+                slot.olderThreadsLoadFailed = false;
+                if (listed.snapshotTruncated === true) {
+                  slot.olderSettledBefore = currentIso;
+                  slot.olderSettledCursor = { settledAt: currentIso };
+                  slot.olderThreadsCount = undefined;
+                } else if (listed.olderSettled !== undefined) {
+                  slot.olderSettledBefore = listed.olderSettled.before;
+                  slot.olderSettledCursor = { settledAt: listed.olderSettled.before };
+                  slot.olderThreadsCount = listed.olderSettled.count;
+                } else {
+                  slot.olderSettledBefore = undefined;
+                  slot.olderSettledCursor = undefined;
+                  slot.olderThreadsCount = undefined;
+                }
                 slot.threadsRetryAttempt = 0;
                 pendingRetry = slot.threadsRetryFiber;
                 slot.threadsRetryFiber = Option.none();
-                const current = yield* SubscriptionRef.get(slot.stateRef);
-                if (current.phase === "connected") {
-                  yield* SubscriptionRef.set(slot.stateRef, {
-                    phase: "connected",
-                    generation: current.generation,
-                    ...(current.sessionId === undefined ? {} : { sessionId: current.sessionId }),
-                    activeThreads: [...current.activeThreads],
-                    availableThreads: [...slot.availableThreads],
-                  });
-                } else if (current.phase === "re-pairing") {
-                  yield* SubscriptionRef.set(slot.stateRef, {
-                    phase: "re-pairing",
-                    generation: current.generation,
-                    activeThreads: [...current.activeThreads],
-                    availableThreads: [...slot.availableThreads],
-                  });
-                }
+                yield* syncConnectedState(slot);
               }),
             ),
           );
           yield* cancelFiber(pendingRetry);
+          if (listed.snapshotTruncated === true && !isFenced()) {
+            yield* loadOlderSlotThreadsLocked(slot, preserve, scheduleRetryOnOutage);
+          }
           return;
         }
 
@@ -1200,13 +1440,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             Effect.gen(function* () {
               if (isFenced()) return;
               slot.threadsLoadFailed = true;
-              const current = yield* SubscriptionRef.get(slot.stateRef);
-              if (current.phase === "connected" || current.phase === "re-pairing") {
-                yield* SubscriptionRef.set(slot.stateRef, {
-                  ...current,
-                  threadsLoadFailed: true,
-                });
-              }
+              yield* syncConnectedState(slot);
             }),
           ),
         );
@@ -1277,6 +1511,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     }
     slot.activeWs = Option.none();
     slot.wsWatcherFiber = Option.none();
+    const reader = slot.wsReaderFiber;
+    slot.wsReaderFiber = Option.none();
+    yield* cancelFiber(reader);
+    yield* failPendingRpcRequests(slot);
     if (closeInfo.code === WS_CLOSE_FORBIDDEN || closeInfo.code === WS_CLOSE_CONFLICT) {
       yield* wipeSlotCredentials(slot, {
         phase: "refused",
@@ -1405,6 +1643,10 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
               const previousWatcher = slot.wsWatcherFiber;
               slot.wsWatcherFiber = Option.none();
               yield* cancelFiber(previousWatcher);
+              const previousReader = slot.wsReaderFiber;
+              slot.wsReaderFiber = Option.none();
+              yield* cancelFiber(previousReader);
+              yield* failPendingRpcRequests(slot);
               if (Option.isSome(previousWs)) {
                 previousWsToClose = previousWs.value.ws;
               }
@@ -1446,6 +1688,29 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 Effect.forkIn(managerScope),
               );
               slot.wsWatcherFiber = Option.some(watcher);
+              const reader = yield* ws.messages.pipe(
+                Stream.runForEach((rawFrame) =>
+                  Effect.gen(function* () {
+                    const frames = decodeWsRpcExitFrames(rawFrame);
+                    for (const frame of frames) {
+                      const pending = slot.pendingRpcRequests.get(frame.requestId);
+                      if (pending !== undefined) {
+                        slot.pendingRpcRequests.delete(frame.requestId);
+                        yield* Deferred.succeed(pending, frame.outcome);
+                      }
+                    }
+                  }),
+                ),
+                Effect.ensuring(
+                  Effect.suspend(() =>
+                    Option.isSome(slot.activeWs) && slot.activeWs.value.ws === ws
+                      ? failPendingRpcRequests(slot)
+                      : Effect.void,
+                  ),
+                ),
+                Effect.forkIn(managerScope),
+              );
+              slot.wsReaderFiber = Option.some(reader);
               slot.outageAttempt = 0;
               wsCommitted = true;
               yield* SubscriptionRef.set(slot.stateRef, {
@@ -1453,8 +1718,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                 generation: credential.generation,
                 ...(credential.sessionId === undefined ? {} : { sessionId: credential.sessionId }),
                 activeThreads: [...slot.activeThreads],
-                availableThreads: [...slot.availableThreads],
-                ...(slot.threadsLoadFailed ? { threadsLoadFailed: true } : {}),
+                ...buildThreadProjectionFields(slot),
               });
               return true;
             }),
@@ -1541,8 +1805,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                     phase: "re-pairing",
                     generation: currentGen,
                     activeThreads: [...slot.activeThreads],
-                    availableThreads: [...slot.availableThreads],
-                    ...(slot.threadsLoadFailed ? { threadsLoadFailed: true } : {}),
+                    ...buildThreadProjectionFields(slot),
                   }
                 : { phase: "pairing", generation: currentGen },
             );
@@ -1686,8 +1949,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
                     ? {}
                     : { sessionId: committed.previousActive.sessionId }),
                   activeThreads: [...slot.activeThreads],
-                  availableThreads: [...slot.availableThreads],
-                  ...(slot.threadsLoadFailed ? { threadsLoadFailed: true } : {}),
+                  ...buildThreadProjectionFields(slot),
                 });
               }
               yield* scheduleBoundedMaintenanceRetry(slot, "re-pair");
@@ -1941,8 +2203,16 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       threadsRefreshLock,
       stateRef,
       activeThreads: new Set(),
+      pendingRpcRequests: new Map(),
       availableThreads: [],
       threadsLoadFailed: false,
+      threadsSnapshotTruncated: false,
+      olderSettledBefore: undefined,
+      olderSettledCursor: undefined,
+      olderThreadsCount: undefined,
+      olderThreadsLoadFailed: false,
+      search: undefined,
+      rpcSeq: 0,
       threadsRetryAttempt: 0,
       credentialGeneration: 0,
       renewalFence: 0,
@@ -1958,6 +2228,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       expiryFiber: Option.none(),
       threadsRetryFiber: Option.none(),
       wsWatcherFiber: Option.none(),
+      wsReaderFiber: Option.none(),
       staleRenewalsDiscarded: 0,
       revokedSessions: [],
       wipeErrors: [],
@@ -2334,12 +2605,112 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     );
   });
 
+  const loadOlderThreads = Effect.fn("NativeChatSession.loadOlderThreads")(function* (
+    environmentId: string,
+  ) {
+    const slot = slots.get(environmentId);
+    if (slot === undefined) return;
+    yield* slot.threadsRefreshLock
+      .withPermits(1)(loadOlderSlotThreadsLocked(slot, "none", true))
+      .pipe(Effect.ignore);
+  });
+
+  const searchThreads = Effect.fn("NativeChatSession.searchThreads")(function* (
+    environmentId: string,
+    rawQuery: string,
+  ) {
+    const slot = slots.get(environmentId);
+    if (slot === undefined) return;
+    const trimmed = rawQuery.trim().slice(0, THREAD_SEARCH_MAX_LENGTH);
+    if (trimmed === "") {
+      yield* slot.swapLock.withPermits(1)(
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            slot.search = undefined;
+            yield* syncConnectedState(slot);
+          }),
+        ),
+      );
+      return;
+    }
+    if (trimmed.length < THREAD_SEARCH_MIN_LENGTH) {
+      return;
+    }
+    if (signedOut || Option.isNone(slot.activeCredential) || Option.isNone(slot.activeWs)) {
+      return;
+    }
+    const credential = slot.activeCredential.value;
+    const ws = slot.activeWs.value.ws;
+    const startedSignOutEpoch = globalSignOutEpoch;
+    const startedWipeEpoch = slot.wipeEpoch;
+    const isFenced = () =>
+      signedOut ||
+      globalSignOutEpoch !== startedSignOutEpoch ||
+      slot.wipeEpoch !== startedWipeEpoch ||
+      Option.isNone(slot.activeCredential) ||
+      slot.activeCredential.value !== credential;
+
+    slot.rpcSeq += 1;
+    const requestId = `search-${slot.rpcSeq}`;
+    const encoded = encodeSearchThreadsRpcRequest(requestId, trimmed, {
+      ...(slot.olderSettledBefore === undefined
+        ? {}
+        : { olderSettledBefore: slot.olderSettledBefore }),
+      limit: WS_RPC_PAGE_LIMIT,
+    });
+    if (Option.isNone(encoded)) return;
+
+    const outcome = yield* sendWsRpc(slot, requestId, encoded.value, ws);
+    if (isFenced()) return;
+
+    if (outcome._tag === "Failure" && outcome.authStatus !== undefined) {
+      yield* applyClassification(slot, classifyHttpStatus(outcome.authStatus), true, "none").pipe(
+        Effect.ignore,
+      );
+      return;
+    }
+
+    if (outcome._tag === "Success") {
+      const results = parseSearchThreadsResult(outcome.value, slot.availableThreads);
+      if (Option.isSome(results)) {
+        yield* slot.swapLock.withPermits(1)(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (isFenced()) return;
+              slot.search = { query: trimmed, results: results.value };
+              yield* syncConnectedState(slot);
+            }),
+          ),
+        );
+        return;
+      }
+    }
+
+    yield* slot.swapLock.withPermits(1)(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (isFenced()) return;
+          slot.search = { query: trimmed, results: [], failed: true };
+          yield* syncConnectedState(slot);
+        }),
+      ),
+    );
+  });
+
   const subscribeThread = Effect.fn("NativeChatSession.subscribeThread")(function* (
     environmentId: string,
     threadId: string,
   ) {
     const slot = yield* requireSlot(environmentId);
     slot.activeThreads.add(threadId);
+    // Preserve human title/updatedAt for a thread discovered via search even after clearing search.
+    const fromSearch = slot.search?.results.find((entry) => entry.threadId === threadId);
+    if (
+      fromSearch !== undefined &&
+      !slot.availableThreads.some((entry) => entry.threadId === threadId)
+    ) {
+      slot.availableThreads = mergeThreadEntries([fromSearch], slot.availableThreads);
+    }
     if (Option.isSome(slot.activeWs)) {
       const encoded = encodeThreadSubscribeFrame({ type: "subscribe", threadId });
       if (Option.isSome(encoded)) {
@@ -2354,13 +2725,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           ),
         );
       }
-      const currentState = yield* SubscriptionRef.get(slot.stateRef);
-      if (currentState.phase === "connected") {
-        yield* SubscriptionRef.set(slot.stateRef, {
-          ...currentState,
-          activeThreads: [...slot.activeThreads],
-        });
-      }
+      yield* syncConnectedState(slot);
     }
   });
 
@@ -2479,6 +2844,8 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     silentRePair,
     renewAccessToken,
     refreshThreads,
+    loadOlderThreads,
+    searchThreads,
     subscribeThread,
     sendThreadMessage,
     disconnect,

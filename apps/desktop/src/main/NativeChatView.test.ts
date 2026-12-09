@@ -420,6 +420,8 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
         const subscribed: Array<string> = [];
         const sentMessages: Array<string> = [];
         const disconnected: Array<string> = [];
+        const loadedOlderFor: Array<string> = [];
+        const searchedQueries: Array<string> = [];
         let refreshThreadsCount = 0;
         let pendingWipeFailures = true;
 
@@ -428,6 +430,8 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
           | "listSnapshots"
           | "connect"
           | "refreshThreads"
+          | "loadOlderThreads"
+          | "searchThreads"
           | "subscribeThread"
           | "sendThreadMessage"
           | "disconnect"
@@ -453,6 +457,14 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
           refreshThreads: () =>
             Effect.sync(() => {
               refreshThreadsCount += 1;
+            }),
+          loadOlderThreads: (envId) =>
+            Effect.sync(() => {
+              loadedOlderFor.push(envId);
+            }),
+          searchThreads: (envId, query) =>
+            Effect.sync(() => {
+              searchedQueries.push(`${envId}:${query}`);
             }),
           subscribeThread: (envId, threadId) => {
             if (envId === secrets.rejectedEnvId) {
@@ -637,7 +649,21 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             });
             assert.strictEqual(refreshThreadsCount, 1);
             assert.strictEqual(refreshedListed, listed);
-            for (const badStateArg of [{ refresh: "yes" }, { unknown: true }, "bad"]) {
+            yield* invoke(CHAT_STATE_CHANNEL, authorizedEvent, {
+              loadOlderFor: target.environmentId,
+            });
+            yield* invoke(CHAT_STATE_CHANNEL, authorizedEvent, {
+              search: { environmentId: target.environmentId, query: "plan" },
+            });
+            assert.deepStrictEqual(loadedOlderFor, [target.environmentId]);
+            assert.deepStrictEqual(searchedQueries, [`${target.environmentId}:plan`]);
+            for (const badStateArg of [
+              { refresh: "yes" },
+              { loadOlderFor: "   " },
+              { search: { environmentId: "   ", query: "plan" } },
+              { unknown: true },
+              "bad",
+            ]) {
               const badStateErr = yield* Effect.flip(
                 invoke(CHAT_STATE_CHANNEL, authorizedEvent, badStateArg),
               );
@@ -707,6 +733,66 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               availableThreads: [],
               threadsLoadFailed: true,
             });
+
+            const pagingProjected = sanitizeBridgeSnapshot(
+              {
+                ...pollutedSnapshot,
+                state: {
+                  phase: "connected",
+                  generation: 2,
+                  activeThreads: [],
+                  availableThreads: [
+                    {
+                      threadId: "t-valid-time",
+                      title: "Budget",
+                      updatedAt: "2026-12-09T10:30:00Z",
+                      settledAt: "2026-12-09T10:30:00Z",
+                    },
+                    {
+                      threadId: "t-invalid-time",
+                      title: "Bad time",
+                      updatedAt: "not-a-date",
+                    },
+                  ],
+                  threadsSnapshotTruncated: true,
+                  hasOlderThreads: true,
+                  olderThreadsCount: 15,
+                  olderThreadsLoadFailed: true,
+                  search: {
+                    query: "Budget",
+                    results: [
+                      {
+                        threadId: "t-valid-time",
+                        title: "Budget",
+                        updatedAt: "2026-12-09T10:30:00Z",
+                        leakedSearchSecret: "secret-snippet-must-not-leak",
+                      } as unknown as { threadId: string; title: string; updatedAt: string },
+                    ],
+                  },
+                },
+              },
+              { name: "Pracovní stanice" },
+            );
+            assert.deepStrictEqual(pagingProjected.state, {
+              phase: "connected",
+              activeThreads: [],
+              availableThreads: [
+                { threadId: "t-valid-time", title: "Budget", updatedAt: "2026-12-09T10:30:00Z" },
+                { threadId: "t-invalid-time", title: "Bad time" },
+              ],
+              threadsSnapshotTruncated: true,
+              hasOlderThreads: true,
+              olderThreadsCount: 15,
+              olderThreadsLoadFailed: true,
+              search: {
+                query: "Budget",
+                results: [
+                  { threadId: "t-valid-time", title: "Budget", updatedAt: "2026-12-09T10:30:00Z" },
+                ],
+              },
+            });
+            assert.notInclude(JSON.stringify(pagingProjected), "secret-snippet-must-not-leak");
+            assert.notInclude(JSON.stringify(pagingProjected), "settledAt");
 
             // Unregistering immediately revokes IPC access for that view.
             bridge.unregisterChatView(77);
