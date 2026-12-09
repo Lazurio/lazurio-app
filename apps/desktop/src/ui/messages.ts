@@ -49,14 +49,14 @@ export interface Text {
     // A sign-out the Lazurio account has not ended yet (AppStatus.signOutUnrevoked): the label,
     // and the sentence while the app still tries again or once the sign-in expires on its own.
     readonly signOutUnfinished: string;
-    // A narrow strip shows only the action, so its words are the reason; "?" says what it does.
+    // Below 560 px one button names the reason and opens the bubble with the sentence and action.
     readonly signOutUnfinishedActionNarrow: string;
     readonly signOutUnfinishedRetrying: string;
     readonly signOutUnfinishedExpires: string;
     readonly otherAccountAction: string;
     // The action in the strip, short so that the label fits at 600 px.
     readonly otherAccountActionShort: string;
-    // A narrow strip shows only the action, so it carries the reason too.
+    // Below 560 px the button that names the reason and opens the bubble (signOutUnfinished too).
     readonly otherAccountActionNarrow: string;
     // Closes the notice until the next sign-in of another account.
     readonly otherAccountDismiss: string;

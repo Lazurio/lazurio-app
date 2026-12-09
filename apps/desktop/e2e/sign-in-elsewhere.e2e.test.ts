@@ -220,20 +220,42 @@ const fitsWithReason = async (strip: Page, lang: string) => {
     const fit = await strip.evaluate(() => ({
       height: document.querySelector(".tabs")?.scrollHeight ?? 0,
       label: document.querySelector(".tabs__label")?.getBoundingClientRect().right ?? Infinity,
+      // Below 560 px the reason's button stands in for "?"; above, "?" itself.
       help:
-        document
-          .querySelector('.tabs__label [data-action="status-bubble"]')
-          ?.getBoundingClientRect().right ?? Infinity,
+        (innerWidth < 560
+          ? document.querySelector('.tabs__label [data-action="status-reason"]')
+          : document.querySelector('.tabs__label [data-action="status-bubble"]')
+        )?.getBoundingClientRect().right ?? Infinity,
       tabs: document.querySelector(".tabs__strip")?.clientWidth ?? 0,
       window: innerWidth,
     }));
     const at = `${lang} at ${width} px: ${JSON.stringify(fit)}`;
     assert.isAtMost(fit.height, 40, `the strip, ${at}`);
     assert.isAtMost(fit.label, fit.window, `the label, ${at}`);
-    assert.isAtMost(fit.help, fit.window, `the "?", ${at}`);
+    assert.isAtMost(fit.help, fit.window, `the bubble's button, ${at}`);
     assert.isAtLeast(fit.tabs, 96, `the tabs, ${at}`);
     // At every width the label says why: in a narrow strip its action carries the reason.
     assert.match(await label.innerText(), /account|účet/u, `the reason, ${at}`);
+    if (width === 390) {
+      // The reason's button only opens the bubble, by click or Enter, and Esc closes it: the
+      // account stays signed in, and the bubble holds the sign-out and "Got it".
+      const reason = label.locator('[data-action="status-reason"]');
+      const bubble = strip.locator('[data-bubble-item="network"]');
+      const before = output.join("").length;
+      await reason.click();
+      await bubble.waitFor();
+      assert.strictEqual(await bubble.locator('[data-action="account-sign-in-again"]').count(), 1);
+      assert.strictEqual(await bubble.locator('[data-action="account-notice-dismiss"]').count(), 1);
+      await strip.keyboard.press("Escape");
+      await bubble.waitFor({ state: "detached" });
+      await reason.focus();
+      await strip.keyboard.press("Enter");
+      await bubble.waitFor();
+      await strip.keyboard.press("Escape");
+      await bubble.waitFor({ state: "detached" });
+      assert.notInclude(output.join("").slice(before), "auth: signed out");
+      assert.strictEqual(await label.count(), 1);
+    }
     const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
     if (shots !== undefined && shots !== "") {
       await strip.screenshot({ path: NodePath.join(shots, `other-account-${lang}-${width}.png`) });
@@ -310,8 +332,13 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
     await czechLabel.waitFor();
     assert.match(await czechLabel.innerText(), /Jiný účet|jiný účet/u);
     await fitsWithReason(czech, "cs");
-    // "Got it" in the bubble closes the notice.
-    await czechLabel.locator('[data-action="status-bubble"]').click();
+    // "Got it" in the bubble closes the notice, the bubble opened at 390 px by the reason's button.
+    await app.evaluate(({ BaseWindow }) => {
+      const main = BaseWindow.getAllWindows().find((each) => each.getParentWindow() === null);
+      main?.setSize(390, 800);
+    });
+    await czech.waitForFunction(() => innerWidth < 430);
+    await czechLabel.locator('[data-action="status-reason"]').click();
     await czech.locator('[data-action="account-notice-dismiss"]').click();
     await czechLabel.waitFor({ state: "detached" });
     assert.strictEqual(await czech.locator('[data-network-step="other-account"]').count(), 0);

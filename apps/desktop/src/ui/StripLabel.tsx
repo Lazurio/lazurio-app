@@ -131,12 +131,7 @@ export function StripLabel({
         </button>
       ) : null
     ) : step === "other-account" ? (
-      otherAccountButton(
-        <>
-          <span className="tabs__wide">{text.networkBarSteps.otherAccountActionShort}</span>
-          <span className="tabs__narrow">{text.networkBarSteps.otherAccountActionNarrow}</span>
-        </>,
-      )
+      otherAccountButton(text.networkBarSteps.otherAccountActionShort)
     ) : offersSignIn(step) ? (
       <button
         type="button"
@@ -144,16 +139,7 @@ export function StripLabel({
         data-action="networks-sign-in"
         onClick={network.signIn}
       >
-        {step === "sign-out-unfinished" && !network.failed ? (
-          <>
-            <span className="tabs__wide">{signInLabel(step, network.failed, text, "short")}</span>
-            <span className="tabs__narrow">
-              {text.networkBarSteps.signOutUnfinishedActionNarrow}
-            </span>
-          </>
-        ) : (
-          signInLabel(step, network.failed, text, "short")
-        )}
+        {signInLabel(step, network.failed, text, "short")}
       </button>
     ) : null;
   const status = network.status;
@@ -326,6 +312,9 @@ export function StripLabel({
     }
     if (kind === "network" && step !== undefined) {
       const action = networkAction;
+      // Another account, or a sign-out not finished: a narrow strip names the reason instead.
+      const reasonFirst =
+        !network.signingIn && (step === "other-account" || step === "sign-out-unfinished");
       return (
         <div
           className="tabs__label"
@@ -339,8 +328,26 @@ export function StripLabel({
             <span className="tabs__state-dot" aria-hidden="true" />
             {network.signingIn ? words.signingIn : networkState(step, network.failed, text)}
           </span>
-          {action}
-          {help(text, open, toggle)}
+          {reasonFirst ? <span className="tabs__wide">{action}</span> : action}
+          {reasonFirst ? (
+            // Below 560 px one button names the reason and only opens the bubble, where the
+            // sentence and its action are; it signs no one in or out by itself.
+            <button
+              type="button"
+              className="tabs__action tabs__narrow"
+              data-action="status-reason"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              onClick={toggle}
+            >
+              {step === "other-account"
+                ? text.networkBarSteps.otherAccountActionNarrow
+                : text.networkBarSteps.signOutUnfinishedActionNarrow}
+              {/* A small arrow: the button opens something, it does not act. */}
+              <span aria-hidden="true"> ▾</span>
+            </button>
+          ) : null}
+          <span className={reasonFirst ? "tabs__wide" : undefined}>{help(text, open, toggle)}</span>
         </div>
       );
     }
