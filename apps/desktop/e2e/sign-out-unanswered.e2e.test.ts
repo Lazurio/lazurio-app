@@ -168,7 +168,8 @@ const printed = (line: string, from = 0): Promise<void> =>
 const signInThroughBrowser = async () => {
   const strip = await localPage(app, "view=tabs");
   const from = output.join("").length;
-  void strip.evaluate(() => window.lazurio.signIn());
+  // The page may close before the call answers, as the app quits right after.
+  void strip.evaluate(() => window.lazurio.signIn()).catch(() => undefined);
   await printed("lazurio-app-e2e system-browser ", from);
   const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join("").slice(from))?.[1];
   if (address === undefined) throw new Error("no sign-in address");
