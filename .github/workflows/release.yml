@@ -383,9 +383,20 @@ jobs:
               { echo "codesign shows no CDHash for the app in $dmg"; exit 1; }
             [[ -n "$checked" && "$shipped" == "$checked" ]] ||
               { echo "the app in $dmg is not the checked app"; exit 1; }
+            echo "The app in $dmg is the checked app: $checked"
+            # It carries the release's version, and it starts once copied out of the image, as a
+            # person drags it to Applications (#182). The copy is checked again before it starts.
+            shown="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+              "$mount/Lazurio App.app/Contents/Info.plist")"
+            [[ "$shown" == "$VERSION" ]] ||
+              { echo "the app in $dmg says version $shown, not $VERSION"; exit 1; }
+            copy="$(mktemp -d)"
+            ditto "$mount/Lazurio App.app" "$copy/Lazurio App.app"
             hdiutil detach "$mount"
             trap - EXIT
-            echo "The app in $dmg is the checked app: $checked"
+            trial/launch-check-macos.sh "$copy/Lazurio App.app"
+            rm -rf "$copy"
+            echo "The app in $dmg is version $VERSION and starts"
           elif [[ "$SIGNED_WINDOWS" == "true" ]]; then
             powershell -NoProfile -Command '
               $s = Get-AuthenticodeSignature "release/Lazurio-App-Setup-$env:VERSION.exe"
