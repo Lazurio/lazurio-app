@@ -1452,14 +1452,14 @@ describe("NativeChatSession", () => {
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
 
-  it("does not alter Alpha startup or AuthClient sign-in scopes without a feature flag", () => {
+  it("does not alter Alpha startup or enable nativeChatEnabled in main.ts without a feature flag", () => {
     const mainSource = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "main.ts"), "utf8");
     const authSource = NodeFS.readFileSync(
       NodePath.join(import.meta.dirname, "AuthClient.ts"),
       "utf8",
     );
     assert.notInclude(mainSource, "NativeChatSession");
+    assert.notInclude(mainSource, "nativeChatEnabled");
     assert.notInclude(authSource, "NativeChatSession");
-    assert.notInclude(authSource, "lazurio-native-chat-pairing");
   });
 });

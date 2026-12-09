@@ -14,6 +14,7 @@ import {
   type AuthClientShape,
   type AuthState,
   type DirectoryNetwork,
+  NativeChatPairingAuthError,
   NetworkDirectoryError,
 } from "./AuthClient.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
@@ -93,6 +94,9 @@ const fakeAuth = (
     let reads = 0;
     const auth: AuthClientShape = {
       state: SubscriptionRef.get(state),
+      sessionId: SubscriptionRef.get(state).pipe(
+        Effect.map((now) => (now === "signedIn" ? Option.some("test-session") : Option.none())),
+      ),
       changes: SubscriptionRef.changes(state),
       signIn: SubscriptionRef.set(state, "signedIn"),
       signOut: SubscriptionRef.set(state, "signedOut"),
@@ -102,6 +106,9 @@ const fakeAuth = (
         reads += 1;
         return answer();
       }),
+      nativeChatPairingToken: Effect.fail(
+        new NativeChatPairingAuthError({ reason: "scope-not-granted" }),
+      ),
     };
     return { auth, reads: () => reads, signOut: SubscriptionRef.set(state, "signedOut") };
   });
