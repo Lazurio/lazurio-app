@@ -930,7 +930,7 @@ const cs: Text = {
       agentText: "Agent z Prostředí {label} ovládá tento počítač.",
       networkTitle: "Sítě Organizací",
       networkSignIn:
-        "Aplikace ještě není přihlášená k vašemu účtu Lazurio, a proto nezná sítě vašich Organizací. Je to jiné přihlášení než to na stránce Lazuria. Po přihlášení aplikace sítě najde.",
+        "Aplikace ještě není přihlášená k vašemu účtu Lazurio, a proto nezná sítě vašich Organizací. Na stránce Lazuria jste přihlášeni zvlášť. Po přihlášení aplikace sítě najde.",
       whatToDo: "Co dělat",
       updateTitle: "Aktualizace",
       updateAdministrator:
@@ -1448,7 +1448,7 @@ const en: Text = {
       agentText: "An agent from the Environment {label} is controlling this computer.",
       networkTitle: "Organizations' networks",
       networkSignIn:
-        "The app is not signed in to your Lazurio account yet, so it does not know your Organizations' networks. This sign-in is separate from the one on Lazurio's page. Once the app signs in, it finds the networks.",
+        "The app is not signed in to your Lazurio account yet, so it does not know your Organizations' networks. On Lazurio's page you sign in separately. Once the app signs in, it finds the networks.",
       whatToDo: "What to do",
       updateTitle: "Update",
       updateAdministrator:
