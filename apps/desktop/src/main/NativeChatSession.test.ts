@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 import { NodeFileSystem, NodePath as EffectNodePath } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -543,6 +544,98 @@ describe("NativeChatSession", () => {
           assert.isTrue(Option.isSome(yield* Fiber.join(recoveredFiber)));
           const recovered = yield* manager.snapshot(TARGET.environmentId);
           assert.strictEqual(recovered.state.phase, "connected");
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect(
+    "meets the 0252 <= 300s fail-closed revocation SLA on TestClock (revocation -> credentials wiped -> WS closed)",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const SLA_CEILING_MS = 300_000;
+          const harness = yield* makeHarness();
+          // Mirror the 240s lease window used by native chat pairing.
+          harness.state.accessTokenTtlMs = 240_000;
+          const manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore: makeMemoryKeystore(),
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+          yield* manager.connect(TARGET);
+          const stateChanges = yield* manager.changes(TARGET.environmentId);
+
+          // Case A: Quiet revocation with no WS push (server returns 403 on scheduled renewal).
+          const wsQuiet = harness.sockets[harness.sockets.length - 1];
+          const keyQuiet = harness.keysSeen[harness.keysSeen.length - 1];
+          if (wsQuiet === undefined) {
+            throw new Error("expected active websocket handle");
+          }
+          harness.state.pairStatus = 403;
+          const quietRevokedAtMs = yield* Clock.currentTimeMillis;
+          const quietRefusedFiber = yield* stateChanges.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "refused"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          const renewWaitMs = 180_000;
+          harness.state.nowMs += renewWaitMs;
+          yield* TestClock.adjust(Duration.millis(renewWaitMs));
+          const quietRefused = yield* Fiber.join(quietRefusedFiber);
+          const quietWipedAtMs = yield* Clock.currentTimeMillis;
+          const quietElapsedMs = quietWipedAtMs - quietRevokedAtMs;
+
+          assert.isTrue(Option.isSome(quietRefused));
+          assert.isAtMost(quietElapsedMs, SLA_CEILING_MS);
+          assert.strictEqual(quietElapsedMs, renewWaitMs);
+          assert.isTrue(keyQuiet?.isDestroyed() ?? false);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          const quietClose = yield* wsQuiet.ws.awaitClose;
+          assert.strictEqual(quietClose.code, 1000);
+          const sendAfterQuietWipe = yield* Effect.flip(
+            manager.sendThreadMessage(TARGET.environmentId, "thread-1", "blocked"),
+          );
+          assert.strictEqual(sendAfterQuietWipe.reason, "not-connected");
+          const pairCountAfterQuietWipe = harness.state.pairCount;
+          yield* TestClock.adjust(Duration.millis(SLA_CEILING_MS));
+          assert.strictEqual(harness.state.pairCount, pairCountAfterQuietWipe);
+
+          // Case B: Active WS 4409 conflict close -> immediate 0ms fail-closed wipe and closure.
+          harness.state.pairStatus = 200;
+          yield* manager.connect(TARGET);
+          const wsConflict = harness.sockets[harness.sockets.length - 1];
+          const keyConflict = harness.keysSeen[harness.keysSeen.length - 1];
+          if (wsConflict === undefined) {
+            throw new Error("expected conflict websocket handle");
+          }
+          const conflictRevokedAtMs = yield* Clock.currentTimeMillis;
+          const conflictRefusedFiber = yield* stateChanges.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "refused"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* wsConflict.serverClose(4409, "session conflict");
+          const conflictRefused = yield* Fiber.join(conflictRefusedFiber);
+          const conflictWipedAtMs = yield* Clock.currentTimeMillis;
+
+          assert.isTrue(Option.isSome(conflictRefused));
+          if (Option.isSome(conflictRefused) && conflictRefused.value.phase === "refused") {
+            assert.strictEqual(conflictRefused.value.reason, "conflict");
+            assert.strictEqual(conflictRefused.value.status, 409);
+          }
+          assert.isAtMost(conflictWipedAtMs - conflictRevokedAtMs, SLA_CEILING_MS);
+          assert.strictEqual(conflictWipedAtMs - conflictRevokedAtMs, 0);
+          assert.isTrue(keyConflict?.isDestroyed() ?? false);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          const wsSendErr = yield* Effect.flip(wsConflict.ws.send("ping"));
+          assert.strictEqual(wsSendErr.reason, "websocket-closed");
+          const pairCountAfterConflict = harness.state.pairCount;
+          yield* TestClock.adjust(Duration.millis(SLA_CEILING_MS));
+          assert.strictEqual(harness.state.pairCount, pairCountAfterConflict);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
