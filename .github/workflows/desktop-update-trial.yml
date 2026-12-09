@@ -6,6 +6,7 @@ name: Desktop update trial
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - apps/desktop/**
       - helpers/**
@@ -29,6 +30,8 @@ concurrency:
 
 jobs:
   windows:
+    # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2025
     env:
       # Unsigned until the signing identities exist; electron-builder must not pick a random one.
@@ -93,6 +96,8 @@ jobs:
             -ExpectedVersion 0.0.2
 
   linux:
+    # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,6 +149,8 @@ jobs:
   # The Mac gets a trial build of N only: without a Developer ID, Squirrel.Mac never installs an
   # update (docs/adr/0005, point 7), so a person installs and starts it by hand.
   macos:
+    # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-15
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
