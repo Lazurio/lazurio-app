@@ -3,28 +3,41 @@ import * as Option from "effect/Option";
 
 // The app's restarts wait while a sign-out runs: a restart that a changed network list, a setting
 // or macOS's permissions asked for would quit the app before the sign-out stopped Agent Desktop's
-// channels and revoked its token at Lazurio Auth. Held requests run once the sign-out ended, and
-// only the first of them, so its arguments stay: one restart for all; none once the app quits.
+// channels and revoked its token at Lazurio Auth. Held requests become one restart once the
+// sign-out ended, with every argument any of them asked for. Once the app quits, none runs.
+
+type Restart = (args: ReadonlyArray<string>) => Effect.Effect<void>;
 
 export interface RestartGate {
-  // A restart now, or once nothing holds the gate.
-  readonly request: (restart: Effect.Effect<void>) => Effect.Effect<void>;
+  // A restart with these arguments now, or once nothing holds the gate.
+  readonly request: (args: ReadonlyArray<string>, restart: Restart) => Effect.Effect<void>;
   // Holds every restart until release; holds nest.
   readonly hold: Effect.Effect<void>;
   // Ends one hold, and runs the restart asked for meanwhile once none is left.
   readonly release: Effect.Effect<void>;
-  // Forgets a restart that waits: the person quit, so nothing starts again.
-  readonly drop: Effect.Effect<void>;
+  // The app quits: no restart runs any more, one that waits included. Called from Electron's events.
+  readonly quit: () => void;
 }
 
 export const make = (): RestartGate => {
   let holds = 0;
-  let waiting: Option.Option<Effect.Effect<void>> = Option.none();
+  let quitting = false;
+  let waiting: Option.Option<{ readonly args: ReadonlyArray<string>; readonly restart: Restart }> =
+    Option.none();
   return {
-    request: (restart) =>
+    request: (args, restart) =>
       Effect.suspend(() => {
-        if (holds === 0) return restart;
-        if (Option.isNone(waiting)) waiting = Option.some(restart);
+        if (quitting) return Effect.void;
+        if (holds === 0) return restart(args);
+        waiting = Option.some(
+          Option.match(waiting, {
+            onNone: () => ({ args, restart }),
+            onSome: (held) => ({
+              args: [...held.args, ...args.filter((arg) => !held.args.includes(arg))],
+              restart: held.restart,
+            }),
+          }),
+        );
         return Effect.logInfo("a restart waits for the sign-out to end");
       }),
     hold: Effect.sync(() => {
@@ -32,13 +45,14 @@ export const make = (): RestartGate => {
     }),
     release: Effect.suspend(() => {
       holds = Math.max(0, holds - 1);
-      if (holds > 0 || Option.isNone(waiting)) return Effect.void;
-      const restart = waiting.value;
+      if (holds > 0 || quitting || Option.isNone(waiting)) return Effect.void;
+      const { args, restart } = waiting.value;
       waiting = Option.none();
-      return restart;
+      return restart(args);
     }),
-    drop: Effect.sync(() => {
+    quit: () => {
+      quitting = true;
       waiting = Option.none();
-    }),
+    },
   };
 };

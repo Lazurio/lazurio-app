@@ -4,8 +4,11 @@ import * as Effect from "effect/Effect";
 import { make } from "./RestartGate.ts";
 
 const recording = () => {
-  const ran: Array<string> = [];
-  return { ran, restart: (name: string) => Effect.sync(() => void ran.push(name)) };
+  const ran: Array<ReadonlyArray<string>> = [];
+  return {
+    ran,
+    restart: (args: ReadonlyArray<string>) => Effect.sync(() => void ran.push(args)),
+  };
 };
 
 describe("RestartGate", () => {
@@ -13,37 +16,49 @@ describe("RestartGate", () => {
     Effect.gen(function* () {
       const gate = make();
       const { ran, restart } = recording();
-      yield* gate.request(restart("directory"));
-      assert.deepStrictEqual(ran, ["directory"]);
+      yield* gate.request(["--directory"], restart);
+      assert.deepStrictEqual(ran, [["--directory"]]);
     }),
   );
 
-  it.effect("holds a restart during a sign-out and runs only the first one after it", () =>
+  it.effect("holds restarts during a sign-out and runs one after it, with every argument", () =>
     Effect.gen(function* () {
       const gate = make();
       const { ran, restart } = recording();
       yield* gate.hold;
-      // macOS's permissions asked for a restart that shows Agent Desktop, then the sign-out's own:
-      // the first keeps its arguments.
-      yield* gate.request(restart("permissions"));
-      yield* gate.request(restart("sign-out"));
+      // macOS's permissions asked for a restart that shows Agent Desktop, then the sign-out's own.
+      yield* gate.request(["app", "--show-agent-desktop"], restart);
+      yield* gate.request(["app"], restart);
       assert.deepStrictEqual(ran, []);
       yield* gate.release;
-      assert.deepStrictEqual(ran, ["permissions"]);
+      assert.deepStrictEqual(ran, [["app", "--show-agent-desktop"]]);
       // Nothing waits any more.
       yield* gate.release;
-      assert.deepStrictEqual(ran, ["permissions"]);
+      assert.lengthOf(ran, 1);
     }),
   );
 
-  it.effect("starts nothing again once the person quit during the sign-out", () =>
+  it.effect("keeps the window's argument when it comes after another restart", () =>
     Effect.gen(function* () {
       const gate = make();
       const { ran, restart } = recording();
       yield* gate.hold;
-      yield* gate.request(restart("directory"));
-      yield* gate.drop;
+      yield* gate.request(["app"], restart);
+      yield* gate.request(["app", "--show-agent-desktop"], restart);
       yield* gate.release;
+      assert.deepStrictEqual(ran, [["app", "--show-agent-desktop"]]);
+    }),
+  );
+
+  it.effect("starts nothing again once the app quits, during a sign-out or after it", () =>
+    Effect.gen(function* () {
+      const gate = make();
+      const { ran, restart } = recording();
+      yield* gate.hold;
+      yield* gate.request(["app"], restart);
+      gate.quit();
+      yield* gate.release;
+      yield* gate.request(["app"], restart);
       assert.deepStrictEqual(ran, []);
     }),
   );
@@ -54,11 +69,11 @@ describe("RestartGate", () => {
       const { ran, restart } = recording();
       yield* gate.hold;
       yield* gate.hold;
-      yield* gate.request(restart("setting"));
+      yield* gate.request(["app"], restart);
       yield* gate.release;
       assert.deepStrictEqual(ran, []);
       yield* gate.release;
-      assert.deepStrictEqual(ran, ["setting"]);
+      assert.deepStrictEqual(ran, [["app"]]);
     }),
   );
 });

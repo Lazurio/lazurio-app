@@ -1,8 +1,8 @@
 // End-to-end: a restart that waits while a sign-out runs (RestartGate). An agent holds the computer,
 // so the restart for the person's new network list waits; the sign-out then stops the agent while
 // Lazurio Auth has not answered the revocation yet. The waiting restart may not quit the app before
-// the sign-out ended: it runs once, after the revocation's result. The fake Device helper's agent
-// takes the computer from a file the test writes, and stops on Stop.
+// the sign-out ended: it runs once, after the revocation's result, and never once the person quit.
+// The fake Device helper's agent takes the computer from a file the test writes, and stops on Stop.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test tells the fake helper through a file.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
@@ -28,8 +28,8 @@ let child: ReturnType<ElectronApplication["process"]>;
 const output: Array<string> = [];
 let signIns = 0;
 const revocations: Array<string> = [];
-const revocationAsked = Promise.withResolvers<void>();
-const revocationAnswer = Promise.withResolvers<void>();
+let revocationAsked = Promise.withResolvers<void>();
+let revocationAnswer = Promise.withResolvers<void>();
 
 const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const nonces = new Map<string, string>();
@@ -141,18 +141,8 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
   }
 };
 
-beforeAll(async () => {
-  auth = NodeHttp.createServer((request, response) => {
-    serveAuth(request, response).catch(() => {
-      response.writeHead(500);
-      response.end();
-    });
-  });
-  await new Promise<void>((resolve) => auth.listen(0, "127.0.0.1", resolve));
-  const address = auth.address();
-  if (address === null || typeof address === "string") throw new Error("no port");
-  issuer = `http://127.0.0.1:${address.port}/realms/workspace`;
-  userData = temporaryUserData();
+const launch = async () => {
+  output.length = 0;
   app = await _electron.launch({
     args: [NodePath.resolve(import.meta.dirname, "..")],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
@@ -177,6 +167,21 @@ beforeAll(async () => {
   child = app.process();
   child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
   await localPage(app, "view=tabs");
+};
+
+beforeAll(async () => {
+  auth = NodeHttp.createServer((request, response) => {
+    serveAuth(request, response).catch(() => {
+      response.writeHead(500);
+      response.end();
+    });
+  });
+  await new Promise<void>((resolve) => auth.listen(0, "127.0.0.1", resolve));
+  const address = auth.address();
+  if (address === null || typeof address === "string") throw new Error("no port");
+  issuer = `http://127.0.0.1:${address.port}/realms/workspace`;
+  userData = temporaryUserData();
+  await launch();
 });
 
 afterAll(async () => {
@@ -200,31 +205,38 @@ const printed = (line: string, from = 0): Promise<void> =>
   });
 const count = (line: string) => output.join("").split(line).length - 1;
 
+// An agent works, a sign-in brings a new list whose restart waits for it, then the sign-out stops
+// the agent while Lazurio Auth holds the revocation: the list's restart waits for the sign-out.
+const signOutWhileARestartWaits = async () => {
+  const strip = await localPage(app, "view=tabs");
+  // An agent takes the computer.
+  const file = NodePath.join(userData, "agent");
+  NodeFS.writeFileSync(`${file}.new`, "https://launchpad.bob.e2e.lazurio.io|Bob");
+  NodeFS.renameSync(`${file}.new`, file);
+  await strip.locator('[data-strip-label="agent"]').waitFor();
+  // The sign-in brings a new list, whose restart waits for the agent.
+  const from = output.join("").length;
+  void strip.evaluate(() => window.lazurio.signIn());
+  await printed("lazurio-app-e2e system-browser ", from);
+  const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join("").slice(from))?.[1];
+  if (address === undefined) throw new Error("no sign-in address");
+  // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
+  await fetch(address);
+  await printed("network directory saved", from);
+  assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
+  // The sign-out: Lazurio Auth holds its answer to the revocation, and the agent stops meanwhile.
+  const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
+  await revocationAsked.promise;
+  await strip.evaluate(() => window.lazurio.device.stop()).catch(() => undefined);
+  await printed("a restart waits for the sign-out to end", from);
+  assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
+  return { from, ended };
+};
+
 describe("Lazurio App GEN4's restarts during a sign-out", () => {
   it("holds the new list's restart until the sign-out's revocation answered, then restarts once", async () => {
-    const strip = await localPage(app, "view=tabs");
-    // An agent takes the computer.
-    const file = NodePath.join(userData, "agent");
-    NodeFS.writeFileSync(`${file}.new`, "https://launchpad.bob.e2e.lazurio.io|Bob");
-    NodeFS.renameSync(`${file}.new`, file);
-    await strip.locator('[data-strip-label="agent"]').waitFor();
-    // The sign-in brings a new list, whose restart waits for the agent.
-    const from = output.join("").length;
-    void strip.evaluate(() => window.lazurio.signIn());
-    await printed("lazurio-app-e2e system-browser ", from);
-    const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join("").slice(from))?.[1];
-    if (address === undefined) throw new Error("no sign-in address");
-    // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
-    await fetch(address);
-    await printed("network directory saved", from);
-    assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
-    // The sign-out: Lazurio Auth holds its answer to the revocation, and the agent stops meanwhile.
-    const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-    void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
-    await revocationAsked.promise;
-    await strip.evaluate(() => window.lazurio.device.stop()).catch(() => undefined);
-    await printed("a restart waits for the sign-out to end", from);
-    assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
+    const { from, ended } = await signOutWhileARestartWaits();
     revocationAnswer.resolve();
     await printed("lazurio-app-e2e restart app", from);
     await ended;
@@ -236,5 +248,19 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
     );
     assert.strictEqual(count("lazurio-app-e2e restart app"), 1);
     assert.lengthOf(revocations, 1);
+  });
+
+  it("starts nothing again when the person quits during the sign-out", async () => {
+    await launch();
+    revocationAsked = Promise.withResolvers<void>();
+    revocationAnswer = Promise.withResolvers<void>();
+    const { from, ended } = await signOutWhileARestartWaits();
+    // Quit, and Lazurio Auth answers the revocation while the app ends.
+    const closing = app.close();
+    revocationAnswer.resolve();
+    await closing;
+    await ended;
+    assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
+    assert.lengthOf(revocations, 2);
   });
 });

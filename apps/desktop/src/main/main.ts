@@ -287,8 +287,8 @@ const testHooks = Effect.gen(function* () {
     helperStarted,
     nativeChatEnvironments,
     // The real quit of a restart, without the new process a test cannot follow.
-    restartApp: (_args: ReadonlyArray<string>) =>
-      restartGate.request(
+    restartApp: (args: ReadonlyArray<string>) =>
+      restartGate.request(args, () =>
         Effect.sync(() => {
           process.stdout.write("lazurio-app-e2e restart app\n");
           Electron.app.quit();
@@ -486,11 +486,11 @@ let restartRequested = false;
 // Every restart waits while a sign-out runs (RestartGate).
 const restartGate = RestartGate.make();
 const restartOnce = (args: ReadonlyArray<string>) =>
-  restartGate.request(
+  restartGate.request(args, (merged) =>
     Effect.sync(() => {
       if (restartRequested) return;
       restartRequested = true;
-      Electron.app.relaunch({ args: [...args] });
+      Electron.app.relaunch({ args: [...merged] });
       Electron.app.quit();
     }),
   );
@@ -1003,12 +1003,8 @@ const program = Effect.gen(function* () {
     Effect.ensuring(
       Effect.suspend(() => {
         signingOut = false;
-        // The sign-out's own restart, then every restart asked for meanwhile: one for all. A quit
-        // meanwhile starts nothing again.
-        return restartWithoutNetworks.pipe(
-          Effect.andThen(Effect.suspend(() => (quitting ? restartGate.drop : Effect.void))),
-          Effect.andThen(restartGate.release),
-        );
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all.
+        return restartWithoutNetworks.pipe(Effect.andThen(restartGate.release));
       }),
     ),
   );
@@ -1055,6 +1051,7 @@ const program = Effect.gen(function* () {
     Effect.sync(() => {
       const forUpdate = () => {
         quitting = true;
+        restartGate.quit();
       };
       Electron.autoUpdater.on("before-quit-for-update", forUpdate);
       return forUpdate;
@@ -1438,6 +1435,8 @@ const program = Effect.gen(function* () {
     Effect.sync(() => {
       const beforeQuit = (event: Electron.Event) => {
         quitting = true;
+        // Quit means quit: no restart that waits or comes later starts the app again.
+        restartGate.quit();
         event.preventDefault();
         const step = Lifecycle.beforeQuitStep(
           Updates.quitDecision(
@@ -1736,6 +1735,7 @@ const program = Effect.gen(function* () {
   // A downloaded update installs when the app ends, or the install a quit started finishes first.
   // The switches stop before anything else ends, with no notice.
   quitting = true;
+  restartGate.quit();
   yield* switches.appEnds;
   yield* updates.installOnQuit;
 });
