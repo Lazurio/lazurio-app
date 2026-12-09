@@ -251,6 +251,8 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     revocationAnswer.resolve();
     await strip.evaluate(() => window.lazurio.signOut());
     await strip.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
+    // The label follows the account's change at once; the removal comes right after it.
+    await printed("networks' list and states are gone", from);
     assert.isFalse(networksLeft());
     assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
   });
