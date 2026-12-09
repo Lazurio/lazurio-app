@@ -1463,6 +1463,31 @@ const revocationsOf = (sessionPath: string) =>
   `${sessionPath.slice(0, -"session.sealed".length)}revocations.sealed`;
 
 describe("AuthClient sign-out and its revocation", () => {
+  it.effect(
+    "waits 5 s for Lazurio Auth's answer to the revocation unless a test says otherwise",
+    () =>
+      withHarness(({ fake, opened, logs, client }) =>
+        Effect.gen(function* () {
+          const auth = yield* client();
+          yield* signInThroughBrowser(auth, opened);
+          const asked = yield* Deferred.make<void>();
+          fake.settings.onRevoke = () => Deferred.doneUnsafe(asked, Effect.void);
+          fake.settings.revokeGate = new Promise<void>(() => {});
+          const signingOut = yield* Effect.forkChild(auth.signOut);
+          yield* Deferred.await(asked);
+          yield* TestClock.adjust(Duration.millis(4_900));
+          assert.isFalse(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
+          yield* TestClock.adjust(Duration.millis(200));
+          yield* Fiber.join(signingOut);
+          assert.isTrue(
+            logs.some(
+              (line) => line.includes("not revoked at Lazurio Auth") && line.includes("no answer"),
+            ),
+          );
+        }),
+      ),
+  );
+
   it.effect("ends the session at once while a refresh waits for Lazurio Auth", () =>
     withHarness(({ fake, opened, sessionPath, client }) =>
       Effect.gen(function* () {
