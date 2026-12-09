@@ -270,6 +270,8 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
       }));
       assert.isAtMost(fit.height, 40, `the strip at ${width} px`);
       assert.isAtMost(fit.label, fit.window, `the label at ${width} px`);
+      // At every width the label says why: in a narrow strip its action carries the reason.
+      assert.match(await label.innerText(), /account|účet/u, `the reason at ${width} px`);
       const shots = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
       if (shots !== undefined && shots !== "") {
         await strip.screenshot({ path: NodePath.join(shots, `other-account-${width}.png`) });

@@ -47,8 +47,10 @@ export interface Text {
     // Another account than the last one signed in (AuthClient.otherAccount), and what to do.
     readonly otherAccount: string;
     readonly otherAccountAction: string;
-    // The action in a narrow strip, where it stands for the state.
+    // The action in the strip, short so that the label fits at 600 px.
     readonly otherAccountActionShort: string;
+    // A narrow strip shows only the action, so it carries the reason too.
+    readonly otherAccountActionNarrow: string;
     readonly otherAccountHelp: string;
     readonly copy: string;
     readonly copied: string;
@@ -565,6 +567,7 @@ const cs: Text = {
     otherAccount: "Přihlášen jiný účet než minule",
     otherAccountAction: "Odhlásit a zkusit znovu",
     otherAccountActionShort: "Odhlásit",
+    otherAccountActionNarrow: "Jiný účet: odhlásit",
     otherAccountHelp:
       "Přihlášený účet: {name}. Když to není ten, kterým jste se chtěli přihlásit, odhlaste se a přihlaste se znovu.",
     copy: "Kopírovat adresu",
@@ -1068,6 +1071,7 @@ const en: Text = {
     otherAccount: "A different account than last time",
     otherAccountAction: "Sign out and try again",
     otherAccountActionShort: "Sign out",
+    otherAccountActionNarrow: "Other account: sign out",
     otherAccountHelp:
       "Signed-in account: {name}. If it is not the one you meant to sign in with, sign out and sign in again.",
     copy: "Copy address",

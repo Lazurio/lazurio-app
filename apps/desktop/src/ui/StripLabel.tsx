@@ -101,7 +101,7 @@ export function StripLabel({
   const step = network.step;
   // Another account than last time: sign out and sign in again. The strip says it short, the
   // bubble in full.
-  const otherAccountButton = (words: string) => (
+  const otherAccountButton = (words: ReactNode) => (
     <button
       type="button"
       className="tabs__action tabs__action--primary"
@@ -129,7 +129,12 @@ export function StripLabel({
         </button>
       ) : null
     ) : step === "other-account" ? (
-      otherAccountButton(text.networkBarSteps.otherAccountActionShort)
+      otherAccountButton(
+        <>
+          <span className="tabs__wide">{text.networkBarSteps.otherAccountActionShort}</span>
+          <span className="tabs__narrow">{text.networkBarSteps.otherAccountActionNarrow}</span>
+        </>,
+      )
     ) : offersSignIn(step) ? (
       <button
         type="button"
