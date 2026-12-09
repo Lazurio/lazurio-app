@@ -1,0 +1,1041 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Verifies RFC 6455 accept keys and DPoP ES256 proofs in tests.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Static boundary assertions on source files.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Runs a real local HTTP CONNECT proxy in tests.
+import * as NodeHttp from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Runs a real local TLS + WebSocket upstream server in tests.
+import * as NodeHttps from "node:https";
+import * as NodeNet from "node:net";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Paths for static boundary checks.
+import * as NodePath from "node:path";
+
+import { create } from "@bufbuild/protobuf";
+import { ProxyEndpointSchema, type ProxyEndpoint } from "@lazurio/app-contracts/tailnet/v1";
+import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { selfSigned } from "../../e2e/certificate.ts";
+import {
+  ACCESS_TOKEN_TYPE,
+  BOOTSTRAP_TOKEN_TYPE,
+  CLIENT_REVOKE_PATH,
+  EnvironmentChatTargetSchema,
+  generateDpopKeyPair,
+  importDpopKeyPair,
+  makeTransport,
+  MAX_CHAT_SESSION_TTL_MS,
+  NativeChatTransport,
+  NativeChatTransportError,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  PAIRING_PATH,
+  PersistedDpopJwkSchema,
+  redactUrl,
+  TOKEN_EXCHANGE_GRANT_TYPE,
+  TOKEN_EXCHANGE_PATH,
+  validateEnvironmentTarget,
+  WS_PATH,
+  WS_TICKET_RPC_PATH,
+  type ClientExchangeMetadata,
+  type DpopAccessGrant,
+  type DpopKeyPair,
+  type EnvironmentChatTarget,
+  type NativeChatWebSocket,
+  type NativeChatWebSocketClose,
+  type PairingCredential,
+  type WebSocketTicket,
+} from "./NativeChatTransport.ts";
+import { proxyForHost, type TailnetConfig } from "./Tailnet.ts";
+
+const isTransportError = Schema.is(NativeChatTransportError);
+const decodeTarget = Schema.decodeUnknownOption(EnvironmentChatTargetSchema);
+const decodePersistedJwk = Schema.decodeUnknownOption(PersistedDpopJwkSchema);
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+// Unresolvable hostname: OS DNS cannot resolve this; only the helper CONNECT proxy routes it.
+const CHAT_HOST = "t3code.env-01.example.lazurio.io";
+const TARGET: EnvironmentChatTarget = {
+  environmentId: "env-01",
+  chatOrigin: `https://${CHAT_HOST}`,
+};
+
+const TAILNETS: ReadonlyArray<TailnetConfig> = [
+  {
+    tailnet: "example-org",
+    controlUrl: "https://headscale.example.lazurio.io",
+    hostname: "lazurio-app-test",
+    domains: ["example.lazurio.io"],
+  },
+];
+
+const FIXED_NOW_MS = 1_760_000_000_000;
+const isoUtc = (epochMs: number): string => DateTime.formatIso(DateTime.makeUnsafe(epochMs));
+
+const readBody = (request: NodeHttp.IncomingMessage): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const chunks: Array<Buffer> = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    request.on("error", reject);
+  });
+
+// Minimal RFC 6455 unmasked server frame encoder for the local TLS WebSocket test server.
+const encodeServerFrame = (
+  opcode: number,
+  payload: Uint8Array,
+  options: { readonly fin?: boolean; readonly masked?: boolean } = {},
+): Buffer => {
+  const finBit = options.fin === false ? 0x00 : 0x80;
+  const maskBit = options.masked === true ? 0x80 : 0x00;
+  const length = payload.length;
+  let headerLength = 2;
+  if (length >= 126 && length <= 0xffff) headerLength += 2;
+  else if (length > 0xffff) headerLength += 8;
+  const maskLen = options.masked === true ? 4 : 0;
+  const frame = Buffer.alloc(headerLength + maskLen + length);
+  frame[0] = finBit | (opcode & 0x0f);
+  if (length < 126) {
+    frame[1] = maskBit | length;
+  } else if (length <= 0xffff) {
+    frame[1] = maskBit | 126;
+    frame.writeUInt16BE(length, 2);
+  } else {
+    frame[1] = maskBit | 127;
+    frame.writeBigUInt64BE(BigInt(length), 2);
+  }
+  frame.set(payload, headerLength + maskLen);
+  return frame;
+};
+
+interface RecordedRequest {
+  readonly method: string;
+  readonly host: string | undefined;
+  readonly url: string;
+  readonly authorization: string | undefined;
+  readonly contentType: string | undefined;
+  readonly dpop: string | undefined;
+  readonly cookie: string | undefined;
+  readonly origin: string | undefined;
+  readonly body: string;
+}
+
+interface RecordedCloseFrame {
+  readonly payloadLength: number;
+  readonly code: number | undefined;
+  readonly reason: string;
+}
+
+interface UpstreamHarness {
+  readonly port: number;
+  readonly ca: string;
+  readonly requests: Array<RecordedRequest>;
+  readonly wsUpgradeUrls: Array<string>;
+  readonly wsReceivedMessages: Array<string>;
+  readonly wsClientCloseFrames: Queue.Queue<RecordedCloseFrame>;
+  readonly settings: {
+    redirectPath: string | undefined;
+    statusByPath: Record<string, number>;
+    overridePairingSessionTtlMs: number | undefined;
+    overrideTokenType: "DPoP" | "Bearer";
+    expectedOrchestrationProtocol: string;
+    wsTicketValue: string;
+    wsMode:
+      | "echo"
+      | "fragmented"
+      | "masked-frame"
+      | "oversized-fragment"
+      | "orphan-continuation"
+      | "empty-close"
+      | "peer-close-4403";
+  };
+}
+
+// Local TLS HTTPS + RFC 6455 WebSocket server presenting a certificate for the given SAN names.
+const startUpstreamTlsServer = (sanNames: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const wsClientCloseFrames = yield* Queue.unbounded<RecordedCloseFrame>();
+    return yield* Effect.acquireRelease(
+      Effect.callback<{ readonly server: NodeHttps.Server; readonly harness: UpstreamHarness }>(
+        (resume) => {
+          const certificate = selfSigned(sanNames);
+          const requests: Array<RecordedRequest> = [];
+          const wsUpgradeUrls: Array<string> = [];
+          const wsReceivedMessages: Array<string> = [];
+          const sockets = new Set<NodeNet.Socket>();
+          const settings: UpstreamHarness["settings"] = {
+            redirectPath: undefined,
+            statusByPath: {},
+            overridePairingSessionTtlMs: undefined,
+            overrideTokenType: "DPoP",
+            expectedOrchestrationProtocol: ORCHESTRATION_PROTOCOL_VERSION,
+            wsTicketValue: "ws-ticket-secret-value-998877",
+            wsMode: "echo",
+          };
+
+          const server = NodeHttps.createServer(
+            { key: certificate.key, cert: certificate.cert },
+            (request, response) => {
+              void readBody(request).then((body) => {
+                const rawUrl = request.url ?? "/";
+                const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+                requests.push({
+                  method: request.method ?? "",
+                  host: request.headers.host,
+                  url: rawUrl,
+                  authorization: request.headers.authorization,
+                  contentType: request.headers["content-type"],
+                  dpop: typeof request.headers.dpop === "string" ? request.headers.dpop : undefined,
+                  cookie: request.headers.cookie,
+                  origin: request.headers.origin,
+                  body,
+                });
+
+                if (settings.redirectPath === pathOnly) {
+                  response.writeHead(302, {
+                    location: `https://${CHAT_HOST}/redirected`,
+                    "set-cookie": "session=should-never-persist; HttpOnly",
+                  });
+                  response.end();
+                  return;
+                }
+                const forcedStatus = settings.statusByPath[pathOnly];
+                if (forcedStatus !== undefined) {
+                  response.writeHead(forcedStatus, { "content-type": "application/json" });
+                  response.end(JSON.stringify({ error: "forced_status" }));
+                  return;
+                }
+
+                // Always return a Set-Cookie header so tests prove cookies are never persisted or sent.
+                const headers = {
+                  "content-type": "application/json",
+                  "set-cookie": "lazurio_remote=must-not-be-stored; Path=/; HttpOnly",
+                };
+
+                if (pathOnly === PAIRING_PATH) {
+                  const sessionTtl =
+                    settings.overridePairingSessionTtlMs ?? MAX_CHAT_SESSION_TTL_MS;
+                  response.writeHead(200, headers);
+                  response.end(
+                    JSON.stringify({
+                      kind: "native-chat-pairing",
+                      credential: "bootstrap-one-time-secret-01",
+                      expiresAt: isoUtc(FIXED_NOW_MS + 60_000),
+                      leaseExpiresAt: isoUtc(FIXED_NOW_MS + 240_000),
+                      sessionExpiresAt: isoUtc(FIXED_NOW_MS + sessionTtl),
+                    }),
+                  );
+                  return;
+                }
+
+                if (pathOnly === TOKEN_EXCHANGE_PATH) {
+                  response.writeHead(200, headers);
+                  response.end(
+                    JSON.stringify({
+                      access_token: "dpop-access-secret-1",
+                      issued_token_type: ACCESS_TOKEN_TYPE,
+                      token_type: settings.overrideTokenType,
+                      expires_in: 240,
+                      scope: "orchestration:read orchestration:operate",
+                    }),
+                  );
+                  return;
+                }
+
+                if (pathOnly === WS_TICKET_RPC_PATH) {
+                  response.writeHead(200, headers);
+                  response.end(
+                    JSON.stringify({
+                      ticket: settings.wsTicketValue,
+                      expiresAt: isoUtc(FIXED_NOW_MS + 30_000),
+                    }),
+                  );
+                  return;
+                }
+
+                if (pathOnly === CLIENT_REVOKE_PATH) {
+                  response.writeHead(200, headers);
+                  response.end(JSON.stringify({ revoked: true }));
+                  return;
+                }
+
+                response.writeHead(404);
+                response.end();
+              });
+            },
+          );
+
+          server.on("connection", (socket: NodeNet.Socket) => {
+            sockets.add(socket);
+            socket.on("close", () => sockets.delete(socket));
+          });
+
+          server.on("upgrade", (request: NodeHttp.IncomingMessage, socket: NodeNet.Socket) => {
+            sockets.add(socket);
+            socket.on("close", () => sockets.delete(socket));
+            socket.on("error", () => {
+              if (!socket.destroyed) socket.destroy();
+            });
+            const rawUrl = request.url ?? "/";
+            const pathOnly = rawUrl.split("?")[0] ?? rawUrl;
+            wsUpgradeUrls.push(rawUrl);
+            requests.push({
+              method: request.method ?? "GET",
+              host: request.headers.host,
+              url: rawUrl,
+              authorization: request.headers.authorization,
+              contentType: request.headers["content-type"],
+              dpop: typeof request.headers.dpop === "string" ? request.headers.dpop : undefined,
+              cookie: request.headers.cookie,
+              origin: request.headers.origin,
+              body: "",
+            });
+
+            if (settings.redirectPath === pathOnly) {
+              socket.end(
+                "HTTP/1.1 302 Found\r\nLocation: https://evil.example.test/ws\r\nConnection: close\r\n\r\n",
+              );
+              return;
+            }
+
+            // Mirror T3 server's protocol gate: missing or mismatched orchestrationProtocol -> 426.
+            const parsedUpgradeUrl = new URL(`https://${CHAT_HOST}${rawUrl}`);
+            if (
+              parsedUpgradeUrl.searchParams.get("orchestrationProtocol") !==
+              settings.expectedOrchestrationProtocol
+            ) {
+              socket.end(
+                'HTTP/1.1 426 Upgrade Required\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{"code":"orchestration_protocol_incompatible"}',
+              );
+              return;
+            }
+
+            const key = request.headers["sec-websocket-key"];
+            if (typeof key !== "string") {
+              socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+              return;
+            }
+            const accept = NodeCrypto.createHash("sha1")
+              .update(`${key}${WS_GUID}`)
+              .digest("base64");
+            socket.write(
+              [
+                "HTTP/1.1 101 Switching Protocols",
+                "Upgrade: websocket",
+                "Connection: Upgrade",
+                `Sec-WebSocket-Accept: ${accept}`,
+                "",
+                "",
+              ].join("\r\n"),
+            );
+
+            let wsBuffer: Buffer = Buffer.alloc(0);
+            socket.on("data", (chunk: Buffer) => {
+              wsBuffer = Buffer.concat([wsBuffer, chunk]);
+              while (wsBuffer.length >= 2) {
+                const opcode = (wsBuffer[0] ?? 0) & 0x0f;
+                const masked = ((wsBuffer[1] ?? 0) & 0x80) !== 0;
+                let length = (wsBuffer[1] ?? 0) & 0x7f;
+                let offset = 2;
+                if (length === 126) {
+                  if (wsBuffer.length < 4) return;
+                  length = wsBuffer.readUInt16BE(2);
+                  offset = 4;
+                } else if (length === 127) {
+                  if (wsBuffer.length < 10) return;
+                  length = Number(wsBuffer.readBigUInt64BE(2));
+                  offset = 10;
+                }
+                const maskLen = masked ? 4 : 0;
+                if (wsBuffer.length < offset + maskLen + length) return;
+                const mask = masked ? wsBuffer.subarray(offset, offset + 4) : undefined;
+                const raw = Buffer.from(
+                  wsBuffer.subarray(offset + maskLen, offset + maskLen + length),
+                );
+                wsBuffer = wsBuffer.subarray(offset + maskLen + length);
+                if (mask !== undefined) {
+                  for (let index = 0; index < raw.length; index += 1) {
+                    raw[index] = (raw[index] ?? 0) ^ (mask[index % 4] ?? 0);
+                  }
+                }
+                if (opcode === 0x8) {
+                  Queue.offerUnsafe(wsClientCloseFrames, {
+                    payloadLength: raw.length,
+                    code: raw.length >= 2 ? raw.readUInt16BE(0) : undefined,
+                    reason: raw.length > 2 ? raw.subarray(2).toString("utf8") : "",
+                  });
+                  socket.end(encodeServerFrame(0x8, raw));
+                  return;
+                }
+                if (opcode === 0x1) {
+                  const text = raw.toString("utf8");
+                  wsReceivedMessages.push(text);
+                  socket.write(encodeServerFrame(0x1, Buffer.from(`ack:${text}`, "utf8")));
+                }
+              }
+            });
+
+            if (settings.wsMode === "masked-frame") {
+              socket.write(
+                encodeServerFrame(0x1, Buffer.from("bad", "utf8"), { fin: true, masked: true }),
+              );
+              return;
+            }
+            if (settings.wsMode === "orphan-continuation") {
+              socket.write(encodeServerFrame(0x0, Buffer.from("orphan", "utf8"), { fin: true }));
+              return;
+            }
+            if (settings.wsMode === "oversized-fragment") {
+              const halfMeg = Buffer.alloc(600 * 1024, 0x61);
+              socket.write(encodeServerFrame(0x1, halfMeg, { fin: false }));
+              socket.write(encodeServerFrame(0x0, halfMeg, { fin: true }));
+              return;
+            }
+            if (settings.wsMode === "empty-close") {
+              socket.write(encodeServerFrame(0x8, new Uint8Array(0)));
+              return;
+            }
+            if (settings.wsMode === "peer-close-4403") {
+              const reasonBytes = Buffer.from("lease revoked", "utf8");
+              const closePayload = Buffer.alloc(2 + reasonBytes.length);
+              closePayload.writeUInt16BE(4403, 0);
+              reasonBytes.copy(closePayload, 2);
+              socket.write(encodeServerFrame(0x8, closePayload));
+              return;
+            }
+            if (settings.wsMode === "fragmented") {
+              socket.write(encodeServerFrame(0x1, Buffer.from("hello ", "utf8"), { fin: false }));
+              socket.write(encodeServerFrame(0x0, Buffer.from("tailnet", "utf8"), { fin: true }));
+            }
+          });
+
+          server.listen(0, "127.0.0.1", () => {
+            const address = server.address();
+            if (address === null || typeof address === "string") {
+              throw new Error("unexpected TLS server address");
+            }
+            resume(
+              Effect.succeed({
+                server,
+                harness: {
+                  port: address.port,
+                  ca: certificate.cert,
+                  requests,
+                  wsUpgradeUrls,
+                  wsReceivedMessages,
+                  wsClientCloseFrames,
+                  settings,
+                },
+              }),
+            );
+          });
+        },
+      ),
+      ({ server }) =>
+        Effect.sync(() => {
+          server.closeAllConnections();
+          server.close();
+        }),
+    ).pipe(Effect.map(({ harness }) => harness));
+  });
+
+interface ProxyHarness {
+  readonly endpoint: ProxyEndpoint;
+  readonly connectTargets: Array<string>;
+  readonly authFailures: Array<string>;
+  readonly shutdown: () => Effect.Effect<void>;
+}
+
+// Local loopback HTTP CONNECT proxy requiring per-start Basic auth and tunneling allowed
+// unresolvable *.lazurio.io hosts to the local TLS test upstream.
+const startConnectProxy = (options: {
+  readonly username: string;
+  readonly password: string;
+  readonly upstreamPort: number;
+  readonly allowedHosts: ReadonlySet<string>;
+}) =>
+  Effect.acquireRelease(
+    Effect.callback<{ readonly server: NodeHttp.Server; readonly harness: ProxyHarness }>(
+      (resume) => {
+        const connectTargets: Array<string> = [];
+        const authFailures: Array<string> = [];
+        const expectedAuth = `Basic ${Buffer.from(`${options.username}:${options.password}`, "utf8").toString("base64")}`;
+        const activeSockets = new Set<NodeNet.Socket>();
+
+        const server = NodeHttp.createServer((_req, res) => {
+          res.writeHead(405);
+          res.end();
+        });
+
+        server.on(
+          "connect",
+          (request: NodeHttp.IncomingMessage, clientSocket: NodeNet.Socket, head: Buffer) => {
+            activeSockets.add(clientSocket);
+            clientSocket.on("close", () => activeSockets.delete(clientSocket));
+            const target = request.url ?? "";
+            connectTargets.push(target);
+            const authHeader = request.headers["proxy-authorization"];
+            if (authHeader !== expectedAuth) {
+              authFailures.push(target);
+              clientSocket.end(
+                'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="tailnet"\r\n\r\n',
+              );
+              return;
+            }
+            const host = target.split(":")[0] ?? "";
+            if (!options.allowedHosts.has(host)) {
+              clientSocket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+              return;
+            }
+            const upstream = NodeNet.connect({ host: "127.0.0.1", port: options.upstreamPort });
+            activeSockets.add(upstream);
+            upstream.on("close", () => activeSockets.delete(upstream));
+            upstream.on("connect", () => {
+              clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+              if (head.length > 0) upstream.write(head);
+              upstream.pipe(clientSocket);
+              clientSocket.pipe(upstream);
+            });
+            upstream.on("error", () => {
+              if (!clientSocket.destroyed) clientSocket.destroy();
+            });
+            clientSocket.on("error", () => {
+              if (!upstream.destroyed) upstream.destroy();
+            });
+          },
+        );
+
+        server.listen(0, "127.0.0.1", () => {
+          const address = server.address();
+          if (address === null || typeof address === "string") {
+            throw new Error("unexpected proxy address");
+          }
+          const endpoint = create(ProxyEndpointSchema, {
+            host: "127.0.0.1",
+            port: address.port,
+            username: options.username,
+            password: options.password,
+          });
+          const shutdown = () =>
+            Effect.callback<void>((done) => {
+              for (const socket of activeSockets) socket.destroy();
+              server.close(() => done(Effect.void));
+            });
+          resume(
+            Effect.succeed({
+              server,
+              harness: { endpoint, connectTargets, authFailures, shutdown },
+            }),
+          );
+        });
+      },
+    ),
+    ({ server }) =>
+      Effect.sync(() => {
+        server.closeAllConnections();
+        server.close();
+      }),
+  ).pipe(Effect.map(({ harness }) => harness));
+
+const decodeJwtParts = (jwt: string) => {
+  const [rawHeader, rawPayload, rawSig] = jwt.split(".");
+  assert.isDefined(rawHeader);
+  assert.isDefined(rawPayload);
+  assert.isDefined(rawSig);
+  const header = JSON.parse(Buffer.from(rawHeader ?? "", "base64url").toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+  const payload = JSON.parse(Buffer.from(rawPayload ?? "", "base64url").toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+  return { header, payload };
+};
+
+describe("NativeChatTransport", () => {
+  it.live(
+    "routes all four hops and revocation through helpers/tailnet CONNECT with merged wire format, DPoP ES256, zero cookies, zero Origin, and URL redaction",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const upstream = yield* startUpstreamTlsServer([CHAT_HOST]);
+          const proxy = yield* startConnectProxy({
+            username: "tailnet-user",
+            password: "per-start-secret-password",
+            upstreamPort: upstream.port,
+            allowedHosts: new Set([CHAT_HOST]),
+          });
+          const transportLayer = Layer.succeed(
+            NativeChatTransport,
+            makeTransport({
+              proxyFor: (host) => proxyForHost(TAILNETS, proxy.endpoint, host),
+              tlsCa: upstream.ca,
+              nowMs: Effect.succeed(FIXED_NOW_MS),
+            }),
+          );
+
+          yield* Effect.gen(function* () {
+            const transport = yield* NativeChatTransport;
+            const dpopKey: DpopKeyPair = yield* generateDpopKeyPair();
+            const exported = yield* dpopKey.exportPrivateJwk();
+            assert.isTrue(Option.isSome(decodePersistedJwk(exported)));
+            const reimported: DpopKeyPair = yield* importDpopKeyPair(exported);
+            assert.strictEqual(reimported.thumbprint, dpopKey.thumbprint);
+
+            // Hop 1: POST /.lazurio/native/chat/pairing on chatOrigin (merged gateway contract)
+            const pairing: PairingCredential = yield* transport.pair(
+              TARGET,
+              Redacted.make("pairing-token-secret-42", { label: "pairingToken" }),
+            );
+            assert.strictEqual(pairing.environmentId, TARGET.environmentId);
+            assert.strictEqual(pairing.chatOrigin, TARGET.chatOrigin);
+            assert.strictEqual(Redacted.value(pairing.credential), "bootstrap-one-time-secret-01");
+            assert.strictEqual(pairing.sessionExpiresAtMs, FIXED_NOW_MS + MAX_CHAT_SESSION_TTL_MS);
+
+            // Hop 2: POST /oauth/token form-urlencoded bootstrap -> DPoP access token
+            const clientMetadata: ClientExchangeMetadata = {
+              label: "Lazurio App",
+              deviceType: "desktop",
+              os: "linux",
+            };
+            const grant: DpopAccessGrant = yield* transport.exchangeBootstrap(
+              TARGET,
+              pairing,
+              reimported,
+              clientMetadata,
+            );
+            assert.strictEqual(Redacted.value(grant.accessToken), "dpop-access-secret-1");
+            assert.strictEqual(grant.accessTokenExpiresAtMs, FIXED_NOW_MS + 240_000);
+            assert.strictEqual(grant.scope, "orchestration:read orchestration:operate");
+
+            // Hop 3: POST /api/auth/websocket-ticket/rpc with DPoP proof (ath=sha256(accessToken))
+            const ticket: WebSocketTicket = yield* transport.issueWebSocketTicket(
+              TARGET,
+              grant.accessToken,
+              reimported,
+            );
+            assert.strictEqual(Redacted.value(ticket.ticket), upstream.settings.wsTicketValue);
+
+            // Hop 4: GET /ws?wsTicket=...&dpop=... over CONNECT+TLS tunnel
+            const ws: NativeChatWebSocket = yield* transport.connectWebSocket(
+              TARGET,
+              ticket,
+              reimported,
+            );
+            assert.strictEqual(ws.redactedUrl, `wss://${CHAT_HOST}${WS_PATH}`);
+            assert.notInclude(ws.redactedUrl, upstream.settings.wsTicketValue);
+            assert.notInclude(ws.redactedUrl, "dpop=");
+
+            const firstMessageFiber = yield* Stream.runHead(ws.messages).pipe(Effect.forkChild);
+            yield* ws.send('{"type":"ping"}');
+            const firstMessage = yield* Fiber.join(firstMessageFiber);
+            assert.isTrue(Option.isSome(firstMessage));
+            if (Option.isSome(firstMessage)) {
+              assert.strictEqual(firstMessage.value, 'ack:{"type":"ping"}');
+            }
+            yield* ws.close(1000, "client goodbye");
+            const closeInfo: NativeChatWebSocketClose = yield* ws.awaitClose;
+            assert.strictEqual(closeInfo.code, 1000);
+            assert.strictEqual(closeInfo.reason, "client goodbye");
+            const clientCloseWire = yield* Queue.take(upstream.wsClientCloseFrames);
+            assert.strictEqual(clientCloseWire.code, 1000);
+            assert.strictEqual(clientCloseWire.reason, "client goodbye");
+
+            // Revocation: POST /api/auth/clients/revoke
+            const revoked = yield* transport.revokeClientSession(
+              TARGET,
+              "superseded-session-1",
+              reimported,
+              grant.accessToken,
+            );
+            assert.isTrue(revoked);
+
+            // 404 on revoke returns false cleanly
+            upstream.settings.statusByPath[CLIENT_REVOKE_PATH] = 404;
+            const revokedMissing = yield* transport.revokeClientSession(
+              TARGET,
+              "already-gone",
+              reimported,
+              grant.accessToken,
+            );
+            assert.isFalse(revokedMissing);
+
+            // Destroying key wipes material and refuses further signing
+            reimported.destroy();
+            assert.isTrue(reimported.isDestroyed());
+            const afterDestroy = yield* Effect.flip(
+              reimported.signProof({ method: "POST", url: TARGET.chatOrigin, nowMs: FIXED_NOW_MS }),
+            );
+            assert.strictEqual(afterDestroy.reason, "key-destroyed");
+            dpopKey.destroy();
+
+            // Verify every hop went strictly through CONNECT proxy with zero cookies & zero Origin
+            assert.strictEqual(proxy.connectTargets.length, 6);
+            assert.isTrue(proxy.connectTargets.every((target) => target === `${CHAT_HOST}:443`));
+            for (const req of upstream.requests) {
+              assert.isUndefined(req.cookie, `unexpected Cookie on ${req.url}`);
+              assert.isUndefined(req.origin, `unexpected Origin on ${req.url}`);
+            }
+
+            // Verify Hop 1 pairing request
+            const pairReq = upstream.requests[0];
+            assert.strictEqual(pairReq?.method, "POST");
+            assert.strictEqual(pairReq?.url, PAIRING_PATH);
+            assert.strictEqual(pairReq?.authorization, "Bearer pairing-token-secret-42");
+
+            // Verify Hop 2 form-urlencoded OAuth token exchange + ES256 DPoP proof
+            const tokenReq = upstream.requests[1];
+            assert.strictEqual(tokenReq?.method, "POST");
+            assert.strictEqual(tokenReq?.url, TOKEN_EXCHANGE_PATH);
+            assert.strictEqual(tokenReq?.contentType, "application/x-www-form-urlencoded");
+            const form = new URLSearchParams(tokenReq?.body ?? "");
+            assert.strictEqual(form.get("grant_type"), TOKEN_EXCHANGE_GRANT_TYPE);
+            assert.strictEqual(form.get("subject_token"), "bootstrap-one-time-secret-01");
+            assert.strictEqual(form.get("subject_token_type"), BOOTSTRAP_TOKEN_TYPE);
+            assert.strictEqual(form.get("requested_token_type"), ACCESS_TOKEN_TYPE);
+            assert.strictEqual(form.get("client_label"), "Lazurio App");
+            assert.strictEqual(form.get("client_device_type"), "desktop");
+            assert.strictEqual(form.get("client_os"), "linux");
+            const tokenDpop = decodeJwtParts(tokenReq?.dpop ?? "");
+            assert.strictEqual(tokenDpop.header["typ"], "dpop+jwt");
+            assert.strictEqual(tokenDpop.header["alg"], "ES256");
+            assert.strictEqual(tokenDpop.payload["htm"], "POST");
+            assert.strictEqual(
+              tokenDpop.payload["htu"],
+              `${TARGET.chatOrigin}${TOKEN_EXCHANGE_PATH}`,
+            );
+
+            // Verify Hop 3 WS ticket RPC carries ath=sha256(accessToken)
+            const ticketReq = upstream.requests[2];
+            assert.strictEqual(ticketReq?.authorization, "DPoP dpop-access-secret-1");
+            const expectedAccessAth = NodeCrypto.createHash("sha256")
+              .update("dpop-access-secret-1")
+              .digest("base64url");
+            assert.strictEqual(
+              decodeJwtParts(ticketReq?.dpop ?? "").payload["ath"],
+              expectedAccessAth,
+            );
+
+            // Verify Hop 4 WS upgrade query carries orchestrationProtocol=2, wsTicket + dpop proof bound to ticket (ath)
+            const wsUrl = new URL(`https://${CHAT_HOST}${upstream.wsUpgradeUrls[0] ?? ""}`);
+            assert.strictEqual(wsUrl.pathname, WS_PATH);
+            assert.strictEqual(
+              wsUrl.searchParams.get("orchestrationProtocol"),
+              ORCHESTRATION_PROTOCOL_VERSION,
+            );
+            assert.strictEqual(wsUrl.searchParams.get("wsTicket"), upstream.settings.wsTicketValue);
+            const wsDpopParam = wsUrl.searchParams.get("dpop") ?? "";
+            const expectedTicketAth = NodeCrypto.createHash("sha256")
+              .update(upstream.settings.wsTicketValue)
+              .digest("base64url");
+            const wsDpop = decodeJwtParts(wsDpopParam);
+            assert.strictEqual(wsDpop.payload["htm"], "GET");
+            assert.strictEqual(wsDpop.payload["htu"], `${TARGET.chatOrigin}${WS_PATH}`);
+            assert.strictEqual(wsDpop.payload["ath"], expectedTicketAth);
+          }).pipe(Effect.provide(transportLayer));
+        }),
+      ),
+  );
+
+  it.live(
+    "fails closed with zero direct-network fallback on missing proxy, non-loopback proxy, 407 proxy auth failure, and proxy shutdown",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const upstream = yield* startUpstreamTlsServer([CHAT_HOST]);
+          const proxy = yield* startConnectProxy({
+            username: "tailnet-user",
+            password: "correct-password",
+            upstreamPort: upstream.port,
+            allowedHosts: new Set([CHAT_HOST]),
+          });
+
+          // 1. Missing tailnet proxy
+          const noProxyTransport = makeTransport({
+            proxyFor: () => Option.none(),
+            tlsCa: upstream.ca,
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const noProxyErr = yield* Effect.flip(
+            noProxyTransport.pair(TARGET, Redacted.make("tok")),
+          );
+          assert.isTrue(isTransportError(noProxyErr));
+          assert.strictEqual(noProxyErr.reason, "no-tailnet-proxy");
+
+          // 2. Non-loopback proxy endpoint is refused
+          const nonLoopbackEndpoint = create(ProxyEndpointSchema, {
+            host: "192.0.2.10",
+            port: 8080,
+            username: "tailnet-user",
+            password: "correct-password",
+          });
+          const nonLoopbackTransport = makeTransport({
+            proxyFor: () => Option.some(nonLoopbackEndpoint),
+            tlsCa: upstream.ca,
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const nonLoopbackErr = yield* Effect.flip(
+            nonLoopbackTransport.pair(TARGET, Redacted.make("tok")),
+          );
+          assert.strictEqual(nonLoopbackErr.reason, "proxy-unavailable");
+
+          // 3. Wrong Basic credentials -> 407 proxy-auth-failed
+          const wrongPasswordEndpoint = create(ProxyEndpointSchema, {
+            host: proxy.endpoint.host,
+            port: proxy.endpoint.port,
+            username: "tailnet-user",
+            password: "wrong-password",
+          });
+          const badAuthTransport = makeTransport({
+            proxyFor: () => Option.some(wrongPasswordEndpoint),
+            tlsCa: upstream.ca,
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const authErr = yield* Effect.flip(badAuthTransport.pair(TARGET, Redacted.make("tok")));
+          assert.strictEqual(authErr.reason, "proxy-auth-failed");
+          assert.strictEqual(authErr.status, 407);
+          assert.strictEqual(proxy.authFailures.length, 1);
+
+          // 4. Proxy shutdown -> proxy-unavailable (no direct fallback)
+          yield* proxy.shutdown();
+          const downTransport = makeTransport({
+            proxyFor: () => Option.some(proxy.endpoint),
+            tlsCa: upstream.ca,
+            requestTimeout: Duration.seconds(2),
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const downErr = yield* Effect.flip(downTransport.pair(TARGET, Redacted.make("tok")));
+          assert.strictEqual(downErr.reason, "proxy-unavailable");
+          assert.strictEqual(upstream.requests.length, 0);
+        }),
+      ),
+  );
+
+  it.live(
+    "refuses TLS hostname mismatch, 3xx redirects, Bearer downgrade, unbounded session TTL, and invalid targets",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // 1. Wrong SAN hostname on TLS certificate
+          const wrongCertUpstream = yield* startUpstreamTlsServer([
+            "t3code.other.example.lazurio.io",
+          ]);
+          const wrongCertProxy = yield* startConnectProxy({
+            username: "u",
+            password: "p",
+            upstreamPort: wrongCertUpstream.port,
+            allowedHosts: new Set([CHAT_HOST]),
+          });
+          const wrongCertTransport = makeTransport({
+            proxyFor: () => Option.some(wrongCertProxy.endpoint),
+            tlsCa: wrongCertUpstream.ca,
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const tlsErr = yield* Effect.flip(wrongCertTransport.pair(TARGET, Redacted.make("tok")));
+          assert.strictEqual(tlsErr.reason, "tls-failed");
+
+          // 2. Valid cert upstream for redirect / downgrade / unbounded expiry checks
+          const upstream = yield* startUpstreamTlsServer([CHAT_HOST]);
+          const proxy = yield* startConnectProxy({
+            username: "u",
+            password: "p",
+            upstreamPort: upstream.port,
+            allowedHosts: new Set([CHAT_HOST]),
+          });
+          const transport = makeTransport({
+            proxyFor: () => Option.some(proxy.endpoint),
+            tlsCa: upstream.ca,
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const dpopKey = yield* generateDpopKeyPair();
+
+          // Redirect on pairing
+          upstream.settings.redirectPath = PAIRING_PATH;
+          const pairRedirectErr = yield* Effect.flip(transport.pair(TARGET, Redacted.make("tok")));
+          assert.strictEqual(pairRedirectErr.reason, "redirect-refused");
+          assert.strictEqual(pairRedirectErr.status, 302);
+          upstream.settings.redirectPath = undefined;
+
+          // Unbounded >8h sessionExpiresAt on pairing
+          upstream.settings.overridePairingSessionTtlMs = MAX_CHAT_SESSION_TTL_MS + 10 * 60 * 1000;
+          const unboundedErr = yield* Effect.flip(transport.pair(TARGET, Redacted.make("tok")));
+          assert.strictEqual(unboundedErr.reason, "invalid-response");
+          upstream.settings.overridePairingSessionTtlMs = undefined;
+
+          // Bearer downgrade on /oauth/token
+          const pairing = yield* transport.pair(TARGET, Redacted.make("tok"));
+          upstream.settings.overrideTokenType = "Bearer";
+          const bearerErr = yield* Effect.flip(
+            transport.exchangeBootstrap(TARGET, pairing, dpopKey),
+          );
+          assert.strictEqual(bearerErr.reason, "invalid-response");
+          upstream.settings.overrideTokenType = "DPoP";
+
+          // Cross-environment pairing credential reuse refused
+          const otherTarget: EnvironmentChatTarget = {
+            environmentId: "env-02",
+            chatOrigin: "https://t3code.env-02.example.lazurio.io",
+          };
+          const mismatchErr = yield* Effect.flip(
+            transport.exchangeBootstrap(otherTarget, pairing, dpopKey),
+          );
+          assert.strictEqual(mismatchErr.reason, "invalid-target");
+
+          // Redirect on WebSocket upgrade
+          const grant = yield* transport.exchangeBootstrap(TARGET, pairing, dpopKey);
+          const ticket = yield* transport.issueWebSocketTicket(TARGET, grant.accessToken, dpopKey);
+          upstream.settings.redirectPath = WS_PATH;
+          const wsRedirectErr = yield* Effect.flip(
+            transport.connectWebSocket(TARGET, ticket, dpopKey),
+          );
+          assert.strictEqual(wsRedirectErr.reason, "redirect-refused");
+          assert.strictEqual(wsRedirectErr.status, 302);
+          upstream.settings.redirectPath = undefined;
+
+          // Incompatible orchestration protocol version -> HTTP 426 websocket-upgrade-refused
+          upstream.settings.expectedOrchestrationProtocol = "99";
+          const protocolErr = yield* Effect.flip(
+            transport.connectWebSocket(TARGET, ticket, dpopKey),
+          );
+          assert.strictEqual(protocolErr.reason, "websocket-upgrade-refused");
+          assert.strictEqual(protocolErr.status, 426);
+          upstream.settings.expectedOrchestrationProtocol = ORCHESTRATION_PROTOCOL_VERSION;
+          dpopKey.destroy();
+
+          // Invalid target shapes refused before touching proxy
+          for (const badTarget of [
+            { environmentId: "bad id with space", chatOrigin: TARGET.chatOrigin },
+            { environmentId: "env-01", chatOrigin: `http://${CHAT_HOST}` },
+            { environmentId: "env-01", chatOrigin: "https://launchpad.env-01.example.lazurio.io" },
+            { environmentId: "env-01", chatOrigin: `https://${CHAT_HOST}:8443` },
+            { environmentId: "env-01", chatOrigin: `https://user:pass@${CHAT_HOST}` },
+            { environmentId: "env-01", chatOrigin: `https://${CHAT_HOST}/extra` },
+            { environmentId: "env-01", chatOrigin: "https://t3code.evil.example.com" },
+          ]) {
+            assert.isTrue(Option.isSome(decodeTarget(badTarget)));
+            const invalidErr = yield* Effect.flip(
+              validateEnvironmentTarget(badTarget, () => Option.some(proxy.endpoint)),
+            );
+            assert.strictEqual(invalidErr.reason, "invalid-target");
+          }
+        }),
+      ),
+  );
+
+  it.live(
+    "reassembles valid fragmented WebSocket text frames and closes on masked, orphan-continuation, or oversized fragmented frames",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const upstream = yield* startUpstreamTlsServer([CHAT_HOST]);
+          const proxy = yield* startConnectProxy({
+            username: "u",
+            password: "p",
+            upstreamPort: upstream.port,
+            allowedHosts: new Set([CHAT_HOST]),
+          });
+          const transport = makeTransport({
+            proxyFor: () => Option.some(proxy.endpoint),
+            tlsCa: upstream.ca,
+            nowMs: Effect.succeed(FIXED_NOW_MS),
+          });
+          const dpopKey = yield* generateDpopKeyPair();
+          const ticket = {
+            ticket: Redacted.make(upstream.settings.wsTicketValue),
+            expiresAtMs: FIXED_NOW_MS + 30_000,
+          };
+
+          // Valid fragmented message
+          upstream.settings.wsMode = "fragmented";
+          const fragWs = yield* transport.connectWebSocket(TARGET, ticket, dpopKey);
+          const msg = yield* Stream.runHead(fragWs.messages);
+          assert.isTrue(Option.isSome(msg));
+          if (Option.isSome(msg)) assert.strictEqual(msg.value, "hello tailnet");
+          yield* fragWs.close();
+          assert.strictEqual((yield* Queue.take(upstream.wsClientCloseFrames)).code, 1000);
+
+          // Masked server frame -> protocol error 1002
+          upstream.settings.wsMode = "masked-frame";
+          const maskedWs = yield* transport.connectWebSocket(TARGET, ticket, dpopKey);
+          const maskedClose = yield* maskedWs.awaitClose;
+          assert.strictEqual(maskedClose.code, 1002);
+          assert.strictEqual((yield* Queue.take(upstream.wsClientCloseFrames)).code, 1002);
+
+          // Orphan continuation frame -> protocol error 1002
+          upstream.settings.wsMode = "orphan-continuation";
+          const orphanWs = yield* transport.connectWebSocket(TARGET, ticket, dpopKey);
+          const orphanClose = yield* orphanWs.awaitClose;
+          assert.strictEqual(orphanClose.code, 1002);
+          assert.strictEqual((yield* Queue.take(upstream.wsClientCloseFrames)).code, 1002);
+
+          // Oversized fragmented message (>1 MiB) -> 1009 frame too large
+          upstream.settings.wsMode = "oversized-fragment";
+          const hugeWs = yield* transport.connectWebSocket(TARGET, ticket, dpopKey);
+          const hugeClose = yield* hugeWs.awaitClose;
+          assert.strictEqual(hugeClose.code, 1009);
+          assert.strictEqual((yield* Queue.take(upstream.wsClientCloseFrames)).code, 1009);
+
+          // Empty peer close frame: locally reports 1005, never sends reserved 1005 on the wire
+          upstream.settings.wsMode = "empty-close";
+          const emptyCloseWs = yield* transport.connectWebSocket(TARGET, ticket, dpopKey);
+          const emptyClose = yield* emptyCloseWs.awaitClose;
+          assert.strictEqual(emptyClose.code, 1005);
+          assert.strictEqual(emptyClose.reason, "");
+          const emptyCloseReply = yield* Queue.take(upstream.wsClientCloseFrames);
+          assert.strictEqual(emptyCloseReply.payloadLength, 0);
+          assert.isUndefined(emptyCloseReply.code);
+
+          // Peer close with status code and reason: propagates both and replies with valid wire code
+          upstream.settings.wsMode = "peer-close-4403";
+          const revokedWs = yield* transport.connectWebSocket(TARGET, ticket, dpopKey);
+          const revokedClose = yield* revokedWs.awaitClose;
+          assert.strictEqual(revokedClose.code, 4403);
+          assert.strictEqual(revokedClose.reason, "lease revoked");
+          const revokedReply = yield* Queue.take(upstream.wsClientCloseFrames);
+          assert.strictEqual(revokedReply.code, 4403);
+          dpopKey.destroy();
+        }),
+      ),
+  );
+
+  it("redacts query strings, fragments and credentials from URLs and transport errors", () => {
+    const raw =
+      "wss://user:secret@t3code.env-01.example.lazurio.io/ws?wsTicket=abc123&dpop=xyz#frag";
+    const redacted = redactUrl(raw);
+    assert.strictEqual(redacted, "wss://t3code.env-01.example.lazurio.io/ws");
+    assert.notInclude(redacted, "secret");
+    assert.notInclude(redacted, "abc123");
+    assert.notInclude(redacted, "xyz");
+
+    const error = new NativeChatTransportError({
+      reason: "websocket-upgrade-refused",
+      status: 401,
+      url: raw,
+      detail: `upgrade failed at ${raw}`,
+    });
+    assert.notInclude(error.message, "abc123");
+    assert.notInclude(error.message, "xyz");
+    assert.notInclude(error.message, "secret");
+  });
+
+  it("never calls global fetch and does not alter Alpha startup behavior in main.ts", () => {
+    const transportSource = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "NativeChatTransport.ts"),
+      "utf8",
+    );
+    assert.notMatch(transportSource, /\bfetch\s*\(/u);
+    assert.notMatch(transportSource, /\bglobalThis\.fetch\b/u);
+
+    const mainSource = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "main.ts"), "utf8");
+    assert.notInclude(mainSource, "NativeChatTransport");
+  });
+});
