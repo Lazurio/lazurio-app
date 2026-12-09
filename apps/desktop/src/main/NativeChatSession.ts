@@ -461,6 +461,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
       yield* fileSystem.remove(tempPath, { force: true });
       yield* fileSystem.writeFile(tempPath, sealed, { mode: 0o600 });
       yield* fileSystem.rename(tempPath, slot.sessionPath);
+      yield* fileSystem.remove(`${slot.sessionPath}.revoked`, { force: true }).pipe(Effect.ignore);
       failedWipePaths.delete(slot.sessionPath);
     }).pipe(
       Effect.tapError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
@@ -475,6 +476,8 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     );
   });
 
+  const revokedFencePath = (filePath: string): string => `${filePath}.revoked`;
+
   const removePersistedFile = Effect.fn("NativeChatSession.removePersistedFile")(function* (
     filePath: string,
     environmentId: string | undefined,
@@ -482,6 +485,9 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     const existsBefore = yield* fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => true));
     if (!existsBefore) {
       failedWipePaths.delete(filePath);
+      if (filePath.endsWith(".chat.sealed")) {
+        yield* fileSystem.remove(revokedFencePath(filePath), { force: true }).pipe(Effect.ignore);
+      }
       return Option.none<string>();
     }
     const removed = yield* fileSystem.remove(filePath, { force: true }).pipe(Effect.result);
@@ -491,11 +497,22 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         .pipe(Effect.orElseSucceed(() => false));
       if (!stillExists) {
         failedWipePaths.delete(filePath);
+        if (filePath.endsWith(".chat.sealed")) {
+          yield* fileSystem.remove(revokedFencePath(filePath), { force: true }).pipe(Effect.ignore);
+        }
         return Option.none<string>();
       }
     }
-    // Deletion failed: overwrite with empty bytes so stale ciphertext cannot be restored.
+    // Deletion failed: overwrite with empty bytes and persist a fail-closed .revoked fence so
+    // stale ciphertext cannot be restored even across a restart if overwrite also fails.
     yield* fileSystem.writeFile(filePath, new Uint8Array(0), { mode: 0o600 }).pipe(Effect.ignore);
+    if (filePath.endsWith(".chat.sealed")) {
+      yield* fileSystem
+        .writeFile(revokedFencePath(filePath), new TextEncoder().encode("revoked\n"), {
+          mode: 0o600,
+        })
+        .pipe(Effect.ignore);
+    }
     failedWipePaths.add(filePath);
     const detail =
       removed._tag === "Failure"
@@ -539,6 +556,25 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     slot: EnvironmentSlot,
   ) {
     if (!persists || failedWipePaths.has(slot.sessionPath)) return Option.none<ActiveCredential>();
+    const fencePath = revokedFencePath(slot.sessionPath);
+    const hasRevokedFence = yield* fileSystem
+      .exists(fencePath)
+      .pipe(Effect.orElseSucceed(() => true));
+    if (hasRevokedFence) {
+      // Fail closed across restarts: attempt delayed cleanup, never restore a fenced file.
+      const removed = yield* fileSystem
+        .remove(slot.sessionPath, { force: true })
+        .pipe(Effect.result);
+      if (removed._tag === "Success") {
+        const stillExists = yield* fileSystem
+          .exists(slot.sessionPath)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!stillExists) {
+          yield* fileSystem.remove(fencePath, { force: true }).pipe(Effect.ignore);
+        }
+      }
+      return Option.none<ActiveCredential>();
+    }
     const exists = yield* fileSystem
       .exists(slot.sessionPath)
       .pipe(Effect.orElseSucceed(() => false));
@@ -1091,27 +1127,27 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
         }),
       );
       let wsCommitted = false;
+      let previousWsToClose: NativeChatWebSocket | undefined;
       return yield* Effect.gen(function* () {
         const installed = yield* slot.swapLock.withPermits(1)(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              if (isFenced())
-                return Option.none<
-                  Option.Option<{ readonly generation: number; readonly ws: NativeChatWebSocket }>
-                >();
+              if (isFenced()) return false;
               const previousWs = slot.activeWs;
               const previousWatcher = slot.wsWatcherFiber;
               slot.wsWatcherFiber = Option.none();
               yield* cancelFiber(previousWatcher);
+              if (Option.isSome(previousWs)) {
+                previousWsToClose = previousWs.value.ws;
+              }
               slot.activeWs = Option.some({ generation: credential.generation, ws });
-              return Option.some(previousWs);
+              return true;
             }),
           ),
         );
-        if (Option.isNone(installed)) {
+        if (!installed) {
           return yield* fencedError();
         }
-        const previousWs = installed.value;
 
         const subscribeResult = yield* resubscribeThreads(slot, ws).pipe(Effect.result);
         if (subscribeResult._tag === "Failure") {
@@ -1157,17 +1193,19 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
           return yield* fencedError();
         }
 
-        if (Option.isSome(previousWs)) {
-          yield* previousWs.value.ws.close(1000, "superseded generation");
-        }
         if (!isFenced()) {
           yield* scheduleNextMaintenance(slot);
         }
       }).pipe(
         Effect.ensuring(
-          Effect.suspend(() =>
-            wsCommitted ? Effect.void : ws.close(1000, "stale connection fenced"),
-          ),
+          Effect.gen(function* () {
+            if (!wsCommitted) {
+              yield* ws.close(1000, "stale connection fenced");
+            }
+            if (previousWsToClose !== undefined) {
+              yield* previousWsToClose.close(1000, "superseded generation");
+            }
+          }),
         ),
       );
     });

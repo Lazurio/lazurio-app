@@ -976,8 +976,8 @@ describe("NativeChatSession", () => {
           );
           assert.strictEqual(sendBlocked.reason, "not-connected");
 
-          // 1B. Disconnect after WS opens while thread resubscribe is in flight -> socket closed,
-          // state stays idle (never flips back to connected).
+          // 1B. Disconnect after replacement WS opens while thread resubscribe is in flight ->
+          // BOTH the prior socket and the replacement socket are closed; state stays idle.
           yield* SubscriptionRef.set(harness.authRef, "signedIn");
           const lateManager = yield* make({
             auth: harness.auth,
@@ -989,6 +989,8 @@ describe("NativeChatSession", () => {
             nowMs: Effect.sync(() => harness.state.nowMs),
           });
           yield* lateManager.connect(TARGET);
+          const existingSocket = harness.sockets[harness.sockets.length - 1];
+          assert.isDefined(existingSocket);
           yield* lateManager.subscribeThread(TARGET.environmentId, "thread-restore");
           const enteredResubscribe = yield* Deferred.make<void>();
           const releaseResubscribe = yield* Deferred.make<void>();
@@ -1000,11 +1002,16 @@ describe("NativeChatSession", () => {
           yield* Deferred.await(enteredResubscribe);
           const lateSocket = harness.sockets[harness.sockets.length - 1];
           assert.isDefined(lateSocket);
+          assert.notStrictEqual(existingSocket, lateSocket);
 
           yield* lateManager.disconnect(TARGET.environmentId);
           yield* Deferred.succeed(releaseResubscribe, undefined);
           const lateResult = yield* Fiber.join(rePairLateFiber);
           assert.strictEqual(lateResult._tag, "Failure");
+          if (existingSocket !== undefined) {
+            const priorClosed = yield* existingSocket.ws.awaitClose;
+            assert.strictEqual(priorClosed.code, 1000);
+          }
           if (lateSocket !== undefined) {
             const closed = yield* lateSocket.ws.awaitClose;
             assert.strictEqual(closed.code, 1000);
@@ -1269,8 +1276,9 @@ describe("NativeChatSession", () => {
           yield* restartedManager.connect(TARGET);
           assert.strictEqual(harness.state.pairCount, pairCountBeforeRestart + 1);
 
-          // 2. Both remove AND overwrite fail on sign-out -> wipeFailed surfaced visibly and
-          // in-process failedWipePaths blocks restoring the stale file after re-sign-in.
+          // 2. Both remove AND overwrite fail on sign-out -> wipeFailed surfaced visibly,
+          // .revoked fence persisted, and a brand-new manager after restart refuses to restore
+          // the intact stale .chat.sealed file (pairs fresh instead).
           failRemove = true;
           failWriteSealed = true;
           yield* SubscriptionRef.set(harness.authRef, "signedOut");
@@ -1283,14 +1291,31 @@ describe("NativeChatSession", () => {
           const diagAfterSignOut = yield* restartedManager.diagnostics(TARGET.environmentId);
           assert.isAtLeast(diagAfterSignOut.wipeErrors.length, 1);
 
-          // Re-sign-in on same manager: stale sealed file is still on disk untouched,
-          // yet connect MUST NOT restore it (pairs fresh instead).
+          // Stale .chat.sealed file is still intact on disk alongside its .revoked fence.
+          const filesAfterDoubleFail = NodeFS.readdirSync(storageDir);
+          assert.isTrue(filesAfterDoubleFail.some((f) => f.endsWith(".chat.sealed")));
+          assert.isTrue(filesAfterDoubleFail.some((f) => f.endsWith(".chat.sealed.revoked")));
+
+          // Brand-new manager created while signed in (fresh memory, no in-memory failedWipePaths)
+          // MUST still refuse to restore the intact stale file and pair fresh instead.
           failRemove = false;
           failWriteSealed = false;
           yield* SubscriptionRef.set(harness.authRef, "signedIn");
-          const pairCountBeforeReSignIn = harness.state.pairCount;
-          yield* restartedManager.connect(TARGET);
-          assert.strictEqual(harness.state.pairCount, pairCountBeforeReSignIn + 1);
+          const pairCountBeforePostRestart = harness.state.pairCount;
+          const postRestartManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          yield* postRestartManager.connect(TARGET);
+          assert.strictEqual(harness.state.pairCount, pairCountBeforePostRestart + 1);
+          assert.isFalse(
+            NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.revoked")),
+          );
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
