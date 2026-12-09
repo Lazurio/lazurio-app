@@ -425,7 +425,7 @@ const fakeAuth = Effect.acquireRelease(
         const token = form.get("token") ?? "";
         fake.revoked.push(token);
         const ended = signIns.get(token);
-        for (const each of [...refreshTokens.keys()]) {
+        for (const each of refreshTokens.keys()) {
           if (each === token || (ended !== undefined && signIns.get(each) === ended)) {
             refreshTokens.delete(each);
           }
