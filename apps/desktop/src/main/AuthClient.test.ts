@@ -1083,9 +1083,9 @@ describe("AuthClient sign-out and its revocation", () => {
         const auth = yield* client();
         yield* signInThroughBrowser(auth, opened);
         const refreshing = yield* Deferred.make<void>();
-        const answer = yield* Deferred.make<void>();
+        const answer = Promise.withResolvers<void>();
         fake.settings.onRefresh = () => Deferred.doneUnsafe(refreshing, Effect.void);
-        fake.settings.refreshGate = Effect.runPromise(Deferred.await(answer));
+        fake.settings.refreshGate = answer.promise;
         const handingOver = yield* Effect.forkChild(Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN)));
         yield* Deferred.await(refreshing);
         // The refresh holds its lock until Lazurio Auth answers; the sign-out does not wait for it.
@@ -1094,7 +1094,7 @@ describe("AuthClient sign-out and its revocation", () => {
         assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
         assert.lengthOf(fake.revoked, 1);
         // The late answer brings no session back, and its rotated token waits for a revocation.
-        yield* Deferred.succeed(answer, undefined);
+        answer.resolve();
         assert.isTrue(isSignedOut(yield* Fiber.join(handingOver)));
         assert.strictEqual(yield* auth.state, "signedOut");
         assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
