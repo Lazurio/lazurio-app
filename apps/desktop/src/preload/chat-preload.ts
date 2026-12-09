@@ -8,6 +8,7 @@ import {
   CHAT_SUBSCRIBE_THREAD_CHANNEL,
   type NativeChatBridgeApi,
   type NativeChatBridgeSnapshot,
+  type NativeChatBridgeView,
 } from "../shared/nativeChatBridge.ts";
 
 // Only the isolated Native Chat view (`persist:lazurio-chat`) receives this minimal preload.
@@ -15,12 +16,9 @@ import {
 // no ipcRenderer, no Node, no Electron object.
 
 const chatBridge: NativeChatBridgeApi = {
-  getState: () =>
-    Electron.ipcRenderer.invoke(CHAT_STATE_CHANNEL) as Promise<
-      ReadonlyArray<NativeChatBridgeSnapshot>
-    >,
-  connect: (target) =>
-    Electron.ipcRenderer.invoke(CHAT_CONNECT_CHANNEL, target) as Promise<NativeChatBridgeSnapshot>,
+  getState: () => Electron.ipcRenderer.invoke(CHAT_STATE_CHANNEL) as Promise<NativeChatBridgeView>,
+  connect: (input) =>
+    Electron.ipcRenderer.invoke(CHAT_CONNECT_CHANNEL, input) as Promise<NativeChatBridgeSnapshot>,
   subscribeThread: async (input) => {
     await Electron.ipcRenderer.invoke(CHAT_SUBSCRIBE_THREAD_CHANNEL, input);
   },

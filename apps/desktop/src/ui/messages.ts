@@ -228,18 +228,15 @@ export interface NativeChatText {
   readonly refresh: string;
   readonly unavailableTitle: string;
   readonly unavailableLead: string;
-  readonly emptyTitle: string;
-  readonly emptyLead: string;
-  readonly connectHeading: string;
-  readonly environmentIdLabel: string;
-  readonly environmentIdPlaceholder: string;
-  readonly chatOriginLabel: string;
-  readonly chatOriginPlaceholder: string;
+  readonly availableHeading: string;
+  readonly connectedHeading: string;
+  readonly noEnvironmentsTitle: string;
+  readonly noEnvironmentsLead: string;
   readonly connectButton: string;
+  readonly reconnectButton: string;
   readonly connectingButton: string;
   readonly disconnectButton: string;
   readonly removeButton: string;
-  readonly generationLabel: string;
   readonly activeThreadsLabel: string;
   readonly addThreadLabel: string;
   readonly threadIdPlaceholder: string;
@@ -278,6 +275,13 @@ export interface NativeChatText {
   readonly credentialsClearedHint: string;
   readonly wipeFailedWarning: string;
   readonly actionErrorPrefix: string;
+  readonly actionErrors: {
+    readonly outage: string;
+    readonly refused: string;
+    readonly unknownEnvironment: string;
+    readonly notConnected: string;
+    readonly unexpected: string;
+  };
 }
 
 export interface MenuText {
@@ -935,31 +939,27 @@ const cs: Text = {
   },
   nativeChat: {
     title: "Chat",
-    subtitle: "Izolovaný přístup ke Chatu v připojeném Prostředí.",
+    subtitle: "Vyberte Prostředí, ke kterému se chcete v Chatu připojit.",
     refresh: "Obnovit stav",
     unavailableTitle: "Chat není v tomto okně dostupný",
-    unavailableLead:
-      "Toto zobrazení vyžaduje izolované okno Chatu spuštěné s přepínačem nativního Chatu.",
-    emptyTitle: "Zatím není připojené žádné Prostředí",
-    emptyLead:
-      "Zadejte identifikátor Prostředí a ověřenou adresu jeho Chatu. Přihlášení a klíče zůstávají v hlavním procesu aplikace.",
-    connectHeading: "Připojit Prostředí",
-    environmentIdLabel: "Identifikátor Prostředí",
-    environmentIdPlaceholder: "např. env-01",
-    chatOriginLabel: "Adresa Chatu Prostředí",
-    chatOriginPlaceholder: "https://t3code.prostredi.organizace.lazurio.io",
-    connectButton: "Připojit Prostředí",
+    unavailableLead: "Toto okno teď nemá spojení s Chatem. Otevřete Chat znovu z nabídky Zobrazit.",
+    availableHeading: "Dostupná Prostředí",
+    connectedHeading: "Připojení",
+    noEnvironmentsTitle: "Zatím tu není žádné Prostředí",
+    noEnvironmentsLead:
+      "Otevřete své Prostředí v hlavním okně Lazuria. Pak se tady objeví k připojení.",
+    connectButton: "Připojit",
+    reconnectButton: "Připojit znovu",
     connectingButton: "Připojování…",
     disconnectButton: "Odpojit",
     removeButton: "Odebrat",
-    generationLabel: "Generace přihlášení",
     activeThreadsLabel: "Odebíraná vlákna",
     addThreadLabel: "Přidat další vlákno",
     threadIdPlaceholder: "např. thread-1",
     subscribeButton: "Odebírat vlákno",
     messageLabelSelected: "Zpráva do vlákna {thread}",
     messageLabelNoThread: "Zpráva (nejdřív přidejte vlákno)",
-    messagePlaceholder: "Napište zprávu pro vybrané vlákno…",
+    messagePlaceholder: "Napište zprávu…",
     sendButton: "Odeslat zprávu",
     activeThreadsEmpty: "Zatím neodebíráte žádné vlákno.",
     threadCountOne: "{count} vlákno",
@@ -967,30 +967,38 @@ const cs: Text = {
     threadCountOther: "{count} vláken",
     phaseLabels: {
       idle: "Odpojeno",
-      pairing: "Párování…",
+      pairing: "Připojování…",
       connected: "Připojeno",
       "re-pairing": "Obnovování relace…",
       outage: "Dočasný výpadek",
       "needs-sign-in": "Vyžaduje přihlášení",
       refused: "Přístup odepřen",
     },
-    pairingHint: "Probíhá párování s Prostředím přes síť Organizace.",
+    pairingHint: "Připojuje se k Prostředí přes síť Organizace.",
     rePairingHint: "Relace se obnovuje na pozadí. Rozpracované zprávy zůstávají zachované.",
     outageHint: "Spojení se teď nezdařilo (pokus {attempt}). Další pokus proběhne za {seconds} s.",
     needsSignInScope:
-      "Toto přihlášení zatím nezahrnuje oprávnění pro nativní Chat. Přihlaste se prosím v Lazurio App znovu.",
+      "Toto přihlášení zatím nezahrnuje oprávnění pro Chat. Přihlaste se prosím v Lazurio App znovu.",
     needsSignInSignedOut:
       "Nejste přihlášení k účtu Lazurio. Přihlaste se v hlavním okně Lazurio App.",
     refusedReasons: {
       unauthorized: "Prostředí odmítlo přihlášení (401).",
       forbidden: "K tomuto Prostředí nemáte přístup (403). Požádejte Admina Organizace.",
-      conflict: "Prostředí teď nemůže přijmout párování (409).",
+      conflict: "Prostředí teď nemůže přijmout připojení (409).",
       "lease-revoked": "Přístup k tomuto Prostředí byl odebrán a spojení bylo ukončeno.",
     },
-    credentialsClearedHint: "Uložené údaje pro toto Prostředí byly smazány.",
+    credentialsClearedHint: "Uložené přihlašovací údaje pro toto Prostředí byly smazány.",
     wipeFailedWarning:
-      "Upozornění: nepodařilo se odstranit soubor s uloženými údaji z disku. Zkontrolujte oprávnění ke složce aplikace.",
+      "Nepodařilo se smazat uložené přihlašovací údaje z tohoto počítače. Aplikace to zkusí znovu při dalším spuštění i při dalším připojení. Pokud toto varování nezmizí, kontaktujte Admina Organizace.",
     actionErrorPrefix: "Operace se nezdařila",
+    actionErrors: {
+      outage: "Spojení s Prostředím se nepodařilo. Zkuste to znovu.",
+      refused: "Prostředí připojení odmítlo.",
+      unknownEnvironment:
+        "Toto Prostředí teď není v seznamu dostupné. Obnovte stav a zkuste to znovu.",
+      notConnected: "Prostředí teď není připojené.",
+      unexpected: "Akci se nepodařilo dokončit. Zkuste to znovu.",
+    },
   },
 };
 
@@ -1423,31 +1431,28 @@ const en: Text = {
   },
   nativeChat: {
     title: "Chat",
-    subtitle: "Isolated access to Chat in a connected Environment.",
+    subtitle: "Choose an Environment to connect in Chat.",
     refresh: "Refresh status",
     unavailableTitle: "Chat is not available in this window",
     unavailableLead:
-      "This view requires the isolated Chat window launched with the native Chat feature flag.",
-    emptyTitle: "No Environment connected yet",
-    emptyLead:
-      "Enter an Environment ID and its verified Chat origin. Sign-in tokens and keys stay in the main process.",
-    connectHeading: "Connect Environment",
-    environmentIdLabel: "Environment ID",
-    environmentIdPlaceholder: "e.g. env-01",
-    chatOriginLabel: "Environment Chat origin",
-    chatOriginPlaceholder: "https://t3code.env.org.lazurio.io",
-    connectButton: "Connect Environment",
+      "This window is not connected to Chat right now. Reopen Chat from the View menu.",
+    availableHeading: "Available Environments",
+    connectedHeading: "Connections",
+    noEnvironmentsTitle: "No Environments available yet",
+    noEnvironmentsLead:
+      "Open your Environment in the main Lazurio window. It will then appear here to connect.",
+    connectButton: "Connect",
+    reconnectButton: "Reconnect",
     connectingButton: "Connecting…",
     disconnectButton: "Disconnect",
     removeButton: "Remove",
-    generationLabel: "Credential generation",
     activeThreadsLabel: "Subscribed threads",
     addThreadLabel: "Add another thread",
     threadIdPlaceholder: "e.g. thread-1",
     subscribeButton: "Subscribe to thread",
     messageLabelSelected: "Message to thread {thread}",
     messageLabelNoThread: "Message (subscribe to a thread first)",
-    messagePlaceholder: "Write a message for the selected thread…",
+    messagePlaceholder: "Write a message…",
     sendButton: "Send message",
     activeThreadsEmpty: "No subscribed threads yet.",
     threadCountOne: "{count} thread",
@@ -1455,30 +1460,38 @@ const en: Text = {
     threadCountOther: "{count} threads",
     phaseLabels: {
       idle: "Disconnected",
-      pairing: "Pairing…",
+      pairing: "Connecting…",
       connected: "Connected",
       "re-pairing": "Renewing session…",
       outage: "Temporary outage",
       "needs-sign-in": "Sign-in required",
       refused: "Access refused",
     },
-    pairingHint: "Pairing with the Environment over the Organization's network.",
+    pairingHint: "Connecting to the Environment over the Organization's network.",
     rePairingHint: "Renewing the session in the background. Unsent messages are preserved.",
     outageHint: "Connection failed (attempt {attempt}). Retrying in {seconds} s.",
     needsSignInScope:
-      "Your current sign-in does not yet include native Chat pairing. Sign in again in Lazurio App.",
+      "Your current sign-in does not yet include Chat access. Sign in again in Lazurio App.",
     needsSignInSignedOut:
       "You are not signed in to Lazurio. Sign in from the main Lazurio App window.",
     refusedReasons: {
       unauthorized: "The Environment rejected the sign-in (401).",
       forbidden: "Access to this Environment was refused (403). Contact your Organization's Admin.",
-      conflict: "The Environment cannot accept pairing right now (409).",
+      conflict: "The Environment cannot accept a connection right now (409).",
       "lease-revoked": "Access to this Environment was revoked and the connection closed.",
     },
-    credentialsClearedHint: "Saved credentials for this Environment were cleared.",
+    credentialsClearedHint: "Saved sign-in credentials for this Environment were cleared.",
     wipeFailedWarning:
-      "Warning: saved credentials could not be removed from disk. Check file permissions for the app's data folder.",
+      "Saved sign-in credentials could not be removed from this computer. The app will try again at the next start and next connection attempt. If this warning stays, contact your Organization's Admin.",
     actionErrorPrefix: "Action failed",
+    actionErrors: {
+      outage: "Could not reach the Environment. Please try again.",
+      refused: "The Environment refused the connection.",
+      unknownEnvironment:
+        "This Environment is not available in the list right now. Refresh and try again.",
+      notConnected: "The Environment is not connected right now.",
+      unexpected: "Could not complete the action. Please try again.",
+    },
   },
 };
 

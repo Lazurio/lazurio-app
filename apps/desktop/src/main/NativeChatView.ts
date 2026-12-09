@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
@@ -11,16 +12,17 @@ import {
   CHAT_SUBSCRIBE_THREAD_CHANNEL,
   type NativeChatBridgeSnapshot,
   type NativeChatBridgeState,
+  type NativeChatBridgeView,
 } from "../shared/nativeChatBridge.ts";
 import { hardenSession } from "./Hardening.ts";
 import { REMOTE_PARTITION } from "./MainWindow.ts";
+import { makeCatalog, type NativeChatCatalog } from "./NativeChatCatalog.ts";
 import {
   NativeChatSessionError,
   type NativeChatEnvironmentSnapshot,
   type NativeChatSessionShape,
   type NativeChatState,
 } from "./NativeChatSession.ts";
-import { EnvironmentChatTargetSchema, type EnvironmentChatTarget } from "./NativeChatTransport.ts";
 import { destinationOf, LOCAL_ORIGIN } from "./Navigation.ts";
 
 // Isolated Native Chat partition (`persist:lazurio-chat`, verified distinct from
@@ -38,6 +40,7 @@ export {
   CHAT_SUBSCRIBE_THREAD_CHANNEL,
   type NativeChatBridgeSnapshot,
   type NativeChatBridgeState,
+  type NativeChatBridgeView,
 };
 
 export const MAX_CHAT_IPC_PAYLOAD_BYTES = 1024 * 1024;
@@ -256,8 +259,8 @@ export const authorizeChatSender = (
 const allowlistedRefusalStatus = (status: number | undefined): 401 | 403 | 409 | undefined =>
   status === 401 || status === 403 || status === 409 ? status : undefined;
 
-// Explicit allowlist projection: guarantees no tokens, tickets, cookies, private keys, or raw
-// arbitrary error text ever cross the Chat IPC bridge.
+// Explicit allowlist projection: guarantees no tokens, tickets, cookies, private keys, raw URLs,
+// internal session IDs, credential generations, or arbitrary error text ever cross the IPC bridge.
 const sanitizeState = (state: NativeChatState): NativeChatBridgeState => {
   switch (state.phase) {
     case "idle":
@@ -266,24 +269,20 @@ const sanitizeState = (state: NativeChatState): NativeChatBridgeState => {
         ...(state.wipeFailed === true ? { wipeFailed: true } : {}),
       };
     case "pairing":
-      return { phase: "pairing", generation: state.generation };
+      return { phase: "pairing" };
     case "connected":
       return {
         phase: "connected",
-        generation: state.generation,
-        ...(state.sessionId === undefined ? {} : { sessionId: state.sessionId }),
         activeThreads: [...state.activeThreads],
       };
     case "re-pairing":
       return {
         phase: "re-pairing",
-        generation: state.generation,
         activeThreads: [...state.activeThreads],
       };
     case "outage":
       return {
         phase: "outage",
-        generation: state.generation,
         attempt: state.attempt,
         retryInMs: state.retryInMs,
         code: "outage",
@@ -308,10 +307,11 @@ const sanitizeState = (state: NativeChatState): NativeChatBridgeState => {
 
 export const sanitizeBridgeSnapshot = (
   snapshot: NativeChatEnvironmentSnapshot,
+  label: { readonly name: string; readonly organization?: string },
 ): NativeChatBridgeSnapshot => ({
   environmentId: snapshot.environmentId,
-  chatOrigin: snapshot.chatOrigin,
-  credentialGeneration: snapshot.credentialGeneration,
+  name: label.name,
+  ...(label.organization === undefined ? {} : { organization: label.organization }),
   state: sanitizeState(snapshot.state),
 });
 
@@ -325,7 +325,6 @@ const mapToPublicBridgeError = (error: unknown): NativeChatIpcRefused | NativeCh
 };
 
 const decodeNoArgument = Schema.decodeUnknownEffect(Schema.Undefined);
-const decodeTarget = Schema.decodeUnknownEffect(EnvironmentChatTargetSchema);
 const decodeSubscribeInput = Schema.decodeUnknownEffect(
   Schema.Struct({
     environmentId: Schema.String,
@@ -345,44 +344,7 @@ const decodeEnvironmentIdInput = Schema.decodeUnknownEffect(
   }),
 );
 
-const ENVIRONMENT_ID_PATTERN = /^[a-zA-Z0-9._-]{1,128}$/u;
-const DNS_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-
 const invalidArgument = new NativeChatIpcRefused({ reason: "invalid-argument" });
-
-const validateChatTarget = (
-  target: EnvironmentChatTarget,
-): Effect.Effect<EnvironmentChatTarget, NativeChatIpcRefused> => {
-  if (!ENVIRONMENT_ID_PATTERN.test(target.environmentId)) {
-    return Effect.fail(invalidArgument);
-  }
-  const url = URL.parse(target.chatOrigin);
-  if (
-    url === null ||
-    url.protocol !== "https:" ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.port !== "" ||
-    url.origin !== target.chatOrigin
-  ) {
-    return Effect.fail(invalidArgument);
-  }
-  const host = url.hostname.toLowerCase();
-  const labels = host.split(".");
-  if (
-    host.endsWith(".") ||
-    !host.startsWith("t3code.") ||
-    !host.endsWith(".lazurio.io") ||
-    labels.length < 4 ||
-    !labels.every((label) => DNS_LABEL_PATTERN.test(label))
-  ) {
-    return Effect.fail(invalidArgument);
-  }
-  return Effect.succeed({
-    environmentId: target.environmentId,
-    chatOrigin: `https://${host}`,
-  });
-};
 
 const requireNonEmpty = (value: string): Effect.Effect<string, NativeChatIpcRefused> =>
   value.trim().length > 0 ? Effect.succeed(value) : Effect.fail(invalidArgument);
@@ -395,8 +357,14 @@ const checkPayloadSize = (payload: string): Effect.Effect<string, NativeChatIpcR
 export interface NativeChatBridgeOptions {
   readonly session: Pick<
     NativeChatSessionShape,
-    "listSnapshots" | "connect" | "subscribeThread" | "sendThreadMessage" | "disconnect"
+    | "listSnapshots"
+    | "connect"
+    | "subscribeThread"
+    | "sendThreadMessage"
+    | "disconnect"
+    | "hasPendingWipeFailures"
   >;
+  readonly catalog?: NativeChatCatalog;
   // Tests may inject a lightweight IPC host; production defaults to Electron.ipcMain.
   readonly ipc?: ChatIpcHost;
 }
@@ -426,6 +394,7 @@ export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBr
   const registered = new Set<number>();
   let closed = false;
   const ipc = options.ipc ?? electronIpcHost();
+  const catalog = options.catalog ?? makeCatalog();
   const services = yield* Effect.context<never>();
   const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromiseWith(services)(effect);
 
@@ -460,19 +429,42 @@ export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBr
       () => Effect.sync(() => ipc.removeHandler(channel)),
     );
 
+  const projectSnapshot = (snapshot: NativeChatEnvironmentSnapshot): NativeChatBridgeSnapshot =>
+    sanitizeBridgeSnapshot(snapshot, catalog.labelOf(snapshot.environmentId, snapshot.chatOrigin));
+
   yield* registerChannel(CHAT_STATE_CHANNEL, (argument) =>
     decodeNoArgument(argument).pipe(
       Effect.mapError(() => invalidArgument),
-      Effect.andThen(options.session.listSnapshots),
-      Effect.map((snapshots) => snapshots.map(sanitizeBridgeSnapshot)),
+      Effect.andThen(
+        Effect.all({
+          snapshots: options.session.listSnapshots,
+          pendingWipeWarning: options.session.hasPendingWipeFailures,
+        }),
+      ),
+      Effect.map(({ snapshots, pendingWipeWarning }): NativeChatBridgeView => ({
+        environments: catalog.listAvailable(),
+        connections: snapshots.map(projectSnapshot),
+        ...(pendingWipeWarning ? { pendingWipeWarning: true } : {}),
+      })),
     ),
   );
   yield* registerChannel(CHAT_CONNECT_CHANNEL, (argument) =>
-    decodeTarget(argument).pipe(
+    decodeEnvironmentIdInput(argument).pipe(
       Effect.mapError(() => invalidArgument),
-      Effect.flatMap(validateChatTarget),
-      Effect.flatMap(options.session.connect),
-      Effect.map(sanitizeBridgeSnapshot),
+      Effect.flatMap(({ environmentId }) => requireNonEmpty(environmentId)),
+      Effect.flatMap((validEnv) =>
+        Option.match(catalog.resolveTarget(validEnv), {
+          onNone: () =>
+            Effect.fail(
+              new NativeChatSessionError({
+                reason: "unknown-environment",
+                environmentId: validEnv,
+              }),
+            ),
+          onSome: (target) => options.session.connect(target),
+        }),
+      ),
+      Effect.map(projectSnapshot),
     ),
   );
   yield* registerChannel(CHAT_SUBSCRIBE_THREAD_CHANNEL, (argument) =>

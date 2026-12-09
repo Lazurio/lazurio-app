@@ -1547,6 +1547,19 @@ body:has(.tabs) {
   gap: 12px;
 }
 
+.native-chat__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  min-width: 0;
+}
+
 .native-chat__card {
   display: flex;
   flex-direction: column;
@@ -1584,23 +1597,27 @@ body:has(.tabs) {
 }
 
 .native-chat__env-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
   flex: 1 1 180px;
 }
 
-.native-chat__env-id {
+.native-chat__env-name {
   margin: 0;
   font-size: 15px;
+  font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
   hyphens: auto;
 }
 
-.native-chat__origin {
-  margin: 2px 0 0;
+.native-chat__org {
+  margin: 0;
   color: var(--muted);
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 

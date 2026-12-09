@@ -1516,6 +1516,140 @@ describe("NativeChatSession", () => {
           yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
           assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 8. Automatic retry of failed credential deletion at next startup AND on next
+          // connection attempt: keeps warning visible while deletion keeps failing, then clears
+          // files and warning cleanly once disk becomes writable again.
+          yield* removeManager.connect(TARGET);
+          const targetSealedName = NodeFS.readdirSync(storageDir).find((f) =>
+            f.endsWith(".chat.sealed"),
+          );
+          assert.isDefined(targetSealedName);
+          if (targetSealedName !== undefined) {
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${targetSealedName}.new`),
+              "stale-temp-sealed-credential",
+            );
+          }
+
+          // Simulate a locked/failing remove while .revoked fence can still be written.
+          let failRemoveAll = true;
+          const retryFsLayer = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (realFs) =>
+              FileSystem.makeNoop({
+                ...realFs,
+                remove: (targetPath, opts) => {
+                  if (
+                    failRemoveAll &&
+                    (targetPath.endsWith(".chat.sealed") || targetPath.endsWith(".chat.sealed.new"))
+                  ) {
+                    return Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "remove",
+                        pathOrDescriptor: targetPath,
+                        description: "locked credential file",
+                      }),
+                    );
+                  }
+                  return realFs.remove(targetPath, opts);
+                },
+              }),
+            ),
+          ).pipe(Layer.provide(FileSystemLayer));
+
+          const managerBeforeRestart = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          // Write a .revoked fence + leftover .chat.sealed and .chat.sealed.new via failed disconnect.
+          yield* managerBeforeRestart.registerEnvironment(TARGET);
+          const initialFailedDisconnect = yield* Effect.flip(
+            managerBeforeRestart.disconnect(TARGET.environmentId, { removeIfWiped: true }),
+          );
+          assert.strictEqual(initialFailedDisconnect.reason, "wipe-failed");
+          assert.isTrue(yield* managerBeforeRestart.hasPendingWipeFailures);
+
+          // 8A. Next startup while remove STILL fails: retries automatically, keeps warning, and
+          // next connect() ALSO retries, fails closed with wipe-failed, and does NOT pair.
+          const pairCountBeforeRetryFail = harness.state.pairCount;
+          const managerRestartStillFailing = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          assert.isTrue(yield* managerRestartStillFailing.hasPendingWipeFailures);
+          const connectWhileStillFailing = yield* Effect.flip(
+            managerRestartStillFailing.connect(TARGET),
+          );
+          assert.strictEqual(connectWhileStillFailing.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRetryFail);
+          const failingSnapshot = yield* managerRestartStillFailing.snapshot(TARGET.environmentId);
+          assert.strictEqual(failingSnapshot.state.phase, "idle");
+          if (failingSnapshot.state.phase === "idle") {
+            assert.isTrue(failingSnapshot.state.wipeFailed);
+          }
+
+          // 8B. Same-run recovery on next connect() once disk becomes writable: deletes both
+          // `.chat.sealed` and `.chat.sealed.new` (plus `.revoked`), clears warning, and pairs.
+          failRemoveAll = false;
+          const recoveredOnConnect = yield* managerRestartStillFailing.connect(TARGET);
+          assert.strictEqual(recoveredOnConnect.state.phase, "connected");
+          assert.isFalse(yield* managerRestartStillFailing.hasPendingWipeFailures);
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRetryFail + 1);
+          assert.isFalse(
+            NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")),
+          );
+          assert.isFalse(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".revoked")));
+
+          // 8C. Recovery automatically at next startup once disk becomes writable (even for a 0-byte
+          // truncated `.chat.sealed` file with no `.revoked` fence, e.g. from a read-only dir).
+          const sealedAfterRecover = NodeFS.readdirSync(storageDir).find((f) =>
+            f.endsWith(".chat.sealed"),
+          );
+          assert.isDefined(sealedAfterRecover);
+          if (sealedAfterRecover !== undefined) {
+            NodeFS.writeFileSync(NodePath.join(storageDir, sealedAfterRecover), new Uint8Array(0));
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${sealedAfterRecover}.new`),
+              "orphan-temp",
+            );
+          }
+          failRemoveAll = true;
+          const startupZeroByteFail = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          assert.isTrue(yield* startupZeroByteFail.hasPendingWipeFailures);
+
+          failRemoveAll = false;
+          const startupRecovered = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          assert.isFalse(yield* startupRecovered.hasPendingWipeFailures);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

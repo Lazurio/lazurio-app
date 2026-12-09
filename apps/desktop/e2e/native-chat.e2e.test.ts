@@ -1,7 +1,8 @@
 // End-to-end: proves Native Chat is completely inert when LAZURIO_APP_NATIVE_CHAT is off
 // (default), and when enabled opens strictly inside isolated persist:lazurio-chat with only the
-// narrow 5-channel window.lazurioChat preload, rendering all states across cs/en, light/dark,
-// desktop/narrow viewports, and prefers-reduced-motion.
+// narrow 5-channel window.lazurioChat preload, human-friendly Environment picker (zero manual
+// IDs/URLs or technical jargon), and renders all states across cs/en, light/dark, desktop/narrow
+// viewports, and prefers-reduced-motion.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test checks userData and writes optional screenshots.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves app and screenshot paths.
@@ -15,6 +16,7 @@ import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const FIXTURE_STATES = [
   "empty",
+  "available",
   "pairing",
   "connected",
   "re-pairing",
@@ -22,6 +24,7 @@ const FIXTURE_STATES = [
   "needs-sign-in-scope",
   "needs-sign-in-signed-out",
   "refused",
+  "pending-wipe",
   "worst",
   "unavailable",
 ] as const;
@@ -91,7 +94,7 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     await app.close();
   });
 
-  it("opens isolated persist:lazurio-chat view with only window.lazurioChat when LAZURIO_APP_NATIVE_CHAT=true, and renders all states cleanly", async () => {
+  it("opens isolated persist:lazurio-chat view with only window.lazurioChat when LAZURIO_APP_NATIVE_CHAT=true, uses known Environments picker, and renders all states cleanly", async () => {
     const userData = temporaryUserData();
     createdDirs.push(userData);
     const env = { ...process.env };
@@ -104,6 +107,8 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
         LAZURIO_APP_E2E: "true",
         LAZURIO_APP_E2E_USER_DATA: userData,
         LAZURIO_APP_NATIVE_CHAT: "true",
+        LAZURIO_APP_E2E_NATIVE_CHAT_ENVIRONMENTS:
+          "https://launchpad.env-work-01.example.lazurio.io",
       },
     });
     createdApps.push(app);
@@ -159,7 +164,14 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
         hasLazurio: boolean;
         hasLazurioChat: boolean;
         chatKeys: Array<string>;
-        initial: unknown;
+        initial: {
+          environments: ReadonlyArray<{
+            environmentId: string;
+            name: string;
+            organization?: string;
+          }>;
+          connections: ReadonlyArray<unknown>;
+        };
       };
 
       return {
@@ -195,10 +207,15 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
       "sendMessage",
       "subscribeThread",
     ]);
-    assert.deepStrictEqual(isolation.globals.initial, []);
+    assert.deepStrictEqual(isolation.globals.initial, {
+      environments: [{ environmentId: "env-work-01.example", name: "Env work 01" }],
+      connections: [],
+    });
 
-    // Live IPC behavioral test: rejected connect preserves form drafts and surfaces the card;
-    // clicking Remove on that signed-out card removes it from both the DOM and listSnapshots.
+    // Live IPC behavioral test: known Environments picker shows zero manual ID/URL inputs, zero
+    // raw t3code.* URLs, and zero "Generace přihlášení" / "Credential generation" labels. Clicking
+    // Connect on the known Environment surfaces the signed-out card with human error copy; clicking
+    // Remove returns it cleanly to the available Environments list.
     const liveBehavior = await app.evaluate(async ({ webContents }) => {
       const contents = webContents
         .getAllWebContents()
@@ -206,11 +223,6 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
       if (contents === undefined) throw new Error("no Native Chat view");
       return (await contents.executeJavaScript(
         `(async () => {
-          const setVal = (el, val) => {
-            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-            setter.call(el, val);
-            el.dispatchEvent(new Event("input", { bubbles: true }));
-          };
           const waitFor = async (fn, ms = 3000) => {
             const start = performance.now();
             while (performance.now() - start < ms) {
@@ -220,54 +232,54 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
             }
             throw new Error("timed out waiting for DOM state");
           };
-          const envInput = document.querySelector('[data-testid="native-chat-env-input"]');
-          const originInput = document.querySelector('[data-testid="native-chat-origin-input"]');
-          setVal(envInput, "env-draft-01");
-          setVal(originInput, "https://t3code.env-draft-01.example.lazurio.io");
-          await waitFor(() => !document.querySelector('[data-testid="native-chat-connect-submit"]').disabled);
-          document.querySelector('[data-testid="native-chat-connect-submit"]').click();
+          await waitFor(() => document.querySelector('[data-testid="native-chat-connect-env-work-01.example"]') !== null);
+          const hasManualEnvInput = document.querySelector('[data-testid="native-chat-env-input"]') !== null;
+          const hasManualOriginInput = document.querySelector('[data-testid="native-chat-origin-input"]') !== null;
+          const initialText = document.body.textContent ?? "";
 
-          await waitFor(() => document.querySelector('[data-environment-id="env-draft-01"]') !== null);
-          const afterReject = {
-            envDraft: envInput.value,
-            originDraft: originInput.value,
-            hasAlert: document.querySelector('[role="alert"]') !== null,
-            phase: document.querySelector('[data-environment-id="env-draft-01"]')?.getAttribute("data-phase"),
-          };
+          document.querySelector('[data-testid="native-chat-connect-env-work-01.example"]').click();
+          await waitFor(() => document.querySelector('[data-phase="needs-sign-in"]') !== null);
+          const cardText = document.body.textContent ?? "";
+          const alertText = document.querySelector('[data-testid="native-chat-action-error"]')?.textContent ?? "";
+          const phase = document.querySelector('[data-environment-id="env-work-01.example"]')?.getAttribute("data-phase");
 
-          const removeBtn = document.querySelector('[data-testid="native-chat-disconnect-env-draft-01"]');
-          removeBtn.click();
-          await waitFor(() => document.querySelector('[data-testid="native-chat-empty"]') !== null);
-          const snapshotsAfterRemove = await window.lazurioChat.getState();
+          document.querySelector('[data-testid="native-chat-disconnect-env-work-01.example"]').click();
+          await waitFor(() => document.querySelector('[data-testid="native-chat-connect-env-work-01.example"]') !== null);
+          const stateAfterRemove = await window.lazurioChat.getState();
+
           return {
-            afterReject,
-            cardStillPresent: document.querySelector('[data-environment-id="env-draft-01"]') !== null,
-            snapshotsAfterRemove,
+            hasManualEnvInput,
+            hasManualOriginInput,
+            initialText,
+            cardText,
+            alertText,
+            phase,
+            connectionsAfterRemove: stateAfterRemove.connections,
           };
         })()`,
       )) as {
-        afterReject: {
-          envDraft: string;
-          originDraft: string;
-          hasAlert: boolean;
-          phase: string | null;
-        };
-        cardStillPresent: boolean;
-        snapshotsAfterRemove: ReadonlyArray<unknown>;
+        hasManualEnvInput: boolean;
+        hasManualOriginInput: boolean;
+        initialText: string;
+        cardText: string;
+        alertText: string;
+        phase: string | null;
+        connectionsAfterRemove: ReadonlyArray<unknown>;
       };
     });
-    assert.strictEqual(liveBehavior.afterReject.envDraft, "env-draft-01");
-    assert.strictEqual(
-      liveBehavior.afterReject.originDraft,
-      "https://t3code.env-draft-01.example.lazurio.io",
-    );
-    assert.isTrue(liveBehavior.afterReject.hasAlert);
-    assert.strictEqual(liveBehavior.afterReject.phase, "needs-sign-in");
-    assert.isFalse(liveBehavior.cardStillPresent);
-    assert.deepStrictEqual(liveBehavior.snapshotsAfterRemove, []);
+    assert.isFalse(liveBehavior.hasManualEnvInput);
+    assert.isFalse(liveBehavior.hasManualOriginInput);
+    assert.notInclude(liveBehavior.initialText, "t3code.");
+    assert.notInclude(liveBehavior.cardText, "t3code.");
+    assert.notInclude(liveBehavior.cardText, "Generace přihlášení");
+    assert.notInclude(liveBehavior.cardText, "Credential generation");
+    assert.notInclude(liveBehavior.alertText, "native chat bridge error:");
+    assert.strictEqual(liveBehavior.phase, "needs-sign-in");
+    assert.deepStrictEqual(liveBehavior.connectionsAfterRemove, []);
 
     // Interactive NativeChatWindow rejection/removal test: rejected subscribeThread & sendMessage
-    // preserve drafts and keep thread-1 selected; failed wipe retains warning card; clean wipe removes it.
+    // preserve drafts and keep thread-1 selected; failed wipe retains warning card with Admin
+    // contact guidance; clean wipe removes it and returns the Environment to available list.
     const interactiveBehavior = await app.evaluate(async ({ webContents }) => {
       const contents = webContents
         .getAllWebContents()
@@ -292,54 +304,55 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
             }
             throw new Error("timed out waiting for: " + label + " (html=" + document.body.innerHTML.slice(0, 200) + ")");
           };
-          await waitFor(() => document.querySelector('[data-environment-id="env-interactive-01"]') !== null, "card-loaded");
+          const envId = "env-interactive-01.example";
+          await waitFor(() => document.querySelector('[data-environment-id="' + envId + '"]') !== null, "card-loaded");
 
           // 1. Rejected subscribeThread preserves thread input and keeps thread-1 selected.
-          const threadInput = document.querySelector('[data-testid="native-chat-thread-input-env-interactive-01"]');
+          const threadInput = document.querySelector('[data-testid="native-chat-thread-input-' + envId + '"]');
           setVal(threadInput, "thread-failed");
-          const subBtn = document.querySelector('[data-testid="native-chat-subscribe-env-interactive-01"]');
+          const subBtn = document.querySelector('[data-testid="native-chat-subscribe-' + envId + '"]');
           await waitFor(() => !subBtn.disabled, "subBtn-enabled");
           subBtn.click();
           await waitFor(
-            () => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("outage-subscribe") && !subBtn.disabled,
+            () => (document.querySelector('[data-testid="native-chat-action-error"]')?.textContent ?? "").includes("Could not reach") && !subBtn.disabled,
             "subBtn-alert",
           );
           const threadDraftAfterReject = threadInput.value;
           const selectedChipAfterReject = document.querySelector('[aria-pressed="true"]')?.textContent ?? null;
 
           // 2. Rejected sendMessage preserves message draft.
-          const msgInput = document.querySelector('[data-testid="native-chat-message-input-env-interactive-01"]');
+          const msgInput = document.querySelector('[data-testid="native-chat-message-input-' + envId + '"]');
           setVal(msgInput, "unsent draft during outage");
-          const sendBtn = document.querySelector('[data-testid="native-chat-send-env-interactive-01"]');
+          const sendBtn = document.querySelector('[data-testid="native-chat-send-' + envId + '"]');
           await waitFor(() => !sendBtn.disabled, "sendBtn-enabled");
           sendBtn.click();
           await waitFor(
-            () => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("outage-send") && !sendBtn.disabled,
+            () => (document.querySelector('[data-testid="native-chat-action-error"]')?.textContent ?? "").includes("Could not reach") && !sendBtn.disabled,
             "sendBtn-alert",
           );
           const msgDraftAfterReject = msgInput.value;
 
           // 3. First disconnect fails with wipe-failed -> card remains with visible wipe-failed warning.
-          const discBtn = document.querySelector('[data-testid="native-chat-disconnect-env-interactive-01"]');
+          const discBtn = document.querySelector('[data-testid="native-chat-disconnect-' + envId + '"]');
           await waitFor(() => !discBtn.disabled, "discBtn-enabled-1");
           discBtn.click();
-          await waitFor(() => document.querySelector('[data-testid="native-chat-wipe-failed-env-interactive-01"]') !== null, "wipe-failed");
-          const wipeWarningVisible = document.querySelector('[data-testid="native-chat-wipe-failed-env-interactive-01"]') !== null;
-          const cardPresentOnWipeFail = document.querySelector('[data-environment-id="env-interactive-01"]') !== null;
-          const buttonTextAfterWipeFail = document.querySelector('[data-testid="native-chat-disconnect-env-interactive-01"]')?.textContent ?? null;
+          await waitFor(() => document.querySelector('[data-testid="native-chat-wipe-failed-' + envId + '"]') !== null, "wipe-failed");
+          const wipeWarningText = document.querySelector('[data-testid="native-chat-wipe-failed-' + envId + '"]')?.textContent ?? "";
+          const cardPresentOnWipeFail = document.querySelector('[data-phase="idle"]') !== null;
+          const buttonTextAfterWipeFail = document.querySelector('[data-testid="native-chat-disconnect-' + envId + '"]')?.textContent ?? null;
 
-          // 4. Second disconnect succeeds -> card is removed and empty state shows.
-          const removeBtn = document.querySelector('[data-testid="native-chat-disconnect-env-interactive-01"]');
+          // 4. Second disconnect succeeds -> card is removed and Environment returns to available list.
+          const removeBtn = document.querySelector('[data-testid="native-chat-disconnect-' + envId + '"]');
           await waitFor(() => !removeBtn.disabled, "removeBtn-enabled-2");
           removeBtn.click();
-          await waitFor(() => document.querySelector('[data-testid="native-chat-empty"]') !== null, "empty-after-remove");
-          const cardPresentAfterCleanRemove = document.querySelector('[data-environment-id="env-interactive-01"]') !== null;
+          await waitFor(() => document.querySelector('[data-testid="native-chat-connect-' + envId + '"]') !== null, "available-after-remove");
+          const cardPresentAfterCleanRemove = document.querySelector('[data-phase]') !== null;
 
           return {
             threadDraftAfterReject,
             selectedChipAfterReject,
             msgDraftAfterReject,
-            wipeWarningVisible,
+            wipeWarningText,
             cardPresentOnWipeFail,
             buttonTextAfterWipeFail,
             cardPresentAfterCleanRemove,
@@ -349,7 +362,7 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
         threadDraftAfterReject: string;
         selectedChipAfterReject: string | null;
         msgDraftAfterReject: string;
-        wipeWarningVisible: boolean;
+        wipeWarningText: string;
         cardPresentOnWipeFail: boolean;
         buttonTextAfterWipeFail: string | null;
         cardPresentAfterCleanRemove: boolean;
@@ -358,7 +371,8 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     assert.strictEqual(interactiveBehavior.threadDraftAfterReject, "thread-failed");
     assert.strictEqual(interactiveBehavior.selectedChipAfterReject, "thread-1");
     assert.strictEqual(interactiveBehavior.msgDraftAfterReject, "unsent draft during outage");
-    assert.isTrue(interactiveBehavior.wipeWarningVisible);
+    assert.include(interactiveBehavior.wipeWarningText, "Organization's Admin");
+    assert.notInclude(interactiveBehavior.wipeWarningText, "permissions");
     assert.isTrue(interactiveBehavior.cardPresentOnWipeFail);
     assert.strictEqual(interactiveBehavior.buttonTextAfterWipeFail, "Remove");
     assert.isFalse(interactiveBehavior.cardPresentAfterCleanRemove);
@@ -405,12 +419,14 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
               const stateAttr = root?.getAttribute("data-native-chat-state") ?? null;
               const overflow = document.documentElement.scrollWidth > window.innerWidth;
               const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-              resolve({ stateAttr, overflow, reduced, innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth });
+              const bodyText = document.body.textContent ?? "";
+              resolve({ stateAttr, overflow, reduced, bodyText, innerWidth: window.innerWidth, scrollWidth: document.documentElement.scrollWidth });
             })))`,
           )) as {
             stateAttr: string | null;
             overflow: boolean;
             reduced: boolean;
+            bodyText: string;
             innerWidth: number;
             scrollWidth: number;
           };
@@ -441,6 +457,9 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
             result.overflow,
             `horizontal overflow in ${state} (${lang}, ${theme}): ${result.scrollWidth} > ${result.innerWidth}`,
           );
+          assert.notInclude(result.bodyText, "t3code.");
+          assert.notInclude(result.bodyText, "Generace přihlášení");
+          assert.notInclude(result.bodyText, "Credential generation");
           if (shotsDir !== undefined && result.png !== "") {
             NodeFS.writeFileSync(
               NodePath.join(shotsDir, `native-chat-${state}-${lang}-${theme}.png`),

@@ -61,6 +61,7 @@ import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
+import * as NativeChatCatalog from "./NativeChatCatalog.ts";
 import * as NativeChatPanel from "./NativeChatPanel.ts";
 import * as NativeChatSession from "./NativeChatSession.ts";
 import * as NativeChatTransport from "./NativeChatTransport.ts";
@@ -129,12 +130,24 @@ const testHooks = Effect.gen(function* () {
       macPermissions: Option.none<MacPermissions.PermissionSystem>(),
       downloads: Option.none<string>(),
       revealFile: undefined,
+      nativeChatEnvironments: [] as ReadonlyArray<string>,
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
   const userData = yield* Config.option(Config.String("LAZURIO_APP_E2E_USER_DATA"));
   if (Option.isSome(userData)) Electron.app.setPath("userData", userData.value);
   const remoteUrl = yield* Config.option(Config.String("LAZURIO_APP_E2E_REMOTE_URL"));
+  const nativeChatEnvironmentsRaw = yield* Config.option(
+    Config.String("LAZURIO_APP_E2E_NATIVE_CHAT_ENVIRONMENTS"),
+  );
+  const nativeChatEnvironments = Option.match(nativeChatEnvironmentsRaw, {
+    onNone: () => [] as ReadonlyArray<string>,
+    onSome: (value) =>
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== ""),
+  });
   // A folder a download goes into without the Save dialog, which a test cannot click.
   const downloads = yield* Config.option(Config.String("LAZURIO_APP_E2E_DOWNLOADS"));
   // A tailnet helper of the tests (e2e/fake-tailnet-helper.ts), run by the given Node.
@@ -268,6 +281,7 @@ const testHooks = Effect.gen(function* () {
     authIssuer,
     openBrowser,
     helperStarted,
+    nativeChatEnvironments,
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -1268,14 +1282,32 @@ const program = Effect.gen(function* () {
   // Only the app's local windows see Agent Desktop's state and may press Stop (DeviceIpc.ts).
   yield* DeviceIpc.serve(deviceControls);
   // Feature-flagged Native Chat (default off): only when LAZURIO_APP_NATIVE_CHAT=true does the app
-  // harden persist:lazurio-chat, start the session manager, register the 5 IPC channels, and open
-  // the isolated Native Chat panel. Without the flag, zero partition/IPC/UI side effects occur.
+  // harden persist:lazurio-chat, build the known-Environments catalog, start the session manager,
+  // register the 5 IPC channels, and open the isolated Native Chat panel. Without the flag, zero
+  // partition/IPC/UI side effects occur.
+  let chatCatalog = Option.none<NativeChatCatalog.NativeChatCatalog>();
+  const chatCatalogNamedOrigins = new Set<string>();
   if (nativeChatEnabled) {
     const chatSession = yield* NativeChatView.hardenChatSession();
     yield* LocalScheme.serve(path.join(appPath, "dist-ui"), {
       fixtures: hooks.fixtures,
       session: chatSession,
     });
+    const catalogSeeds: Array<NativeChatCatalog.CatalogSeed> = [
+      ...deviceEnvironments.origins().map((origin) => ({
+        origin,
+        names: deviceEnvironments.names(origin),
+      })),
+      ...joining.tailnets.flatMap((tailnet) =>
+        tailnet.domains.flatMap((domain) => {
+          const origin = NativeChatCatalog.launchpadOriginFromPersonalDomain(domain);
+          return origin === undefined ? [] : [{ origin }];
+        }),
+      ),
+      ...hooks.nativeChatEnvironments.map((origin) => ({ origin })),
+    ];
+    const catalog = NativeChatCatalog.makeCatalog(catalogSeeds);
+    chatCatalog = Option.some(catalog);
     const chatTransport = NativeChatTransport.makeTransport({ proxyFor: tailnets.proxyFor });
     const chatManager = yield* NativeChatSession.make({
       auth,
@@ -1284,7 +1316,10 @@ const program = Effect.gen(function* () {
       storageDir: path.join(Electron.app.getPath("userData"), "native-chat"),
       allowWithoutKeystore: !Electron.app.isPackaged,
     });
-    const chatBridge = yield* NativeChatView.serveNativeChatBridge({ session: chatManager });
+    const chatBridge = yield* NativeChatView.serveNativeChatBridge({
+      session: chatManager,
+      catalog,
+    });
     nativeChatPanel = Option.some(
       yield* NativeChatPanel.make({
         preloadPath: path.join(appPath, "dist-electron", "chat-preload.cjs"),
@@ -1543,6 +1578,30 @@ const program = Effect.gen(function* () {
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {
         switches.pageShown(url);
+        if (Option.isSome(chatCatalog)) {
+          const catalog = chatCatalog.value;
+          const derived = NativeChatCatalog.targetFromLaunchpadOrigin(url);
+          if (derived !== undefined) {
+            catalog.observeUrl(
+              derived.launchpadOrigin,
+              deviceEnvironments.names(derived.launchpadOrigin),
+            );
+            if (!chatCatalogNamedOrigins.has(derived.launchpadOrigin)) {
+              chatCatalogNamedOrigins.add(derived.launchpadOrigin);
+              Effect.runForkWith(services)(
+                ShellNames.read(derived.launchpadOrigin, (fetchUrl, init) =>
+                  Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(fetchUrl, init),
+                ).pipe(
+                  Effect.tap((names) =>
+                    Option.isSome(names)
+                      ? Effect.sync(() => catalog.updateNames(derived.launchpadOrigin, names.value))
+                      : Effect.void,
+                  ),
+                ),
+              );
+            }
+          }
+        }
         if (NetworkDirectory.entersOverview(frontPage, url)) {
           Queue.offerUnsafe(overviewEntered, undefined);
         }

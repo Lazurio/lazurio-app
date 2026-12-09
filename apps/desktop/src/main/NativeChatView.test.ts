@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
 
 import { REMOTE_PARTITION } from "./MainWindow.ts";
+import { makeCatalog } from "./NativeChatCatalog.ts";
 import {
   NativeChatSessionError,
   type NativeChatEnvironmentSnapshot,
@@ -39,6 +40,7 @@ import {
   type NativeChatBridgeOptions,
   type NativeChatBridgeSnapshot,
   type NativeChatBridgeState,
+  type NativeChatBridgeView,
 } from "./NativeChatView.ts";
 
 const isPartitionError = Schema.is(NativeChatPartitionError);
@@ -331,12 +333,27 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
         };
 
         const target = {
-          environmentId: "env-bridge-01",
+          environmentId: "env-01.example",
           chatOrigin: "https://t3code.env-01.example.lazurio.io",
         };
+        const catalog = makeCatalog([
+          {
+            origin: "https://launchpad.env-01.example.lazurio.io",
+            names: { name: "Pracovní stanice", organization: "Ukázková Organizace" },
+          },
+          {
+            origin: "https://launchpad.env-fail-outage.example.lazurio.io",
+            names: { name: "Výpadek Prostředí" },
+          },
+          {
+            origin: "https://launchpad.env-fail-defect.example.lazurio.io",
+            names: { name: "Chybové Prostředí" },
+          },
+        ]);
 
         // Attach extra secret fields onto an object passed through sanitizeBridgeSnapshot to prove
-        // the allowlist projection strips everything outside the public snapshot contract.
+        // the allowlist projection strips everything outside the public snapshot contract (including
+        // raw chatOrigin, credentialGeneration, and internal sessionId).
         const pollutedSnapshot = {
           environmentId: target.environmentId,
           chatOrigin: target.chatOrigin,
@@ -363,7 +380,10 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             reason: `${secrets.arbitraryOutageText} wsTicket=${secrets.wsTicket}`,
           },
         };
-        const sanitizedOutage: NativeChatBridgeSnapshot = sanitizeBridgeSnapshot(outageSnapshot);
+        const sanitizedOutage: NativeChatBridgeSnapshot = sanitizeBridgeSnapshot(outageSnapshot, {
+          name: "Pracovní stanice",
+          organization: "Ukázková Organizace",
+        });
         const outageState: NativeChatBridgeState = sanitizedOutage.state;
         assert.strictEqual(outageState.phase, "outage");
         if (outageState.phase === "outage") {
@@ -371,18 +391,26 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
         }
         assert.notInclude(JSON.stringify(sanitizedOutage), secrets.arbitraryOutageText);
         assert.notInclude(JSON.stringify(sanitizedOutage), secrets.wsTicket);
+        assert.notInclude(JSON.stringify(sanitizedOutage), target.chatOrigin);
 
         const subscribed: Array<string> = [];
         const sentMessages: Array<string> = [];
         const disconnected: Array<string> = [];
+        let pendingWipeFailures = true;
 
         const fakeSession: Pick<
           NativeChatSessionShape,
-          "listSnapshots" | "connect" | "subscribeThread" | "sendThreadMessage" | "disconnect"
+          | "listSnapshots"
+          | "connect"
+          | "subscribeThread"
+          | "sendThreadMessage"
+          | "disconnect"
+          | "hasPendingWipeFailures"
         > = {
           listSnapshots: Effect.succeed([pollutedSnapshot]),
+          hasPendingWipeFailures: Effect.sync(() => pendingWipeFailures),
           connect: (req) => {
-            if (req.environmentId === "env-fail-outage") {
+            if (req.environmentId === "env-fail-outage.example") {
               return Effect.fail(
                 new NativeChatSessionError({
                   reason: "outage",
@@ -391,7 +419,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
                 }),
               );
             }
-            if (req.environmentId === "env-fail-defect") {
+            if (req.environmentId === "env-fail-defect.example") {
               return Effect.die(new Error(secrets.rawDefectSecret));
             }
             return Effect.succeed(pollutedSnapshot);
@@ -435,6 +463,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               );
             }
             return Effect.sync(() => {
+              pendingWipeFailures = false;
               disconnected.push(
                 `${envId}:${disconnectOptions?.removeIfWiped === true ? "remove" : "keep"}`,
               );
@@ -445,6 +474,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
         const { host, handlers, invoke } = makeFakeIpcHost();
         const bridgeOptions: NativeChatBridgeOptions = {
           session: fakeSession,
+          catalog,
           ipc: host,
         };
 
@@ -515,8 +545,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
 
             const outageErr = yield* Effect.flip(
               invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
-                environmentId: "env-fail-outage",
-                chatOrigin: target.chatOrigin,
+                environmentId: "env-fail-outage.example",
               }),
             );
             assert.include(outageErr, "native chat bridge error: outage");
@@ -525,22 +554,28 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
 
             const defectErr = yield* Effect.flip(
               invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
-                environmentId: "env-fail-defect",
-                chatOrigin: target.chatOrigin,
+                environmentId: "env-fail-defect.example",
               }),
             );
             assert.include(defectErr, "native chat bridge error: unexpected");
             assert.notInclude(defectErr, secrets.rawDefectSecret);
 
-            // Invalid inputs are refused without echoing rejected input values.
-            const badTargetErr = yield* Effect.flip(
+            // Unknown Environment IDs (not in main-process catalog) fail closed with
+            // unknown-environment; empty IDs or malformed arguments fail with invalid-argument.
+            const unknownEnvErr = yield* Effect.flip(
               invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
-                environmentId: "env-bad",
-                chatOrigin: "https://evil.example.com",
+                environmentId: "env-not-in-catalog",
               }),
             );
-            assert.include(badTargetErr, "invalid-argument");
-            assert.notInclude(badTargetErr, "evil.example.com");
+            assert.include(unknownEnvErr, "native chat bridge error: unknown-environment");
+            assert.notInclude(unknownEnvErr, "env-not-in-catalog");
+
+            const emptyEnvErr = yield* Effect.flip(
+              invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
+                environmentId: "   ",
+              }),
+            );
+            assert.include(emptyEnvErr, "invalid-argument");
 
             const emptyThreadErr = yield* Effect.flip(
               invoke(CHAT_SUBSCRIBE_THREAD_CHANNEL, authorizedEvent, {
@@ -559,9 +594,19 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
             );
             assert.include(oversizedPayloadErr, "invalid-argument");
 
-            // Authorized Chat view can invoke the narrow bridge and receives zero secrets.
-            const connected = yield* invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, target);
+            // Authorized Chat view can invoke the narrow bridge and receives zero secrets, URLs,
+            // internal session IDs, or credential generations.
+            const connected = yield* invoke(CHAT_CONNECT_CHANNEL, authorizedEvent, {
+              environmentId: target.environmentId,
+            });
             const listed = yield* invoke(CHAT_STATE_CHANNEL, authorizedEvent);
+            const parsedView = JSON.parse(listed) as NativeChatBridgeView;
+            assert.strictEqual(parsedView.environments.length, 3);
+            assert.strictEqual(parsedView.connections.length, 1);
+            assert.strictEqual(parsedView.connections[0]?.name, "Pracovní stanice");
+            assert.strictEqual(parsedView.connections[0]?.organization, "Ukázková Organizace");
+            assert.isTrue(parsedView.pendingWipeWarning);
+
             yield* invoke(CHAT_SUBSCRIBE_THREAD_CHANNEL, authorizedEvent, {
               environmentId: target.environmentId,
               threadId: "thread-1",
@@ -575,18 +620,24 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               environmentId: target.environmentId,
             });
 
-            assert.deepStrictEqual(subscribed, ["env-bridge-01:thread-1"]);
-            assert.deepStrictEqual(sentMessages, ["env-bridge-01:thread-1:hello"]);
-            assert.deepStrictEqual(disconnected, ["env-bridge-01:remove"]);
+            assert.deepStrictEqual(subscribed, ["env-01.example:thread-1"]);
+            assert.deepStrictEqual(sentMessages, ["env-01.example:thread-1:hello"]);
+            assert.deepStrictEqual(disconnected, ["env-01.example:remove"]);
 
             const wireText = JSON.stringify({
               connected,
               listed,
-              sanitized: sanitizeBridgeSnapshot(pollutedSnapshot),
+              sanitized: sanitizeBridgeSnapshot(pollutedSnapshot, {
+                name: "Pracovní stanice",
+                organization: "Ukázková Organizace",
+              }),
             });
             for (const secret of Object.values(secrets)) {
               assert.notInclude(wireText, secret);
             }
+            assert.notInclude(wireText, target.chatOrigin);
+            assert.notInclude(wireText, "session-gen-2");
+            assert.notInclude(wireText, "credentialGeneration");
 
             // Unregistering immediately revokes IPC access for that view.
             bridge.unregisterChatView(77);
