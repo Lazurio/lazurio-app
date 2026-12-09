@@ -60,3 +60,30 @@ export const stateDetailOf = (
 export const hasWipeFailure = (state: NativeChatBridgeState): boolean =>
   (state.phase === "idle" || state.phase === "needs-sign-in" || state.phase === "refused") &&
   state.wipeFailed === true;
+
+const BRIDGE_ERROR_CODE = /native chat bridge error:\s*([a-z-]+)/iu;
+
+// Translates a closed NativeChatBridgeError code from IPC into a human-friendly sentence so raw
+// technical error strings never appear in the UI.
+export const formatBridgeActionError = (error: unknown, text: NativeChatText): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = BRIDGE_ERROR_CODE.exec(message)?.[1]?.toLowerCase();
+  switch (code) {
+    case "signed-out":
+      return text.needsSignInSignedOut;
+    case "scope-not-granted":
+      return text.needsSignInScope;
+    case "wipe-failed":
+      return text.wipeFailedWarning;
+    case "outage":
+      return text.actionErrors.outage;
+    case "refused":
+      return text.actionErrors.refused;
+    case "unknown-environment":
+      return text.actionErrors.unknownEnvironment;
+    case "not-connected":
+      return text.actionErrors.notConnected;
+    default:
+      return text.actionErrors.unexpected;
+  }
+};

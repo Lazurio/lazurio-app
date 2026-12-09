@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { messages } from "./messages.ts";
 import {
+  formatBridgeActionError,
   formatOutageHint,
   formatThreadCount,
   hasWipeFailure,
@@ -35,22 +36,14 @@ describe("nativeChatFormat", () => {
   it("maps every NativeChatBridgeState detail and wipeFailed marker cleanly", () => {
     assert.isNull(stateDetailOf({ phase: "idle" }, "cs", messages.cs.nativeChat));
     assert.isNull(
-      stateDetailOf(
-        { phase: "connected", generation: 1, activeThreads: [] },
-        "en",
-        messages.en.nativeChat,
-      ),
+      stateDetailOf({ phase: "connected", activeThreads: [] }, "en", messages.en.nativeChat),
     );
     assert.strictEqual(
-      stateDetailOf({ phase: "pairing", generation: 1 }, "cs", messages.cs.nativeChat),
+      stateDetailOf({ phase: "pairing" }, "cs", messages.cs.nativeChat),
       messages.cs.nativeChat.pairingHint,
     );
     assert.strictEqual(
-      stateDetailOf(
-        { phase: "re-pairing", generation: 2, activeThreads: ["t1"] },
-        "en",
-        messages.en.nativeChat,
-      ),
+      stateDetailOf({ phase: "re-pairing", activeThreads: ["t1"] }, "en", messages.en.nativeChat),
       messages.en.nativeChat.rePairingHint,
     );
     assert.strictEqual(
@@ -88,6 +81,36 @@ describe("nativeChatFormat", () => {
     );
     assert.isTrue(hasWipeFailure({ phase: "idle", wipeFailed: true }));
     assert.isFalse(hasWipeFailure({ phase: "refused", reason: "forbidden" }));
-    assert.isFalse(hasWipeFailure({ phase: "connected", generation: 1, activeThreads: [] }));
+    assert.isFalse(hasWipeFailure({ phase: "connected", activeThreads: [] }));
+  });
+
+  it("translates closed IPC bridge error codes into localized human language", () => {
+    assert.strictEqual(
+      formatBridgeActionError(
+        new Error("native chat bridge error: wipe-failed"),
+        messages.cs.nativeChat,
+      ),
+      messages.cs.nativeChat.wipeFailedWarning,
+    );
+    assert.strictEqual(
+      formatBridgeActionError(
+        new Error("native chat bridge error: signed-out"),
+        messages.en.nativeChat,
+      ),
+      messages.en.nativeChat.needsSignInSignedOut,
+    );
+    assert.strictEqual(
+      formatBridgeActionError(
+        new Error(
+          "Error invoking remote method 'lazurio:chat-connect': native chat bridge error: unknown-environment",
+        ),
+        messages.cs.nativeChat,
+      ),
+      messages.cs.nativeChat.actionErrors.unknownEnvironment,
+    );
+    assert.strictEqual(
+      formatBridgeActionError(new Error("something unexpected"), messages.en.nativeChat),
+      messages.en.nativeChat.actionErrors.unexpected,
+    );
   });
 });

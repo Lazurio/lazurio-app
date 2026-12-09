@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type {
-  NativeChatBridgeApi,
-  NativeChatBridgeSnapshot,
-  NativeChatTarget,
-} from "../shared/nativeChatBridge.ts";
+import type { NativeChatBridgeApi, NativeChatBridgeView } from "../shared/nativeChatBridge.ts";
 
 import { localeOf, messages, type Locale } from "./messages.ts";
+import { formatBridgeActionError } from "./nativeChatFormat.ts";
 import { NativeChatView } from "./NativeChatView.tsx";
 
 const POLL_INTERVAL_MS = 2000;
+
+const EMPTY_VIEW: NativeChatBridgeView = {
+  environments: [],
+  connections: [],
+};
 
 export interface NativeChatWindowProps {
   readonly bridge?: NativeChatBridgeApi;
@@ -21,7 +23,7 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
   const text = messages[locale].nativeChat;
   const bridge = props.bridge ?? window.lazurioChat;
 
-  const [snapshots, setSnapshots] = useState<ReadonlyArray<NativeChatBridgeSnapshot>>([]);
+  const [view, setView] = useState<NativeChatBridgeView>(EMPTY_VIEW);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -30,12 +32,12 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
       if (bridge === undefined) return;
       try {
         const next = await bridge.getState();
-        setSnapshots(next);
+        setView(next);
       } catch {
-        if (!silent) setActionError(text.phaseLabels.outage);
+        if (!silent) setActionError(text.actionErrors.outage);
       }
     },
-    [bridge, text.phaseLabels.outage],
+    [bridge, text.actionErrors.outage],
   );
 
   useEffect(() => {
@@ -44,10 +46,10 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
     const poll = () => {
       void bridge.getState().then(
         (next) => {
-          if (!cancelled) setSnapshots(next);
+          if (!cancelled) setView(next);
         },
         () => {
-          if (!cancelled) setActionError(text.phaseLabels.outage);
+          if (!cancelled) setActionError(text.actionErrors.outage);
         },
       );
     };
@@ -57,7 +59,7 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bridge, text.phaseLabels.outage]);
+  }, [bridge, text.actionErrors.outage]);
 
   const runAction = async (work: () => Promise<void>): Promise<boolean> => {
     if (bridge === undefined) return false;
@@ -68,7 +70,7 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
       await refresh(true);
       return true;
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(formatBridgeActionError(error, text));
       await refresh(true);
       return false;
     } finally {
@@ -78,17 +80,17 @@ export function NativeChatWindow(props: NativeChatWindowProps = {}) {
 
   return (
     <NativeChatView
-      snapshots={snapshots}
+      view={view}
       text={text}
       locale={locale}
       bridgeAvailable={bridge !== undefined}
       busy={busy}
       actionError={actionError}
       onRefresh={() => void refresh()}
-      onConnect={(target: NativeChatTarget) =>
+      onConnect={(environmentId) =>
         runAction(async () => {
           if (bridge === undefined) return;
-          await bridge.connect(target);
+          await bridge.connect({ environmentId });
         })
       }
       onSubscribeThread={(environmentId, threadId) =>

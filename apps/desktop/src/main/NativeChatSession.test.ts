@@ -1308,8 +1308,9 @@ describe("NativeChatSession", () => {
           assert.isTrue(filesAfterReadOnlyWipe.some((f) => f.endsWith(".chat.sealed")));
           assert.isFalse(filesAfterReadOnlyWipe.some((f) => f.endsWith(".chat.sealed.revoked")));
 
-          // 2A. Still read-only after restart (even with same authSessionId): writability probe
-          // fails closed and refuses to restore (attempts fresh pair, fails persist cleanly).
+          // 2A. Still read-only after restart (even with same authSessionId and no .revoked fence):
+          // startup derives pending-wipe state from non-writable storageDir + credential file,
+          // keeps the warning visible, and refuses to pair fail-closed with wipe-failed.
           harness.state.authSessionId = "auth-session-1";
           yield* SubscriptionRef.set(harness.authRef, "signedIn");
           const pairCountBeforeRoRestart = harness.state.pairCount;
@@ -1322,9 +1323,10 @@ describe("NativeChatSession", () => {
             resolveSessionId: harness.resolveSessionId,
             nowMs: Effect.sync(() => harness.state.nowMs),
           }).pipe(Effect.provide(failingFsLayer));
+          assert.isTrue(yield* stillRoManager.hasPendingWipeFailures);
           const roConnectErr = yield* Effect.flip(stillRoManager.connect(TARGET));
-          assert.strictEqual(roConnectErr.reason, "persist-failed");
-          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoRestart + 1);
+          assert.strictEqual(roConnectErr.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoRestart);
 
           // 2B. FS remounted read-write after restart + new sign-in ("auth-session-2"):
           // authSessionId mismatch refuses to restore the intact stale file and pairs fresh.
@@ -1515,6 +1517,571 @@ describe("NativeChatSession", () => {
           failRemoveNew = false;
           yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
           assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 8. Automatic retry of failed credential deletion at next startup AND on next
+          // connection attempt: keeps warning visible while deletion keeps failing, then clears
+          // files and warning cleanly once disk becomes writable again.
+          yield* removeManager.connect(TARGET);
+          const targetSealedName = NodeFS.readdirSync(storageDir).find((f) =>
+            f.endsWith(".chat.sealed"),
+          );
+          assert.isDefined(targetSealedName);
+          if (targetSealedName !== undefined) {
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${targetSealedName}.new`),
+              "stale-temp-sealed-credential",
+            );
+          }
+
+          // Simulate a locked/failing remove while .revoked fence can still be written.
+          let failRemoveAll = true;
+          const retryFsLayer = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (realFs) =>
+              FileSystem.makeNoop({
+                ...realFs,
+                remove: (targetPath, opts) => {
+                  if (
+                    failRemoveAll &&
+                    (targetPath.endsWith(".chat.sealed") || targetPath.endsWith(".chat.sealed.new"))
+                  ) {
+                    return Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "remove",
+                        pathOrDescriptor: targetPath,
+                        description: "locked credential file",
+                      }),
+                    );
+                  }
+                  return realFs.remove(targetPath, opts);
+                },
+              }),
+            ),
+          ).pipe(Layer.provide(FileSystemLayer));
+
+          const managerBeforeRestart = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          // Write a .revoked fence + leftover .chat.sealed and .chat.sealed.new via failed disconnect.
+          yield* managerBeforeRestart.registerEnvironment(TARGET);
+          const initialFailedDisconnect = yield* Effect.flip(
+            managerBeforeRestart.disconnect(TARGET.environmentId, { removeIfWiped: true }),
+          );
+          assert.strictEqual(initialFailedDisconnect.reason, "wipe-failed");
+          assert.isTrue(yield* managerBeforeRestart.hasPendingWipeFailures);
+
+          // 8A. Next startup while remove STILL fails: retries automatically, keeps warning, and
+          // next connect() ALSO retries, fails closed with wipe-failed, and does NOT pair.
+          const pairCountBeforeRetryFail = harness.state.pairCount;
+          const managerRestartStillFailing = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          assert.isTrue(yield* managerRestartStillFailing.hasPendingWipeFailures);
+          const connectWhileStillFailing = yield* Effect.flip(
+            managerRestartStillFailing.connect(TARGET),
+          );
+          assert.strictEqual(connectWhileStillFailing.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRetryFail);
+          const failingSnapshot = yield* managerRestartStillFailing.snapshot(TARGET.environmentId);
+          assert.strictEqual(failingSnapshot.state.phase, "idle");
+          if (failingSnapshot.state.phase === "idle") {
+            assert.isTrue(failingSnapshot.state.wipeFailed);
+          }
+
+          // 8B. Same-run recovery on next connect() once disk becomes writable: deletes both
+          // `.chat.sealed` and `.chat.sealed.new` (plus `.revoked`), clears warning, and pairs.
+          failRemoveAll = false;
+          const recoveredOnConnect = yield* managerRestartStillFailing.connect(TARGET);
+          assert.strictEqual(recoveredOnConnect.state.phase, "connected");
+          assert.isFalse(yield* managerRestartStillFailing.hasPendingWipeFailures);
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRetryFail + 1);
+          assert.isFalse(
+            NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")),
+          );
+          assert.isFalse(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".revoked")));
+
+          // 8C. Recovery automatically at next startup once disk becomes writable (even for a 0-byte
+          // truncated `.chat.sealed` file with no `.revoked` fence, e.g. from a read-only dir).
+          const sealedAfterRecover = NodeFS.readdirSync(storageDir).find((f) =>
+            f.endsWith(".chat.sealed"),
+          );
+          assert.isDefined(sealedAfterRecover);
+          if (sealedAfterRecover !== undefined) {
+            NodeFS.writeFileSync(NodePath.join(storageDir, sealedAfterRecover), new Uint8Array(0));
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${sealedAfterRecover}.new`),
+              "orphan-temp",
+            );
+          }
+          failRemoveAll = true;
+          const startupZeroByteFail = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          assert.isTrue(yield* startupZeroByteFail.hasPendingWipeFailures);
+
+          failRemoveAll = false;
+          const startupRecovered = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(retryFsLayer));
+          assert.isFalse(yield* startupRecovered.hasPendingWipeFailures);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 8D. Restart with a read-only storage directory and an intact `.chat.sealed` file (no
+          // `.revoked` fence and non-zero bytes): startup derives pending-wipe warning and refuses
+          // pairing; once write access is restored, retry deletes the file and clears the warning.
+          yield* startupRecovered.connect(TARGET);
+          assert.isTrue(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed")));
+          assert.isFalse(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".revoked")));
+
+          readOnlyFs = true;
+          const pairCountBeforeRoDirRestart = harness.state.pairCount;
+          const roDirRestarted = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          assert.isTrue(yield* roDirRestarted.hasPendingWipeFailures);
+          const roDirConnectErr = yield* Effect.flip(roDirRestarted.connect(TARGET));
+          assert.strictEqual(roDirConnectErr.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoDirRestart);
+          const roDirSnap = yield* roDirRestarted.snapshot(TARGET.environmentId);
+          assert.strictEqual(roDirSnap.state.phase, "idle");
+          if (roDirSnap.state.phase === "idle") {
+            assert.isTrue(roDirSnap.state.wipeFailed);
+          }
+
+          // Restore write access: pending wipe deletes the leftover file and clears the warning.
+          readOnlyFs = false;
+          assert.isTrue(yield* roDirRestarted.retryPendingWipes);
+          assert.isFalse(yield* roDirRestarted.hasPendingWipeFailures);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          const roDirClearedSnap = yield* roDirRestarted.snapshot(TARGET.environmentId);
+          assert.strictEqual(roDirClearedSnap.state.phase, "idle");
+          if (roDirClearedSnap.state.phase === "idle") {
+            assert.isUndefined(roDirClearedSnap.state.wipeFailed);
+          }
+          const roDirReconnected = yield* roDirRestarted.connect(TARGET);
+          assert.strictEqual(roDirReconnected.state.phase, "connected");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRoDirRestart + 1);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect(
+    "schedules bounded same-run automatic wipe retries without user action, blocks connect on failed scans or cross-slot wipes, and never deletes an in-flight .chat.sealed.new write",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const keystore = makeMemoryKeystore();
+          const TARGET_B: EnvironmentChatTarget = {
+            environmentId: "env-peer-02",
+            chatOrigin: "https://t3code.env-peer-02.example.lazurio.io",
+          };
+
+          let failRemove = false;
+          let failReadDir = false;
+          let failExistsDir = false;
+          let removeAttempts = 0;
+          let wipeFailuresSeen = 0;
+          let waitForWipeFailuresTarget = Number.POSITIVE_INFINITY;
+          let waitForWipeFailures: Deferred.Deferred<void> | undefined;
+          let enteredTempWrite: Deferred.Deferred<void> | undefined;
+          let releaseTempWrite: Deferred.Deferred<void> | undefined;
+          const removedWhileInFlight: Array<string> = [];
+          let tempWriteInFlight = false;
+
+          const controlledFsLayer = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (realFs) =>
+              FileSystem.makeNoop({
+                ...realFs,
+                exists: (targetPath) => {
+                  if (failExistsDir && targetPath === storageDir) {
+                    return Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "exists",
+                        pathOrDescriptor: targetPath,
+                        description: "simulated directory existence-check failure",
+                      }),
+                    );
+                  }
+                  return realFs.exists(targetPath);
+                },
+                readDirectory: (targetPath, opts) => {
+                  if (failReadDir && targetPath === storageDir) {
+                    return Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "readDirectory",
+                        pathOrDescriptor: targetPath,
+                        description: "simulated directory scan failure",
+                      }),
+                    );
+                  }
+                  return realFs.readDirectory(targetPath, opts);
+                },
+                writeFile: (targetPath, data, opts) =>
+                  Effect.gen(function* () {
+                    yield* realFs.writeFile(targetPath, data, opts);
+                    if (
+                      targetPath.endsWith(".chat.sealed.new") &&
+                      enteredTempWrite !== undefined &&
+                      releaseTempWrite !== undefined
+                    ) {
+                      const entered = enteredTempWrite;
+                      const release = releaseTempWrite;
+                      enteredTempWrite = undefined;
+                      releaseTempWrite = undefined;
+                      tempWriteInFlight = true;
+                      yield* Deferred.succeed(entered, undefined);
+                      yield* Deferred.await(release);
+                      tempWriteInFlight = false;
+                    }
+                  }),
+                remove: (targetPath, opts) => {
+                  if (tempWriteInFlight && targetPath.endsWith(".chat.sealed.new")) {
+                    removedWhileInFlight.push(targetPath);
+                  }
+                  if (
+                    targetPath.endsWith(".chat.sealed") ||
+                    targetPath.endsWith(".chat.sealed.new")
+                  ) {
+                    removeAttempts += 1;
+                    if (failRemove) {
+                      return Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "PermissionDenied",
+                          module: "FileSystem",
+                          method: "remove",
+                          pathOrDescriptor: targetPath,
+                          description: "simulated locked credential file",
+                        }),
+                      );
+                    }
+                  }
+                  return realFs.remove(targetPath, opts);
+                },
+              }),
+            ),
+          ).pipe(Layer.provide(FileSystemLayer));
+
+          // 1. Bounded same-run automatic retry on TestClock with NO user action:
+          // disconnect fails -> retries at 15s (still fails), backs off to 30s (still fails),
+          // disk recovers while idle -> 60s retry removes leftover files and clears warning.
+          const manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+            onCredentialWipeFailed: () => {
+              wipeFailuresSeen += 1;
+              if (
+                waitForWipeFailures !== undefined &&
+                wipeFailuresSeen >= waitForWipeFailuresTarget
+              ) {
+                const signal = waitForWipeFailures;
+                waitForWipeFailures = undefined;
+                waitForWipeFailuresTarget = Number.POSITIVE_INFINITY;
+                Deferred.doneUnsafe(signal, Effect.void);
+              }
+            },
+          }).pipe(Effect.provide(controlledFsLayer));
+
+          yield* manager.connect(TARGET);
+          const sealedName = NodeFS.readdirSync(storageDir).find((f) => f.endsWith(".chat.sealed"));
+          assert.isDefined(sealedName);
+          if (sealedName !== undefined) {
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${sealedName}.new`),
+              "abandoned-temp-credential",
+            );
+          }
+
+          failRemove = true;
+          const firstDisconnectErr = yield* Effect.flip(manager.disconnect(TARGET.environmentId));
+          assert.strictEqual(firstDisconnectErr.reason, "wipe-failed");
+          assert.isTrue(yield* manager.hasPendingWipeFailures);
+
+          const attemptsAfterDisconnect = removeAttempts;
+          // Before 15s: no background retry has fired yet.
+          yield* TestClock.adjust("14 seconds");
+          assert.strictEqual(removeAttempts, attemptsAfterDisconnect);
+          // At 15s: first bounded retry runs for both files and schedules the 30s backoff.
+          const retry1Done = yield* Deferred.make<void>();
+          waitForWipeFailuresTarget = wipeFailuresSeen + 2;
+          waitForWipeFailures = retry1Done;
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(retry1Done);
+          assert.isAbove(removeAttempts, attemptsAfterDisconnect);
+          assert.isTrue(yield* manager.hasPendingWipeFailures);
+
+          // Second retry backs off to 30s (does not fire at 29s, fires at +1s).
+          const attemptsAfterFirstRetry = removeAttempts;
+          yield* TestClock.adjust("29 seconds");
+          assert.strictEqual(removeAttempts, attemptsAfterFirstRetry);
+          const retry2Done = yield* Deferred.make<void>();
+          waitForWipeFailuresTarget = wipeFailuresSeen + 2;
+          waitForWipeFailures = retry2Done;
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(retry2Done);
+          assert.isAbove(removeAttempts, attemptsAfterFirstRetry);
+          assert.isTrue(yield* manager.hasPendingWipeFailures);
+
+          // Disk recovers while the app stays completely idle (zero user actions):
+          // third bounded retry (60s) removes both files and clears all warnings automatically.
+          const slotChanges = yield* manager.changes(TARGET.environmentId);
+          const clearedFiber = yield* slotChanges.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "idle" && s.wipeFailed !== true),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          failRemove = false;
+          yield* TestClock.adjust("60 seconds");
+          assert.isTrue(Option.isSome(yield* Fiber.join(clearedFiber)));
+          assert.isFalse(yield* manager.hasPendingWipeFailures);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          const idleClearedSnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(idleClearedSnap.state.phase, "idle");
+          if (idleClearedSnap.state.phase === "idle") {
+            assert.isUndefined(idleClearedSnap.state.wipeFailed);
+          }
+
+          // 2A. Cross-slot pending wipe blocks connect() for ANOTHER Environment fail-closed.
+          yield* manager.connect(TARGET);
+          failRemove = true;
+          const slotAWipeErr = yield* Effect.flip(manager.disconnect(TARGET.environmentId));
+          assert.strictEqual(slotAWipeErr.reason, "wipe-failed");
+          assert.isTrue(yield* manager.hasPendingWipeFailures);
+
+          const pairCountBeforeCrossSlot = harness.state.pairCount;
+          const crossSlotErr = yield* Effect.flip(manager.connect(TARGET_B));
+          assert.strictEqual(crossSlotErr.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeCrossSlot);
+
+          // Once disk recovers, connect(TARGET_B) cleans up slot A's leftover file and pairs B.
+          failRemove = false;
+          const connectedB = yield* manager.connect(TARGET_B);
+          assert.strictEqual(connectedB.state.phase, "connected");
+          assert.isFalse(yield* manager.hasPendingWipeFailures);
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeCrossSlot + 1);
+          assert.strictEqual(
+            NodeFS.readdirSync(storageDir).filter((f) => f.endsWith(".chat.sealed")).length,
+            1,
+          );
+
+          // 2B. Unresolved directory scan failure blocks connect() fail-closed until scan recovers.
+          failReadDir = true;
+          const scanFailManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* scanFailManager.hasPendingWipeFailures);
+
+          const pairCountBeforeScanFail = harness.state.pairCount;
+          const scanFailConnectErr = yield* Effect.flip(scanFailManager.connect(TARGET));
+          assert.strictEqual(scanFailConnectErr.reason, "wipe-failed");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeScanFail);
+
+          failReadDir = false;
+          const afterScanRecover = yield* scanFailManager.connect(TARGET);
+          assert.strictEqual(afterScanRecover.state.phase, "connected");
+          assert.isFalse(yield* scanFailManager.hasPendingWipeFailures);
+
+          // 3. Interleaving retryPendingWipes with an in-flight persistCredential `.chat.sealed.new`
+          // write: retry serializes with persistence and NEVER removes the live temp file.
+          yield* manager.disconnect(TARGET_B.environmentId);
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          enteredTempWrite = entered;
+          releaseTempWrite = release;
+
+          const connectFiber = yield* manager.connect(TARGET_B).pipe(Effect.forkChild);
+          yield* Deferred.await(entered);
+          assert.isTrue(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")));
+
+          const concurrentRetryFiber = yield* manager.retryPendingWipes.pipe(Effect.forkChild);
+          yield* Effect.yieldNow;
+          assert.deepStrictEqual(removedWhileInFlight, []);
+
+          yield* Deferred.succeed(release, undefined);
+          const connectedAfterInterleave = yield* Fiber.join(connectFiber);
+          const retryResult = yield* Fiber.join(concurrentRetryFiber);
+          assert.strictEqual(connectedAfterInterleave.state.phase, "connected");
+          assert.isTrue(retryResult);
+          assert.deepStrictEqual(removedWhileInFlight, []);
+          assert.isTrue(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed")));
+          assert.isFalse(
+            NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")),
+          );
+
+          // 4. Sign-out (including startup while signed out) with a failed directory scan and a
+          // nonempty, unfenced credential for an unregistered Environment (no registered slot):
+          // retains wipe-all intent across scan failure (even if signed back in before recovery)
+          // and removes the nonempty credential once the scan succeeds.
+          const unregisteredSealed = NodePath.join(storageDir, "unregistered-env.chat.sealed");
+          NodeFS.writeFileSync(unregisteredSealed, "nonempty-sealed-credential-bytes");
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+          assert.isFalse(NodeFS.existsSync(`${unregisteredSealed}.revoked`));
+
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          harness.state.authSessionId = undefined;
+          failReadDir = true;
+          const signedOutScanFailManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* signedOutScanFailManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+
+          // Even after signing back in before the directory scan recovers, connect() fails closed
+          // while scan still fails, and once scan succeeds (even with remove failing first!) the
+          // nonempty unfenced credential is still targeted and deleted before warning clears.
+          harness.state.authSessionId = "auth-session-3";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          const signedInWhileScanFails = yield* Effect.flip(
+            signedOutScanFailManager.connect(TARGET_B),
+          );
+          assert.strictEqual(signedInWhileScanFails.reason, "wipe-failed");
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+
+          // Scan recovers while remove still fails -> pending wipe transitions to the file itself
+          // and keeps warning visible until removal actually succeeds.
+          failReadDir = false;
+          failRemove = true;
+          assert.isFalse(yield* signedOutScanFailManager.retryPendingWipes);
+          assert.isTrue(yield* signedOutScanFailManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(unregisteredSealed));
+
+          // Remove recovers -> retry removes the nonempty unregistered credential & clears warning.
+          failRemove = false;
+          assert.isTrue(yield* signedOutScanFailManager.retryPendingWipes);
+          assert.isFalse(yield* signedOutScanFailManager.hasPendingWipeFailures);
+          assert.isFalse(NodeFS.existsSync(unregisteredSealed));
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 5A. Existence-check error during sign-out (nonempty unfenced credential, no registered
+          // slot): fails closed instead of treating error as absence; recovery wipes the file.
+          const signOutExistsFile = NodePath.join(
+            storageDir,
+            "unregistered-exists-signout.chat.sealed",
+          );
+          NodeFS.writeFileSync(signOutExistsFile, "nonempty-sealed-signout-exists");
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          harness.state.authSessionId = undefined;
+          failExistsDir = true;
+          const signOutExistsManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* signOutExistsManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(signOutExistsFile));
+
+          harness.state.authSessionId = "auth-session-4";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          const connectDuringExistsErr = yield* Effect.flip(signOutExistsManager.connect(TARGET_B));
+          assert.strictEqual(connectDuringExistsErr.reason, "wipe-failed");
+          assert.isTrue(NodeFS.existsSync(signOutExistsFile));
+
+          failExistsDir = false;
+          assert.isTrue(yield* signOutExistsManager.retryPendingWipes);
+          assert.isFalse(yield* signOutExistsManager.hasPendingWipeFailures);
+          assert.isFalse(NodeFS.existsSync(signOutExistsFile));
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 5B. Transient existence-check error during retry AFTER a failed sign-out readDirectory
+          // scan must NOT clear pendingWipeAllCredentials: once access recovers, the nonempty
+          // unfenced credential for an unregistered Environment is still wiped.
+          const retryExistsFile = NodePath.join(
+            storageDir,
+            "unregistered-exists-retry.chat.sealed",
+          );
+          NodeFS.writeFileSync(retryExistsFile, "nonempty-sealed-retry-exists");
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          harness.state.authSessionId = undefined;
+          failReadDir = true;
+          const retryExistsManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(controlledFsLayer));
+          assert.isTrue(yield* retryExistsManager.hasPendingWipeFailures);
+
+          // User signs back in; readDirectory would now succeed, but exists(storageDir) errors
+          // transiently during retry -> must retain pendingWipeAllCredentials and stay fail-closed.
+          harness.state.authSessionId = "auth-session-5";
+          yield* SubscriptionRef.set(harness.authRef, "signedIn");
+          yield* Effect.yieldNow;
+          failReadDir = false;
+          failExistsDir = true;
+          assert.isFalse(yield* retryExistsManager.retryPendingWipes);
+          assert.isTrue(yield* retryExistsManager.hasPendingWipeFailures);
+          assert.isTrue(NodeFS.existsSync(retryExistsFile));
+
+          // Access fully recovers -> retry scans storageDir, removes the nonempty credential, and
+          // clears the warning.
+          failExistsDir = false;
+          assert.isTrue(yield* retryExistsManager.retryPendingWipes);
+          assert.isFalse(yield* retryExistsManager.hasPendingWipeFailures);
+          assert.isFalse(NodeFS.existsSync(retryExistsFile));
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
