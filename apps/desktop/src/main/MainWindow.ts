@@ -25,6 +25,7 @@ import { problemQuery, waitingQuery, type PageProblem } from "../shared/pageProb
 import {
   hardenSession,
   hostOf,
+  isSigningIn,
   onMainFrameRefused,
   onOpenTab,
   registerView,
@@ -41,7 +42,13 @@ import {
 } from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
-import { destinationOf, isOrganizationHost } from "./Navigation.ts";
+import {
+  destinationOf,
+  isGitHubLoginForm,
+  isOAuthCallback,
+  isOrganizationHost,
+  isSignInTarget,
+} from "./Navigation.ts";
 import {
   activated,
   atPosition,
@@ -289,9 +296,16 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // The address of the app's page in the page's place, while it shows or loads.
   let covered: string | undefined;
   let lastShown: string | undefined;
-  // When an in-window sign-in tried an external provider while GitHub's page was already shown,
-  // Retry uncovers that intact sign-in page directly instead of reloading it.
+  // When an in-window sign-in shows a cover over GitHub's loaded sign-in page, Retry uncovers
+  // that intact page directly instead of reloading it.
   let uncoverOnRetry = false;
+  // Shown at most once per in-window sign-in; resets once the tab leaves sign-in.
+  let signInExplained = false;
+  // The Environment page a navigation was trying to open before sign-in intercepted it, so Retry
+  // after an HTTP 403 on /oauth2/callback reloads that page instead of the expired callback.
+  let signInTarget: string | undefined = isSignInTarget(options.startAddress)
+    ? options.startAddress
+    : undefined;
 
   const uncover = () => {
     uncoverOnRetry = false;
@@ -305,7 +319,9 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   const showProblem = (problem: PageProblem, outcome: PageOutcome, retry: string) => {
     pending = undefined;
     retryAddress = retry;
-    uncoverOnRetry = problem.kind === "sign-in-provider" && lastShown !== undefined;
+    uncoverOnRetry =
+      (problem.kind === "sign-in-provider" || problem.kind === "sign-in-required") &&
+      lastShown !== undefined;
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
     options.outcome(outcome);
   };
@@ -335,6 +351,10 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       lastShown ?? options.startAddress,
     );
   });
+  contents.on("did-start-navigation", (event) => {
+    if (!event.isMainFrame || event.isSameDocument) return;
+    if (isSignInTarget(event.url)) signInTarget = event.url;
+  });
   contents.on("did-navigate", (_event, address, responseCode) => {
     const host = hostOf(address);
     // The tailnet helper's proxy answered instead of the page: never an Environment's own page.
@@ -344,10 +364,38 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       return;
     }
     if (responseCode <= 0) return;
+    if (responseCode === 403 && isOAuthCallback(address)) {
+      const retryTarget = signInTarget ?? `https://${host}/`;
+      signInExplained = false;
+      signInTarget = undefined;
+      log(Effect.logWarning("sign-in callback refused", { host, responseCode }));
+      showProblem(
+        { kind: "sign-in-callback-refused" },
+        { outcome: "shown", responseCode },
+        retryTarget,
+      );
+      return;
+    }
+    const signingIn = isSigningIn(contents);
+    if (!signingIn) {
+      signInExplained = false;
+      signInTarget = undefined;
+    }
     lastShown = address;
     pending = undefined;
     retryAddress = undefined;
     log(Effect.logInfo("page shown", { host, responseCode }));
+    if (
+      signingIn &&
+      !signInExplained &&
+      responseCode >= 200 &&
+      responseCode < 300 &&
+      isGitHubLoginForm(address)
+    ) {
+      signInExplained = true;
+      showProblem({ kind: "sign-in-required" }, { outcome: "shown", responseCode }, address);
+      return;
+    }
     options.outcome({ outcome: "shown", responseCode });
     if (covered !== undefined) uncover();
   });
@@ -355,6 +403,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     if (!isMainFrame) return;
     // An abort follows a newer navigation, a page's stop or a download, or the proxy's 407 above.
     if (code === -3) return;
+    signInExplained = false;
+    signInTarget = undefined;
     const host = hostOf(address);
     if (UNREACHABLE.has(code) && options.servedByTailnet(address)) {
       log(Effect.logWarning("page waits for its tailnet", { host, code }));
@@ -377,6 +427,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   });
   contents.on("render-process-gone", (_event, details) => {
     if (details.reason === "clean-exit") return;
+    signInExplained = false;
+    signInTarget = undefined;
     log(Effect.logError("page renderer gone", { reason: details.reason }));
     showProblem(
       { kind: "crashed" },
@@ -418,6 +470,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       pending = undefined;
       retryAddress = undefined;
       uncoverOnRetry = false;
+      signInExplained = false;
+      signInTarget = undefined;
       await contents.loadURL(options.firstAddress).catch(() => undefined);
     },
     reload: () => {

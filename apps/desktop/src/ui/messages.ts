@@ -156,6 +156,13 @@ interface PageText {
   readonly signInProviderTitle: string;
   readonly signInProviderLead: string;
   readonly signInProviderBack: string;
+  // An in-window sign-in reached GitHub's login form; explain why before uncovering it.
+  readonly signInRequiredTitle: string;
+  readonly signInRequiredLead: string;
+  readonly signInRequiredContinue: string;
+  // An Environment's oauth2-proxy callback returned HTTP 403.
+  readonly signInCallbackRefusedTitle: string;
+  readonly signInCallbackRefusedLead: string;
   readonly crashedTitle: string;
   // A load failed while the Organization's network is not set up (#81).
   readonly networkTitle: string;
@@ -675,6 +682,12 @@ const cs: Text = {
     signInProviderLead:
       "{service} nedovolí přihlásit se uvnitř aplikace. Vraťte se na přihlášení GitHubu a přihlaste se e-mailem a heslem k GitHubu.",
     signInProviderBack: "Zpět na přihlášení GitHubu",
+    signInRequiredTitle: "Přihlášení přes GitHub",
+    signInRequiredLead:
+      "Tato stránka chce, abyste se přihlásili přes GitHub. Přihlášení v okně po čase vyprší, proto se ptá znovu. Po přihlášení se vrátíte na stránku, kterou jste otevřeli.",
+    signInRequiredContinue: "Pokračovat na přihlášení",
+    signInCallbackRefusedTitle: "Přihlášení se nedokončilo",
+    signInCallbackRefusedLead: "Přihlášení do Prostředí se nepodařilo dokončit. Zkuste to znovu.",
     crashedTitle: "Stránka Prostředí přestala fungovat",
     networkTitle: "Síť vaší Organizace zatím není nastavená",
     crashedLead: "Načtěte ji prosím znovu.",
@@ -1203,6 +1216,12 @@ const en: Text = {
     signInProviderLead:
       "{service} does not allow signing in inside an app. Return to GitHub's sign-in and sign in with your GitHub email and password.",
     signInProviderBack: "Back to GitHub sign-in",
+    signInRequiredTitle: "Sign in with GitHub",
+    signInRequiredLead:
+      "This page asks you to sign in with GitHub. Sign-in in the window ends after a while, so it asks again. Once you sign in, you return to the page you opened.",
+    signInRequiredContinue: "Continue to sign-in",
+    signInCallbackRefusedTitle: "Sign-in did not finish",
+    signInCallbackRefusedLead: "Signing in to the Environment did not finish. Please try again.",
     crashedTitle: "The Environment's page stopped working",
     networkTitle: "Your Organization's network is not set up yet",
     crashedLead: "Please load it again.",

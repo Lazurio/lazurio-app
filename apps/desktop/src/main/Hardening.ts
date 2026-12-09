@@ -109,6 +109,10 @@ export const registerView = (contents: Electron.WebContents, kind: ViewKind): vo
   views.set(contents, track(kind));
 };
 
+// Whether a view's main frame is currently inside an in-window sign-in (Navigation.Tracked).
+export const isSigningIn = (contents: Electron.WebContents): boolean =>
+  views.get(contents)?.shown.signingIn === true;
+
 export const registerIsolatedLocalView = (contents: Electron.WebContents): void => {
   views.set(contents, track("Local"));
   isolatedLocalViews.add(contents);

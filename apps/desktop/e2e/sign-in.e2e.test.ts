@@ -37,6 +37,7 @@ const answered = new Map<string, PromiseWithResolvers<void>>();
 const hang = Promise.withResolvers<void>();
 let githubSession = false;
 let environmentSession = false;
+let refuseCallbackOnce = true;
 
 // Resolves once a site has answered a request for the path.
 const answeredFor = (path: string): Promise<void> => {
@@ -62,7 +63,8 @@ const redirect = (response: NodeHttp.ServerResponse, status: number, location: s
 const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
   request.resume();
   const host = request.headers.host ?? "";
-  const path = new URL(request.url ?? "/", `https://${host}`).pathname;
+  const url = new URL(request.url ?? "/", `https://${host}`);
+  const path = url.pathname;
   if (path === "/favicon.ico") {
     response.writeHead(404);
     response.end();
@@ -80,6 +82,12 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
       redirect(response, 302, `${AUTH}/protocol/openid-connect/auth?client_id=e2e&state=s`);
       return;
     case "env.e2e.lazurio.io/oauth2/callback":
+      if (refuseCallbackOnce) {
+        refuseCallbackOnce = false;
+        response.writeHead(403, { "content-type": "text/plain" });
+        response.end("403 Forbidden");
+        return;
+      }
       environmentSession = true;
       redirect(response, 302, LAUNCHPAD);
       return;
@@ -114,6 +122,8 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
         "Sign in to GitHub",
         [
           `<form id="password-form" method="post" action="/session"><button>Sign in</button></form>`,
+          `<form id="wrong-password-form" method="post" action="/session?wrong=1"><button>Wrong password</button></form>`,
+          `<a id="two-factor-link" href="/sessions/two-factor/app">Two-factor</a>`,
           `<form id="google-form" method="post" action="/sessions/social/google"><button>Continue with Google</button></form>`,
           `<form id="sso-form" method="post" action="/sessions/saml/sso"><button>SSO</button></form>`,
           `<a id="forgot-password" href="${GITHUB_PASSWORD_RESET}">Forgot password?</a>`,
@@ -128,7 +138,22 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
     case "github.com/sessions/saml/sso":
       redirect(response, 302, ORG_SSO_AUTH);
       return;
+    case "github.com/sessions/two-factor/app":
+      page(
+        response,
+        "Two-factor authentication",
+        `<p id="two-factor">Two-factor authentication</p><a id="two-factor-back" href="/login?return_to=%2Flogin%2Foauth%2Fauthorize">Back</a>`,
+      );
+      return;
     case "github.com/session":
+      if (url.searchParams.get("wrong") === "1") {
+        page(
+          response,
+          "Sign in to GitHub",
+          `<p id="wrong-password">Incorrect username or password.</p><a id="back-to-login" href="/login?return_to=%2Flogin%2Foauth%2Fauthorize">Back</a>`,
+        );
+        return;
+      }
       githubSession = true;
       redirect(response, 302, "/login/oauth/authorize?client_id=e2e&state=s");
       return;
@@ -270,8 +295,8 @@ const readViews = () =>
     };
   });
 
-const waitForCover = () =>
-  app.evaluate(async ({ BaseWindow }) => {
+const waitForCover = (problem: string) =>
+  app.evaluate(async ({ BaseWindow }, expected) => {
     const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
     const remote = views[1] as Electron.WebContentsView | undefined;
     const cover = views[2] as Electron.WebContentsView | undefined;
@@ -282,49 +307,117 @@ const waitForCover = () =>
       coverUrl: cover.webContents.getURL(),
     });
     let state = read();
-    while (!state.coverVisible) {
+    while (!state.coverVisible || !state.coverUrl.includes(`problem=${expected}`)) {
       await new Promise<void>((resolve) => {
         cover.webContents.once("did-finish-load", () => setImmediate(resolve));
       });
       state = read();
     }
     return state;
-  });
+  }, problem);
 
-const waitForCoverPage = async (): Promise<Page> => {
+const waitForCoverPage = async (problem: string): Promise<Page> => {
+  const matchesProblem = (url: URL) => url.searchParams.get("problem") === problem;
   const existing = app.windows().find((window) => window.url().includes("#waiting"));
   if (existing !== undefined) {
-    await existing.waitForURL(/problem=sign-in-provider/u);
+    await existing.waitForURL(matchesProblem);
     return existing;
   }
   const candidate = app
     .windows()
     .find((window) => window.url() === "" || window.url() === "about:blank");
   if (candidate !== undefined) {
-    await candidate.waitForURL(/problem=sign-in-provider/u);
+    await candidate.waitForURL(matchesProblem);
     return candidate;
   }
   throw new Error("no cover page");
 };
 
 describe("Lazurio App GEN4 sign-in", () => {
-  it("explains why Google sign-in cannot finish in the window and still opens Forgot password in the browser", async () => {
+  it("explains why GitHub sign-in opened once per sign-in, keeps return_to, and does not repeat on password error or 2FA", async () => {
     await answeredFor("/login");
     await remoteShows(GITHUB_LOGIN);
 
+    const covered = await waitForCover("sign-in-required");
+    assert.isFalse(covered.remoteVisible);
+    assert.isTrue(covered.coverVisible);
+    assert.include(covered.coverUrl, "problem=sign-in-required");
+
+    const cover = await waitForCoverPage("sign-in-required");
+    await cover.locator('main[data-problem="sign-in-required"]').waitFor();
+    const text = await cover.locator("main").innerText();
+    assert.match(text, /Sign in with GitHub|Přihlášení přes GitHub/u);
+    assert.match(text, /Sign-in in the window ends|Přihlášení v okně po čase vyprší/u);
+    assert.match(
+      await cover.locator('[data-action="page-retry"]').innerText(),
+      /Continue to sign-in|Pokračovat na přihlášení/u,
+    );
+
+    // Clicking Continue uncovers the intact login form without reloading and preserves return_to.
+    const loginLoadsBeforeContinue = requests.filter(
+      (request) => request === "GET github.com/login",
+    ).length;
+    await cover.locator('[data-action="page-retry"]').click();
+    await cover.evaluate(() => window.lazurio.status());
+    const uncovered = await readViews();
+    assert.isTrue(uncovered.remoteVisible);
+    assert.isFalse(uncovered.coverVisible);
+    assert.strictEqual(
+      requests.filter((request) => request === "GET github.com/login").length,
+      loginLoadsBeforeContinue,
+    );
+    assert.strictEqual(
+      (await remoteShows(GITHUB_LOGIN)).url,
+      `${GITHUB_LOGIN}?return_to=%2Flogin%2Foauth%2Fauthorize`,
+    );
+
+    // A wrong-password response on /session and returning to /login do not show the cover again.
+    await inRemotePage(`document.querySelector("#wrong-password-form").submit(); true`);
+    await remoteShows(`${GITHUB}/session`);
+    const afterWrongPassword = await readViews();
+    assert.isTrue(afterWrongPassword.remoteVisible);
+    assert.isFalse(afterWrongPassword.coverVisible);
+
+    await inRemotePage(`document.querySelector("#back-to-login").click(); true`);
+    assert.strictEqual(
+      (await remoteShows(GITHUB_LOGIN)).url,
+      `${GITHUB_LOGIN}?return_to=%2Flogin%2Foauth%2Fauthorize`,
+    );
+    const afterBackFromWrong = await readViews();
+    assert.isTrue(afterBackFromWrong.remoteVisible);
+    assert.isFalse(afterBackFromWrong.coverVisible);
+
+    // A 2FA page under /sessions/ and returning to /login do not show the cover again.
+    await inRemotePage(`document.querySelector("#two-factor-link").click(); true`);
+    await remoteShows(`${GITHUB}/sessions/two-factor/app`);
+    const afterTwoFactor = await readViews();
+    assert.isTrue(afterTwoFactor.remoteVisible);
+    assert.isFalse(afterTwoFactor.coverVisible);
+
+    await inRemotePage(`document.querySelector("#two-factor-back").click(); true`);
+    assert.strictEqual(
+      (await remoteShows(GITHUB_LOGIN)).url,
+      `${GITHUB_LOGIN}?return_to=%2Flogin%2Foauth%2Fauthorize`,
+    );
+    const afterBackFromTwoFactor = await readViews();
+    assert.isTrue(afterBackFromTwoFactor.remoteVisible);
+    assert.isFalse(afterBackFromTwoFactor.coverVisible);
+  });
+
+  it("explains why Google sign-in cannot finish in the window and still opens Forgot password in the browser", async () => {
     const beforeGoogle = mark();
     const googleRefused = outputLine(`lazurio-app-e2e refused main ${GOOGLE_AUTH}`, beforeGoogle);
     await inRemotePage(`document.querySelector("#google-form").submit(); true`);
     await googleRefused;
 
-    const covered = await waitForCover();
+    const covered = await waitForCover("sign-in-provider");
     assert.isFalse(covered.remoteVisible);
     assert.isTrue(covered.coverVisible);
     assert.include(covered.coverUrl, "problem=sign-in-provider");
     assert.include(covered.coverUrl, "host=accounts.google.com");
     assert.notInclude(output.join("").slice(beforeGoogle), "lazurio-app-e2e system-browser");
 
-    const cover = await waitForCoverPage();
+    const cover = await waitForCoverPage("sign-in-provider");
     await cover.locator('main[data-problem="sign-in-provider"]').waitFor();
     const text = await cover.locator("main").innerText();
     assert.include(text, "Google");
@@ -384,30 +477,45 @@ describe("Lazurio App GEN4 sign-in", () => {
     assert.isFalse(afterHelp.coverVisible);
   });
 
-  it("signs in from the Environment over Lazurio Auth and GitHub, and back", async () => {
+  it("covers a 403 on /oauth2/callback and reloads the target Environment on Retry", async () => {
     const beforeSignIn = mark();
+    const requestsBeforeSubmit = requests.length;
     await inRemotePage(`document.querySelector("#password-form").submit(); true`);
+
+    const covered = await waitForCover("sign-in-callback-refused");
+    assert.isFalse(covered.remoteVisible);
+    assert.isTrue(covered.coverVisible);
+    assert.include(covered.coverUrl, "problem=sign-in-callback-refused");
+
+    const cover = await waitForCoverPage("sign-in-callback-refused");
+    await cover.locator('main[data-problem="sign-in-callback-refused"]').waitFor();
+    const text = await cover.locator("main").innerText();
+    assert.match(text, /Sign-in did not finish|Přihlášení se nedokončilo/u);
+    assert.include(text, "403");
+    assert.deepStrictEqual(requests.slice(requestsBeforeSubmit), [
+      "POST github.com/session",
+      "GET github.com/login/oauth/authorize",
+      "GET auth.lazurio.ai/realms/workspace/broker/github/endpoint",
+      "GET env.e2e.lazurio.io/oauth2/callback",
+    ]);
+
+    // Clicking Try again reloads the target Environment (not the expired /oauth2/callback) and finishes sign-in.
+    const requestsBeforeRetry = requests.length;
+    await cover.locator('[data-action="page-retry"]').click();
     const shown = await remoteShows(LAUNCHPAD);
-    assert.deepStrictEqual(
-      requests.filter(
-        (request) =>
-          request !== "POST github.com/sessions/social/google" &&
-          request !== "POST github.com/sessions/saml/sso",
-      ),
-      [
-        "GET launchpad.e2e.lazurio.io/",
-        "GET env.e2e.lazurio.io/oauth2/start",
-        "GET auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
-        "GET auth.lazurio.ai/realms/workspace/broker/github/login",
-        "GET github.com/login/oauth/authorize",
-        "GET github.com/login",
-        "POST github.com/session",
-        "GET github.com/login/oauth/authorize",
-        "GET auth.lazurio.ai/realms/workspace/broker/github/endpoint",
-        "GET env.e2e.lazurio.io/oauth2/callback",
-        "GET launchpad.e2e.lazurio.io/",
-      ],
-    );
+    const afterRetry = await readViews();
+    assert.isTrue(afterRetry.remoteVisible);
+    assert.isFalse(afterRetry.coverVisible);
+    assert.deepStrictEqual(requests.slice(requestsBeforeRetry), [
+      "GET launchpad.e2e.lazurio.io/",
+      "GET env.e2e.lazurio.io/oauth2/start",
+      "GET auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+      "GET auth.lazurio.ai/realms/workspace/broker/github/login",
+      "GET github.com/login/oauth/authorize",
+      "GET auth.lazurio.ai/realms/workspace/broker/github/endpoint",
+      "GET env.e2e.lazurio.io/oauth2/callback",
+      "GET launchpad.e2e.lazurio.io/",
+    ]);
     assert.notInclude(output.join("").slice(beforeSignIn), "refused");
     // The finished sign-in left no page of GitHub in the view's history.
     assert.strictEqual(shown.history, 1);
@@ -442,6 +550,7 @@ describe("Lazurio App GEN4 sign-in", () => {
   });
 
   it("starts no sign-in with a navigation to Lazurio Auth that was cancelled", async () => {
+    const loginsBefore = requests.filter((request) => request === "GET github.com/login").length;
     await inRemotePage(`location.href = "https://auth.lazurio.ai/hang"; true`);
     await answeredFor("/hang/requested");
     await stopRemote();
@@ -449,6 +558,9 @@ describe("Lazurio App GEN4 sign-in", () => {
     await inRemotePage(`location.href = "${GITHUB_LOGIN}"; true`);
     await refused;
     assert.strictEqual((await remoteShows(LAUNCHPAD)).url, LAUNCHPAD);
-    assert.strictEqual(requests.filter((request) => request === "GET github.com/login").length, 1);
+    assert.strictEqual(
+      requests.filter((request) => request === "GET github.com/login").length,
+      loginsBefore,
+    );
   });
 });

@@ -139,6 +139,45 @@ const isGitHubSignIn = (address: string): boolean => {
   );
 };
 
+// Whether an address is GitHub's sign-in form itself (never /session, /sessions/…, or OAuth
+// authorize), over HTTPS on the default port without credentials.
+export const isGitHubLoginForm = (address: string): boolean => {
+  const url = httpsUrl(address);
+  return (
+    url !== undefined &&
+    url.port === "" &&
+    nameOf(url.hostname) === GITHUB_HOST &&
+    (url.pathname === "/login" || url.pathname === "/login/")
+  );
+};
+
+const isOAuthEndpointPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return (
+    lower === "/oauth2/start" ||
+    lower === "/oauth2/start/" ||
+    lower === "/oauth2/callback" ||
+    lower === "/oauth2/callback/"
+  );
+};
+
+// Whether an address is an Environment's oauth2-proxy callback over HTTPS on the default port.
+export const isOAuthCallback = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  if (!isOrganizationHost(url.hostname)) return false;
+  const lower = url.pathname.toLowerCase();
+  return lower === "/oauth2/callback" || lower === "/oauth2/callback/";
+};
+
+// Whether an address is an Environment page outside oauth2-proxy endpoints, suitable as the
+// target Retry reloads if /oauth2/callback returns HTTP 403.
+export const isSignInTarget = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  return isOrganizationHost(url.hostname) && !isOAuthEndpointPath(url.pathname);
+};
+
 // An empty frame a page creates for itself; it shares the page's origin and loads nothing.
 const isEmptyFrame = (address: string): boolean =>
   address === "about:blank" || address === "about:srcdoc";

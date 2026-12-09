@@ -59,6 +59,7 @@ export function Waiting() {
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
       problem.kind === "sign-in-provider" ||
+      problem.kind === "sign-in-required" ||
       problem.kind === "network" ? null : (
         <p>{text.page.persists}</p>
       )}
@@ -112,7 +113,9 @@ export function Waiting() {
               ? text.page.retrying
               : problem?.kind === "sign-in-provider"
                 ? text.page.signInProviderBack
-                : text.page.retry}
+                : problem?.kind === "sign-in-required"
+                  ? text.page.signInRequiredContinue
+                  : text.page.retry}
           </button>
           <button
             type="button"
@@ -211,6 +214,17 @@ const wordsOf = (
         lead: page.signInProviderLead.replace("{service}", service),
       };
     }
+    case "sign-in-required":
+      return {
+        title: page.signInRequiredTitle,
+        lead: page.signInRequiredLead,
+      };
+    case "sign-in-callback-refused":
+      return {
+        title: page.signInCallbackRefusedTitle,
+        lead: page.signInCallbackRefusedLead,
+        code: page.code.replace("{code}", "403"),
+      };
     case "network":
       return {
         title: page.networkTitle,
