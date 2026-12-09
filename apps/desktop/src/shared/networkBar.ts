@@ -38,9 +38,16 @@ export type NetworkBarStep =
 export const networkBarStep = (
   status: Pick<
     AppStatus,
-    "tailnetSource" | "account" | "networksProblem" | "networksSkipped" | "otherAccount"
+    | "tailnetSource"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "networksWaitForSignIn"
+    | "otherAccount"
   >,
 ): NetworkBarStep => {
+  // Networks wait for the account's sign-in whatever their source (SignedOutNetworks).
+  if (status.networksWaitForSignIn === true) return "sign-in";
   // Another account than the last one on this computer signed in: the person checks it first,
   // whatever the networks' source.
   if (status.account === "signed-in" && status.otherAccount !== undefined) return "other-account";
@@ -64,10 +71,16 @@ export const networkBarStep = (
 export const networkBarShown = (
   status: Pick<
     AppStatus,
-    "networkMissing" | "account" | "networksProblem" | "networksSkipped" | "otherAccount"
+    | "networkMissing"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "networksWaitForSignIn"
+    | "otherAccount"
   >,
 ): boolean =>
   status.networkMissing ||
+  status.networksWaitForSignIn === true ||
   (status.account === "signed-in" && status.otherAccount !== undefined) ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));

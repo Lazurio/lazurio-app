@@ -72,6 +72,8 @@ import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
 import * as ShellNames from "./ShellNames.ts";
 import * as SignInAddress from "./SignInAddress.ts";
+import * as RestartGate from "./RestartGate.ts";
+import * as SignedOutNetworks from "./SignedOutNetworks.ts";
 import * as SignInIpc from "./SignInIpc.ts";
 import * as Tailnet from "./Tailnet.ts";
 import * as ReleaseFeed from "./ReleaseFeed.ts";
@@ -131,6 +133,8 @@ const testHooks = Effect.gen(function* () {
       downloads: Option.none<string>(),
       revealFile: undefined,
       nativeChatEnvironments: [] as ReadonlyArray<string>,
+      // The app's own restart (restartOnce); a test reads a line instead of a new process.
+      restartApp: (args: ReadonlyArray<string>) => restartOnce(args),
       signInOffered: undefined as ((address: string) => void) | undefined,
     };
   }
@@ -283,6 +287,16 @@ const testHooks = Effect.gen(function* () {
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    // The real quit of a restart, without the new process a test cannot follow.
+    restartApp: (args: ReadonlyArray<string>) =>
+      restartGate.request(args, () =>
+        Effect.sync(() => {
+          // A line in a file as well: a quit may cut off the output, never a synchronous write.
+          NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, "restart\n");
+          process.stdout.write("lazurio-app-e2e restart app\n");
+          Electron.app.quit();
+        }),
+      ),
     // A sign-in for a browser elsewhere: the test reads its address, no browser opens.
     signInOffered: (address: string) => {
       process.stdout.write(`lazurio-app-e2e sign-in-offered ${address}\n`);
@@ -476,13 +490,17 @@ const keystoreOn = (platform: string, development: boolean): NodeKeys.Keystore =
 // One restart for the whole run: the network setting (SettingWatch) and Agent Desktop's Screen
 // Recording both start the app again, and a second request while one runs does nothing.
 let restartRequested = false;
+// Every restart waits while a sign-out runs (RestartGate).
+const restartGate = RestartGate.make();
 const restartOnce = (args: ReadonlyArray<string>) =>
-  Effect.sync(() => {
-    if (restartRequested) return;
-    restartRequested = true;
-    Electron.app.relaunch({ args: [...args] });
-    Electron.app.quit();
-  });
+  restartGate.request(args, (merged) =>
+    Effect.sync(() => {
+      if (restartRequested) return;
+      restartRequested = true;
+      Electron.app.relaunch({ args: [...merged] });
+      Electron.app.quit();
+    }),
+  );
 const argsWithoutHidden = () => process.argv.slice(1).filter((arg) => arg !== "--hidden");
 
 // Whether the first start on a Mac offers the guide through macOS's permissions; with false the
@@ -875,12 +893,21 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // Networks belong to the signed-in account (SignedOutNetworks): a packaged app that starts
+  // signed out removes their list and states and starts no network, so no node signs in through
+  // the browser's single sign-on. Development keeps its own tailnets for its tests.
+  const accountHoldsNetworks =
+    Electron.app.isPackaged ||
+    (yield* Config.Boolean("LAZURIO_APP_E2E_NETWORK_MISSING").pipe(Config.withDefault(false)));
+  const networkPaths = { directory: yield* savedDirectoryPath(), stateRoot };
+  const networksWaitForSignIn = accountHoldsNetworks && (yield* auth.state) === "signedOut";
+  if (networksWaitForSignIn) yield* SignedOutNetworks.clear(networkPaths);
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
   const tailnetHelper = helpers.find((helper) => helper.status.name === "lazurio-tailnet");
   const tailnets: Tailnet.Tailnets =
-    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection)
+    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection) && !networksWaitForSignIn
       ? yield* Tailnet.run({
           connection: tailnetHelper.connection.value,
           tailnets: joining.tailnets,
@@ -967,8 +994,36 @@ const program = Effect.gen(function* () {
     }
   }
   const openWindow = Effect.sync(openAgentDesktop);
+  // The person's sign-out ends whole, the revocation at Lazurio Auth included, before the app
+  // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
+  let signingOut = false;
+  const restartWithoutNetworks = Effect.suspend(() =>
+    quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
+      ? Effect.void
+      : // The removal first, whether or not the change of the account's state got to it.
+        SignedOutNetworks.clear(networkPaths).pipe(
+          Effect.andThen(
+            Effect.logInfo("auth: signed out, so the app starts again without networks"),
+          ),
+          Effect.andThen(hooks.restartApp(argsWithoutHidden())),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+  );
+  const signOutApp = Effect.suspend(() => {
+    signingOut = true;
+    return restartGate.hold.pipe(Effect.andThen(switches.signOut));
+  }).pipe(
+    Effect.ensuring(
+      Effect.suspend(() => {
+        signingOut = false;
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all.
+        return restartWithoutNetworks.pipe(Effect.andThen(restartGate.release));
+      }),
+    ),
+  );
   const deviceControls: DeviceIpc.DeviceControls = {
     ...switches,
+    signOut: signOutApp,
     openWindow,
     openPermissionSettings: permissions.openSettings,
     askScreenRecording: permissions.askScreen,
@@ -1009,6 +1064,7 @@ const program = Effect.gen(function* () {
     Effect.sync(() => {
       const forUpdate = () => {
         quitting = true;
+        restartGate.quit();
       };
       Electron.autoUpdater.on("before-quit-for-update", forUpdate);
       return forUpdate;
@@ -1170,6 +1226,8 @@ const program = Effect.gen(function* () {
     helpers: helpers.map((helper) => helper.status),
     tailnets: tailnets.current(),
     networkMissing: joining.networkMissing,
+    networksWaitForSignIn:
+      networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
     ...(otherAccount === undefined ? {} : { otherAccount }),
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
@@ -1242,6 +1300,32 @@ const program = Effect.gen(function* () {
           }
           broadcastStatus();
         }),
+      ).pipe(
+        // A sign-out: the networks' list and states go. When the networks run, the app starts
+        // again so the nodes stop: after the person's sign-out ended (signOutApp), or at once for
+        // a session that ended by itself, as when Lazurio Auth refuses its refresh.
+        Effect.andThen(
+          state === "signedOut" && accountHoldsNetworks
+            ? SignedOutNetworks.clear(networkPaths).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => (signingOut ? Effect.void : restartWithoutNetworks)),
+                ),
+              )
+            : // A sign-in of an app that started without networks: those of IT's policy or the
+              // person's setting start with the next start; the directory's restart on its own.
+              state === "signedIn" &&
+                networksWaitForSignIn &&
+                joining.source !== "lazurio-auth" &&
+                joining.source !== "built-in"
+              ? Effect.suspend(() =>
+                  quitting || restartRequested
+                    ? Effect.void
+                    : Effect.logInfo(
+                        "auth: signed in, so the app starts again with its networks",
+                      ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
+                )
+              : Effect.void,
+        ),
       ),
     ),
     Effect.forkScoped,
@@ -1278,7 +1362,7 @@ const program = Effect.gen(function* () {
             ? Effect.void
             : Effect.logInfo("network directory changed, so the app starts again").pipe(
                 Effect.andThen(hooks.notice(text.networksChanged)),
-                Effect.andThen(restartOnce(argsWithoutHidden())),
+                Effect.andThen(hooks.restartApp(argsWithoutHidden())),
               ),
         ),
       ),
@@ -1287,7 +1371,7 @@ const program = Effect.gen(function* () {
   // Only the app's local windows may start the sign-in for the person's networks.
   yield* SignInIpc.serve(
     signInAddress.attempt(auth.signIn),
-    switches.signOut,
+    signOutApp,
     Effect.suspend(() =>
       Option.match(signInAddress.current(), {
         onNone: () => Effect.fail(new SignInIpc.NoSignInUnderWay()),
@@ -1362,6 +1446,8 @@ const program = Effect.gen(function* () {
   // Agent Desktop run on.
   const quitRequested = yield* Deferred.make<void>();
   const endProgram = () => {
+    // The app ends from here on, also without a before-quit (the last window gone): no restart.
+    restartGate.quit();
     Deferred.doneUnsafe(quitRequested, Effect.void);
   };
   yield* Effect.acquireRelease(
@@ -1381,6 +1467,8 @@ const program = Effect.gen(function* () {
     Effect.sync(() => {
       const beforeQuit = (event: Electron.Event) => {
         quitting = true;
+        // Quit means quit: no restart that waits or comes later starts the app again.
+        restartGate.quit();
         event.preventDefault();
         const step = Lifecycle.beforeQuitStep(
           Updates.quitDecision(
@@ -1650,7 +1738,7 @@ const program = Effect.gen(function* () {
         page = outcome;
         broadcastStatus();
       },
-      networkMissing: () => joining.networkMissing,
+      networkMissing: () => joining.networkMissing || networksWaitForSignIn,
       servingTailnet: (address) => Tailnet.servingTailnet(joining.tailnets, address),
       servedByTailnet: (address) => {
         const url = URL.parse(address);
@@ -1690,6 +1778,7 @@ const program = Effect.gen(function* () {
   // A downloaded update installs when the app ends, or the install a quit started finishes first.
   // The switches stop before anything else ends, with no notice.
   quitting = true;
+  restartGate.quit();
   yield* switches.appEnds;
   yield* updates.installOnQuit;
 });

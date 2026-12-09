@@ -290,6 +290,9 @@ export interface AppStatus {
   // No network of the Organization, and none joined in its place: a stable build with neither IT's
   // policy, the person's setting nor a list from their account, or an account whose list is empty.
   readonly networkMissing: boolean;
+  // The networks wait for the account's sign-in: a packaged app signed out starts none of them,
+  // whatever their source (SignedOutNetworks).
+  readonly networksWaitForSignIn?: boolean;
   // After a sign-in of another account than the last one on this computer: its name, empty when
   // unknown (AuthClient.otherAccount); absent otherwise.
   readonly otherAccount?: string;

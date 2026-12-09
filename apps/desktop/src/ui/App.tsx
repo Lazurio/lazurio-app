@@ -137,7 +137,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             {/* As under the strip label's "?": with the built-in network joined, the sign-in brings the person's own
                 networks; a session from before the directory signed in for no network yet. */}
             <p>
-              {current.tailnets.length > 0
+              {current.tailnets.length > 0 || current.networksWaitForSignIn === true
                 ? text.networkBarSteps.ownNetworks
                 : text.networksSignInHint}
             </p>
@@ -241,7 +241,9 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             {byControlServerSentence(current.networksByControlServer, text)}
           </p>
         )}
-        {current.networkMissing && current.tailnets.length === 0 ? (
+        {current.networkMissing &&
+        current.tailnets.length === 0 &&
+        current.networksWaitForSignIn !== true ? (
           <p className="shell__reason" data-network-missing="">
             {text.networkMissing}
           </p>

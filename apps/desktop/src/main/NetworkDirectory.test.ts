@@ -184,6 +184,31 @@ describe("NetworkDirectory.follow", () => {
     ),
   );
 
+  it.effect("drops a list whose read was still waiting when the person signed out", () => {
+    const asked = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<void>();
+    return withFollow(
+      () =>
+        Effect.sync(() => asked.resolve()).pipe(
+          Effect.andThen(Effect.promise(() => answered.promise)),
+          Effect.as([EXAMPLE]),
+        ),
+      Option.none(),
+      ({ auth, signOut, savedPath, changes, outcomes, handled }) =>
+        Effect.gen(function* () {
+          yield* auth.signIn;
+          // The sign-out comes while Lazurio Auth's answer is on its way.
+          yield* Effect.promise(() => asked.promise);
+          yield* signOut;
+          answered.resolve();
+          yield* handled;
+          assert.isTrue(Option.isNone(yield* readSaved(savedPath)));
+          assert.strictEqual(changes(), 0);
+          assert.deepStrictEqual(kinds(outcomes), []);
+        }),
+    );
+  });
+
   it.effect("starts nothing again when the list in use is the person's", () =>
     withFollow(
       () => Effect.succeed([EXAMPLE]),
