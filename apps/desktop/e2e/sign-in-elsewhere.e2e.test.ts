@@ -281,5 +281,10 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
     if (shots !== undefined && shots !== "") {
       await strip.screenshot({ path: NodePath.join(shots, "other-account-label.png") });
     }
+    // "Got it" in the bubble closes the notice.
+    await label.locator('[data-action="status-bubble"]').click();
+    await strip.locator('[data-action="account-notice-dismiss"]').click();
+    await label.waitFor({ state: "detached" });
+    assert.strictEqual(await strip.locator('[data-network-step="other-account"]').count(), 0);
   });
 });

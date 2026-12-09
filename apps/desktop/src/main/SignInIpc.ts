@@ -5,6 +5,7 @@ import * as Electron from "electron";
 
 import {
   COPY_SIGN_IN_CHANNEL,
+  DISMISS_OTHER_ACCOUNT_CHANNEL,
   FINISH_SIGN_IN_ELSEWHERE_CHANNEL,
   SIGN_IN_CHANNEL,
   SIGN_IN_ELSEWHERE_CHANNEL,
@@ -44,6 +45,7 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
   copySignIn: Effect.Effect<void, C>,
   signInElsewhere: Effect.Effect<void, SignInFailure>,
   finishElsewhere: (address: string) => Effect.Effect<void, SignInError>,
+  dismissOtherAccount: Effect.Effect<void>,
 ) {
   const services = yield* Effect.context<never>();
   const handle = <F>(channel: string, answer: Effect.Effect<void, F>) =>
@@ -61,6 +63,7 @@ export const serve = Effect.fn("SignInIpc.serve")(function* <E, C>(
   yield* handle(SIGN_OUT_CHANNEL, signOut);
   yield* handle(COPY_SIGN_IN_CHANNEL, copySignIn);
   yield* handle<SignInFailure>(SIGN_IN_ELSEWHERE_CHANNEL, signInElsewhere);
+  yield* handle(DISMISS_OTHER_ACCOUNT_CHANNEL, dismissOtherAccount);
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       Electron.ipcMain.handle(FINISH_SIGN_IN_ELSEWHERE_CHANNEL, (event, argument: unknown) =>

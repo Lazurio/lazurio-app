@@ -619,6 +619,12 @@ describe("AuthClient.otherAccount", () => {
         assert.strictEqual(yield* later.state, "signedIn");
         assert.deepStrictEqual(yield* later.otherAccount, Option.some("Alena Dvořáková"));
         assert.notInclude(yield* fileSystem.readFileString(sessionPath), "otherAccount");
+        // Closed in the bubble, it stays closed after a restart too.
+        yield* later.dismissOtherAccount;
+        assert.isTrue(Option.isNone(yield* later.otherAccount));
+        const closed = yield* client();
+        assert.strictEqual(yield* closed.state, "signedIn");
+        assert.isTrue(Option.isNone(yield* closed.otherAccount));
         // A sign-out ends it, and the same account again says nothing.
         yield* auth.signOut;
         assert.isTrue(Option.isNone(yield* auth.otherAccount));

@@ -239,6 +239,8 @@ export interface AuthClientShape {
   // After a sign-in of another account than the last one on this computer: that account's name
   // (empty when its ID token named none), for the strip's label; none otherwise and once signed out.
   readonly otherAccount: Effect.Effect<Option.Option<string>>;
+  // The person closed that notice: it stays closed, also after a restart, until the next sign-in.
+  readonly dismissOtherAccount: Effect.Effect<void>;
   // The current state, then every change.
   readonly changes: Stream.Stream<AuthState>;
   // One at a time, within its time limit; a sign-out or an interruption cancels it.
@@ -992,6 +994,20 @@ export const layer = (options: AuthClientOptions) =>
       return AuthClient.of({
         state: SubscriptionRef.get(state),
         sessionId: Effect.sync(() => Option.map(session, (current) => current.sessionId)),
+        dismissOtherAccount: lock.withPermits(1)(
+          Effect.suspend(() => {
+            if (Option.isNone(session) || session.value.otherAccount !== true) return Effect.void;
+            const { refreshToken, scope, sessionId, name } = session.value;
+            const closed: Session = {
+              refreshToken,
+              scope,
+              sessionId,
+              ...(name === undefined ? {} : { name }),
+            };
+            session = Option.some(closed);
+            return saveSession(closed);
+          }),
+        ),
         otherAccount: Effect.sync(() =>
           Option.flatMap(session, (current) =>
             current.otherAccount === true ? Option.some(current.name ?? "") : Option.none(),

@@ -27,6 +27,7 @@ import {
   SIGN_IN_CHANNEL,
   SIGN_IN_ELSEWHERE_CHANNEL,
   FINISH_SIGN_IN_ELSEWHERE_CHANNEL,
+  DISMISS_OTHER_ACCOUNT_CHANNEL,
   COPY_SIGN_IN_CHANNEL,
   SIGN_OUT_CHANNEL,
   SHOW_UPDATES_CHANNEL,
@@ -101,6 +102,9 @@ const bridge: LazurioBridge = {
   },
   copySignIn: async () => {
     await Electron.ipcRenderer.invoke(COPY_SIGN_IN_CHANNEL);
+  },
+  dismissOtherAccount: async () => {
+    await Electron.ipcRenderer.invoke(DISMISS_OTHER_ACCOUNT_CHANNEL);
   },
   signOut: async () => {
     await Electron.ipcRenderer.invoke(SIGN_OUT_CHANNEL);

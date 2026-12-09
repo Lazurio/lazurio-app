@@ -218,9 +218,21 @@ export function StripLabel({
                     ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
                     : networkHelpOf(status, text).message}
           </p>
-          {step === "other-account"
-            ? otherAccountButton(text.networkBarSteps.otherAccountAction)
-            : networkAction}
+          {step === "other-account" ? (
+            <>
+              {otherAccountButton(text.networkBarSteps.otherAccountAction)}
+              <button
+                type="button"
+                className="tabs__action"
+                data-action="account-notice-dismiss"
+                onClick={() => void window.lazurio.dismissOtherAccount()}
+              >
+                {text.networkBarSteps.otherAccountDismiss}
+              </button>
+            </>
+          ) : (
+            networkAction
+          )}
           <button
             type="button"
             className="tabs__link"

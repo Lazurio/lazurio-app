@@ -51,6 +51,8 @@ export interface Text {
     readonly otherAccountActionShort: string;
     // A narrow strip shows only the action, so it carries the reason too.
     readonly otherAccountActionNarrow: string;
+    // Closes the notice until the next sign-in of another account.
+    readonly otherAccountDismiss: string;
     readonly otherAccountHelp: string;
     readonly copy: string;
     readonly copied: string;
@@ -567,7 +569,8 @@ const cs: Text = {
     otherAccount: "Přihlášen jiný účet než minule",
     otherAccountAction: "Odhlásit a zkusit znovu",
     otherAccountActionShort: "Odhlásit",
-    otherAccountActionNarrow: "Jiný účet: odhlásit",
+    otherAccountActionNarrow: "Jiný účet · Odhlásit",
+    otherAccountDismiss: "Rozumím",
     otherAccountHelp:
       "Přihlášený účet: {name}. Když to není ten, kterým jste se chtěli přihlásit, odhlaste se a přihlaste se znovu.",
     copy: "Kopírovat adresu",
@@ -1071,7 +1074,8 @@ const en: Text = {
     otherAccount: "A different account than last time",
     otherAccountAction: "Sign out and try again",
     otherAccountActionShort: "Sign out",
-    otherAccountActionNarrow: "Other account: sign out",
+    otherAccountActionNarrow: "Other account · Sign out",
+    otherAccountDismiss: "Got it",
     otherAccountHelp:
       "Signed-in account: {name}. If it is not the one you meant to sign in with, sign out and sign in again.",
     copy: "Copy address",

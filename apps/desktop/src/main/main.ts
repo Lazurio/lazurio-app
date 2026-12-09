@@ -1295,6 +1295,14 @@ const program = Effect.gen(function* () {
     ),
     signInAddress.attempt(auth.signInElsewhere),
     auth.finishElsewhere,
+    auth.dismissOtherAccount.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          otherAccount = undefined;
+          broadcastStatus();
+        }),
+      ),
+    ),
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
   yield* UpdatesIpc.serve(updates);

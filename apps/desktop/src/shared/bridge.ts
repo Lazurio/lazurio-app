@@ -58,6 +58,8 @@ export const SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:sign-in-elsewhere";
 // The return address the other browser ended on, brought here by the person.
 export const FINISH_SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:finish-sign-in-elsewhere";
 export const SIGN_OUT_CHANNEL = "lazurio:sign-out";
+// Closes the notice of another account than last time, until the next such sign-in.
+export const DISMISS_OTHER_ACCOUNT_CHANNEL = "lazurio:dismiss-other-account";
 // Copies the address of the account's sign-in under way, for a browser other than the system's.
 export const COPY_SIGN_IN_CHANNEL = "lazurio:copy-sign-in";
 
@@ -390,6 +392,8 @@ export interface LazurioBridge {
   readonly finishSignInElsewhere: (address: string) => Promise<void>;
   // Copies the address of the sign-in under way; refused while none waits.
   readonly copySignIn: () => Promise<void>;
+  // Closes the notice of another account than last time; it stays closed after a restart.
+  readonly dismissOtherAccount: () => Promise<void>;
   // Signs out of the app's Lazurio account, with or without Agent Desktop.
   readonly signOut: () => Promise<void>;
   // Agent Desktop. Only the app's local windows have it, never a remote page.
