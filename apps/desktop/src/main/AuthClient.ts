@@ -1134,11 +1134,10 @@ export const layer = (options: AuthClientOptions) =>
             }),
           );
         }
+        const pending = Option.getOrUndefined(unrevokedAtSignOut);
         if (
-          Option.isSome(unrevokedAtSignOut) &&
-          outcomes.some(
-            ([token, outcome]) => token === unrevokedAtSignOut.value && outcome === "revoked",
-          )
+          pending !== undefined &&
+          outcomes.some(([token, outcome]) => token === pending && outcome === "revoked")
         ) {
           unrevokedAtSignOut = Option.none();
           yield* markUnrevoked(false);
