@@ -255,10 +255,9 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
     revocationAsked = Promise.withResolvers<void>();
     revocationAnswer = Promise.withResolvers<void>();
     const { from, ended } = await signOutWhileARestartWaits();
-    // Quit, and Lazurio Auth answers the revocation while the app ends.
-    const closing = app.close();
+    // The person quits; only then does Lazurio Auth answer the revocation, while the app ends.
+    await app.evaluate(({ app: electron }) => electron.quit());
     revocationAnswer.resolve();
-    await closing;
     await ended;
     assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
     assert.lengthOf(revocations, 2);
