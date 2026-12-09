@@ -663,7 +663,7 @@ const cs: Text = {
     browserLead: `${APP_NAME} otevřela {host} ve vašem prohlížeči. Až tam budete hotovi, zkuste to tady znovu.`,
     signInProviderTitle: "Přihlášení přes {service} v okně aplikace nefunguje",
     signInProviderLead:
-      "{service} nedovolí přihlásit se uvnitř aplikace. Vraťte se na přihlášení GitHubu a přihlaste se e-mailem a heslem. Pokud heslo k GitHubu nemáte, nastavte si ho přes „Forgot password?“. Otevře se ve vašem prohlížeči.",
+      "{service} nedovolí přihlásit se uvnitř aplikace. Vraťte se na přihlášení GitHubu a přihlaste se e-mailem a heslem k GitHubu.",
     signInProviderBack: "Zpět na přihlášení GitHubu",
     crashedTitle: "Stránka Prostředí přestala fungovat",
     networkTitle: "Síť vaší Organizace zatím není nastavená",
@@ -1186,7 +1186,7 @@ const en: Text = {
     browserLead: `${APP_NAME} opened {host} in your browser. When you are done there, try again here.`,
     signInProviderTitle: "Signing in with {service} does not work in the app's window",
     signInProviderLead:
-      "{service} does not allow signing in inside an app. Return to GitHub's sign-in and sign in with your email and password. If you have no GitHub password, set one via “Forgot password?”. It opens in your browser.",
+      "{service} does not allow signing in inside an app. Return to GitHub's sign-in and sign in with your GitHub email and password.",
     signInProviderBack: "Back to GitHub sign-in",
     crashedTitle: "The Environment's page stopped working",
     networkTitle: "Your Organization's network is not set up yet",

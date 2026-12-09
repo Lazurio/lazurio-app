@@ -321,7 +321,7 @@ describe("Lazurio App GEN4 sign-in", () => {
     await cover.locator('main[data-problem="sign-in-provider"]').waitFor();
     const text = await cover.locator("main").innerText();
     assert.include(text, "Google");
-    assert.include(text, "Forgot password?");
+    assert.include(text, "GitHub");
 
     // Returning to GitHub uncovers the intact login page without reloading.
     await cover.locator('[data-action="page-retry"]').click();
