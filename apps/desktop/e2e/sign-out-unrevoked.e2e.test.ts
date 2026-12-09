@@ -222,10 +222,8 @@ const blockRevocations = () =>
   NodeFS.mkdirSync(NodePath.join(userData, "auth", "revocations.sealed.new", "blocked"), {
     recursive: true,
   });
-// The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
-// the test opens it as the person would, then reads the warning there.
 // The strip's label says it without the column, at narrow and normal widths: nothing wraps out of
-// the strip's 40 px, the label and its "?" stay inside the window, a tab keeps 96 px to be read,
+// the strip's 40 px, the label and the bubble's button stay inside the window, a tab keeps 96 px,
 // and the label carries the reason.
 const labelSaysIt = async (lang = "en") => {
   const strip = await localPage(app, "view=tabs");
@@ -289,6 +287,8 @@ const reasonOpensTheBubble = async (strip: Page, label: Locator) => {
   await bubble.waitFor({ state: "detached" });
   assert.strictEqual(await label.count(), 1);
 };
+// The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
+// the test opens it as the person would, then reads the warning there.
 const warned = async () => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.setStatusPanel(true));
