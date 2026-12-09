@@ -215,6 +215,8 @@ export interface AuthClientOptions {
   readonly allowWithoutKeystore: boolean;
   // Opens the address in the system's browser (shell.openExternal), never in a view of the app.
   readonly openBrowser: (address: string) => Effect.Effect<void, SignInError>;
+  // A sign-in for another browser (signInElsewhere) hands its address here and opens nothing.
+  readonly offerAddress?: (address: string) => Effect.Effect<void>;
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
   // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
@@ -234,10 +236,22 @@ export interface AuthClientShape {
   // The signed-in person's name from the sign-in's ID token (`name`, else `preferred_username`),
   // when it carried one; none when signed out.
   readonly accountName: Effect.Effect<Option.Option<string>>;
+  // After a sign-in of another account than the last one on this computer: that account's name
+  // (empty when its ID token named none), for the strip's label; none otherwise and once signed out.
+  readonly otherAccount: Effect.Effect<Option.Option<string>>;
+  // The person closed that notice: it stays closed, also after a restart, until the next sign-in.
+  readonly dismissOtherAccount: Effect.Effect<void>;
   // The current state, then every change.
   readonly changes: Stream.Stream<AuthState>;
   // One at a time, within its time limit; a sign-out or an interruption cancels it.
   readonly signIn: Effect.Effect<void, SignInError | AuthUnreachableError>;
+  // As signIn, for a browser elsewhere, as on another computer: the address is only offered
+  // (offerAddress), no browser here opens, and Lazurio Auth asks to sign in (prompt=login), so
+  // no existing session of a browser here or there signs the app in by itself.
+  readonly signInElsewhere: Effect.Effect<void, SignInError | AuthUnreachableError>;
+  // Finishes a sign-in elsewhere with the address the other browser ended on: this computer's
+  // return address with its code, which that browser could not open. Any other address fails.
+  readonly finishElsewhere: (address: string) => Effect.Effect<void, SignInError>;
   // Ends the session in the app and revokes it at Lazurio Auth. Fails when the sealed session
   // stays on disk, since the next start would open it again.
   readonly signOut: Effect.Effect<void, SignOutError>;
@@ -292,6 +306,7 @@ const IdTokenClaims = Schema.Struct({
   iat: Schema.Number,
   name: Schema.optional(Schema.String),
   preferred_username: Schema.optional(Schema.String),
+  sub: Schema.optional(Schema.String),
 });
 const decodeIdTokenClaims = Schema.decodeUnknownOption(Schema.fromJsonString(IdTokenClaims));
 
@@ -347,6 +362,8 @@ const SessionRecord = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   // The person's name for the window, sealed with the session; sessions before it have none.
   name: Schema.optional(Schema.String),
+  // The sign-in was of another account than the one before, so a restart still says so.
+  otherAccount: Schema.optional(Schema.Boolean),
 });
 const encodeSessionRecord = Schema.encodeOption(Schema.fromJsonString(SessionRecord));
 const decodeSessionRecord = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRecord));
@@ -415,6 +432,7 @@ interface Session {
   readonly scope: string;
   readonly sessionId: string;
   readonly name?: string;
+  readonly otherAccount?: true;
 }
 
 // The return to the loopback address, and its answer, which only the first call sends.
@@ -471,7 +489,16 @@ const loopback = Effect.fn("AuthClient.loopback")(function* (returnPath: string,
   if (address === null || typeof address === "string") {
     return yield* new SignInError({ reason: "loopback" });
   }
-  return { port: address.port, returned: Deferred.await(returned) };
+  // The return address a person brought from a browser on another computer, whose own loopback it
+  // reached instead: taken as if it came here, once, and only on the return path.
+  const take = (url: URL): boolean => {
+    if (url.pathname !== returnPath || Option.isSome(pending)) return false;
+    const taken: LoopbackReturn = { url, respond: () => Effect.void };
+    pending = Option.some(taken);
+    Deferred.doneUnsafe(returned, Effect.succeed(taken));
+    return true;
+  };
+  return { port: address.port, returned: Deferred.await(returned), take };
 });
 
 export const layer = (options: AuthClientOptions) =>
@@ -561,6 +588,7 @@ export const layer = (options: AuthClientOptions) =>
             scope: saved.scope,
             sessionId: saved.sessionId,
             ...(saved.name === undefined ? {} : { name: saved.name }),
+            ...(saved.otherAccount === true ? { otherAccount: true } : {}),
           });
           if (Option.isNone(text)) return yield* Effect.fail("not encoded");
           const sealed = yield* Effect.try({
@@ -613,6 +641,7 @@ export const layer = (options: AuthClientOptions) =>
           scope: opened.value.scope,
           sessionId: restoredSessionId,
           ...(opened.value.name === undefined ? {} : { name: opened.value.name }),
+          ...(opened.value.otherAccount === true ? { otherAccount: true as const } : {}),
         };
         if (restoredSessionId !== opened.value.sessionId) {
           yield* saveSession(restored);
@@ -627,6 +656,24 @@ export const layer = (options: AuthClientOptions) =>
           Effect.logWarning("auth: the sealed session could not be removed").pipe(Effect.as(false)),
         ),
       );
+
+      // The last account signed in on this computer, kept only as a fingerprint of its subject at
+      // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
+      const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
+      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
+        subject: string | undefined,
+      ) {
+        if (subject === undefined || subject === "") return false;
+        const fingerprint = yield* s256(`${issuer}\n${subject}`);
+        const last = yield* fileSystem
+          .readFileString(lastAccountPath)
+          .pipe(Effect.option, Effect.map(Option.map((text) => text.trim())));
+        yield* fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
+          Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
+          Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
+        );
+        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint;
+      });
 
       // Ends the session in memory and on disk. Callers hold the lock.
       const endSession = Effect.gen(function* () {
@@ -786,15 +833,29 @@ export const layer = (options: AuthClientOptions) =>
           return yield* new SignInError({ reason: "nonce-mismatch" });
         }
         const name = claims.value.name ?? claims.value.preferred_username;
-        return { tokens: tokens.value, refreshToken: tokens.value.refresh_token, name };
+        return {
+          tokens: tokens.value,
+          refreshToken: tokens.value.refresh_token,
+          name,
+          subject: claims.value.sub,
+        };
       });
 
       let signingIn = false;
+      // The return a sign-in elsewhere waits for, which the person may bring by hand.
+      let awaitingElsewhere: Option.Option<{
+        readonly redirectUri: string;
+        readonly state: string;
+        readonly take: (url: URL) => boolean;
+      }> = Option.none();
       // Each sign-out starts a new generation; a sign-in commits only in the one it began in.
       let generation = 0;
       let cancelSignIn: Option.Option<Deferred.Deferred<void>> = Option.none();
 
-      const attempt = Effect.fn("AuthClient.attempt")(function* (started: number) {
+      const attempt = Effect.fn("AuthClient.attempt")(function* (
+        started: number,
+        elsewhere: boolean,
+      ) {
         const found = yield* discover();
         const verifier = randomToken();
         const expectedState = randomToken();
@@ -816,7 +877,17 @@ export const layer = (options: AuthClientOptions) =>
         })) {
           authorize.searchParams.set(name, value);
         }
-        yield* options.openBrowser(authorize.toString());
+        if (elsewhere) {
+          awaitingElsewhere = Option.some({
+            redirectUri,
+            state: expectedState,
+            take: listener.take,
+          });
+          authorize.searchParams.set("prompt", "login");
+          yield* (options.offerAddress ?? (() => Effect.void))(authorize.toString());
+        } else {
+          yield* options.openBrowser(authorize.toString());
+        }
 
         const back = yield* listener.returned;
         const query = back.url.searchParams;
@@ -833,7 +904,7 @@ export const layer = (options: AuthClientOptions) =>
           return yield* new SignInError({ reason: "invalid-callback" });
         }
 
-        const { tokens, refreshToken, name } = yield* exchange(
+        const { tokens, refreshToken, name, subject } = yield* exchange(
           found,
           code,
           redirectUri,
@@ -841,7 +912,7 @@ export const layer = (options: AuthClientOptions) =>
           nonce,
         );
         // The sign-in's own access token is not kept: each call asks for a token of its scope.
-        const next: Session = {
+        const signedIn: Session = {
           refreshToken: Redacted.make(refreshToken),
           scope: tokens.scope ?? ["openid", ...requestedScopes].join(" "),
           sessionId: randomToken(),
@@ -852,6 +923,9 @@ export const layer = (options: AuthClientOptions) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (generation !== started) return yield* new SignInError({ reason: "cancelled" });
+              const next: Session = (yield* noteAccount(subject))
+                ? { ...signedIn, otherAccount: true }
+                : signedIn;
               session = Option.some(next);
               yield* saveSession(next);
               yield* SubscriptionRef.set(state, "signedIn");
@@ -864,29 +938,44 @@ export const layer = (options: AuthClientOptions) =>
 
       // The time limit holds for the whole sign-in, from discovery through the code's exchange,
       // and a sign-out ends it at once; either way its loopback address closes.
-      const signIn = Effect.gen(function* () {
-        const started = generation;
-        const cancelled = yield* Deferred.make<void>();
-        cancelSignIn = Option.some(cancelled);
-        yield* attempt(started).pipe(
-          Effect.timeoutOrElse({
-            duration: signInTimeout,
-            orElse: () => Effect.fail(new SignInError({ reason: "timed-out" })),
-          }),
-          Effect.raceFirst(
-            Deferred.await(cancelled).pipe(
-              Effect.andThen(Effect.fail(new SignInError({ reason: "cancelled" }))),
+      const signIn = Effect.fn("AuthClient.signIn")(
+        function* (elsewhere: boolean) {
+          const started = generation;
+          const cancelled = yield* Deferred.make<void>();
+          cancelSignIn = Option.some(cancelled);
+          yield* attempt(started, elsewhere).pipe(
+            Effect.timeoutOrElse({
+              duration: signInTimeout,
+              orElse: () => Effect.fail(new SignInError({ reason: "timed-out" })),
+            }),
+            Effect.raceFirst(
+              Deferred.await(cancelled).pipe(
+                Effect.andThen(Effect.fail(new SignInError({ reason: "cancelled" }))),
+              ),
             ),
-          ),
-        );
-      }).pipe(
+          );
+        },
         Effect.ensuring(
           Effect.sync(() => {
             cancelSignIn = Option.none();
+            awaitingElsewhere = Option.none();
           }),
         ),
-        Effect.withSpan("AuthClient.signIn"),
       );
+
+      // One sign-in at a time, here or elsewhere.
+      const oneSignIn = (elsewhere: boolean) =>
+        Effect.suspend(() => {
+          if (signingIn) return Effect.fail(new SignInError({ reason: "in-progress" }));
+          signingIn = true;
+          return signIn(elsewhere).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                signingIn = false;
+              }),
+            ),
+          );
+        });
 
       const opened = yield* openSession;
       if (Option.isSome(opened)) {
@@ -910,20 +999,46 @@ export const layer = (options: AuthClientOptions) =>
       return AuthClient.of({
         state: SubscriptionRef.get(state),
         sessionId: Effect.sync(() => Option.map(session, (current) => current.sessionId)),
+        dismissOtherAccount: lock.withPermits(1)(
+          Effect.suspend(() => {
+            if (Option.isNone(session) || session.value.otherAccount !== true) return Effect.void;
+            const { refreshToken, scope, sessionId, name } = session.value;
+            const closed: Session = {
+              refreshToken,
+              scope,
+              sessionId,
+              ...(name === undefined ? {} : { name }),
+            };
+            session = Option.some(closed);
+            return saveSession(closed);
+          }),
+        ),
+        otherAccount: Effect.sync(() =>
+          Option.flatMap(session, (current) =>
+            current.otherAccount === true ? Option.some(current.name ?? "") : Option.none(),
+          ),
+        ),
         accountName: Effect.sync(() =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
         ),
         changes: SubscriptionRef.changes(state),
-        signIn: Effect.suspend(() => {
-          if (signingIn) return Effect.fail(new SignInError({ reason: "in-progress" }));
-          signingIn = true;
-          return signIn.pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                signingIn = false;
-              }),
-            ),
-          );
+        signIn: oneSignIn(false),
+        signInElsewhere: oneSignIn(true),
+        finishElsewhere: Effect.fn("AuthClient.finishElsewhere")(function* (address: string) {
+          const url = URL.parse(address.trim());
+          const waiting = Option.getOrUndefined(awaitingElsewhere);
+          if (waiting === undefined) return yield* new SignInError({ reason: "cancelled" });
+          const expected = new URL(waiting.redirectUri);
+          // An address of another sign-in is refused before it is taken, so this one still waits;
+          // the return's own checks (state, iss, PKCE) follow once it is.
+          if (
+            url === null ||
+            url.origin !== expected.origin ||
+            url.searchParams.get("state") !== waiting.state ||
+            !waiting.take(url)
+          ) {
+            return yield* new SignInError({ reason: "invalid-callback" });
+          }
         }),
         signOut: Effect.gen(function* () {
           const { ended, removed } = yield* lock.withPermits(1)(

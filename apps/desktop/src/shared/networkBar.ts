@@ -24,6 +24,7 @@ export interface NetworksProblem {
 // networks (NetworkDirectory), sign in again, the read under way or failed, or an account whose
 // list names no network; "help" where the account plays no part (IT's policy or a setting).
 export type NetworkBarStep =
+  | "other-account"
   | "sign-in"
   | "sign-in-again"
   | "reading"
@@ -37,11 +38,19 @@ export type NetworkBarStep =
 export const networkBarStep = (
   status: Pick<
     AppStatus,
-    "tailnetSource" | "account" | "networksProblem" | "networksSkipped" | "networksWaitForSignIn"
+    | "tailnetSource"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "networksWaitForSignIn"
+    | "otherAccount"
   >,
 ): NetworkBarStep => {
   // Networks wait for the account's sign-in whatever their source (SignedOutNetworks).
   if (status.networksWaitForSignIn === true) return "sign-in";
+  // Another account than the last one on this computer signed in: the person checks it first,
+  // whatever the networks' source.
+  if (status.account === "signed-in" && status.otherAccount !== undefined) return "other-account";
   if (status.tailnetSource !== "built-in" && status.tailnetSource !== "lazurio-auth") {
     return "help";
   }
@@ -62,11 +71,17 @@ export const networkBarStep = (
 export const networkBarShown = (
   status: Pick<
     AppStatus,
-    "networkMissing" | "account" | "networksProblem" | "networksSkipped" | "networksWaitForSignIn"
+    | "networkMissing"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "networksWaitForSignIn"
+    | "otherAccount"
   >,
 ): boolean =>
   status.networkMissing ||
   status.networksWaitForSignIn === true ||
+  (status.account === "signed-in" && status.otherAccount !== undefined) ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));
 

@@ -135,6 +135,7 @@ const testHooks = Effect.gen(function* () {
       nativeChatEnvironments: [] as ReadonlyArray<string>,
       // The app's own restart (restartOnce); a test reads a line instead of a new process.
       restartApp: (args: ReadonlyArray<string>) => restartOnce(args),
+      signInOffered: undefined as ((address: string) => void) | undefined,
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
@@ -294,6 +295,10 @@ const testHooks = Effect.gen(function* () {
           Electron.app.quit();
         }),
       ),
+    // A sign-in for a browser elsewhere: the test reads its address, no browser opens.
+    signInOffered: (address: string) => {
+      process.stdout.write(`lazurio-app-e2e sign-in-offered ${address}\n`);
+    },
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -875,6 +880,12 @@ const program = Effect.gen(function* () {
           signInAddress.offer(address);
           return hooks.openBrowser(address);
         },
+        // A sign-in for a browser elsewhere: the address only, to copy (SignInIpc).
+        offerAddress: (address: string) =>
+          Effect.sync(() => {
+            signInAddress.offer(address);
+            if (hooks.signInOffered !== undefined) hooks.signInOffered(address);
+          }),
         locale: localeOf(Electron.app.getLocale()),
         nativeChatEnabled,
       }).pipe(Layer.provide(FetchHttpClient.layer)),
@@ -1183,9 +1194,10 @@ const program = Effect.gen(function* () {
     );
     yield* Effect.logInfo("updates: quiet install on", { idleSeconds: threshold });
   }
-  // The start after a quit that could not install the update says so, once: in the window's bar,
-  // which needs no permission, and as a notice, which a Mac may not show.
-  const notInstalled = yield* updates.takeNotice;
+  // The start after a quit that could not install the update says so: in the window's bar, which
+  // needs no permission, and as a notice, which a Mac may not show. Each start says it again until
+  // the strip showed it (updateWaitsShown), since another label may hold the strip for a whole run.
+  const notInstalled = updates.unnoticed();
   let updateWaits = Option.getOrNull(notInstalled);
   if (Option.isSome(notInstalled)) {
     const words = messages[localeOf(Electron.app.getLocale())].updates;
@@ -1197,6 +1209,8 @@ const program = Effect.gen(function* () {
     );
   }
   let account = yield* auth.state;
+  // Another account than the last one on this computer, once it signed in (AuthClient.otherAccount).
+  let otherAccount: string | undefined;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
   // Why the latest read of the person's networks was not taken, and which networks of the latest
@@ -1212,6 +1226,7 @@ const program = Effect.gen(function* () {
     networkMissing: joining.networkMissing,
     networksWaitForSignIn:
       networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
+    ...(otherAccount === undefined ? {} : { otherAccount }),
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
@@ -1272,15 +1287,18 @@ const program = Effect.gen(function* () {
   };
   yield* auth.changes.pipe(
     Stream.runForEach((state) =>
-      Effect.sync(() => {
-        account = state;
-        signInAddress.clear();
-        if (state === "signedOut") {
-          needsSignIn = false;
-          networksProblem = null;
-        }
-        broadcastStatus();
-      }).pipe(
+      Effect.flatMap(auth.otherAccount, (other) =>
+        Effect.sync(() => {
+          otherAccount = Option.getOrUndefined(other);
+          account = state;
+          signInAddress.clear();
+          if (state === "signedOut") {
+            needsSignIn = false;
+            networksProblem = null;
+          }
+          broadcastStatus();
+        }),
+      ).pipe(
         // A sign-out: the networks' list and states go. When the networks run, the app starts
         // again so the nodes stop: after the person's sign-out ended (signOutApp), or at once for
         // a session that ended by itself, as when Lazurio Auth refuses its refresh.
@@ -1357,6 +1375,16 @@ const program = Effect.gen(function* () {
         onNone: () => Effect.fail(new SignInIpc.NoSignInUnderWay()),
         onSome: (address) => Effect.promise(async () => Electron.clipboard.writeText(address)),
       }),
+    ),
+    signInAddress.attempt(auth.signInElsewhere),
+    auth.finishElsewhere,
+    auth.dismissOtherAccount.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          otherAccount = undefined;
+          broadcastStatus();
+        }),
+      ),
     ),
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
@@ -1582,7 +1610,18 @@ const program = Effect.gen(function* () {
     dismissUpdateWaits: Effect.sync(() => {
       updateWaits = null;
       broadcastStatus();
-    }),
+    }).pipe(Effect.andThen(updates.markNoticed)),
+    // The strip reports when its label or bubble showed the update that did not install (StripLabel);
+    // only a main window the person can see counts.
+    updateWaitsShown: Effect.suspend(() =>
+      updateWaits !== null &&
+      Option.isSome(mainWindow) &&
+      !mainWindow.value.isDestroyed() &&
+      mainWindow.value.isVisible() &&
+      !mainWindow.value.isMinimized()
+        ? updates.markNoticed.pipe(Effect.as(true))
+        : Effect.succeed(false),
+    ),
     networkHelp: Effect.promise(async () => {
       const options = {
         type: "info" as const,

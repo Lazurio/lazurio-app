@@ -26,6 +26,8 @@ const FIXTURE_STATES = [
   "refused",
   "pending-wipe",
   "threads-load-failed",
+  "older-threads",
+  "snapshot-truncated",
   "worst",
   "unavailable",
 ] as const;
@@ -320,7 +322,37 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           );
           const selectedChipAfterReject = document.querySelector('[aria-pressed="true"]')?.textContent ?? null;
 
-          // 2. Rejected sendMessage preserves message draft.
+          // 2. Load older threads -> brings in a duplicate-titled older thread, disambiguated
+          // with localized timestamp (never raw threadId); search + clear search works cleanly.
+          const loadOlderBtn = document.querySelector('[data-testid="native-chat-load-older-' + envId + '"]');
+          await waitFor(() => loadOlderBtn !== null && !loadOlderBtn.disabled, "load-older-enabled");
+          loadOlderBtn.click();
+          await waitFor(
+            () => document.querySelector('[data-testid="native-chat-thread-' + envId + '-thread-older-settled"]') !== null,
+            "older-thread-loaded",
+          );
+          const dupLabel1 = document.querySelector('[data-testid="native-chat-thread-' + envId + '-thread-plan"]')?.textContent ?? "";
+          const dupLabel2 = document.querySelector('[data-testid="native-chat-thread-' + envId + '-thread-older-settled"]')?.textContent ?? "";
+
+          const searchInput = document.querySelector('[data-testid="native-chat-search-input-' + envId + '"]');
+          setVal(searchInput, "Quarterly");
+          const searchSubmit = document.querySelector('[data-testid="native-chat-search-submit-' + envId + '"]');
+          await waitFor(() => !searchSubmit.disabled, "search-submit-enabled");
+          searchSubmit.click();
+          await waitFor(
+            () => document.querySelector('[data-testid="native-chat-search-results-' + envId + '"]') !== null,
+            "search-results-shown",
+          );
+          const searchResultText = document.querySelector('[data-testid="native-chat-search-results-' + envId + '"]')?.textContent ?? "";
+          const clearSearchBtn = document.querySelector('[data-testid="native-chat-search-clear-' + envId + '"]');
+          await waitFor(() => clearSearchBtn !== null && !clearSearchBtn.disabled, "clear-search-enabled");
+          clearSearchBtn.click();
+          await waitFor(
+            () => document.querySelector('[data-testid="native-chat-search-results-' + envId + '"]') === null,
+            "search-cleared",
+          );
+
+          // 3. Rejected sendMessage preserves message draft.
           const msgInput = document.querySelector('[data-testid="native-chat-message-input-' + envId + '"]');
           setVal(msgInput, "unsent draft during outage");
           const sendBtn = document.querySelector('[data-testid="native-chat-send-' + envId + '"]');
@@ -351,6 +383,9 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
           return {
             hasManualThreadInput,
             selectedChipAfterReject,
+            dupLabel1,
+            dupLabel2,
+            searchResultText,
             msgDraftAfterReject,
             wipeWarningText,
             cardPresentOnWipeFail,
@@ -361,6 +396,9 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
       )) as {
         hasManualThreadInput: boolean;
         selectedChipAfterReject: string | null;
+        dupLabel1: string;
+        dupLabel2: string;
+        searchResultText: string;
         msgDraftAfterReject: string;
         wipeWarningText: string;
         cardPresentOnWipeFail: boolean;
@@ -370,6 +408,12 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     });
     assert.isFalse(interactiveBehavior.hasManualThreadInput);
     assert.strictEqual(interactiveBehavior.selectedChipAfterReject, "Quarterly planning");
+    assert.notStrictEqual(interactiveBehavior.dupLabel1, interactiveBehavior.dupLabel2);
+    assert.include(interactiveBehavior.dupLabel1, "Quarterly planning · ");
+    assert.include(interactiveBehavior.dupLabel2, "Quarterly planning · ");
+    assert.notInclude(interactiveBehavior.dupLabel2, "thread-older-settled");
+    assert.include(interactiveBehavior.searchResultText, "Quarterly planning");
+    assert.notInclude(interactiveBehavior.searchResultText, "thread-older-settled");
     assert.strictEqual(interactiveBehavior.msgDraftAfterReject, "unsent draft during outage");
     assert.include(interactiveBehavior.wipeWarningText, "cannot be managed");
     assert.include(interactiveBehavior.wipeWarningText, "Organization's Admin");

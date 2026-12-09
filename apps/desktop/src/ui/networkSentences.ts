@@ -37,10 +37,19 @@ export const networkHelpOf = (
     | "networksSkipped"
     | "tailnets"
     | "networksWaitForSignIn"
+    | "otherAccount"
   >,
   text: Text,
 ): { readonly message: string; readonly detail: string } => {
   const step = networkBarStep(status);
+  if (step === "other-account") {
+    const name =
+      status.otherAccount === undefined || status.otherAccount === "" ? "?" : status.otherAccount;
+    return {
+      message: text.networkBarSteps.otherAccount,
+      detail: text.networkBarSteps.otherAccountHelp.replace("{name}", name),
+    };
+  }
   if (step === "not-read" && status.networksProblem !== null) {
     return {
       message: notReadSentence(status.networksProblem, text),
