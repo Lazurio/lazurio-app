@@ -5,6 +5,7 @@ name: Desktop on macOS and Windows
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - apps/desktop/**
       - helpers/**
@@ -26,6 +27,8 @@ concurrency:
 
 jobs:
   desktop:
+    # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
