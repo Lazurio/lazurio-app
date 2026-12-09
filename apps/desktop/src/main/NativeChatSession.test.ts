@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import { AuthUnreachableError, SignedOutError, type AuthState } from "./AuthClient.ts";
 import {
@@ -1756,6 +1757,7 @@ describe("NativeChatSession", () => {
       failRemove: boolean;
       failReadDir: boolean;
       failExistsDir: boolean;
+      existsCalls: number;
       removeAttempts: number;
       enteredTempWrite: Deferred.Deferred<void> | undefined;
       releaseTempWrite: Deferred.Deferred<void> | undefined;
@@ -1764,6 +1766,7 @@ describe("NativeChatSession", () => {
       failRemove: false,
       failReadDir: false,
       failExistsDir: false,
+      existsCalls: 0,
       removeAttempts: 0,
       enteredTempWrite: undefined,
       releaseTempWrite: undefined,
@@ -1777,16 +1780,19 @@ describe("NativeChatSession", () => {
         FileSystem.makeNoop({
           ...realFs,
           exists: (targetPath) => {
-            if (controls.failExistsDir && targetPath === storageDir) {
-              return Effect.fail(
-                PlatformError.systemError({
-                  _tag: "PermissionDenied",
-                  module: "FileSystem",
-                  method: "exists",
-                  pathOrDescriptor: targetPath,
-                  description: "simulated directory existence-check failure",
-                }),
-              );
+            if (targetPath === storageDir) {
+              controls.existsCalls += 1;
+              if (controls.failExistsDir) {
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "exists",
+                    pathOrDescriptor: targetPath,
+                    description: "simulated directory existence-check failure",
+                  }),
+                );
+              }
             }
             return realFs.exists(targetPath);
           },
@@ -2090,18 +2096,37 @@ describe("NativeChatSession", () => {
               NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")),
             );
 
-            const retryStarted = yield* Deferred.make<void>();
-            const concurrentRetryFiber = yield* Deferred.succeed(retryStarted, undefined).pipe(
-              Effect.andThen(manager.retryPendingWipes),
+            const retryEntered = yield* Deferred.make<void>();
+            const baseTracer = yield* Tracer.Tracer;
+            const observingTracer = Tracer.make({
+              span(options) {
+                if (options.name === "NativeChatSession.retryPendingWipes") {
+                  Deferred.doneUnsafe(retryEntered, Effect.void);
+                }
+                return baseTracer.span(options);
+              },
+            });
+
+            const existsBeforeRetry = controls.existsCalls;
+            const concurrentRetryFiber = yield* manager.retryPendingWipes.pipe(
+              Effect.withTracer(observingTracer),
               Effect.forkChild,
             );
-            yield* Deferred.await(retryStarted);
-            assert.isUndefined(concurrentRetryFiber.pollUnsafe());
+            yield* Deferred.await(retryEntered);
+            const stillBlocked = yield* Effect.sleep("1 second").pipe(
+              Effect.as(true),
+              Effect.raceFirst(Fiber.await(concurrentRetryFiber).pipe(Effect.as(false))),
+              Effect.forkChild,
+            );
+            yield* TestClock.adjust("1 second");
+            assert.isTrue(yield* Fiber.join(stillBlocked));
+            assert.strictEqual(controls.existsCalls, existsBeforeRetry);
             assert.deepStrictEqual(controls.removedWhileInFlight, []);
 
             yield* Deferred.succeed(release, undefined);
             const connectedAfterInterleave = yield* Fiber.join(connectFiber);
             const retryResult = yield* Fiber.join(concurrentRetryFiber);
+            assert.isAbove(controls.existsCalls, existsBeforeRetry);
             assert.strictEqual(connectedAfterInterleave.state.phase, "connected");
             assert.isTrue(retryResult);
             assert.deepStrictEqual(controls.removedWhileInFlight, []);
