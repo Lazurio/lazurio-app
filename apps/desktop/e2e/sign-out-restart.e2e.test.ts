@@ -22,6 +22,9 @@ let auth: NodeHttp.Server;
 let issuer: string;
 let userData: string;
 let app: ElectronApplication;
+// The app's process, kept at launch: once the app has quit, Playwright on Windows no longer
+// answers `app.process()`.
+let child: ReturnType<ElectronApplication["process"]>;
 const output: Array<string> = [];
 let signIns = 0;
 const revocations: Array<string> = [];
@@ -171,13 +174,14 @@ beforeAll(async () => {
       LAZURIO_FAKE_DEVICE_AGENT_FILE: NodePath.join(userData, "agent"),
     },
   });
-  app.process().stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
+  child = app.process();
+  child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
   await localPage(app, "view=tabs");
 });
 
 afterAll(async () => {
   revocationAnswer.resolve();
-  if (app?.process().exitCode === null) await app.close();
+  if (child?.exitCode === null && child.signalCode === null) await app.close();
   removeUserData(userData);
   auth?.closeAllConnections();
   await new Promise<void>((resolve) => auth?.close(() => resolve()));
@@ -188,10 +192,10 @@ const printed = (line: string, from = 0): Promise<void> =>
   new Promise((resolve) => {
     const check = () => {
       if (!output.join("").slice(from).includes(line)) return;
-      app.process().stdout?.off("data", check);
+      child.stdout?.off("data", check);
       resolve();
     };
-    app.process().stdout?.on("data", check);
+    child.stdout?.on("data", check);
     check();
   });
 const count = (line: string) => output.join("").split(line).length - 1;
@@ -215,7 +219,7 @@ describe("Lazurio App GEN4's restarts during a sign-out", () => {
     await printed("network directory saved", from);
     assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
     // The sign-out: Lazurio Auth holds its answer to the revocation, and the agent stops meanwhile.
-    const ended = new Promise<void>((resolve) => app.process().once("exit", () => resolve()));
+    const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
     await revocationAsked.promise;
     await strip.evaluate(() => window.lazurio.device.stop()).catch(() => undefined);
