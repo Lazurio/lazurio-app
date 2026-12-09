@@ -424,7 +424,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               sentMessages.push(`${envId}:${threadId}:${payload}`);
             });
           },
-          disconnect: (envId) => {
+          disconnect: (envId, disconnectOptions) => {
             if (envId === secrets.rejectedEnvId) {
               return Effect.fail(
                 new NativeChatSessionError({
@@ -435,7 +435,9 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               );
             }
             return Effect.sync(() => {
-              disconnected.push(envId);
+              disconnected.push(
+                `${envId}:${disconnectOptions?.removeIfWiped === true ? "remove" : "keep"}`,
+              );
             });
           },
         };
@@ -575,7 +577,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
 
             assert.deepStrictEqual(subscribed, ["env-bridge-01:thread-1"]);
             assert.deepStrictEqual(sentMessages, ["env-bridge-01:thread-1:hello"]);
-            assert.deepStrictEqual(disconnected, ["env-bridge-01"]);
+            assert.deepStrictEqual(disconnected, ["env-bridge-01:remove"]);
 
             const wireText = JSON.stringify({
               connected,

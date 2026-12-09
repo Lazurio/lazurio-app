@@ -197,6 +197,172 @@ describe("Native Chat feature flag and isolated window (E2E)", () => {
     ]);
     assert.deepStrictEqual(isolation.globals.initial, []);
 
+    // Live IPC behavioral test: rejected connect preserves form drafts and surfaces the card;
+    // clicking Remove on that signed-out card removes it from both the DOM and listSnapshots.
+    const liveBehavior = await app.evaluate(async ({ webContents }) => {
+      const contents = webContents
+        .getAllWebContents()
+        .find((wc) => wc.getURL().includes("view=native-chat"));
+      if (contents === undefined) throw new Error("no Native Chat view");
+      return (await contents.executeJavaScript(
+        `(async () => {
+          const setVal = (el, val) => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+            setter.call(el, val);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          };
+          const waitFor = async (fn, ms = 3000) => {
+            const start = performance.now();
+            while (performance.now() - start < ms) {
+              const res = fn();
+              if (res) return res;
+              await new Promise((r) => setTimeout(r, 25));
+            }
+            throw new Error("timed out waiting for DOM state");
+          };
+          const envInput = document.querySelector('[data-testid="native-chat-env-input"]');
+          const originInput = document.querySelector('[data-testid="native-chat-origin-input"]');
+          setVal(envInput, "env-draft-01");
+          setVal(originInput, "https://t3code.env-draft-01.example.lazurio.io");
+          await waitFor(() => !document.querySelector('[data-testid="native-chat-connect-submit"]').disabled);
+          document.querySelector('[data-testid="native-chat-connect-submit"]').click();
+
+          await waitFor(() => document.querySelector('[data-environment-id="env-draft-01"]') !== null);
+          const afterReject = {
+            envDraft: envInput.value,
+            originDraft: originInput.value,
+            hasAlert: document.querySelector('[role="alert"]') !== null,
+            phase: document.querySelector('[data-environment-id="env-draft-01"]')?.getAttribute("data-phase"),
+          };
+
+          const removeBtn = document.querySelector('[data-testid="native-chat-disconnect-env-draft-01"]');
+          removeBtn.click();
+          await waitFor(() => document.querySelector('[data-testid="native-chat-empty"]') !== null);
+          const snapshotsAfterRemove = await window.lazurioChat.getState();
+          return {
+            afterReject,
+            cardStillPresent: document.querySelector('[data-environment-id="env-draft-01"]') !== null,
+            snapshotsAfterRemove,
+          };
+        })()`,
+      )) as {
+        afterReject: {
+          envDraft: string;
+          originDraft: string;
+          hasAlert: boolean;
+          phase: string | null;
+        };
+        cardStillPresent: boolean;
+        snapshotsAfterRemove: ReadonlyArray<unknown>;
+      };
+    });
+    assert.strictEqual(liveBehavior.afterReject.envDraft, "env-draft-01");
+    assert.strictEqual(
+      liveBehavior.afterReject.originDraft,
+      "https://t3code.env-draft-01.example.lazurio.io",
+    );
+    assert.isTrue(liveBehavior.afterReject.hasAlert);
+    assert.strictEqual(liveBehavior.afterReject.phase, "needs-sign-in");
+    assert.isFalse(liveBehavior.cardStillPresent);
+    assert.deepStrictEqual(liveBehavior.snapshotsAfterRemove, []);
+
+    // Interactive NativeChatWindow rejection/removal test: rejected subscribeThread & sendMessage
+    // preserve drafts and keep thread-1 selected; failed wipe retains warning card; clean wipe removes it.
+    const interactiveBehavior = await app.evaluate(async ({ webContents }) => {
+      const contents = webContents
+        .getAllWebContents()
+        .find((wc) => wc.getURL().includes("view=native-chat"));
+      if (contents === undefined) throw new Error("no Native Chat view");
+      await contents.loadURL(
+        "lazurio-app://shell/index.html?view=native-chat-fixtures&state=interactive-reject&lang=en",
+      );
+      return (await contents.executeJavaScript(
+        `(async () => {
+          const setVal = (el, val) => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+            setter.call(el, val);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          };
+          const waitFor = async (fn, label, ms = 3000) => {
+            const start = performance.now();
+            while (performance.now() - start < ms) {
+              const res = fn();
+              if (res) return res;
+              await new Promise((r) => setTimeout(r, 25));
+            }
+            throw new Error("timed out waiting for: " + label + " (html=" + document.body.innerHTML.slice(0, 200) + ")");
+          };
+          await waitFor(() => document.querySelector('[data-environment-id="env-interactive-01"]') !== null, "card-loaded");
+
+          // 1. Rejected subscribeThread preserves thread input and keeps thread-1 selected.
+          const threadInput = document.querySelector('[data-testid="native-chat-thread-input-env-interactive-01"]');
+          setVal(threadInput, "thread-failed");
+          const subBtn = document.querySelector('[data-testid="native-chat-subscribe-env-interactive-01"]');
+          await waitFor(() => !subBtn.disabled, "subBtn-enabled");
+          subBtn.click();
+          await waitFor(
+            () => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("outage-subscribe") && !subBtn.disabled,
+            "subBtn-alert",
+          );
+          const threadDraftAfterReject = threadInput.value;
+          const selectedChipAfterReject = document.querySelector('[aria-pressed="true"]')?.textContent ?? null;
+
+          // 2. Rejected sendMessage preserves message draft.
+          const msgInput = document.querySelector('[data-testid="native-chat-message-input-env-interactive-01"]');
+          setVal(msgInput, "unsent draft during outage");
+          const sendBtn = document.querySelector('[data-testid="native-chat-send-env-interactive-01"]');
+          await waitFor(() => !sendBtn.disabled, "sendBtn-enabled");
+          sendBtn.click();
+          await waitFor(
+            () => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("outage-send") && !sendBtn.disabled,
+            "sendBtn-alert",
+          );
+          const msgDraftAfterReject = msgInput.value;
+
+          // 3. First disconnect fails with wipe-failed -> card remains with visible wipe-failed warning.
+          const discBtn = document.querySelector('[data-testid="native-chat-disconnect-env-interactive-01"]');
+          await waitFor(() => !discBtn.disabled, "discBtn-enabled-1");
+          discBtn.click();
+          await waitFor(() => document.querySelector('[data-testid="native-chat-wipe-failed-env-interactive-01"]') !== null, "wipe-failed");
+          const wipeWarningVisible = document.querySelector('[data-testid="native-chat-wipe-failed-env-interactive-01"]') !== null;
+          const cardPresentOnWipeFail = document.querySelector('[data-environment-id="env-interactive-01"]') !== null;
+          const buttonTextAfterWipeFail = document.querySelector('[data-testid="native-chat-disconnect-env-interactive-01"]')?.textContent ?? null;
+
+          // 4. Second disconnect succeeds -> card is removed and empty state shows.
+          const removeBtn = document.querySelector('[data-testid="native-chat-disconnect-env-interactive-01"]');
+          await waitFor(() => !removeBtn.disabled, "removeBtn-enabled-2");
+          removeBtn.click();
+          await waitFor(() => document.querySelector('[data-testid="native-chat-empty"]') !== null, "empty-after-remove");
+          const cardPresentAfterCleanRemove = document.querySelector('[data-environment-id="env-interactive-01"]') !== null;
+
+          return {
+            threadDraftAfterReject,
+            selectedChipAfterReject,
+            msgDraftAfterReject,
+            wipeWarningVisible,
+            cardPresentOnWipeFail,
+            buttonTextAfterWipeFail,
+            cardPresentAfterCleanRemove,
+          };
+        })()`,
+      )) as {
+        threadDraftAfterReject: string;
+        selectedChipAfterReject: string | null;
+        msgDraftAfterReject: string;
+        wipeWarningVisible: boolean;
+        cardPresentOnWipeFail: boolean;
+        buttonTextAfterWipeFail: string | null;
+        cardPresentAfterCleanRemove: boolean;
+      };
+    });
+    assert.strictEqual(interactiveBehavior.threadDraftAfterReject, "thread-failed");
+    assert.strictEqual(interactiveBehavior.selectedChipAfterReject, "thread-1");
+    assert.strictEqual(interactiveBehavior.msgDraftAfterReject, "unsent draft during outage");
+    assert.isTrue(interactiveBehavior.wipeWarningVisible);
+    assert.isTrue(interactiveBehavior.cardPresentOnWipeFail);
+    assert.strictEqual(interactiveBehavior.buttonTextAfterWipeFail, "Remove");
+    assert.isFalse(interactiveBehavior.cardPresentAfterCleanRemove);
+
     // Verify all fixture states across cs/en, light/dark, desktop (1280) & narrow (390), and reduced motion.
     const shotsDir = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
     if (shotsDir !== undefined) NodeFS.mkdirSync(shotsDir, { recursive: true });

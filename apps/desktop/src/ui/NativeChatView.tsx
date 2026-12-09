@@ -14,14 +14,14 @@ export interface NativeChatViewProps {
   readonly actionError?: string | null;
   readonly fixtureState?: string;
   readonly onRefresh: () => void;
-  readonly onConnect: (target: NativeChatTarget) => Promise<void>;
-  readonly onSubscribeThread: (environmentId: string, threadId: string) => Promise<void>;
+  readonly onConnect: (target: NativeChatTarget) => Promise<boolean>;
+  readonly onSubscribeThread: (environmentId: string, threadId: string) => Promise<boolean>;
   readonly onSendMessage: (
     environmentId: string,
     threadId: string,
     payload: string,
-  ) => Promise<void>;
-  readonly onDisconnect: (environmentId: string) => Promise<void>;
+  ) => Promise<boolean>;
+  readonly onDisconnect: (environmentId: string) => Promise<boolean>;
 }
 
 const phaseTone = (phase: NativeChatBridgeSnapshot["state"]["phase"]): string => {
@@ -53,7 +53,8 @@ export function NativeChatView(props: NativeChatViewProps) {
     const env = environmentId.trim();
     const origin = chatOrigin.trim();
     if (env === "" || origin === "") return;
-    void props.onConnect({ environmentId: env, chatOrigin: origin }).then(() => {
+    void props.onConnect({ environmentId: env, chatOrigin: origin }).then((ok) => {
+      if (!ok) return;
       setEnvironmentId("");
       setChatOrigin("");
     });
@@ -257,7 +258,8 @@ export function NativeChatView(props: NativeChatViewProps) {
                         if (!canMessage || nextThread === "") return;
                         void props
                           .onSubscribeThread(snapshot.environmentId, nextThread)
-                          .then(() => {
+                          .then((ok) => {
+                            if (!ok) return;
                             setSelectedThreads((prev) => ({
                               ...prev,
                               [snapshot.environmentId]: nextThread,
@@ -304,7 +306,8 @@ export function NativeChatView(props: NativeChatViewProps) {
                           return;
                         void props
                           .onSendMessage(snapshot.environmentId, activeThread, messageDraft)
-                          .then(() => {
+                          .then((ok) => {
+                            if (!ok) return;
                             setMessageInputs((prev) => ({
                               ...prev,
                               [snapshot.environmentId]: "",

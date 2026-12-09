@@ -265,7 +265,10 @@ export interface NativeChatSessionShape {
     threadId: string,
     payload: string,
   ) => Effect.Effect<void, NativeChatSessionError>;
-  readonly disconnect: (environmentId: string) => Effect.Effect<void, NativeChatSessionError>;
+  readonly disconnect: (
+    environmentId: string,
+    options?: { readonly removeIfWiped?: boolean },
+  ) => Effect.Effect<void, NativeChatSessionError>;
   readonly handleSystemWake: (environmentId: string) => Effect.Effect<void, NativeChatSessionError>;
   readonly handleSignOut: Effect.Effect<void>;
   readonly snapshot: (
@@ -649,6 +652,7 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
   const wipeSlotCredentials = Effect.fn("NativeChatSession.wipeSlotCredentials")(function* (
     slot: EnvironmentSlot,
     nextState: NativeChatState,
+    onCleanWipe?: () => void,
   ) {
     slot.wipeEpoch += 1;
     slot.renewalFence += 1;
@@ -691,6 +695,9 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
             slot.stateRef,
             Option.isSome(wipeError) ? markWipeFailedState(nextState) : nextState,
           );
+          if (Option.isNone(wipeError)) {
+            onCleanWipe?.();
+          }
           return wipeError;
         }),
       ),
@@ -1908,10 +1915,23 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
     );
   });
 
-  const disconnect = Effect.fn("NativeChatSession.disconnect")(function* (environmentId: string) {
+  const disconnect = Effect.fn("NativeChatSession.disconnect")(function* (
+    environmentId: string,
+    disconnectOptions?: { readonly removeIfWiped?: boolean },
+  ) {
     const slot = yield* requireSlot(environmentId);
     const active = slot.activeCredential;
-    const wipeError = yield* wipeSlotCredentials(slot, { phase: "idle" });
+    const wipeError = yield* wipeSlotCredentials(
+      slot,
+      { phase: "idle" },
+      disconnectOptions?.removeIfWiped === true
+        ? () => {
+            if (slots.get(environmentId) === slot) {
+              slots.delete(environmentId);
+            }
+          }
+        : undefined,
+    );
     if (Option.isSome(active)) {
       active.value.keyPair.destroy();
     }

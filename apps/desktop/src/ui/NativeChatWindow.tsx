@@ -1,30 +1,42 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { NativeChatBridgeSnapshot, NativeChatTarget } from "../shared/nativeChatBridge.ts";
+import type {
+  NativeChatBridgeApi,
+  NativeChatBridgeSnapshot,
+  NativeChatTarget,
+} from "../shared/nativeChatBridge.ts";
 
-import { localeOf, messages } from "./messages.ts";
+import { localeOf, messages, type Locale } from "./messages.ts";
 import { NativeChatView } from "./NativeChatView.tsx";
 
 const POLL_INTERVAL_MS = 2000;
 
-export function NativeChatWindow() {
-  const locale = localeOf(navigator.language);
+export interface NativeChatWindowProps {
+  readonly bridge?: NativeChatBridgeApi;
+  readonly locale?: Locale;
+}
+
+export function NativeChatWindow(props: NativeChatWindowProps = {}) {
+  const locale = props.locale ?? localeOf(navigator.language);
   const text = messages[locale].nativeChat;
-  const bridge = window.lazurioChat;
+  const bridge = props.bridge ?? window.lazurioChat;
 
   const [snapshots, setSnapshots] = useState<ReadonlyArray<NativeChatBridgeSnapshot>>([]);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (bridge === undefined) return;
-    try {
-      const next = await bridge.getState();
-      setSnapshots(next);
-    } catch {
-      setActionError(text.phaseLabels.outage);
-    }
-  }, [bridge, text.phaseLabels.outage]);
+  const refresh = useCallback(
+    async (silent = false) => {
+      if (bridge === undefined) return;
+      try {
+        const next = await bridge.getState();
+        setSnapshots(next);
+      } catch {
+        if (!silent) setActionError(text.phaseLabels.outage);
+      }
+    },
+    [bridge, text.phaseLabels.outage],
+  );
 
   useEffect(() => {
     if (bridge === undefined) return;
@@ -47,14 +59,18 @@ export function NativeChatWindow() {
     };
   }, [bridge, text.phaseLabels.outage]);
 
-  const runAction = async (work: () => Promise<void>) => {
+  const runAction = async (work: () => Promise<void>): Promise<boolean> => {
+    if (bridge === undefined) return false;
     setBusy(true);
     setActionError(null);
     try {
       await work();
-      await refresh();
+      await refresh(true);
+      return true;
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
+      await refresh(true);
+      return false;
     } finally {
       setBusy(false);
     }

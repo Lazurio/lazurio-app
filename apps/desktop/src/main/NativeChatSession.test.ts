@@ -1448,6 +1448,38 @@ describe("NativeChatSession", () => {
           assert.strictEqual(restart4403Err.status, 403);
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
           assert.strictEqual(harness.state.pairCount, pairCountBefore4403Restart);
+
+          // 6. disconnect({ removeIfWiped: true }) removes the slot on clean wipe, retains a
+          // visible wipeFailed entry when disk deletion fails, and removes it once disk recovers.
+          harness.state.ticketStatus = 200;
+          const removeManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          yield* removeManager.connect(TARGET);
+          assert.strictEqual((yield* removeManager.listSnapshots).length, 1);
+
+          readOnlyFs = true;
+          const retainedErr = yield* Effect.flip(
+            removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true }),
+          );
+          assert.strictEqual(retainedErr.reason, "wipe-failed");
+          const afterFailedRemove = yield* removeManager.listSnapshots;
+          assert.strictEqual(afterFailedRemove.length, 1);
+          assert.strictEqual(afterFailedRemove[0]?.state.phase, "idle");
+          if (afterFailedRemove[0]?.state.phase === "idle") {
+            assert.isTrue(afterFailedRemove[0].state.wipeFailed);
+          }
+
+          readOnlyFs = false;
+          yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
+          assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );

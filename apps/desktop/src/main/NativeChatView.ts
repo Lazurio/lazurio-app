@@ -507,7 +507,11 @@ export const serveNativeChatBridge = Effect.fn("NativeChatView.serveNativeChatBr
     decodeEnvironmentIdInput(argument).pipe(
       Effect.mapError(() => invalidArgument),
       Effect.flatMap(({ environmentId }) =>
-        requireNonEmpty(environmentId).pipe(Effect.flatMap(options.session.disconnect)),
+        requireNonEmpty(environmentId).pipe(
+          Effect.flatMap((validEnv) =>
+            options.session.disconnect(validEnv, { removeIfWiped: true }),
+          ),
+        ),
       ),
     ),
   );

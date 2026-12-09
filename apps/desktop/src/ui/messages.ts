@@ -1444,7 +1444,7 @@ const en: Text = {
     activeThreadsLabel: "Subscribed threads",
     addThreadLabel: "Add another thread",
     threadIdPlaceholder: "e.g. thread-1",
-    subscribeButton: "Subscribe thread",
+    subscribeButton: "Subscribe to thread",
     messageLabelSelected: "Message to thread {thread}",
     messageLabelNoThread: "Message (subscribe to a thread first)",
     messagePlaceholder: "Write a message for the selected thread…",
