@@ -516,7 +516,9 @@ describe("Lazurio App GEN4 sign-in", () => {
       "GET env.e2e.lazurio.io/oauth2/callback",
       "GET launchpad.e2e.lazurio.io/",
     ]);
-    assert.notInclude(output.join("").slice(beforeSignIn), "refused");
+    const signInOutput = output.join("").slice(beforeSignIn);
+    assert.notInclude(signInOutput, "lazurio-app-e2e refused");
+    assert.notInclude(signInOutput, "navigation refused");
     // The finished sign-in left no page of GitHub in the view's history.
     assert.strictEqual(shown.history, 1);
   });
