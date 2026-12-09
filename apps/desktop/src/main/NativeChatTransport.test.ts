@@ -1027,7 +1027,7 @@ describe("NativeChatTransport", () => {
     assert.notInclude(error.message, "secret");
   });
 
-  it("never calls global fetch and does not alter Alpha startup behavior in main.ts", () => {
+  it("never calls global fetch and stays gated behind an off-by-default flag in main.ts", () => {
     const transportSource = NodeFS.readFileSync(
       NodePath.join(import.meta.dirname, "NativeChatTransport.ts"),
       "utf8",
@@ -1036,6 +1036,9 @@ describe("NativeChatTransport", () => {
     assert.notMatch(transportSource, /\bglobalThis\.fetch\b/u);
 
     const mainSource = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "main.ts"), "utf8");
-    assert.notInclude(mainSource, "NativeChatTransport");
+    const gateIndex = mainSource.indexOf("if (nativeChatEnabled) {");
+    const transportCallIndex = mainSource.indexOf("NativeChatTransport.makeTransport(");
+    assert.isAbove(gateIndex, 0);
+    assert.isAbove(transportCallIndex, gateIndex);
   });
 });

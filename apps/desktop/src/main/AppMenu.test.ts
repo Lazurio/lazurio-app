@@ -196,4 +196,41 @@ describe("AppMenu.aboutDetail", () => {
     );
     assert.include(aboutDetail(messages.en.menu, "0.1.12", "linux"), "(Ctrl+Shift+D)");
   });
+
+  it("includes Native Chat in View only when openNativeChat action is provided", () => {
+    const calls: Array<string> = [];
+    const withoutFlag = menuTemplate({
+      text: messages.cs.menu,
+      appName: "Lazurio App (Alpha)",
+      platform: "linux",
+      statusShown: false,
+      canGoBack: false,
+      canGoForward: false,
+      tabsOpen: false,
+      readyVersion: null,
+      actions: actions(calls),
+    });
+    const viewWithout = withoutFlag[1]?.submenu ?? [];
+    assert.notInclude(labels(viewWithout), messages.cs.menu.nativeChat);
+
+    const withFlag = menuTemplate({
+      text: messages.cs.menu,
+      appName: "Lazurio App (Alpha)",
+      platform: "linux",
+      statusShown: false,
+      canGoBack: false,
+      canGoForward: false,
+      tabsOpen: false,
+      readyVersion: null,
+      actions: {
+        ...actions(calls),
+        openNativeChat: () => calls.push("native-chat"),
+      },
+    });
+    const viewWith = withFlag[1]?.submenu ?? [];
+    assert.include(labels(viewWith), messages.cs.menu.nativeChat);
+    const chatItem = viewWith.find((item) => item.label === messages.cs.menu.nativeChat);
+    chatItem?.click?.();
+    assert.deepStrictEqual(calls, ["native-chat"]);
+  });
 });

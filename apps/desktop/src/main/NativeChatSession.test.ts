@@ -1197,6 +1197,7 @@ describe("NativeChatSession", () => {
       withTempDir((storageDir) =>
         Effect.gen(function* () {
           let failRemove = false;
+          let failRemoveNew = false;
           let readOnlyFs = false;
           let enteredNextRemove: Deferred.Deferred<void> | undefined;
           let gateNextRemove: Deferred.Deferred<void> | undefined;
@@ -1213,7 +1214,11 @@ describe("NativeChatSession", () => {
                   if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
                   yield* Deferred.await(gate);
                 }
-                if (readOnlyFs || (failRemove && targetPath.endsWith(".chat.sealed"))) {
+                if (
+                  readOnlyFs ||
+                  (failRemove && targetPath.endsWith(".chat.sealed")) ||
+                  (failRemoveNew && targetPath.endsWith(".chat.sealed.new"))
+                ) {
                   return yield* PlatformError.systemError({
                     _tag: "PermissionDenied",
                     module: "FileSystem",
@@ -1448,18 +1453,84 @@ describe("NativeChatSession", () => {
           assert.strictEqual(restart4403Err.status, 403);
           assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
           assert.strictEqual(harness.state.pairCount, pairCountBefore4403Restart);
+
+          // 6. disconnect({ removeIfWiped: true }) removes the slot on clean wipe, retains a
+          // visible wipeFailed entry when disk deletion fails, and removes it once disk recovers.
+          harness.state.ticketStatus = 200;
+          const removeManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          }).pipe(Effect.provide(failingFsLayer));
+          yield* removeManager.connect(TARGET);
+          assert.strictEqual((yield* removeManager.listSnapshots).length, 1);
+
+          readOnlyFs = true;
+          const retainedErr = yield* Effect.flip(
+            removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true }),
+          );
+          assert.strictEqual(retainedErr.reason, "wipe-failed");
+          const afterFailedRemove = yield* removeManager.listSnapshots;
+          assert.strictEqual(afterFailedRemove.length, 1);
+          assert.strictEqual(afterFailedRemove[0]?.state.phase, "idle");
+          if (afterFailedRemove[0]?.state.phase === "idle") {
+            assert.isTrue(afterFailedRemove[0].state.wipeFailed);
+          }
+
+          readOnlyFs = false;
+          yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
+          assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 7. Leftover temporary `.chat.sealed.new` that cannot be deleted ALSO triggers
+          // wipe-failed and retains the warning slot even when the primary `.chat.sealed` file
+          // is removed or absent; removing it once writable clears the slot completely.
+          yield* removeManager.connect(TARGET);
+          const sealedFile = NodeFS.readdirSync(storageDir).find((f) => f.endsWith(".chat.sealed"));
+          assert.isDefined(sealedFile);
+          if (sealedFile !== undefined) {
+            NodeFS.writeFileSync(
+              NodePath.join(storageDir, `${sealedFile}.new`),
+              "stale-temp-sealed-credential",
+            );
+          }
+          failRemoveNew = true;
+          const tempWipeErr = yield* Effect.flip(
+            removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true }),
+          );
+          assert.strictEqual(tempWipeErr.reason, "wipe-failed");
+          const afterTempWipeFail = yield* removeManager.listSnapshots;
+          assert.strictEqual(afterTempWipeFail.length, 1);
+          assert.strictEqual(afterTempWipeFail[0]?.state.phase, "idle");
+          if (afterTempWipeFail[0]?.state.phase === "idle") {
+            assert.isTrue(afterTempWipeFail[0].state.wipeFailed);
+          }
+          assert.isTrue(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed.new")));
+          assert.isFalse(NodeFS.readdirSync(storageDir).some((f) => f.endsWith(".chat.sealed")));
+
+          failRemoveNew = false;
+          yield* removeManager.disconnect(TARGET.environmentId, { removeIfWiped: true });
+          assert.deepStrictEqual(yield* removeManager.listSnapshots, []);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
         }),
       ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
   );
 
-  it("does not alter Alpha startup or enable nativeChatEnabled in main.ts without a feature flag", () => {
+  it("keeps NativeChatSession gated behind an off-by-default flag in main.ts and out of AuthClient.ts", () => {
     const mainSource = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "main.ts"), "utf8");
     const authSource = NodeFS.readFileSync(
       NodePath.join(import.meta.dirname, "AuthClient.ts"),
       "utf8",
     );
-    assert.notInclude(mainSource, "NativeChatSession");
-    assert.notInclude(mainSource, "nativeChatEnabled");
+    assert.include(
+      mainSource,
+      "Config.Boolean(NativeChatView.NATIVE_CHAT_FLAG_ENV).pipe(\n    Config.withDefault(false),",
+    );
+    assert.include(mainSource, "if (nativeChatEnabled) {");
     assert.notInclude(authSource, "NativeChatSession");
   });
 });

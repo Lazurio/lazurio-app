@@ -75,6 +75,7 @@ export interface Text {
   readonly stateUnreadable: Advice;
   readonly updates: UpdatesText;
   readonly device: DeviceText;
+  readonly nativeChat: NativeChatText;
   // The remote page's place while a tailnet's page cannot be reached yet (Waiting.tsx).
   readonly waiting: {
     readonly title: string;
@@ -221,6 +222,64 @@ export interface TabsText {
   };
 }
 
+export interface NativeChatText {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly refresh: string;
+  readonly unavailableTitle: string;
+  readonly unavailableLead: string;
+  readonly emptyTitle: string;
+  readonly emptyLead: string;
+  readonly connectHeading: string;
+  readonly environmentIdLabel: string;
+  readonly environmentIdPlaceholder: string;
+  readonly chatOriginLabel: string;
+  readonly chatOriginPlaceholder: string;
+  readonly connectButton: string;
+  readonly connectingButton: string;
+  readonly disconnectButton: string;
+  readonly removeButton: string;
+  readonly generationLabel: string;
+  readonly activeThreadsLabel: string;
+  readonly addThreadLabel: string;
+  readonly threadIdPlaceholder: string;
+  readonly subscribeButton: string;
+  // {thread} is the currently selected thread ID.
+  readonly messageLabelSelected: string;
+  readonly messageLabelNoThread: string;
+  readonly messagePlaceholder: string;
+  readonly sendButton: string;
+  readonly activeThreadsEmpty: string;
+  // {count} is formatted with Intl.NumberFormat; selected by Intl.PluralRules.
+  readonly threadCountOne: string;
+  readonly threadCountFew: string;
+  readonly threadCountOther: string;
+  readonly phaseLabels: {
+    readonly idle: string;
+    readonly pairing: string;
+    readonly connected: string;
+    readonly "re-pairing": string;
+    readonly outage: string;
+    readonly "needs-sign-in": string;
+    readonly refused: string;
+  };
+  readonly pairingHint: string;
+  readonly rePairingHint: string;
+  // {attempt} and {seconds} are formatted with Intl.NumberFormat.
+  readonly outageHint: string;
+  readonly needsSignInScope: string;
+  readonly needsSignInSignedOut: string;
+  readonly refusedReasons: {
+    readonly unauthorized: string;
+    readonly forbidden: string;
+    readonly conflict: string;
+    readonly "lease-revoked": string;
+  };
+  readonly credentialsClearedHint: string;
+  readonly wipeFailedWarning: string;
+  readonly actionErrorPrefix: string;
+}
+
 export interface MenuText {
   readonly edit: string;
   readonly undo: string;
@@ -232,6 +291,7 @@ export interface MenuText {
   readonly view: string;
   readonly status: string;
   readonly agentDesktop: string;
+  readonly nativeChat: string;
   readonly back: string;
   readonly forward: string;
   readonly reload: string;
@@ -855,6 +915,7 @@ const cs: Text = {
     view: "Zobrazit",
     status: "Stav aplikace",
     agentDesktop: "Agent Desktop…",
+    nativeChat: "Chat…",
     back: "Zpět",
     forward: "Vpřed",
     reload: "Znovu načíst stránku",
@@ -871,6 +932,65 @@ const cs: Text = {
     checkUpdates: "Zkontrolovat aktualizace…",
     restartToUpdate: "Restartovat a aktualizovat na {version}",
     quit: `Ukončit ${APP_NAME}`,
+  },
+  nativeChat: {
+    title: "Chat",
+    subtitle: "Izolovaný přístup ke Chatu v připojeném Prostředí.",
+    refresh: "Obnovit stav",
+    unavailableTitle: "Chat není v tomto okně dostupný",
+    unavailableLead:
+      "Toto zobrazení vyžaduje izolované okno Chatu spuštěné s přepínačem nativního Chatu.",
+    emptyTitle: "Zatím není připojené žádné Prostředí",
+    emptyLead:
+      "Zadejte identifikátor Prostředí a ověřenou adresu jeho Chatu. Přihlášení a klíče zůstávají v hlavním procesu aplikace.",
+    connectHeading: "Připojit Prostředí",
+    environmentIdLabel: "Identifikátor Prostředí",
+    environmentIdPlaceholder: "např. env-01",
+    chatOriginLabel: "Adresa Chatu Prostředí",
+    chatOriginPlaceholder: "https://t3code.prostredi.organizace.lazurio.io",
+    connectButton: "Připojit Prostředí",
+    connectingButton: "Připojování…",
+    disconnectButton: "Odpojit",
+    removeButton: "Odebrat",
+    generationLabel: "Generace přihlášení",
+    activeThreadsLabel: "Odebíraná vlákna",
+    addThreadLabel: "Přidat další vlákno",
+    threadIdPlaceholder: "např. thread-1",
+    subscribeButton: "Odebírat vlákno",
+    messageLabelSelected: "Zpráva do vlákna {thread}",
+    messageLabelNoThread: "Zpráva (nejdřív přidejte vlákno)",
+    messagePlaceholder: "Napište zprávu pro vybrané vlákno…",
+    sendButton: "Odeslat zprávu",
+    activeThreadsEmpty: "Zatím neodebíráte žádné vlákno.",
+    threadCountOne: "{count} vlákno",
+    threadCountFew: "{count} vlákna",
+    threadCountOther: "{count} vláken",
+    phaseLabels: {
+      idle: "Odpojeno",
+      pairing: "Párování…",
+      connected: "Připojeno",
+      "re-pairing": "Obnovování relace…",
+      outage: "Dočasný výpadek",
+      "needs-sign-in": "Vyžaduje přihlášení",
+      refused: "Přístup odepřen",
+    },
+    pairingHint: "Probíhá párování s Prostředím přes síť Organizace.",
+    rePairingHint: "Relace se obnovuje na pozadí. Rozpracované zprávy zůstávají zachované.",
+    outageHint: "Spojení se teď nezdařilo (pokus {attempt}). Další pokus proběhne za {seconds} s.",
+    needsSignInScope:
+      "Toto přihlášení zatím nezahrnuje oprávnění pro nativní Chat. Přihlaste se prosím v Lazurio App znovu.",
+    needsSignInSignedOut:
+      "Nejste přihlášení k účtu Lazurio. Přihlaste se v hlavním okně Lazurio App.",
+    refusedReasons: {
+      unauthorized: "Prostředí odmítlo přihlášení (401).",
+      forbidden: "K tomuto Prostředí nemáte přístup (403). Požádejte Admina Organizace.",
+      conflict: "Prostředí teď nemůže přijmout párování (409).",
+      "lease-revoked": "Přístup k tomuto Prostředí byl odebrán a spojení bylo ukončeno.",
+    },
+    credentialsClearedHint: "Uložené údaje pro toto Prostředí byly smazány.",
+    wipeFailedWarning:
+      "Upozornění: nepodařilo se odstranit soubor s uloženými údaji z disku. Zkontrolujte oprávnění ke složce aplikace.",
+    actionErrorPrefix: "Operace se nezdařila",
   },
 };
 
@@ -1283,6 +1403,7 @@ const en: Text = {
     view: "View",
     status: "App status",
     agentDesktop: "Agent Desktop…",
+    nativeChat: "Chat…",
     back: "Back",
     forward: "Forward",
     reload: "Reload page",
@@ -1299,6 +1420,65 @@ const en: Text = {
     checkUpdates: "Check for updates…",
     restartToUpdate: "Restart and update to {version}",
     quit: `Quit ${APP_NAME}`,
+  },
+  nativeChat: {
+    title: "Chat",
+    subtitle: "Isolated access to Chat in a connected Environment.",
+    refresh: "Refresh status",
+    unavailableTitle: "Chat is not available in this window",
+    unavailableLead:
+      "This view requires the isolated Chat window launched with the native Chat feature flag.",
+    emptyTitle: "No Environment connected yet",
+    emptyLead:
+      "Enter an Environment ID and its verified Chat origin. Sign-in tokens and keys stay in the main process.",
+    connectHeading: "Connect Environment",
+    environmentIdLabel: "Environment ID",
+    environmentIdPlaceholder: "e.g. env-01",
+    chatOriginLabel: "Environment Chat origin",
+    chatOriginPlaceholder: "https://t3code.env.org.lazurio.io",
+    connectButton: "Connect Environment",
+    connectingButton: "Connecting…",
+    disconnectButton: "Disconnect",
+    removeButton: "Remove",
+    generationLabel: "Credential generation",
+    activeThreadsLabel: "Subscribed threads",
+    addThreadLabel: "Add another thread",
+    threadIdPlaceholder: "e.g. thread-1",
+    subscribeButton: "Subscribe to thread",
+    messageLabelSelected: "Message to thread {thread}",
+    messageLabelNoThread: "Message (subscribe to a thread first)",
+    messagePlaceholder: "Write a message for the selected thread…",
+    sendButton: "Send message",
+    activeThreadsEmpty: "No subscribed threads yet.",
+    threadCountOne: "{count} thread",
+    threadCountFew: "{count} threads",
+    threadCountOther: "{count} threads",
+    phaseLabels: {
+      idle: "Disconnected",
+      pairing: "Pairing…",
+      connected: "Connected",
+      "re-pairing": "Renewing session…",
+      outage: "Temporary outage",
+      "needs-sign-in": "Sign-in required",
+      refused: "Access refused",
+    },
+    pairingHint: "Pairing with the Environment over the Organization's network.",
+    rePairingHint: "Renewing the session in the background. Unsent messages are preserved.",
+    outageHint: "Connection failed (attempt {attempt}). Retrying in {seconds} s.",
+    needsSignInScope:
+      "Your current sign-in does not yet include native Chat pairing. Sign in again in Lazurio App.",
+    needsSignInSignedOut:
+      "You are not signed in to Lazurio. Sign in from the main Lazurio App window.",
+    refusedReasons: {
+      unauthorized: "The Environment rejected the sign-in (401).",
+      forbidden: "Access to this Environment was refused (403). Contact your Organization's Admin.",
+      conflict: "The Environment cannot accept pairing right now (409).",
+      "lease-revoked": "Access to this Environment was revoked and the connection closed.",
+    },
+    credentialsClearedHint: "Saved credentials for this Environment were cleared.",
+    wipeFailedWarning:
+      "Warning: saved credentials could not be removed from disk. Check file permissions for the app's data folder.",
+    actionErrorPrefix: "Action failed",
   },
 };
 

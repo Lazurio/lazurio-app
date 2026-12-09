@@ -424,7 +424,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               sentMessages.push(`${envId}:${threadId}:${payload}`);
             });
           },
-          disconnect: (envId) => {
+          disconnect: (envId, disconnectOptions) => {
             if (envId === secrets.rejectedEnvId) {
               return Effect.fail(
                 new NativeChatSessionError({
@@ -435,7 +435,9 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
               );
             }
             return Effect.sync(() => {
-              disconnected.push(envId);
+              disconnected.push(
+                `${envId}:${disconnectOptions?.removeIfWiped === true ? "remove" : "keep"}`,
+              );
             });
           },
         };
@@ -575,7 +577,7 @@ describe("NativeChatView strict IPC authorization and allowlisted zero-secret br
 
             assert.deepStrictEqual(subscribed, ["env-bridge-01:thread-1"]);
             assert.deepStrictEqual(sentMessages, ["env-bridge-01:thread-1:hello"]);
-            assert.deepStrictEqual(disconnected, ["env-bridge-01"]);
+            assert.deepStrictEqual(disconnected, ["env-bridge-01:remove"]);
 
             const wireText = JSON.stringify({
               connected,
@@ -623,29 +625,60 @@ const collectTsFiles = (
     return results;
   });
 
-describe("Option 1 no-local-backend and zero-runtime-change boundary contract", () => {
+describe("Option 1 no-local-backend and feature-flagged boundary contract", () => {
   it.effect(
-    "keeps main.ts and preload.ts completely untouched without a feature flag and forbids local-backend code in apps/desktop/src",
+    "keeps preload.ts untouched, restricts chat-preload.ts to the 5 allowlisted channels, gates main.ts behind an off-by-default flag, and forbids local-backend code",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const srcRoot = path.resolve(import.meta.dirname, "..");
 
-        // Zero runtime change without feature flag: neither main.ts nor preload.ts wires NativeChatView.
-        const mainSource = yield* fileSystem.readFileString(path.join(srcRoot, "main/main.ts"));
+        // Regular local windows' preload.ts never exposes any Native Chat API or channel.
         const preloadSource = yield* fileSystem.readFileString(
           path.join(srcRoot, "preload/preload.ts"),
         );
-        for (const source of [mainSource, preloadSource]) {
-          assert.notInclude(source, "NativeChatView");
-          assert.notInclude(source, CHAT_PARTITION);
-          assert.notInclude(source, CHAT_STATE_CHANNEL);
-          assert.notInclude(source, CHAT_CONNECT_CHANNEL);
-          assert.notInclude(source, CHAT_SUBSCRIBE_THREAD_CHANNEL);
-          assert.notInclude(source, CHAT_SEND_MESSAGE_CHANNEL);
-          assert.notInclude(source, CHAT_DISCONNECT_CHANNEL);
+        for (const forbidden of [
+          "NativeChatView",
+          "lazurioChat",
+          CHAT_PARTITION,
+          CHAT_STATE_CHANNEL,
+          CHAT_CONNECT_CHANNEL,
+          CHAT_SUBSCRIBE_THREAD_CHANNEL,
+          CHAT_SEND_MESSAGE_CHANNEL,
+          CHAT_DISCONNECT_CHANNEL,
+        ]) {
+          assert.notInclude(preloadSource, forbidden);
         }
+
+        // Isolated chat-preload.ts exposes ONLY window.lazurioChat on the 5 allowlisted channels.
+        const chatPreloadSource = yield* fileSystem.readFileString(
+          path.join(srcRoot, "preload/chat-preload.ts"),
+        );
+        assert.include(chatPreloadSource, 'exposeInMainWorld("lazurioChat"');
+        assert.notInclude(chatPreloadSource, 'exposeInMainWorld("lazurio"');
+        for (const channel of [
+          "CHAT_STATE_CHANNEL",
+          "CHAT_CONNECT_CHANNEL",
+          "CHAT_SUBSCRIBE_THREAD_CHANNEL",
+          "CHAT_SEND_MESSAGE_CHANNEL",
+          "CHAT_DISCONNECT_CHANNEL",
+        ]) {
+          assert.include(chatPreloadSource, channel);
+        }
+
+        // main.ts defaults LAZURIO_APP_NATIVE_CHAT to false and gates partition/bridge/panel behind it.
+        const mainSource = yield* fileSystem.readFileString(path.join(srcRoot, "main/main.ts"));
+        const flagIndex = mainSource.indexOf("Config.Boolean(NativeChatView.NATIVE_CHAT_FLAG_ENV)");
+        const gateIndex = mainSource.indexOf("if (nativeChatEnabled) {");
+        const hardenIndex = mainSource.indexOf("NativeChatView.hardenChatSession()");
+        const bridgeIndex = mainSource.indexOf("NativeChatView.serveNativeChatBridge(");
+        const panelIndex = mainSource.indexOf("NativeChatPanel.make(");
+        assert.isAbove(flagIndex, 0);
+        assert.isAbove(gateIndex, flagIndex);
+        assert.isAbove(hardenIndex, gateIndex);
+        assert.isAbove(bridgeIndex, hardenIndex);
+        assert.isAbove(panelIndex, bridgeIndex);
 
         const files = yield* collectTsFiles(fileSystem, path, srcRoot);
         assert.isAbove(files.length, 20);
