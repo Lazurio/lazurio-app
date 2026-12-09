@@ -217,7 +217,10 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
     const strip = await localPage(app, "view=tabs");
     const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
-    assert.match(await network.locator(".tabs__state").innerText(), /Not signed in|Nepřihlášeno/u);
+    assert.match(
+      await network.locator(".tabs__state").innerText(),
+      /Networks not connected|Sítě nepřipojené/u,
+    );
     assert.strictEqual(await network.locator('[data-action="networks-sign-in"]').count(), 1);
     assert.strictEqual(await network.locator('[data-action="status-bubble"]').count(), 1);
     await fitsAtWidths(strip, "network-label-sign-in");

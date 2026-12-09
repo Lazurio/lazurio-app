@@ -910,7 +910,7 @@ const cs: Text = {
       stop: "Zastavit",
       stopAgent: "Zastavit agenta",
       stopFailed: "Nezastaveno",
-      notSignedIn: "Nepřihlášeno",
+      notSignedIn: "Sítě nepřipojené",
       signingIn: "Přihlášení v prohlížeči",
       signInFailed: "Přihlášení se nedokončilo",
       reading: "Načítají se sítě",
@@ -930,7 +930,7 @@ const cs: Text = {
       agentText: "Agent z Prostředí {label} ovládá tento počítač.",
       networkTitle: "Sítě Organizací",
       networkSignIn:
-        "Nepřihlášeno účtem Lazurio. Po přihlášení aplikace najde sítě vašich Organizací.",
+        "Aplikace ještě není přihlášená k vašemu účtu Lazurio, a proto nezná sítě vašich Organizací. Je to jiné přihlášení než to na stránce Lazuria. Po přihlášení aplikace sítě najde.",
       whatToDo: "Co dělat",
       updateTitle: "Aktualizace",
       updateAdministrator:
@@ -1428,7 +1428,7 @@ const en: Text = {
       stop: "Stop",
       stopAgent: "Stop the agent",
       stopFailed: "Not stopped",
-      notSignedIn: "Not signed in",
+      notSignedIn: "Networks not connected",
       signingIn: "Signing in in your browser",
       signInFailed: "The sign-in did not finish",
       reading: "Reading networks",
@@ -1448,7 +1448,7 @@ const en: Text = {
       agentText: "An agent from the Environment {label} is controlling this computer.",
       networkTitle: "Organizations' networks",
       networkSignIn:
-        "Not signed in with Lazurio. Once you sign in, the app finds your Organizations' networks.",
+        "The app is not signed in to your Lazurio account yet, so it does not know your Organizations' networks. This sign-in is separate from the one on Lazurio's page. Once the app signs in, it finds the networks.",
       whatToDo: "What to do",
       updateTitle: "Update",
       updateAdministrator:
