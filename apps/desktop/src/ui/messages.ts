@@ -1054,7 +1054,7 @@ const en: Text = {
     tryAgain: "Try again",
     ownNetworks: "Sign in with your Lazurio account so the app knows your Organizations' networks.",
     signInShort: "Sign in",
-    otherAccount: "Another account than last time",
+    otherAccount: "A different account than last time",
     otherAccountAction: "Sign out and try again",
     otherAccountActionShort: "Sign out",
     otherAccountHelp:

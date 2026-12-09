@@ -223,7 +223,10 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
     await fetch(offeredNow);
     const label = strip.locator('[data-strip-label="network"][data-network-step="other-account"]');
     await label.waitFor();
-    assert.match(await label.innerText(), /Another account than last time|jiný účet než minule/u);
+    assert.match(
+      await label.innerText(),
+      /A different account than last time|jiný účet než minule/u,
+    );
     await label.locator('[data-action="status-bubble"]').click();
     const bubble = strip.locator('[data-bubble-item="network"]');
     await bubble.waitFor();
