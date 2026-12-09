@@ -188,6 +188,12 @@ const readOnce = Effect.fn("NetworkDirectory.readOnce")(function* (
   const path = yield* Path.Path;
   const report = (outcome: ReadOutcome) =>
     again && outcome.kind !== "read" ? Effect.void : options.onRead(outcome);
+  // The sign-in this read is for: a sign-out, or another sign-in, while it waits drops its list.
+  const session = yield* options.auth.sessionId;
+  const stillSignedIn = Effect.map(
+    options.auth.sessionId,
+    (now) => Option.isSome(session) && Option.isSome(now) && now.value === session.value,
+  );
   const networks = yield* options.auth.networks.pipe(
     Effect.tapError((error) =>
       Effect.logWarning("network directory not read", { reason: error.message }).pipe(
@@ -240,6 +246,9 @@ const readOnce = Effect.fn("NetworkDirectory.readOnce")(function* (
   // used, so the window says the read failed and offers it again. The list goes to a file of its
   // own first and then takes the old one's place, so a stop during the write leaves the last list
   // whole (Lazurio/lazurio-app#213).
+  if (!(yield* stillSignedIn)) {
+    return yield* Effect.logInfo("network directory dropped: signed out while it was read");
+  }
   const saved = yield* readSaved(options.savedPath);
   if (Option.isNone(saved) || saved.value !== text) {
     const written = yield* Effect.gen(function* () {
@@ -253,6 +262,11 @@ const readOnce = Effect.fn("NetworkDirectory.readOnce")(function* (
       Effect.option,
     );
     if (Option.isNone(written)) return yield* report(notRead("not-saved"));
+    // A sign-out during the write cleared the folder before it: its list goes again.
+    if (!(yield* stillSignedIn)) {
+      yield* fileSystem.remove(options.savedPath, { force: true }).pipe(Effect.ignore);
+      return yield* Effect.logInfo("network directory dropped: signed out while it was saved");
+    }
     yield* Effect.logInfo("network directory saved", {
       tailnets: directory.value.tailnets.map((tailnet) => tailnet.tailnet),
     });

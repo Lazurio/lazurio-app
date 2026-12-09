@@ -16,12 +16,16 @@ export interface NetworkPaths {
 // the start goes on without networks all the same.
 export const clear = Effect.fn("SignedOutNetworks.clear")(function* (paths: NetworkPaths) {
   const fileSystem = yield* FileSystem.FileSystem;
+  const exists = (path: string) => fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
   const had =
-    (yield* fileSystem.exists(paths.directory).pipe(Effect.orElseSucceed(() => false))) ||
-    (yield* fileSystem.exists(paths.stateRoot).pipe(Effect.orElseSucceed(() => false)));
+    (yield* exists(paths.directory)) ||
+    (yield* exists(`${paths.directory}.new`)) ||
+    (yield* exists(paths.stateRoot));
   if (!had) return true;
   const removed = yield* Effect.all([
     fileSystem.remove(paths.directory, { force: true }),
+    // A write of the list that a stop cut off leaves its staging file (NetworkDirectory).
+    fileSystem.remove(`${paths.directory}.new`, { force: true }),
     fileSystem.remove(paths.stateRoot, { recursive: true, force: true }),
   ]).pipe(
     Effect.as(true),

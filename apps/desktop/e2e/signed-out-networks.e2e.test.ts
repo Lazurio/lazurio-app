@@ -24,6 +24,10 @@ let userData: string;
 let app: ElectronApplication;
 const output: Array<string> = [];
 let signIns = 0;
+// Each revoked refresh token, and the gate of the revocation's answer.
+const revocations: Array<string> = [];
+let revocationAsked = Promise.withResolvers<void>();
+let revocationAnswer = Promise.withResolvers<void>();
 
 const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const nonces = new Map<string, string>();
@@ -108,7 +112,11 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
         scope,
       });
     }
+    // The revocation waits until the test lets it answer.
     case "POST /protocol/openid-connect/revoke":
+      revocations.push(new URLSearchParams(body).get("token") ?? "");
+      revocationAsked.resolve();
+      await revocationAnswer.promise;
       response.writeHead(200);
       response.end();
       return;
@@ -192,7 +200,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await app?.close();
+  if (app?.process().exitCode === null) await app.close();
   removeUserData(userData);
   auth?.closeAllConnections();
   await new Promise<void>((resolve) => auth?.close(() => resolve()));
@@ -213,22 +221,41 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     leaveNetworks();
     const strip = await localPage(app, "view=tabs");
     const from = output.join("").length;
+    revocationAnswer.resolve();
     await strip.evaluate(() => window.lazurio.signOut());
     await strip.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
     assert.isFalse(networksLeft());
     assert.notInclude(output.join("").slice(from), "lazurio-app-e2e restart app");
   });
 
-  it("starts again at a sign-out when the networks ran, with nothing of them left", async () => {
+  it("starts again only after the sign-out's revocation, when the networks ran", async () => {
     await signInThroughBrowser();
     await app.close();
     // The next start is signed in, so its networks would run.
     leaveNetworks();
     await launch();
     assert.isTrue(networksLeft());
+    revocationAsked = Promise.withResolvers<void>();
+    revocationAnswer = Promise.withResolvers<void>();
+    const ended = new Promise<void>((resolve) => app.process().once("exit", () => resolve()));
     const strip = await localPage(app, "view=tabs");
-    void strip.evaluate(() => window.lazurio.signOut());
+    void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
+    // While Lazurio Auth has not answered the revocation, the app does not quit.
+    await revocationAsked.promise;
+    assert.notInclude(output.join(""), "lazurio-app-e2e restart app");
+    revocationAnswer.resolve();
     await printed("lazurio-app-e2e restart app");
     assert.isFalse(networksLeft());
+    await ended;
+    const log = output.join("");
+    assert.isBelow(
+      log.indexOf("the sign-out revoked at Lazurio Auth"),
+      log.indexOf("lazurio-app-e2e restart app"),
+    );
+    assert.isAbove(log.indexOf("the sign-out revoked at Lazurio Auth"), -1);
+    assert.lengthOf(
+      revocations.filter((token) => token.startsWith("refresh-")),
+      2,
+    );
   });
 });

@@ -285,9 +285,11 @@ const testHooks = Effect.gen(function* () {
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
+    // The real quit of a restart, without the new process a test cannot follow.
     restartApp: (_args: ReadonlyArray<string>) =>
       Effect.sync(() => {
         process.stdout.write("lazurio-app-e2e restart app\n");
+        Electron.app.quit();
       }),
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
@@ -972,8 +974,35 @@ const program = Effect.gen(function* () {
     }
   }
   const openWindow = Effect.sync(openAgentDesktop);
+  // The person's sign-out ends whole, the revocation at Lazurio Auth included, before the app
+  // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
+  let signingOut = false;
+  const restartWithoutNetworks = Effect.suspend(() =>
+    quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
+      ? Effect.void
+      : // The removal first, whether or not the change of the account's state got to it.
+        SignedOutNetworks.clear(networkPaths).pipe(
+          Effect.andThen(
+            Effect.logInfo("auth: signed out, so the app starts again without networks"),
+          ),
+          Effect.andThen(hooks.restartApp(argsWithoutHidden())),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+  );
+  const signOutApp = Effect.suspend(() => {
+    signingOut = true;
+    return switches.signOut;
+  }).pipe(
+    Effect.ensuring(
+      Effect.suspend(() => {
+        signingOut = false;
+        return restartWithoutNetworks;
+      }),
+    ),
+  );
   const deviceControls: DeviceIpc.DeviceControls = {
     ...switches,
+    signOut: signOutApp,
     openWindow,
     openPermissionSettings: permissions.openSettings,
     askScreenRecording: permissions.askScreen,
@@ -1243,19 +1272,14 @@ const program = Effect.gen(function* () {
         }
         broadcastStatus();
       }).pipe(
-        // A sign-out: the networks' list and states go; when the networks run, the app starts
-        // again so the nodes stop, and the next start finds it signed out and starts none.
+        // A sign-out: the networks' list and states go. When the networks run, the app starts
+        // again so the nodes stop: after the person's sign-out ended (signOutApp), or at once for
+        // a session that ended by itself, as when Lazurio Auth refuses its refresh.
         Effect.andThen(
           state === "signedOut" && accountHoldsNetworks
             ? SignedOutNetworks.clear(networkPaths).pipe(
                 Effect.andThen(
-                  Effect.suspend(() =>
-                    quitting || restartRequested || networksWaitForSignIn
-                      ? Effect.void
-                      : Effect.logInfo(
-                          "auth: signed out, so the app starts again without networks",
-                        ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
-                  ),
+                  Effect.suspend(() => (signingOut ? Effect.void : restartWithoutNetworks)),
                 ),
               )
             : // A sign-in of an app that started without networks: those of IT's policy or the
@@ -1318,7 +1342,7 @@ const program = Effect.gen(function* () {
   // Only the app's local windows may start the sign-in for the person's networks.
   yield* SignInIpc.serve(
     signInAddress.attempt(auth.signIn),
-    switches.signOut,
+    signOutApp,
     Effect.suspend(() =>
       Option.match(signInAddress.current(), {
         onNone: () => Effect.fail(new SignInIpc.NoSignInUnderWay()),
