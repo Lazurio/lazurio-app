@@ -2113,9 +2113,12 @@ describe("NativeChatSession", () => {
               Effect.forkChild,
             );
             yield* Deferred.await(retryEntered);
-            const stillBlocked = yield* Effect.sleep("1 second").pipe(
-              Effect.as(true),
-              Effect.raceFirst(Fiber.await(concurrentRetryFiber).pipe(Effect.as(false))),
+            const stillBlocked = yield* Fiber.await(concurrentRetryFiber).pipe(
+              Effect.as(false),
+              Effect.timeoutOrElse({
+                duration: "1 second",
+                orElse: () => Effect.succeed(true),
+              }),
               Effect.forkChild,
             );
             yield* TestClock.adjust("1 second");
