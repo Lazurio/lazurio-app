@@ -109,10 +109,14 @@ export class SignedOutError extends Schema.TaggedError<SignedOutError>()("Signed
 
 // A sign-out that ended the session in the app but not on disk: the next start opens it again.
 export class SignOutError extends Schema.TaggedError<SignOutError>()("SignOutError", {
-  reason: Schema.Literals(["session-not-removed"]),
+  // session-not-removed: the file stays against the person's will. revocation-not-saved: the
+  // token could not wait sealed for a later revocation, and Auth did not revoke it at once either.
+  reason: Schema.Literals(["session-not-removed", "revocation-not-saved"]),
 }) {
   override get message(): string {
-    return "sign-out: the sealed session could not be removed, so the next start opens it again";
+    return this.reason === "revocation-not-saved"
+      ? "sign-out: signed out here, but Lazurio Auth did not revoke the token and it could not be kept to try again"
+      : "sign-out: the sealed session could not be removed, so the next start opens it again";
   }
 }
 
@@ -259,6 +263,8 @@ export interface AuthClientShape {
   readonly signOut: Effect.Effect<void, SignOutError>;
   // Sends again what earlier sign-outs could not revoke; the app repeats it (REVOKE_AGAIN_EVERY).
   readonly revokeLeftOver: Effect.Effect<void>;
+  // The last sign-out's token was neither revoked nor kept to try again; a sign-in clears it.
+  readonly signOutUnrevoked: Effect.Effect<boolean>;
   // `origin` is `https://<the host of the Environment's Launchpad>`.
   readonly handOver: (
     origin: string,
@@ -598,6 +604,7 @@ export const layer = (options: AuthClientOptions) =>
       const revocationsPath = path.join(path.dirname(options.sessionPath), "revocations.sealed");
       // The refresh tokens of sign-outs that Lazurio Auth has not answered yet.
       let unrevoked: ReadonlyArray<string> = [];
+      let lastSignOutUnrevoked = false;
 
       const writeSealed = Effect.fn("AuthClient.writeSealed")(function* (
         file: string,
@@ -693,17 +700,25 @@ export const layer = (options: AuthClientOptions) =>
       );
 
       // Callers hold `files`. Without a keystore the tokens wait in memory only.
+      // Whether the list is on disk as it is in memory (or needs no disk, without a keystore).
       const saveRevocations = Effect.fn("AuthClient.saveRevocations")(
         function* () {
-          if (!persists) return;
-          if (unrevoked.length === 0)
-            return yield* fileSystem.remove(revocationsPath, { force: true });
+          if (!persists) return true;
+          if (unrevoked.length === 0) {
+            yield* fileSystem.remove(revocationsPath, { force: true });
+            return true;
+          }
           yield* writeSealed(
             revocationsPath,
             encodeRevocations({ issuer, clientId: CLIENT_ID, refreshTokens: unrevoked }),
           );
+          return true;
         },
-        Effect.catch(() => Effect.logWarning("auth: the revocations left over could not be saved")),
+        Effect.catch(() =>
+          Effect.logWarning("auth: the revocations left over could not be saved").pipe(
+            Effect.as(false),
+          ),
+        ),
       );
       const leaveToRevoke = (token: string) => {
         unrevoked = [...unrevoked, token];
@@ -1018,6 +1033,7 @@ export const layer = (options: AuthClientOptions) =>
                 : signedIn;
               session = Option.some(next);
               yield* saveSession(next);
+              lastSignOutUnrevoked = false;
               yield* SubscriptionRef.set(state, "signedIn");
             }),
           ),
@@ -1179,18 +1195,22 @@ export const layer = (options: AuthClientOptions) =>
           }
         }),
         signOut: Effect.gen(function* () {
-          const { ended, removed } = yield* files.withPermits(1)(
+          const ending = yield* files.withPermits(1)(
             Effect.gen(function* () {
               generation += 1;
               if (Option.isSome(cancelSignIn))
                 yield* Deferred.succeed(cancelSignIn.value, undefined);
               // The token waits for its revocation sealed, so a quit now still revokes it later.
-              if (Option.isSome(session)) {
-                yield* leaveToRevoke(Redacted.value(session.value.refreshToken));
-              }
-              return yield* endSession;
+              // The sign-out holds even when that cannot be saved: the revocation below is then
+              // its only chance, and a failed one is said, not hidden.
+              const kept = Option.isSome(session)
+                ? yield* leaveToRevoke(Redacted.value(session.value.refreshToken))
+                : true;
+              return { ...(yield* endSession), kept };
             }),
           );
+          const { ended, removed, kept } = ending;
+          let revoked = true;
           if (Option.isSome(ended)) {
             yield* Effect.logInfo("auth: signed out");
             const outcome =
@@ -1203,9 +1223,15 @@ export const layer = (options: AuthClientOptions) =>
                 ...(tryAgain(outcome) ? { tried: "again later" } : {}),
               });
             }
+            revoked = outcome === "revoked";
           }
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
+          if (!kept && !revoked) {
+            lastSignOutUnrevoked = true;
+            return yield* new SignOutError({ reason: "revocation-not-saved" });
+          }
         }).pipe(Effect.withSpan("AuthClient.signOut")),
+        signOutUnrevoked: Effect.sync(() => lastSignOutUnrevoked),
         revokeLeftOver: Effect.gen(function* () {
           if (unrevoked.length === 0) return;
           for (const outcome of (yield* revokeNow()).values()) {

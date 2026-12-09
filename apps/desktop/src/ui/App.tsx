@@ -218,7 +218,11 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             </button>
           </div>
         ) : null}
-        {signInFailed ? (
+        {current.signOutUnrevoked === true ? (
+          <p className="shell__reason shell__problem" role="alert" data-sign-out-unrevoked>
+            {text.networksSignOutUnrevoked}
+          </p>
+        ) : signInFailed ? (
           <p className="shell__reason shell__problem" role="alert">
             {text.networksSignInFailed}
           </p>

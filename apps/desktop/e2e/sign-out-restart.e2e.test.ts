@@ -115,14 +115,21 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
       });
     }
     // The revocation waits until the test lets it answer.
-    case "POST /protocol/openid-connect/revoke":
-      revocations.push(new URLSearchParams(body).get("token") ?? "");
-      revocationAsked.resolve();
-      await revocationAnswer.promise;
-      restartsAtAnswer.push(restarts());
+    case "POST /protocol/openid-connect/revoke": {
+      const token = new URLSearchParams(body).get("token") ?? "";
+      revocations.push(token);
+      // Only the latest sign-in's token waits for the test. One an earlier test's quit cut off is
+      // sent again at the start (AuthClient.revokeLeftOver) and answered at once, so it neither
+      // stands in for the sign-out's own request nor holds its revocations.
+      if (token === `refresh-${signIns}`) {
+        revocationAsked.resolve();
+        await revocationAnswer.promise;
+        restartsAtAnswer.push(restarts());
+      }
       response.writeHead(200);
       response.end();
       return;
+    }
     // The person's list names one network, so a sign-in changes the list in use.
     case "GET /lazurio-network-directory/networks":
       return json(response, 200, {

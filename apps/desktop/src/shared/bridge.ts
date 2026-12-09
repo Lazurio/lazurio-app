@@ -296,6 +296,9 @@ export interface AppStatus {
   // After a sign-in of another account than the last one on this computer: its name, empty when
   // unknown (AuthClient.otherAccount); absent otherwise.
   readonly otherAccount?: string;
+  // The last sign-out ended the session here, but Lazurio Auth did not revoke its token and the
+  // app could not keep it to try again (AuthClient.signOutUnrevoked).
+  readonly signOutUnrevoked?: boolean;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";

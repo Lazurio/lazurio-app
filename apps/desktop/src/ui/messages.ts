@@ -78,6 +78,8 @@ export interface Text {
   readonly networksSignInElsewhereWrong: string;
   readonly networksSignInHint: string;
   readonly networksSignInFailed: string;
+  // A sign-out whose token Lazurio Auth did not revoke and the app could not keep to try again.
+  readonly networksSignOutUnrevoked: string;
   // The app's account while Agent Desktop does not show it.
   readonly accountSignedIn: string;
   readonly accountSignOut: string;
@@ -599,6 +601,8 @@ const cs: Text = {
     "Tato adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
+  networksSignOutUnrevoked:
+    "Odhlášení tady platí, ale Lazurio Auth přihlášení této aplikace nezrušilo a aplikace si ho nemohla uložit, aby to zkusila znovu. Až bude spojení zase v pořádku, přihlaste se a znovu se odhlaste.",
   accountSignedIn: "Přihlášeno k Lazuriu",
   accountSignOut: "Odhlásit",
   starting: "Připojuje se",
@@ -1116,6 +1120,8 @@ const en: Text = {
     "This address does not belong to this sign-in. Copy the whole address from the other browser.",
   networksSignInHint: `Sign in with your Lazurio account and ${APP_NAME} joins your Organizations' networks.`,
   networksSignInFailed: "The sign-in did not work. Please try again.",
+  networksSignOutUnrevoked:
+    "You are signed out here, but Lazurio Auth did not end this app's sign-in, and the app could not keep it to try again. Once the connection works again, sign in and sign out again.",
   accountSignedIn: "Signed in to Lazurio",
   accountSignOut: "Sign out",
   starting: "Connecting",

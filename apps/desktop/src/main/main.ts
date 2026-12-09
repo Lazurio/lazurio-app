@@ -1002,6 +1002,8 @@ const program = Effect.gen(function* () {
   // The person's sign-out ends whole, the revocation at Lazurio Auth included, before the app
   // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
   let signingOut = false;
+  // The last sign-out left its token unrevoked at Lazurio Auth (AuthClient.signOutUnrevoked).
+  let signOutUnrevoked = false;
   const restartWithoutNetworks = Effect.suspend(() =>
     quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
       ? Effect.void
@@ -1021,8 +1023,18 @@ const program = Effect.gen(function* () {
     Effect.ensuring(
       Effect.suspend(() => {
         signingOut = false;
-        // The sign-out's own restart, then every restart asked for meanwhile: one for all.
-        return restartWithoutNetworks.pipe(Effect.andThen(restartGate.release));
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all. First
+        // the window says whether the token stayed unrevoked.
+        return auth.signOutUnrevoked.pipe(
+          Effect.flatMap((unrevoked) =>
+            Effect.sync(() => {
+              signOutUnrevoked = unrevoked;
+              broadcastStatus();
+            }),
+          ),
+          Effect.andThen(restartWithoutNetworks),
+          Effect.andThen(restartGate.release),
+        );
       }),
     ),
   );
@@ -1234,6 +1246,7 @@ const program = Effect.gen(function* () {
     networksWaitForSignIn:
       networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
     ...(otherAccount === undefined ? {} : { otherAccount }),
+    ...(signOutUnrevoked ? { signOutUnrevoked } : {}),
     tailnetSource: joining.source,
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
@@ -1297,6 +1310,7 @@ const program = Effect.gen(function* () {
       Effect.flatMap(auth.otherAccount, (other) =>
         Effect.sync(() => {
           otherAccount = Option.getOrUndefined(other);
+          if (state === "signedIn") signOutUnrevoked = false;
           account = state;
           signInAddress.clear();
           if (state === "signedOut") {
