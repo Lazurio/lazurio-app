@@ -845,6 +845,7 @@ export const layer = (options: AuthClientOptions) =>
       // The return a sign-in elsewhere waits for, which the person may bring by hand.
       let awaitingElsewhere: Option.Option<{
         readonly redirectUri: string;
+        readonly state: string;
         readonly take: (url: URL) => boolean;
       }> = Option.none();
       // Each sign-out starts a new generation; a sign-in commits only in the one it began in.
@@ -877,7 +878,11 @@ export const layer = (options: AuthClientOptions) =>
           authorize.searchParams.set(name, value);
         }
         if (elsewhere) {
-          awaitingElsewhere = Option.some({ redirectUri, take: listener.take });
+          awaitingElsewhere = Option.some({
+            redirectUri,
+            state: expectedState,
+            take: listener.take,
+          });
           authorize.searchParams.set("prompt", "login");
           yield* (options.offerAddress ?? (() => Effect.void))(authorize.toString());
         } else {
@@ -1024,7 +1029,14 @@ export const layer = (options: AuthClientOptions) =>
           const waiting = Option.getOrUndefined(awaitingElsewhere);
           if (waiting === undefined) return yield* new SignInError({ reason: "cancelled" });
           const expected = new URL(waiting.redirectUri);
-          if (url === null || url.origin !== expected.origin || !waiting.take(url)) {
+          // An address of another sign-in is refused before it is taken, so this one still waits;
+          // the return's own checks (state, iss, PKCE) follow once it is.
+          if (
+            url === null ||
+            url.origin !== expected.origin ||
+            url.searchParams.get("state") !== waiting.state ||
+            !waiting.take(url)
+          ) {
             return yield* new SignInError({ reason: "invalid-callback" });
           }
         }),

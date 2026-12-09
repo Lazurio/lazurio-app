@@ -686,6 +686,13 @@ describe("AuthClient.signInElsewhere", () => {
           signInReason(yield* Effect.flip(auth.finishElsewhere("not an address"))),
           "invalid-callback",
         );
+        // The right port and path with another sign-in's state is refused, and this one waits on.
+        const stale = new URL(ended);
+        stale.searchParams.set("state", "another-sign-in");
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(stale.toString()))),
+          "invalid-callback",
+        );
         yield* auth.finishElsewhere(ended);
         yield* Fiber.join(signingIn);
         assert.strictEqual(yield* auth.state, "signedIn");
