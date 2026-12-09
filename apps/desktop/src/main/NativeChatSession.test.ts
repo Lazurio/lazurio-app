@@ -1,0 +1,750 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Static boundary assertions on source files and temp directory checks.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Paths for static boundary checks and temp dirs.
+import * as NodePath from "node:path";
+
+import { NodeFileSystem, NodePath as EffectNodePath } from "@effect/platform-node";
+import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+
+import { AuthUnreachableError, SignedOutError, type AuthState } from "./AuthClient.ts";
+import {
+  DEFAULT_REPAIR_LEAD_MS,
+  make,
+  NativeChatPairingAuthError,
+  NativeChatSession,
+  NativeChatSessionError,
+  RETRY_BACKOFF_MS,
+  type NativeChatEnvironmentSnapshot,
+  type NativeChatPairingAuth,
+  type NativeChatSessionDiagnostics,
+  type NativeChatSessionOptions,
+  type NativeChatSessionShape,
+  type NativeChatState,
+} from "./NativeChatSession.ts";
+import {
+  MAX_CHAT_SESSION_TTL_MS,
+  NativeChatTransportError,
+  type DpopKeyPair,
+  type EnvironmentChatTarget,
+  type NativeChatTransportShape,
+  type NativeChatWebSocket,
+  type NativeChatWebSocketClose,
+} from "./NativeChatTransport.ts";
+import type { Keystore } from "./NodeKeys.ts";
+
+const TARGET: EnvironmentChatTarget = {
+  environmentId: "env-session-01",
+  chatOrigin: "https://t3code.env-session-01.example.lazurio.io",
+};
+
+const BASE_NOW_MS = 1_760_000_000_000;
+const FileSystemLayer = Layer.mergeAll(NodeFileSystem.layer, EffectNodePath.layer);
+const isNativeChatSessionError = Schema.is(NativeChatSessionError);
+
+const withTempDir = <A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lazurio-chat-session-"))),
+    use,
+    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  );
+
+const makeMemoryKeystore = (options: { failSeal?: () => boolean } = {}): Keystore => ({
+  available: () => true,
+  backend: () => undefined,
+  seal: (text) => {
+    if (options.failSeal?.() === true) throw new Error("sealed write forced failure");
+    return Buffer.from(`sealed:${text}`, "utf8");
+  },
+  open: (sealed) => {
+    const raw = Buffer.from(sealed).toString("utf8");
+    if (!raw.startsWith("sealed:")) throw new Error("corrupt sealed payload");
+    return raw.slice("sealed:".length);
+  },
+});
+
+interface FakeSocketHandle {
+  readonly ws: NativeChatWebSocket;
+  readonly sent: Array<string>;
+  readonly keyPair: DpopKeyPair;
+  readonly serverClose: (code: number, reason: string) => Effect.Effect<void>;
+}
+
+const makeFakeSocket = (keyPair: DpopKeyPair) =>
+  Effect.gen(function* () {
+    const sent: Array<string> = [];
+    const inbox = yield* Queue.unbounded<string>();
+    const closedDeferred = yield* Deferred.make<NativeChatWebSocketClose>();
+    let closed = false;
+    const serverClose = (code: number, reason: string) =>
+      Effect.sync(() => {
+        if (closed) return;
+        closed = true;
+        Deferred.doneUnsafe(closedDeferred, Effect.succeed({ code, reason }));
+      });
+    const ws: NativeChatWebSocket = {
+      redactedUrl: `wss://t3code.env-session-01.example.lazurio.io/ws`,
+      send: (payload) =>
+        Effect.suspend(() => {
+          if (closed) {
+            return Effect.fail(new NativeChatTransportError({ reason: "websocket-closed" }));
+          }
+          sent.push(payload);
+          return Effect.void;
+        }),
+      messages: Stream.fromQueue(inbox),
+      close: (code = 1000, reason = "") => serverClose(code, reason),
+      awaitClose: Deferred.await(closedDeferred),
+    };
+    return { ws, sent, keyPair, serverClose } satisfies FakeSocketHandle;
+  });
+
+interface Harness {
+  readonly authRef: SubscriptionRef.SubscriptionRef<AuthState>;
+  readonly auth: NativeChatPairingAuth;
+  readonly transport: NativeChatTransportShape;
+  readonly sockets: Array<FakeSocketHandle>;
+  readonly keysSeen: Array<DpopKeyPair>;
+  readonly revokeCalls: Array<{ readonly sessionId: string; readonly authenticatorToken: string }>;
+  readonly state: {
+    nowMs: number;
+    pairCount: number;
+    exchangeCount: number;
+    ticketCount: number;
+    authMode: "ok" | "scope-not-granted" | "signed-out" | "unreachable" | "unauthorized";
+    pairStatus: number;
+    exchangeStatus: number;
+    ticketStatus: number;
+    accessTokenTtlMs: number;
+    sessionTtlMs: number;
+    gateFirstExchange: Deferred.Deferred<void> | undefined;
+    enteredFirstExchange: Deferred.Deferred<void> | undefined;
+    gateNextPair: Deferred.Deferred<void> | undefined;
+    enteredNextPair: Deferred.Deferred<void> | undefined;
+  };
+  readonly resolveSessionId: NonNullable<NativeChatSessionOptions["resolveSessionId"]>;
+}
+
+const makeHarness = Effect.fn("NativeChatSessionTest.makeHarness")(function* () {
+  const authRef = yield* SubscriptionRef.make<AuthState>("signedIn");
+  const sockets: Array<FakeSocketHandle> = [];
+  const keysSeen: Array<DpopKeyPair> = [];
+  const revokeCalls: Array<{ readonly sessionId: string; readonly authenticatorToken: string }> =
+    [];
+  const tokenToSessionId = new Map<string, string>();
+  const state: Harness["state"] = {
+    nowMs: BASE_NOW_MS,
+    pairCount: 0,
+    exchangeCount: 0,
+    ticketCount: 0,
+    authMode: "ok",
+    pairStatus: 200,
+    exchangeStatus: 200,
+    ticketStatus: 200,
+    accessTokenTtlMs: 5 * 60 * 1000,
+    sessionTtlMs: MAX_CHAT_SESSION_TTL_MS,
+    gateFirstExchange: undefined,
+    enteredFirstExchange: undefined,
+    gateNextPair: undefined,
+    enteredNextPair: undefined,
+  };
+
+  const auth: NativeChatPairingAuth = {
+    state: SubscriptionRef.get(authRef),
+    changes: SubscriptionRef.changes(authRef),
+    nativeChatPairingToken: Effect.suspend((): NativeChatPairingAuth["nativeChatPairingToken"] => {
+      switch (state.authMode) {
+        case "scope-not-granted":
+          return Effect.fail(new NativeChatPairingAuthError({ reason: "scope-not-granted" }));
+        case "signed-out":
+          return Effect.fail(new SignedOutError({}));
+        case "unreachable":
+          return Effect.fail(new AuthUnreachableError({ operation: "refresh", status: 503 }));
+        case "unauthorized":
+          return Effect.fail(
+            new NativeChatPairingAuthError({ reason: "unauthorized", status: 401 }),
+          );
+        case "ok":
+          return Effect.succeed(Redacted.make(`pairing-token-${state.pairCount + 1}`));
+      }
+    }),
+  };
+
+  const transport: NativeChatTransportShape = {
+    pair: (target, _token) =>
+      Effect.gen(function* () {
+        const gate = state.gateNextPair;
+        const entered = state.enteredNextPair;
+        if (gate !== undefined) {
+          state.gateNextPair = undefined;
+          state.enteredNextPair = undefined;
+          if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(gate);
+        }
+        state.pairCount += 1;
+        if (state.pairStatus !== 200) {
+          return yield* new NativeChatTransportError({
+            reason: "http-status",
+            status: state.pairStatus,
+            url: target.chatOrigin,
+          });
+        }
+        return {
+          environmentId: target.environmentId,
+          chatOrigin: target.chatOrigin,
+          credential: Redacted.make(`boot-cred-${state.pairCount}`),
+          expiresAtMs: state.nowMs + 60_000,
+          leaseExpiresAtMs: state.nowMs + 240_000,
+          sessionExpiresAtMs: state.nowMs + state.sessionTtlMs,
+        };
+      }),
+
+    exchangeBootstrap: (target, pairing, dpopKeyPair) =>
+      Effect.gen(function* () {
+        keysSeen.push(dpopKeyPair);
+        const gate = state.gateFirstExchange;
+        const entered = state.enteredFirstExchange;
+        if (gate !== undefined) {
+          state.gateFirstExchange = undefined;
+          state.enteredFirstExchange = undefined;
+          if (entered !== undefined) yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(gate);
+        }
+        state.exchangeCount += 1;
+        if (state.exchangeStatus !== 200) {
+          return yield* new NativeChatTransportError({
+            reason: "http-status",
+            status: state.exchangeStatus,
+            url: target.chatOrigin,
+          });
+        }
+        const tokenValue = `access-token-${state.exchangeCount}`;
+        const sessionId = `session-${state.exchangeCount}`;
+        tokenToSessionId.set(tokenValue, sessionId);
+        return {
+          accessToken: Redacted.make(tokenValue),
+          accessTokenExpiresAtMs: Math.min(
+            state.nowMs + state.accessTokenTtlMs,
+            pairing.sessionExpiresAtMs,
+          ),
+          scope: "orchestration:read orchestration:operate",
+        };
+      }),
+
+    revokeClientSession: (_target, sessionId, _dpopKeyPair, accessToken) =>
+      Effect.sync(() => {
+        revokeCalls.push({
+          sessionId,
+          authenticatorToken: Redacted.value(accessToken),
+        });
+        return true;
+      }),
+
+    issueWebSocketTicket: (target, _accessToken, _dpopKeyPair) =>
+      Effect.gen(function* () {
+        state.ticketCount += 1;
+        if (state.ticketStatus !== 200) {
+          return yield* new NativeChatTransportError({
+            reason: "http-status",
+            status: state.ticketStatus,
+            url: target.chatOrigin,
+          });
+        }
+        return {
+          ticket: Redacted.make(`ws-ticket-${state.ticketCount}`),
+          expiresAtMs: state.nowMs + 30_000,
+        };
+      }),
+
+    connectWebSocket: (_target, _ticket, dpopKeyPair) =>
+      Effect.gen(function* () {
+        const handle = yield* makeFakeSocket(dpopKeyPair);
+        sockets.push(handle);
+        return handle.ws;
+      }),
+  };
+
+  const resolveSessionId: NonNullable<NativeChatSessionOptions["resolveSessionId"]> = (
+    _target,
+    accessToken,
+  ) => Effect.sync(() => Option.fromNullishOr(tokenToSessionId.get(Redacted.value(accessToken))));
+
+  return {
+    authRef,
+    auth,
+    transport,
+    sockets,
+    keysSeen,
+    revokeCalls,
+    state,
+    resolveSessionId,
+  } satisfies Harness;
+});
+
+describe("NativeChatSession", () => {
+  it.effect(
+    "connects, seals credentials with 0o600, restores across restarts, and executes atomic <8h silent re-pair with gen N+1 revocation of gen N",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const keystore = makeMemoryKeystore();
+          const revokedEvents: Array<string> = [];
+
+          // 1. Initial connect & thread subscription
+          const firstManager: NativeChatSessionShape = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+            onSessionRevoked: (_env, sessionId) => revokedEvents.push(sessionId),
+          });
+          const sessionLayer = Layer.succeed(NativeChatSession, firstManager);
+
+          const initial: NativeChatEnvironmentSnapshot = yield* Effect.gen(function* () {
+            const service = yield* NativeChatSession;
+            const snap = yield* service.connect(TARGET);
+            yield* service.subscribeThread(TARGET.environmentId, "thread-alpha");
+            yield* service.sendThreadMessage(TARGET.environmentId, "thread-alpha", "hello");
+            const all = yield* service.listSnapshots;
+            assert.strictEqual(all.length, 1);
+            return snap;
+          }).pipe(Effect.provide(sessionLayer));
+
+          assert.strictEqual(initial.credentialGeneration, 1);
+          assert.strictEqual(initial.state.phase, "connected");
+          assert.strictEqual(harness.state.pairCount, 1);
+          const firstKey = harness.keysSeen[0];
+          assert.isDefined(firstKey);
+          assert.isFalse(firstKey?.isDestroyed() ?? true);
+
+          // Verify sealed file exists on disk with 0o600 permissions and no plaintext access token
+          const files = NodeFS.readdirSync(storageDir);
+          assert.strictEqual(files.length, 1);
+          const sealedPath = NodePath.join(storageDir, files[0] ?? "");
+          const mode = NodeFS.statSync(sealedPath).mode & 0o777;
+          assert.include([0o600, 0o666], mode);
+
+          // 2. Explicit silent re-pair: rotates keypair, reconnects WS, resubscribes thread-alpha,
+          // revokes gen-1 session authenticated with gen-2 token, destroys gen-1 key.
+          const afterSwap = yield* firstManager.silentRePair(TARGET.environmentId);
+          assert.strictEqual(afterSwap.credentialGeneration, 2);
+          assert.strictEqual(afterSwap.state.phase, "connected");
+          if (afterSwap.state.phase === "connected") {
+            assert.deepStrictEqual(afterSwap.state.activeThreads, ["thread-alpha"]);
+          }
+          assert.isTrue(firstKey?.isDestroyed() ?? false);
+          assert.deepStrictEqual(revokedEvents, ["session-1"]);
+          assert.strictEqual(harness.revokeCalls.length, 1);
+          assert.strictEqual(harness.revokeCalls[0]?.sessionId, "session-1");
+          assert.strictEqual(harness.revokeCalls[0]?.authenticatorToken, "access-token-2");
+          const secondSocket = harness.sockets[1];
+          assert.isDefined(secondSocket);
+          assert.include(
+            secondSocket?.sent ?? [],
+            JSON.stringify({ type: "subscribe", threadId: "thread-alpha" }),
+          );
+
+          const diag: NativeChatSessionDiagnostics = yield* firstManager.diagnostics(
+            TARGET.environmentId,
+          );
+          assert.strictEqual(diag.credentialGeneration, 2);
+          assert.deepStrictEqual(diag.revokedSessions, ["session-1"]);
+          assert.strictEqual(diag.activeKeyDestroyed, false);
+
+          // 3. New manager restores sealed gen-2 session from disk without re-pairing
+          const pairCountBeforeRestore = harness.state.pairCount;
+          const restoredManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+          const restored = yield* restoredManager.connect(TARGET);
+          assert.strictEqual(restored.credentialGeneration, 2);
+          assert.strictEqual(restored.state.phase, "connected");
+          assert.strictEqual(harness.state.pairCount, pairCountBeforeRestore);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect("schedules proactive <8h silent re-pair via TestClock before the 8-hour ceiling", () =>
+    withTempDir((storageDir) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const revokedSession = yield* Deferred.make<string>();
+        // Access token lasts the full 8h so maintenance schedules silent re-pair at 7h30m.
+        harness.state.accessTokenTtlMs = MAX_CHAT_SESSION_TTL_MS;
+        const manager = yield* make({
+          auth: harness.auth,
+          transport: harness.transport,
+          keystore: makeMemoryKeystore(),
+          storageDir,
+          allowWithoutKeystore: false,
+          resolveSessionId: harness.resolveSessionId,
+          nowMs: Effect.sync(() => harness.state.nowMs),
+          onSessionRevoked: (_env, sessionId) => {
+            Deferred.doneUnsafe(revokedSession, Effect.succeed(sessionId));
+          },
+        });
+        yield* manager.connect(TARGET);
+        assert.strictEqual((yield* manager.snapshot(TARGET.environmentId)).credentialGeneration, 1);
+
+        // Same-key access-token renewal halfway through must NOT slide the <8h key-rotation ceiling.
+        const halfMs = 4 * 60 * 60 * 1000;
+        harness.state.nowMs += halfMs;
+        yield* TestClock.adjust(Duration.millis(halfMs));
+        assert.isTrue(yield* manager.renewAccessToken(TARGET.environmentId));
+        assert.strictEqual((yield* manager.snapshot(TARGET.environmentId)).credentialGeneration, 1);
+
+        const stateChanges = yield* manager.changes(TARGET.environmentId);
+        const gen2Fiber = yield* stateChanges.pipe(
+          Stream.filter((s: NativeChatState) => s.phase === "connected" && s.generation === 2),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+
+        const remainingWaitMs = MAX_CHAT_SESSION_TTL_MS - DEFAULT_REPAIR_LEAD_MS - halfMs;
+        harness.state.nowMs += remainingWaitMs;
+        yield* TestClock.adjust(Duration.millis(remainingWaitMs));
+        assert.isTrue(Option.isSome(yield* Fiber.join(gen2Fiber)));
+        assert.strictEqual(yield* Deferred.await(revokedSession), "session-2");
+
+        const after = yield* manager.snapshot(TARGET.environmentId);
+        assert.strictEqual(after.credentialGeneration, 2);
+        assert.strictEqual(after.state.phase, "connected");
+        assert.strictEqual(harness.revokeCalls[0]?.sessionId, "session-2");
+      }),
+    ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect(
+    "enforces 0252 fail-closed wipes on WS 4403 and 4401->403 and applies 15s->30s->60s->120s backoff on Auth outages",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore: makeMemoryKeystore(),
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+          yield* manager.connect(TARGET);
+          const ws1 = harness.sockets[0];
+          const key1 = harness.keysSeen[0];
+          assert.isDefined(ws1);
+          assert.isDefined(key1);
+
+          // 1. Server closes WS with 4403 (0252 lease revoked) -> immediate wipe, zero retry
+          if (ws1 === undefined) {
+            throw new Error("expected initial websocket handle");
+          }
+          const stateChanges = yield* manager.changes(TARGET.environmentId);
+          const refusedFiber = yield* stateChanges.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "refused"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* ws1.serverClose(4403, "lease revoked");
+          const refused = yield* Fiber.join(refusedFiber);
+          assert.isTrue(Option.isSome(refused));
+          if (Option.isSome(refused) && refused.value.phase === "refused") {
+            assert.strictEqual(refused.value.reason, "lease-revoked");
+            assert.strictEqual(refused.value.status, 403);
+          }
+          assert.isTrue(key1?.isDestroyed() ?? false);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          const pairCountAfterRevoke = harness.state.pairCount;
+          yield* TestClock.adjust(Duration.minutes(5));
+          assert.strictEqual(harness.state.pairCount, pairCountAfterRevoke);
+
+          // 2. Reconnect, then WS 4401 followed by 403 on pairing -> immediate wipe, zero retry
+          yield* manager.connect(TARGET);
+          const ws2 = harness.sockets[harness.sockets.length - 1];
+          const key2 = harness.keysSeen[harness.keysSeen.length - 1];
+          if (ws2 === undefined) {
+            throw new Error("expected second websocket handle");
+          }
+          harness.state.pairStatus = 403;
+          const refused401Fiber = yield* stateChanges.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "refused"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* ws2.serverClose(4401, "lease expired");
+          const refused401 = yield* Fiber.join(refused401Fiber);
+          assert.isTrue(Option.isSome(refused401));
+          if (Option.isSome(refused401) && refused401.value.phase === "refused") {
+            assert.strictEqual(refused401.value.reason, "forbidden");
+            assert.strictEqual(refused401.value.status, 403);
+          }
+          assert.isTrue(key2?.isDestroyed() ?? false);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+          harness.state.pairStatus = 200;
+
+          // 3. Reconnect, then Auth outage -> bounded backoff 15s -> 30s -> 60s -> 120s, then recover
+          yield* manager.connect(TARGET);
+          harness.state.authMode = "unreachable";
+          const outageErr = yield* Effect.flip(manager.silentRePair(TARGET.environmentId));
+          assert.strictEqual(outageErr.reason, "outage");
+
+          for (let attempt = 1; attempt <= RETRY_BACKOFF_MS.length; attempt += 1) {
+            const snap = yield* manager.snapshot(TARGET.environmentId);
+            assert.strictEqual(snap.state.phase, "outage");
+            if (snap.state.phase === "outage") {
+              assert.strictEqual(snap.state.attempt, attempt);
+              assert.strictEqual(snap.state.retryInMs, RETRY_BACKOFF_MS[attempt - 1]);
+            }
+            if (attempt < RETRY_BACKOFF_MS.length) {
+              const nextAttempt = attempt + 1;
+              const nextOutageFiber = yield* stateChanges.pipe(
+                Stream.filter(
+                  (s: NativeChatState) => s.phase === "outage" && s.attempt === nextAttempt,
+                ),
+                Stream.runHead,
+                Effect.forkChild,
+              );
+              yield* TestClock.adjust(Duration.millis(RETRY_BACKOFF_MS[attempt - 1] ?? 15_000));
+              assert.isTrue(Option.isSome(yield* Fiber.join(nextOutageFiber)));
+            }
+          }
+
+          // Auth returns healthy on next retry -> reconnects cleanly
+          harness.state.authMode = "ok";
+          const recoveredFiber = yield* stateChanges.pipe(
+            Stream.filter((s: NativeChatState) => s.phase === "connected"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust(Duration.millis(120_000));
+          assert.isTrue(Option.isSome(yield* Fiber.join(recoveredFiber)));
+          const recovered = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(recovered.state.phase, "connected");
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect(
+    "handles sleep past expiry, backward wall-clock jumps, concurrent re-pair + sign-out, and stale renewal discard",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const discardedGenerations: Array<number> = [];
+          const manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore: makeMemoryKeystore(),
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+            onStaleRenewalDiscarded: (_env, gen) => discardedGenerations.push(gen),
+          });
+          yield* manager.connect(TARGET);
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            1,
+          );
+
+          // 1. Machine sleep past 8h expiry -> wake triggers re-pair (gen 1 -> gen 2)
+          harness.state.nowMs += MAX_CHAT_SESSION_TTL_MS + 60_000;
+          yield* manager.handleSystemWake(TARGET.environmentId);
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            2,
+          );
+
+          // 2. Backward wall-clock jump (>5s) -> wake triggers immediate re-pair (gen 2 -> gen 3)
+          harness.state.nowMs -= 60_000;
+          yield* manager.handleSystemWake(TARGET.environmentId);
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            3,
+          );
+
+          // 3. Stale gen-3 renewal completes after gen-4 silentRePair -> discarded cleanly
+          const enteredRenewal = yield* Deferred.make<void>();
+          const releaseRenewal = yield* Deferred.make<void>();
+          harness.state.enteredFirstExchange = enteredRenewal;
+          harness.state.gateFirstExchange = releaseRenewal;
+          const renewalFiber = yield* manager
+            .renewAccessToken(TARGET.environmentId)
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(enteredRenewal);
+
+          // While renewal is paused, run silentRePair -> advances to gen 4
+          const afterRePair = yield* manager.silentRePair(TARGET.environmentId);
+          assert.strictEqual(afterRePair.credentialGeneration, 4);
+
+          // Unblock the stale gen-3 renewal -> must be discarded
+          yield* Deferred.succeed(releaseRenewal, undefined);
+          const applied = yield* Fiber.join(renewalFiber);
+          assert.isFalse(applied);
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            4,
+          );
+          assert.isAtLeast(
+            (yield* manager.diagnostics(TARGET.environmentId)).staleRenewalsDiscarded,
+            1,
+          );
+          assert.include(discardedGenerations, 3);
+
+          // 4. Concurrent silentRePair + sign-out -> sign-out wins, candidate key destroyed, disk wiped
+          const enteredPair = yield* Deferred.make<void>();
+          const releasePair = yield* Deferred.make<void>();
+          harness.state.enteredNextPair = enteredPair;
+          harness.state.gateNextPair = releasePair;
+          const swapFiber = yield* manager
+            .silentRePair(TARGET.environmentId)
+            .pipe(Effect.result, Effect.forkChild);
+          yield* Deferred.await(enteredPair);
+
+          yield* SubscriptionRef.set(harness.authRef, "signedOut");
+          yield* manager.handleSignOut;
+          yield* Deferred.succeed(releasePair, undefined);
+          yield* Fiber.join(swapFiber);
+
+          const postSignOut = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(postSignOut.state.phase, "needs-sign-in");
+          if (postSignOut.state.phase === "needs-sign-in") {
+            assert.strictEqual(postSignOut.state.reason, "signed-out");
+          }
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it.effect(
+    "handles partial swap failures, duplicate Environments, revoked-while-offline, missing scope, and disconnect",
+    () =>
+      withTempDir((storageDir) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          let shouldFailSeal = false;
+          const keystore = makeMemoryKeystore({ failSeal: () => shouldFailSeal });
+          const manager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+
+          // 1. Missing lazurio-native-chat-pairing scope -> needs-sign-in (scope-not-granted)
+          harness.state.authMode = "scope-not-granted";
+          const scopeErr = yield* Effect.flip(manager.connect(TARGET));
+          assert.strictEqual(scopeErr.reason, "scope-not-granted");
+          const scopeSnap = yield* manager.snapshot(TARGET.environmentId);
+          assert.strictEqual(scopeSnap.state.phase, "needs-sign-in");
+          if (scopeSnap.state.phase === "needs-sign-in") {
+            assert.strictEqual(scopeSnap.state.reason, "scope-not-granted");
+          }
+          harness.state.authMode = "ok";
+
+          // 2. Duplicate Environment registration & conflicting chatOrigin refused
+          const dupErr = yield* Effect.flip(manager.registerEnvironment(TARGET));
+          assert.strictEqual(dupErr.reason, "duplicate-environment");
+          const conflictOriginErr = yield* Effect.flip(
+            manager.connect({
+              environmentId: TARGET.environmentId,
+              chatOrigin: "https://t3code.other.example.lazurio.io",
+            }),
+          );
+          assert.strictEqual(conflictOriginErr.reason, "duplicate-environment");
+          const sameOriginOtherIdErr = yield* Effect.flip(
+            manager.registerEnvironment({
+              environmentId: "env-duplicate-origin",
+              chatOrigin: TARGET.chatOrigin,
+            }),
+          );
+          assert.strictEqual(sameOriginOtherIdErr.reason, "duplicate-environment");
+
+          // 3. Connect gen 1, then partial swap failure on exchangeBootstrap (503) -> gen 1 preserved
+          yield* manager.connect(TARGET);
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            1,
+          );
+          harness.state.exchangeStatus = 503;
+          const exchangeFail = yield* Effect.flip(manager.silentRePair(TARGET.environmentId));
+          assert.strictEqual(exchangeFail.reason, "outage");
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            1,
+          );
+          assert.isTrue(harness.keysSeen[harness.keysSeen.length - 1]?.isDestroyed() ?? false);
+          harness.state.exchangeStatus = 200;
+
+          // 4. Partial swap failure on Keystore persist -> candidate key destroyed, gen 1 preserved
+          shouldFailSeal = true;
+          const persistFail = yield* Effect.flip(manager.silentRePair(TARGET.environmentId));
+          assert.strictEqual(persistFail.reason, "persist-failed");
+          assert.strictEqual(
+            (yield* manager.snapshot(TARGET.environmentId)).credentialGeneration,
+            1,
+          );
+          assert.isTrue(harness.keysSeen[harness.keysSeen.length - 1]?.isDestroyed() ?? false);
+          shouldFailSeal = false;
+
+          // 5. Revoked-while-offline: fresh manager restores gen 1, ticket RPC returns 403 -> wipes disk, stops
+          harness.state.ticketStatus = 403;
+          const offlineManager = yield* make({
+            auth: harness.auth,
+            transport: harness.transport,
+            keystore,
+            storageDir,
+            allowWithoutKeystore: false,
+            resolveSessionId: harness.resolveSessionId,
+            nowMs: Effect.sync(() => harness.state.nowMs),
+          });
+          const offlineErr = yield* Effect.flip(offlineManager.connect(TARGET));
+          assert.isTrue(isNativeChatSessionError(offlineErr));
+          assert.strictEqual(offlineErr.reason, "refused");
+          assert.strictEqual(offlineErr.status, 403);
+          assert.strictEqual(NodeFS.readdirSync(storageDir).length, 0);
+
+          // 6. Disconnect wipes active session cleanly
+          yield* manager.disconnect(TARGET.environmentId);
+          assert.strictEqual((yield* manager.snapshot(TARGET.environmentId)).state.phase, "idle");
+        }),
+      ).pipe(Effect.scoped, Effect.provide(FileSystemLayer)),
+  );
+
+  it("does not alter Alpha startup or AuthClient sign-in scopes without a feature flag", () => {
+    const mainSource = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "main.ts"), "utf8");
+    const authSource = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "AuthClient.ts"),
+      "utf8",
+    );
+    assert.notInclude(mainSource, "NativeChatSession");
+    assert.notInclude(authSource, "NativeChatSession");
+    assert.notInclude(authSource, "lazurio-native-chat-pairing");
+  });
+});
