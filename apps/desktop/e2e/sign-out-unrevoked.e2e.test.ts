@@ -217,7 +217,11 @@ const blockRevocations = () =>
   NodeFS.mkdirSync(NodePath.join(userData, "auth", "revocations.sealed.new", "blocked"), {
     recursive: true,
   });
+// The status column is hidden by default and only the person opens it (main.ts, setStatusShown);
+// the test opens it as the person would, then reads the warning there.
 const warned = async () => {
+  const strip = await localPage(app, "view=tabs");
+  await strip.evaluate(() => window.lazurio.setStatusPanel(true));
   const column = await columnPage(app);
   return column.locator("[data-sign-out-unrevoked]");
 };
