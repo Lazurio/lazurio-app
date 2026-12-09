@@ -649,6 +649,29 @@ describe("AuthClient.otherAccount", () => {
   );
 });
 
+describe("AuthClient.dismissOtherAccount and the sign-out", () => {
+  it.effect("brings no session back when the notice closes after the sign-out", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // The person signs out, and the click on "Got it" lands only after it.
+        yield* auth.signOut;
+        yield* auth.dismissOtherAccount;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+      }),
+    ),
+  );
+});
+
 describe("AuthClient.signInElsewhere", () => {
   it.effect(
     "offers the address for another browser with prompt=login and opens no browser here",
