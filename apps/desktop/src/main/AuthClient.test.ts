@@ -670,6 +670,27 @@ describe("AuthClient.dismissOtherAccount and the sign-out", () => {
       }),
     ),
   );
+
+  it.effect("ends the session with its flag when the notice closed before the sign-out", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        // "Got it" first, the sign-out right after; both asked at once as well.
+        yield* Effect.all([auth.dismissOtherAccount, auth.signOut], { concurrency: "unbounded" });
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* later.otherAccount));
+      }),
+    ),
+  );
 });
 
 describe("AuthClient.signInElsewhere", () => {
