@@ -120,9 +120,9 @@ function Problem({
   const key = problemKey(problem);
   const code = problemCode(problem);
   const paired = key === "agentDesktopPaired";
-  // Not turned on for this Environment is no error: the Admin turns it on, so it says that
-  // quietly, without a time, as nothing on this computer changes it.
-  const notOn = key === "notPermitted";
+  // Lazurio not letting this account connect is no error: it says that quietly, without a time,
+  // as nothing on this computer changes it. Only for `forbidden` the app does not know why.
+  const notOn = key === "notPermitted" || key === "notMember";
   return (
     <div
       className="ad__problem"
@@ -131,7 +131,7 @@ function Problem({
       data-quiet={notOn}
     >
       <p className="ad__problem-text">
-        {notOn ? `${text.problems[key]} ${text.notOnWho}` : text.problems[key]}
+        {key === "notPermitted" ? `${text.problems[key]} ${text.whyAdmin}` : text.problems[key]}
       </p>
       {/* The outcome of the last attempt: its cause may be gone since, until the next one. */}
       {at === undefined || notOn ? null : (

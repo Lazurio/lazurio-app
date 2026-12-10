@@ -1643,7 +1643,7 @@ describe("AuthClient.handOver", () => {
         }
         assert.deepStrictEqual(refusals, [
           ["not-permitted", "forbidden"],
-          ["not-permitted", "agent_entry_not_member"],
+          ["not-member", "agent_entry_not_member"],
           ["unknown-environment", "not_found"],
           ["environment-state-conflict", "environment_state_conflict"],
           ["unavailable", "application_record_inconsistent"],

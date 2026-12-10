@@ -139,6 +139,7 @@ export class HandOverError extends Schema.TaggedError<HandOverError>()("HandOver
     "scope-not-granted",
     "unknown-environment",
     "not-permitted",
+    "not-member",
     "environment-state-conflict",
     "unavailable",
     "unauthorized",
@@ -1318,8 +1319,12 @@ export const layer = (options: AuthClientOptions) =>
               break;
             case 401:
               return yield* refused("unauthorized");
+            // Auth names a holder who is no active member of the Organization; every other 403
+            // is the same `forbidden` on purpose, so the app cannot tell why.
             case 403:
-              return yield* refused("not-permitted");
+              return yield* refused(
+                code === "agent_entry_not_member" ? "not-member" : "not-permitted",
+              );
             case 404:
               return yield* refused("unknown-environment");
             case 409:

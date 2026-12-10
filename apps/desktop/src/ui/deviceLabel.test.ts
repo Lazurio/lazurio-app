@@ -40,8 +40,9 @@ describe("rowState", () => {
       [entry({ phase: "stopping" }), "stopping"],
       [entry({ phase: "unknown" }), "unknown"],
       [entry({ phase: "off", problem: { from: "auth", reason: "sign-in-failed" } }), "error"],
-      // Auth's forbidden is Agent Desktop not turned on for this Environment, no error.
+      // Lazurio not letting this account connect, for any reason, is a calm state, no error.
       [entry({ phase: "off", problem: { from: "auth", reason: "not-permitted" } }), "not-on"],
+      [entry({ phase: "off", problem: { from: "auth", reason: "not-member" } }), "not-on"],
     ] as const;
     for (const [row, kind] of states) assert.strictEqual(rowState(row), kind);
   });
@@ -64,6 +65,7 @@ describe("the problems of a switch", () => {
     { from: "auth", reason: "signed-out" },
     { from: "auth", reason: "unknown-environment" },
     { from: "auth", reason: "not-permitted" },
+    { from: "auth", reason: "not-member" },
     { from: "auth", reason: "environment-state-conflict" },
     { from: "auth", reason: "rejected" },
     { from: "app", reason: "helper-unavailable" },
@@ -102,6 +104,7 @@ describe("the problems of a switch", () => {
     assert.isTrue(problemRetries({ from: "auth", reason: "sign-in-failed" }));
     assert.isTrue(problemRetries({ from: "helper", reason: "already-attached", httpStatus: 0 }));
     assert.isFalse(problemRetries({ from: "auth", reason: "not-permitted" }));
+    assert.isFalse(problemRetries({ from: "auth", reason: "not-member" }));
     assert.isFalse(problemRetries({ from: "auth", reason: "unknown-environment" }));
     assert.isFalse(problemRetries({ from: "helper", reason: "not_permitted", httpStatus: 403 }));
     assert.isFalse(problemRetries({ from: "app", reason: "stop-not-confirmed" }));

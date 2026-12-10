@@ -99,6 +99,7 @@ const handOverProblem = (error: HandOverError): Option.Option<DeviceSwitchProble
       return Option.none();
     case "unknown-environment":
     case "not-permitted":
+    case "not-member":
     case "environment-state-conflict":
       return Option.some({ from: "auth", reason: error.reason });
     default:
