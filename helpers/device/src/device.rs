@@ -56,6 +56,8 @@ pub struct Device {
     /// Where the device lock of the person's session is; `None` when the system gives no place
     /// for it, and then `ConfigureDevice` is refused (the lock fails closed).
     lock_path: Option<PathBuf>,
+    /// How long a hold lasts after its last call; tests shorten it.
+    lock_linger: Duration,
     runtime: Option<Runtime>,
     channels: Channels,
 }
@@ -118,6 +120,7 @@ impl Device {
     pub fn with_lock_path(lock_path: Option<PathBuf>) -> Self {
         Self {
             lock_path,
+            lock_linger: lock::HOLD_AFTER_LAST_CALL,
             runtime: None,
             channels: Channels {
                 connector: Arc::new(Connector::system()),
@@ -147,6 +150,14 @@ impl Device {
     pub fn with_channel_report(mut self, report: Report, helper_version: &str) -> Self {
         self.channels.report = report;
         helper_version.clone_into(&mut self.channels.helper_version);
+        self
+    }
+
+    /// A device whose holds last `linger` after their last call.
+    #[cfg(test)]
+    #[must_use]
+    fn with_lock_linger(mut self, linger: Duration) -> Self {
+        self.lock_linger = linger;
         self
     }
 
@@ -292,9 +303,12 @@ impl Device {
             .clone()
             .ok_or_else(|| invalid("the system gives no place for the device lock"))?;
         let history = Arc::new(History::new(Path::new(&request.data_directory)));
-        // The hold ends on its own at its deadline; telling the main process about it
-        // comes with the channel, which owns the helper's output.
-        let lock = Arc::new(SharedLock::new(DeviceLock::new(lock_path), |_| {}));
+        // The hold ends on its own at its deadline, and the main process hears of it at once.
+        let expired = Arc::clone(&self.channels.lock_report);
+        let lock = Arc::new(SharedLock::new(
+            DeviceLock::with_linger(lock_path, self.lock_linger),
+            move |lock: &mut DeviceLock, _| expired(0, lock.state(Instant::now())),
+        ));
         let guard = Arc::new(Guard::new(
             Arc::clone(&self.channels.utility),
             self.channels.utility_every,
@@ -1075,6 +1089,13 @@ mod tests {
         engines.until(
             |event| matches!(event, EngineEvent::Got { engine: 1, tool, .. } if tool == "desktop_wait"),
         );
+        let held = lock_states
+            .recv_timeout(PATIENCE)
+            .expect("A's hold is reported");
+        assert!(
+            !held.idle && held.holder_environment_id == "env-a",
+            "the app hears of A's hold when its first call starts: {held:?}"
+        );
         start_channel(&mut device, "env-b", "Environment B");
         send(&b, initialize("b0"));
         environment.answer(&json!("b0"));
@@ -1176,6 +1197,55 @@ mod tests {
             }
         };
         assert_eq!(text(&answer), "desktop_click");
+        assert!(device.shutdown(Instant::now() + PATIENCE));
+    }
+
+    #[test]
+    fn tells_the_app_when_a_call_takes_the_computer_and_when_the_hold_ends() {
+        use crate::testkit::{
+            FakeEngines, Order, PATIENCE, quick_timing, scripted_environment, spawning,
+        };
+        use serde_json::json;
+
+        let _forks = spawning();
+        let (environment, orders) = scripted_environment();
+        let engines = FakeEngines::start();
+        let (lock_sender, lock_states) = std::sync::mpsc::channel();
+        let lock_sender = std::sync::Mutex::new(lock_sender);
+        let mut device = test_device()
+            .with_lock_linger(Duration::from_millis(50))
+            .with_channels(environment.connector(), quick_timing())
+            .with_engine(engines.spec())
+            .with_lock_report(Arc::new(move |_, state| {
+                let _ = lock_sender.lock().expect("the test's sender").send(state);
+            }));
+        device.answer(&app_message::Kind::ConfigureDevice(ConfigureDevice {
+            data_directory: scratch("hold-reports").to_string_lossy().into_owned(),
+            computer_name: "Work laptop".to_owned(),
+        }));
+        device.start_channel(start(crate::testkit::ATTACH_URL, HAND_OVER, None));
+        device.start_prepared();
+        let send = |message| {
+            orders
+                .send(Order::Send(message))
+                .expect("the session follows orders");
+        };
+        send(json!({"jsonrpc": "2.0", "id": "i0", "method": "initialize",
+                    "params": {"protocolVersion": "2025-06-18", "capabilities": {}}}));
+        environment.answer(&json!("i0"));
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "desktop_click", "arguments": {}}}));
+        environment.answer(&json!(1));
+        let next = || lock_states.recv_timeout(PATIENCE).expect("a lock state");
+        let held = next();
+        assert!(
+            !held.idle && held.holder_environment_id == "env-a",
+            "{held:?}"
+        );
+        // Nothing calls again: the hold ends on its own, and the app hears of it.
+        let ended = next();
+        assert!(ended.idle, "{ended:?}");
+        assert!(ended.sequence > held.sequence, "{ended:?} after {held:?}");
         assert!(device.shutdown(Instant::now() + PATIENCE));
     }
 

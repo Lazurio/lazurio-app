@@ -1,8 +1,8 @@
 // Tests only: lazurio-device. After Shutdown "stop" exits, "linger" never exits, "crash" exits after
 // Ping, "mute" closes its output. "v3": StartChannel gets Connecting, then the next of
 // LAZURIO_FAKE_DEVICE_OUTCOMES (connected, working, needs-hand-over, refused:<reason>); FAKE_DEVICE_STOP
-// =silent ignores StopChannel; once FAKE_DEVICE_AGENT_FILE exists, its "<id>|<label>" holds the computer,
-// and after StopAgent once it is written again; FAKE_DEVICE_STOP_AGENT=fail refuses StopAgent.
+// =silent ignores StopChannel; FAKE_DEVICE_AGENT_FILE's "<id>|<label>" holds the computer while it
+// exists (StopAgent removes it); FAKE_DEVICE_STOP_AGENT=fail refuses StopAgent.
 // LAZURIO_FAKE_DEVICE_EXIT_AFTER_READY=true exits after DeviceReady without DeviceStopped.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A fixture outside Effect: a file that appears.
 import * as NodeFS from "node:fs";
@@ -65,33 +65,49 @@ const outcomeOf = (outcome: string): ChannelStateInit => {
 
 let idle = 1n;
 
-// An agent takes the computer once the test writes the file, as the helper says on its own.
+// An agent takes the computer once the test writes the file, as the helper says on its own, and
+// its hold ends on its own once the test removes it. With LAZURIO_FAKE_DEVICE_AGENT_STEPS=<n> the
+// holder's channel then runs n quick steps, each working and then connected again.
 const agentFile = process.env["LAZURIO_FAKE_DEVICE_AGENT_FILE"];
-const holdWhenTold = () => {
-  if (agentFile === undefined) return;
-  let held = false;
-  let stopLooking = () => {};
-  const hold = () => {
-    if (held || !NodeFS.existsSync(agentFile)) return;
-    held = true;
-    stopLooking();
-    const [holderEnvironmentId = "", holderEnvironmentLabel = ""] = NodeFS.readFileSync(
-      agentFile,
-      "utf8",
-    ).split("|");
-    idle += 1n;
-    send({
-      requestId: 0n,
-      kind: {
-        case: "lockState",
-        value: { idle: false, sequence: idle, holderEnvironmentId, holderEnvironmentLabel },
+const agentSteps = Number(process.env["LAZURIO_FAKE_DEVICE_AGENT_STEPS"] ?? "0");
+let held = false;
+const lockState = (holderEnvironmentId: string, holderEnvironmentLabel: string) => {
+  idle += 1n;
+  send({
+    requestId: 0n,
+    kind: {
+      case: "lockState",
+      value: {
+        idle: holderEnvironmentId === "",
+        sequence: idle,
+        holderEnvironmentId,
+        holderEnvironmentLabel,
       },
-    });
+    },
+  });
+};
+const followAgentFile = () => {
+  if (agentFile === undefined) return;
+  const look = () => {
+    const there = NodeFS.existsSync(agentFile);
+    if (held && !there) {
+      held = false;
+      lockState("", "");
+      return;
+    }
+    if (held || !there) return;
+    held = true;
+    const [environmentId = "", label = ""] = NodeFS.readFileSync(agentFile, "utf8").split("|");
+    lockState(environmentId, label);
+    for (let step = 0; step < agentSteps; step += 1) {
+      for (const state of [outcomeOf("working"), outcomeOf("connected")]) {
+        send({ requestId: 0n, kind: { case: "channelState", value: { environmentId, state } } });
+      }
+    }
   };
   // A runner out of inotify watches cannot watch the folder; the fixture then looks every 50 ms.
   try {
-    const watcher = NodeFS.watch(NodePath.dirname(agentFile), hold);
-    stopLooking = () => watcher.close();
+    const watcher = NodeFS.watch(NodePath.dirname(agentFile), look);
     watcher.on("error", () => {
       watcher.close();
       lookEvery50Ms();
@@ -101,10 +117,9 @@ const holdWhenTold = () => {
   }
   function lookEvery50Ms() {
     // @effect-diagnostics-next-line globalTimers:off - A fixture outside Effect, as small as it can be.
-    const timer = setInterval(hold, 50);
-    stopLooking = () => clearInterval(timer);
+    setInterval(look, 50);
   }
-  hold();
+  look();
 };
 const v3 = (requestId: bigint, request: AppKind): boolean => {
   if (!servesV3) return false;
@@ -112,7 +127,7 @@ const v3 = (requestId: bigint, request: AppKind): boolean => {
     case "configureDevice":
       answer(requestId, { case: "deviceReady", value: { contractVersion: 3 } });
       if (process.env["LAZURIO_FAKE_DEVICE_EXIT_AFTER_READY"] === "true") process.exit(1);
-      holdWhenTold();
+      followAgentFile();
       return true;
     case "startChannel": {
       const { environmentId } = request.value;
@@ -143,13 +158,13 @@ const v3 = (requestId: bigint, request: AppKind): boolean => {
         return true;
       }
       idle += 1n;
+      held = false;
       answer(requestId, {
         case: "lockState",
         value: { idle: true, sequence: idle, holderEnvironmentId: "", holderEnvironmentLabel: "" },
       });
       // Stopped, the agent takes the computer again once the test writes the file anew.
       if (agentFile !== undefined) NodeFS.rmSync(agentFile, { force: true });
-      holdWhenTold();
       return true;
     default:
       return false;

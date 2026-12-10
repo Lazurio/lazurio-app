@@ -1,0 +1,97 @@
+// End-to-end: the strip's agent label stays through an agent's quick steps while it holds the
+// computer, and goes when the hold ends or at once after Stop. The fake helper's agent holds the
+// computer while the test's file exists, and its channel runs quick steps right after it takes it.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The test tells the fake helper through a file.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server is the main window's page.
+import * as NodeHttp from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its fixture on disk.
+import * as NodePath from "node:path";
+
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { _electron, type ElectronApplication } from "playwright-core";
+
+import { localPage } from "./local-page.ts";
+import { removeUserData, temporaryUserData } from "./user-data.ts";
+
+describe("Lazurio App GEN4 while an agent holds the computer", () => {
+  let userData: string;
+  let server: NodeHttp.Server;
+  let app: ElectronApplication;
+
+  beforeAll(async () => {
+    server = NodeHttp.createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end("<!doctype html><title>page</title><p>page</p>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("no server address");
+    userData = temporaryUserData();
+    app = await _electron.launch({
+      args: [NodePath.resolve(import.meta.dirname, ".."), "--lang=en-US"],
+      chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
+      env: {
+        ...process.env,
+        LAZURIO_APP_E2E: "true",
+        LAZURIO_APP_E2E_USER_DATA: userData,
+        LAZURIO_APP_E2E_REMOTE_URL: `http://127.0.0.1:${address.port}/`,
+        LAZURIO_APP_E2E_NODE: process.execPath,
+        LAZURIO_APP_E2E_DEVICE_HELPER: NodePath.resolve(
+          import.meta.dirname,
+          "..",
+          "src",
+          "main",
+          "fake-device-helper.ts",
+        ),
+        LAZURIO_FAKE_DEVICE_AGENT_FILE: NodePath.join(userData, "agent"),
+        LAZURIO_FAKE_DEVICE_AGENT_STEPS: "5",
+      },
+    });
+    await app.firstWindow();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    removeUserData(userData);
+    server?.closeAllConnections();
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+  });
+
+  const file = () => NodePath.join(userData, "agent");
+  const takeTheComputer = () => {
+    NodeFS.writeFileSync(`${file()}.new`, "https://launchpad.bob.e2e.lazurio.io|Bob");
+    NodeFS.renameSync(`${file()}.new`, file());
+  };
+
+  it("keeps the label through quick steps and takes it away when the hold ends", async () => {
+    const strip = await localPage(app, "view=tabs");
+    // Counts each time the label goes, after every change of the strip.
+    await strip.evaluate(() => {
+      let shown = false;
+      Reflect.set(window, "labelGone", 0);
+      new MutationObserver(() => {
+        const now = document.querySelector('[data-strip-label="agent"]') !== null;
+        if (shown && !now)
+          Reflect.set(window, "labelGone", Number(Reflect.get(window, "labelGone")) + 1);
+        shown = now;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    takeTheComputer();
+    const label = strip.locator('[data-strip-label="agent"]');
+    await label.waitFor();
+    // The hold ends after the steps, so the label goes once, and only then.
+    NodeFS.rmSync(file());
+    await label.waitFor({ state: "detached" });
+    assert.strictEqual(await strip.evaluate(() => Reflect.get(window, "labelGone")), 1);
+  });
+
+  it("takes the label away at once after Stop", async () => {
+    const strip = await localPage(app, "view=tabs");
+    takeTheComputer();
+    const label = strip.locator('[data-strip-label="agent"]');
+    await label.locator('[data-action="device-stop"]:not([disabled])').click();
+    await label.waitFor({ state: "detached" });
+    assert.isFalse(NodeFS.existsSync(file()), "the agent's hold is over");
+  });
+});

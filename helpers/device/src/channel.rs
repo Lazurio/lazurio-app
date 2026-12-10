@@ -1019,12 +1019,16 @@ impl Worker {
                         if !ready {
                             return Err(Busy::Ending);
                         }
-                        lock.try_begin(
+                        let new_hold = lock.try_begin(
                             environment_id,
                             &request.environment_label,
                             Instant::now(),
                             history::now_unix_ms(),
                         )?;
+                        if new_hold {
+                            // The hold outlasts the call: the app shows the agent till it ends.
+                            (self.channel.lock_report)(0, lock.state(Instant::now()));
+                        }
                         lock.began_input(engine.id());
                         tap.call_started(id.clone(), tool.clone());
                         engine.send(line);
@@ -2047,7 +2051,7 @@ mod tests {
     fn a_lock() -> Arc<SharedLock> {
         Arc::new(SharedLock::new(
             DeviceLock::new(scratch("lock").join("agent.lock")),
-            |_| {},
+            |_, _| {},
         ))
     }
 
@@ -2319,7 +2323,7 @@ mod tests {
         let (expired, expiries) = mpsc::channel();
         let lock = Arc::new(SharedLock::new(
             DeviceLock::with_linger(scratch("lock").join("agent.lock"), Duration::from_millis(1)),
-            move |holder: Holder| {
+            move |_: &mut DeviceLock, holder: Holder| {
                 let _ = expired.send(holder.environment_id);
             },
         ));
@@ -2418,6 +2422,15 @@ mod tests {
             panic!("the engine's tool runs");
         };
         let pid = Pid::from_raw(i32::try_from(pid).expect("a process id"));
+        let held = tapped
+            .running
+            .lock_states
+            .recv_timeout(PATIENCE)
+            .expect("the new hold is reported");
+        assert!(
+            !held.idle && held.holder_environment_id == "env-a",
+            "the first call reports its hold: {held:?}"
+        );
 
         stop_agent(&lock, &tapped.running);
         assert!(
@@ -2456,7 +2469,7 @@ mod tests {
         let (expired, expiries) = mpsc::channel();
         let lock = Arc::new(SharedLock::new(
             DeviceLock::with_linger(scratch("lock").join("agent.lock"), Duration::from_millis(1)),
-            move |holder: Holder| {
+            move |_: &mut DeviceLock, holder: Holder| {
                 let _ = expired.send(holder.environment_id);
             },
         ));
