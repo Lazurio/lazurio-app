@@ -46,6 +46,9 @@ rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", 
 [build-dependencies]
 prost-build = "=0.14.4"
 protox = "=0.10.0"
+# The app's icon and a file description in the Windows executable (`build.rs`), without reading
+# Cargo.toml's metadata (no `toml`).
+winresource = { version = "=0.1.34", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"
