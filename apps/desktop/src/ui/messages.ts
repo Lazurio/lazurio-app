@@ -830,9 +830,10 @@ const cs: Text = {
       // the new sign-in to Environments yet; the app cannot tell them apart, so the text fits both.
       unknownEnvironment:
         "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
-      // Auth's `forbidden` is the same for every cause on purpose, so the text names them all.
+      // Auth's `forbidden` is the same for every cause on purpose, so the text names them all; an
+      // Environment that has not moved to the new sign-in is a 404 (unknownEnvironment), not this.
       notPermitted:
-        "Agent Desktop jde zapnout jen pro Prostředí, které Lazurio vede jako vaše. U tohoto Prostředí to pro váš účet neplatí: buď patří někomu jinému, nebo ho Lazurio zatím nikomu nepřidělilo, třeba proto, že ještě nepřešlo na nové přihlášení. Aplikace nepozná, co z toho platí. Zeptejte se Admina své Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
+        "Agent Desktop jde zapnout jen pro Prostředí, které Lazurio vede jako vaše. U tohoto Prostředí to pro váš účet neplatí: buď patří někomu jinému, nebo nepatří nikomu jednomu, třeba proto, že je Týmové nebo uvolněné. Aplikace nepozná, co z toho platí. Zeptejte se Admina své Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
       notMember:
         "Lazurio vede toto Prostředí jako vaše, ale váš účet v jeho Organizaci teď není aktivním členem, proto počítač připojit nejde. Členství spravuje Admin Organizace.",
       environmentStateConflict:
@@ -1378,7 +1379,7 @@ const en: Text = {
       unknownEnvironment:
         "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
-        "Agent Desktop can be turned on only for an Environment that Lazurio holds as yours. For this Environment that is not so for your account: either it belongs to someone else, or Lazurio has not assigned it to anyone yet, for example because it has not moved to the new sign-in yet. The app cannot tell which. Ask your Organization's Admin. The Environment itself opens in the app as usual.",
+        "Agent Desktop can be turned on only for an Environment that Lazurio holds as yours. For this Environment that is not so for your account: either it belongs to someone else, or it belongs to no one person, for example because it is a Team Environment or was released. The app cannot tell which. Ask your Organization's Admin. The Environment itself opens in the app as usual.",
       notMember:
         "Lazurio holds this Environment as yours, but your account is not an active member of its Organization right now, so the computer cannot connect. Your Organization's Admin manages membership.",
       environmentStateConflict:
