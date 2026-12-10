@@ -890,6 +890,8 @@ pub struct FakeUtility {
     asked: Mutex<usize>,
     /// When each check was asked, in order.
     asked_at: Mutex<Vec<std::time::Instant>>,
+    /// The checks, counted from 0, that found the utility held when they were asked.
+    held: Mutex<Vec<usize>>,
     changed: std::sync::Condvar,
     hanging: Mutex<bool>,
     released: std::sync::Condvar,
@@ -941,6 +943,28 @@ impl FakeUtility {
             .unwrap_or_else(|| panic!("the check was asked {nth} times or fewer"))
     }
 
+    /// Waits for the first check that [`FakeUtility::hang`] held, and gives its number, counted
+    /// from 0. Whether a check is held is decided as it is counted, so none falls between.
+    pub fn wait_held(&self) -> usize {
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_asked, timeout) = self
+            .changed
+            .wait_timeout_while(asked, PATIENCE, |_| {
+                self.held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(!timeout.timed_out(), "a check was held");
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("a check was held"))
+    }
+
     /// Waits until the check was asked more than `times` times.
     pub fn wait_asked_more_than(&self, times: usize) {
         let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
@@ -965,13 +989,23 @@ impl UtilityCheck for FakeUtility {
                 .unwrap_or_else(PoisonError::into_inner)
                 .unwrap_or(Pairing::Absent)
         });
-        self.asked_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(std::time::Instant::now());
-        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        self.changed.notify_all();
+        // Counted while `hanging` is locked, so whether this check is held is decided with it.
         let hanging = self.hanging.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            self.asked_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(std::time::Instant::now());
+            if *hanging {
+                self.held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(*asked);
+            }
+            *asked += 1;
+        }
+        self.changed.notify_all();
         let _released = self
             .released
             .wait_timeout_while(hanging, PATIENCE, |hanging| *hanging)
