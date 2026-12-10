@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 // Each tailnet node's state key (ADR 0003): 32 random bytes with which the tailnet helper seals
@@ -45,6 +46,50 @@ const fromBase64 = (text: string): Uint8Array =>
   Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 const toBase64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
 
+// A new key is first written whole to a file of its own beside the key's, ending with this.
+const WRITING = ".writing";
+
+// Writes the sealed key whole to a file of its own in the key's folder, syncs it, and links it
+// into place, which fails rather than replace a file there (rename would replace it, also on
+// Windows). A start cut off on the way leaves at most that file of its own, never a part key.
+const writeWhole = Effect.fn("NodeKeys.writeWhole")(function* (path: string, sealed: Uint8Array) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const writing = `${path}.${random}${WRITING}`;
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const file = yield* fileSystem.open(writing, { flag: "wx", mode: 0o600 });
+      yield* file.writeAll(sealed);
+      yield* file.sync;
+    }),
+  ).pipe(
+    Effect.andThen(fileSystem.link(writing, path)),
+    Effect.ensuring(fileSystem.remove(writing, { force: true }).pipe(Effect.ignore)),
+  );
+  // The link itself lasts once the folder is synced. Windows opens no folder, and NTFS keeps it.
+  yield* Effect.scoped(
+    fileSystem
+      .open(paths.dirname(path), { flag: "r" })
+      .pipe(Effect.flatMap((folder) => folder.sync)),
+  ).pipe(Effect.ignore);
+});
+
+// Files of a new key left by a start that ended before it linked one into place.
+const removeLeftovers = Effect.fn("NodeKeys.removeLeftovers")(function* (path: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const prefix = `${paths.basename(path)}.`;
+  const names = yield* fileSystem.readDirectory(paths.dirname(path));
+  for (const name of names) {
+    if (name.startsWith(prefix) && name.endsWith(WRITING)) {
+      yield* fileSystem.remove(paths.join(paths.dirname(path), name), { force: true });
+    }
+  }
+});
+
 // The node's state key: the one sealed at the path, or a new one, sealed and written there.
 export const stateKey = Effect.fn("NodeKeys.stateKey")(function* (options: StateKeyOptions) {
   const failure = (reason: NodeKeyError["reason"], problem: string) =>
@@ -69,13 +114,26 @@ export const stateKey = Effect.fn("NodeKeys.stateKey")(function* (options: State
   }
 
   const fileSystem = yield* FileSystem.FileSystem;
+  yield* removeLeftovers(options.path).pipe(Effect.ignore);
   const exists = yield* fileSystem
     .exists(options.path)
     .pipe(Effect.mapError(() => failure("key-inaccessible", "its key file cannot be checked")));
-  if (exists) {
-    const sealed = yield* fileSystem
-      .readFile(options.path)
-      .pipe(Effect.mapError(() => failure("key-inaccessible", "its key file cannot be read")));
+  // An empty file holds no key: an earlier version's write cut off before its first byte. Any
+  // other file the keystore does not open stays, since it may hold a key it opens again later.
+  const sealed = exists
+    ? yield* fileSystem
+        .readFile(options.path)
+        .pipe(Effect.mapError(() => failure("key-inaccessible", "its key file cannot be read")))
+    : undefined;
+  if (sealed !== undefined && sealed.length === 0) {
+    yield* Effect.logWarning("tailnet node key: its file is empty, so a new key replaces it");
+    yield* fileSystem
+      .remove(options.path)
+      .pipe(
+        Effect.mapError(() => failure("key-not-saved", "its empty key file cannot be removed")),
+      );
+  }
+  if (sealed !== undefined && sealed.length > 0) {
     const key = yield* Effect.try({
       try: () => fromBase64(options.keystore.open(sealed)),
       catch: () => failure("key-unreadable", "the keystore does not open its sealed key"),
@@ -87,12 +145,12 @@ export const stateKey = Effect.fn("NodeKeys.stateKey")(function* (options: State
   }
 
   const key = crypto.getRandomValues(new Uint8Array(STATE_KEY_SIZE));
-  const sealed = yield* Effect.try({
+  const sealedKey = yield* Effect.try({
     try: () => options.keystore.seal(toBase64(key)),
     catch: () => failure("key-not-saved", "the keystore does not seal a new key"),
   });
-  yield* fileSystem
-    .writeFile(options.path, sealed, { flag: "wx", mode: 0o600 })
-    .pipe(Effect.mapError(() => failure("key-not-saved", "its sealed key cannot be written")));
+  yield* writeWhole(options.path, sealedKey).pipe(
+    Effect.mapError(() => failure("key-not-saved", "its sealed key cannot be written")),
+  );
   return key;
 });

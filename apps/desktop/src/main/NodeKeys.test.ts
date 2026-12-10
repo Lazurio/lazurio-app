@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
@@ -184,6 +186,142 @@ describe("stateKey", () => {
           }),
         );
         assert.strictEqual(unsealed.reason, "key-not-saved");
+      }),
+    ),
+  );
+
+  // The file system with one of its operations changed, as a start cut off on the way sees it.
+  const changedFileSystem = (
+    change: (fileSystem: FileSystem.FileSystem) => Partial<FileSystem.FileSystem>,
+  ) =>
+    Effect.provideServiceEffect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fileSystem) => ({ ...fileSystem, ...change(fileSystem) })),
+    );
+
+  // A write cut off after its first bytes, as a crash in the middle of writing leaves it.
+  const cutWhileWriting = changedFileSystem((fileSystem) => ({
+    writeFile: (path, data, options) =>
+      fileSystem
+        .writeFile(path, data.slice(0, 4), options)
+        .pipe(Effect.andThen(Effect.die("cut off"))),
+    open: (path, options) =>
+      Effect.map(fileSystem.open(path, options), (file) => ({
+        ...file,
+        writeAll: (buffer: Uint8Array) =>
+          file.writeAll(buffer.slice(0, 4)).pipe(Effect.andThen(Effect.die("cut off"))),
+      })),
+  }));
+  const cutBeforeLink = changedFileSystem(() => ({ link: () => Effect.die("cut off") }));
+
+  it.effect.each([
+    { when: "while writing its bytes", cut: cutWhileWriting },
+    { when: "before linking it into place", cut: cutBeforeLink },
+  ])(
+    "leaves no part of a key when its write is cut off $when, and a next start makes one",
+    ({ cut }) =>
+      inTempDirectory((directory) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = (yield* Path.Path).join(directory, "example.key");
+          const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+          const cutOff = yield* Effect.exit(stateKey(options).pipe(cut));
+          assert.isTrue(Exit.isFailure(cutOff));
+          assert.isFalse(yield* fileSystem.exists(path));
+          const key = yield* stateKey(options);
+          assert.strictEqual(key.length, STATE_KEY_SIZE);
+          assert.deepStrictEqual([...(yield* stateKey(options))], [...key]);
+          assert.deepStrictEqual(yield* fileSystem.readDirectory(directory), ["example.key"]);
+        }),
+      ),
+  );
+
+  it.effect("removes what a start cut off before linking left beside the key", () =>
+    inTempDirectory((directory) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = (yield* Path.Path).join(directory, "example.key");
+        yield* fileSystem.writeFile(`${path}.0123456789abcdef.writing`, PREFIX);
+        yield* fileSystem.writeFile(
+          (yield* Path.Path).join(directory, "other.key.writing"),
+          PREFIX,
+        );
+        const key = yield* stateKey({
+          keystore: fakeKeystore(),
+          path,
+          allowWithoutKeystore: false,
+        });
+        assert.strictEqual(key.length, STATE_KEY_SIZE);
+        // Only this key's leftovers go; another tailnet's stay for its own start.
+        assert.deepStrictEqual([...(yield* fileSystem.readDirectory(directory))].sort(), [
+          "example.key",
+          "other.key.writing",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("replaces an empty key file, which holds no key, and says so in the log", () =>
+    Effect.gen(function* () {
+      const logs: Array<string> = [];
+      const logger = Logger.map(Logger.formatJson, (line) => {
+        logs.push(line);
+      });
+      yield* inTempDirectory((directory) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = (yield* Path.Path).join(directory, "example.key");
+          yield* fileSystem.writeFile(path, new Uint8Array());
+          const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+          const key = yield* stateKey(options);
+          assert.strictEqual(key.length, STATE_KEY_SIZE);
+          assert.deepStrictEqual([...(yield* stateKey(options))], [...key]);
+        }),
+      ).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.provideService(References.MinimumLogLevel, "All"),
+      );
+      assert.lengthOf(
+        logs.filter((line) => line.includes("its file is empty, so a new key replaces it")),
+        1,
+      );
+    }),
+  );
+
+  it.effect("keeps a key file the keystore does not open as it is, and makes no new key", () =>
+    inTempDirectory((directory) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = (yield* Path.Path).join(directory, "example.key");
+        const foreign = new TextEncoder().encode("cut off in the mid");
+        yield* fileSystem.writeFile(path, foreign);
+        const refused = yield* Effect.flip(
+          stateKey({ keystore: fakeKeystore(), path, allowWithoutKeystore: false }),
+        );
+        assert.strictEqual(refused.reason, "key-unreadable");
+        assert.deepStrictEqual([...(yield* fileSystem.readFile(path))], [...foreign]);
+      }),
+    ),
+  );
+
+  it.effect("never writes a new key over a key file that is there", () =>
+    inTempDirectory((directory) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = (yield* Path.Path).join(directory, "example.key");
+        const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+        const kept = yield* stateKey(options);
+        const before = yield* fileSystem.readFile(path);
+        // As if the file came only after the check, from another start.
+        const raced = yield* Effect.flip(
+          stateKey(options).pipe(
+            changedFileSystem(() => ({ exists: () => Effect.succeed(false) })),
+          ),
+        );
+        assert.strictEqual(raced.reason, "key-not-saved");
+        assert.deepStrictEqual([...(yield* fileSystem.readFile(path))], [...before]);
+        assert.deepStrictEqual([...(yield* stateKey(options))], [...kept]);
+        assert.deepStrictEqual(yield* fileSystem.readDirectory(directory), ["example.key"]);
       }),
     ),
   );
