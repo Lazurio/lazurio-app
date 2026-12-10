@@ -14,7 +14,7 @@ import { _electron, type ElectronApplication, type Page } from "playwright-core"
 import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
-const ENVIRONMENT = "https://launchpad.ada.e2e.lazurio.io/";
+const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
 const DIRECTORY_SCOPE = "lazurio-network-directory";
 
 let auth: NodeHttp.Server;
@@ -338,7 +338,6 @@ describe("Lazurio App GEN4's sign-in in another browser", () => {
     await app.close();
     await launch("cs");
     const czech = await localPage(app, "view=tabs");
-    await czech.locator("[data-tab] .tabs__title", { hasText: /^Prostředí · ada$/u }).waitFor();
     const czechLabel = czech.locator(
       '[data-strip-label="network"][data-network-step="other-account"]',
     );

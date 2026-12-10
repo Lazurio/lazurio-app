@@ -16,7 +16,7 @@ import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 // Nothing serves it, so its name does not resolve: the page of a network the app does not have.
-const ENVIRONMENT = "https://launchpad.ada.e2e.lazurio.io/";
+const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
 const DIRECTORY_SCOPE = "lazurio-network-directory";
 
 let auth: NodeHttp.Server;
@@ -217,9 +217,6 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
     const strip = await localPage(app, "view=tabs");
     const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
-    await strip
-      .locator("[data-tab] .tabs__title", { hasText: /^(Environment|Prostředí) · ada$/u })
-      .waitFor();
     assert.match(
       await network.locator(".tabs__state").innerText(),
       /Networks not connected|Sítě nepřipojené/u,
