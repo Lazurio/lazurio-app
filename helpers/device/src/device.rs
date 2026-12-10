@@ -2771,10 +2771,12 @@ mod tests {
                     channel_state::State::Connected(Connected {})
                 )
             );
-            utility.set(guard::Pairing::Paired);
+            // The hold comes first: every check that can read `Paired` is then held, so a check
+            // that never answers is what closes the channel.
             if hangs {
                 utility.hang();
             }
+            utility.set(guard::Pairing::Paired);
             let (id, state) = state_of(&states);
             assert_eq!(id, "env-a");
             assert_eq!(
