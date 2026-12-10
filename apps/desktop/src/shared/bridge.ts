@@ -181,6 +181,7 @@ export type DeviceSwitchProblem =
         | "signed-out"
         | "unknown-environment"
         | "not-permitted"
+        | "not-member"
         | "environment-state-conflict"
         | "rejected";
     }

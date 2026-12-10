@@ -25,6 +25,7 @@ const STATES = [
   "error-paired",
   "error-unknown-environment",
   "not-turned-on",
+  "not-member",
   "error-device-not-approved",
   "permissions-offer",
   "permissions-missing",
@@ -272,6 +273,24 @@ describe("Agent Desktop's panel in its sample states", () => {
       assert.strictEqual(await block.locator("[data-permission-help]").count(), 0);
       await fits();
     }
+  });
+
+  // Auth's `forbidden` hides its cause on purpose, so only the Admin knows it; for a holder who
+  // is no active member Auth says so, and the row says that cause. Both are calm, with no retry.
+  it.each([
+    ["not-turned-on", "cs", "Nepřipojeno", /^Lazurio tomuto účtu .* Proč, ví Admin Organizace\.$/u],
+    ["not-turned-on", "en", "Not connected", /^Lazurio does not let .* knows why\.$/u],
+    ["not-member", "cs", "Nepřipojeno", /^Váš účet teď není aktivním členem .*Prostředí\.$/u],
+    ["not-member", "en", "Not connected", /^Your account is not an active member .*now\.$/u],
+  ] as const)("says calmly why Lazurio refused (%s, %s)", async (state, lang, word, sentence) => {
+    const page = await localPage(app, "view=agent-desktop");
+    await show(state, lang, "light");
+    const row = page.locator("[data-device-switch]");
+    assert.strictEqual(await row.locator('[data-row-state="not-on"]').innerText(), word);
+    const problem = row.locator('.ad__problem[data-quiet="true"][role="status"]');
+    assert.match(await problem.locator(".ad__problem-text").innerText(), sentence);
+    assert.strictEqual(await problem.locator("[data-switch-problem-at]").count(), 0);
+    assert.strictEqual(await problem.locator('[data-action="device-retry"]').count(), 0);
   });
 
   it("says from when a problem is, in each language", async () => {

@@ -484,6 +484,7 @@ describe("DeviceSwitches", () => {
   it.effect.each([
     [404, "unknown-environment"],
     [403, "not-permitted"],
+    [403, "not-member"],
     [409, "environment-state-conflict"],
   ] as const)(
     "turns the switch off when Lazurio Auth answers the hand-over with %i",

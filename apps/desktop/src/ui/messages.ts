@@ -448,8 +448,9 @@ export interface DeviceText {
   // Under a switch's problem: the problem is the outcome of the last attempt, from "{time}" (the
   // time of day, with the date when it was another day).
   readonly asOf: string;
-  // After the sentence of an Environment Agent Desktop is not turned on for: who turns it on.
-  readonly notOnWho: string;
+  // After the sentence of an Environment Lazurio does not let this account connect to, for a
+  // reason the app cannot know: who knows it.
+  readonly whyAdmin: string;
   // The column's way into the Agent Desktop window, and the label of "?".
   readonly openWindow: string;
   readonly help: string;
@@ -506,6 +507,7 @@ interface SwitchProblemText {
   readonly signedOut: string;
   readonly unknownEnvironment: string;
   readonly notPermitted: string;
+  readonly notMember: string;
   readonly environmentStateConflict: string;
   readonly rejected: string;
   readonly helperUnavailable: string;
@@ -766,7 +768,7 @@ const cs: Text = {
       working: "Agent pracuje",
       stopping: "Vypíná se",
       error: "Chyba",
-      notOn: "Nezapnuto",
+      notOn: "Nepřipojeno",
       unknown: "Neznámý stav",
     },
     workingTitle: "Agent pracuje",
@@ -794,7 +796,7 @@ const cs: Text = {
     copied: "Zkopírováno",
     code: "Kód: {code}",
     asOf: "Stav z {time}",
-    notOnWho: "Zapíná ho Admin Organizace.",
+    whyAdmin: "Proč, ví Admin Organizace.",
     openWindow: "Otevřít Agent Desktop",
     help: "Nápověda",
     problems: {
@@ -802,7 +804,8 @@ const cs: Text = {
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
       unknownEnvironment:
         "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních to zatím nejde.",
-      notPermitted: "Agent Desktop pro toto Prostředí zatím není zapnutý.",
+      notPermitted: "Lazurio tomuto účtu nedovolilo připojit počítač k tomuto Prostředí.",
+      notMember: "Váš účet teď není aktivním členem Organizace tohoto Prostředí.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
       helperUnavailable: `Agent Desktop neodpovídá. Spusťte ${APP_NAME} znovu.`,
@@ -827,8 +830,11 @@ const cs: Text = {
       // the new sign-in to Environments yet; the app cannot tell them apart, so the text fits both.
       unknownEnvironment:
         "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
+      // Auth's `forbidden` is the same for every cause on purpose, so the text names them all.
       notPermitted:
-        "Lazurio pro toto Prostředí a váš účet Agent Desktop zatím nezapnulo. Zapíná ho Admin Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
+        "Agent Desktop jde zapnout jen pro Prostředí, které Lazurio vede jako vaše. U tohoto Prostředí to pro váš účet neplatí: buď patří někomu jinému, nebo ho Lazurio zatím nikomu nepřidělilo, třeba proto, že ještě nepřešlo na nové přihlášení. Aplikace nepozná, co z toho platí. Zeptejte se Admina své Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
+      notMember:
+        "Lazurio vede toto Prostředí jako vaše, ale váš účet v jeho Organizaci teď není aktivním členem, proto počítač připojit nejde. Členství spravuje Admin Organizace.",
       environmentStateConflict:
         "Prostředí teď počítač připojit nemůže, například proto, že se zrovna mění nebo aktualizuje. Zapněte vypínač znovu později.",
       rejected:
@@ -1311,7 +1317,7 @@ const en: Text = {
       working: "Agent working",
       stopping: "Turning off",
       error: "Error",
-      notOn: "Not turned on",
+      notOn: "Not connected",
       unknown: "State unknown",
     },
     workingTitle: "An agent is working",
@@ -1339,7 +1345,7 @@ const en: Text = {
     copied: "Copied",
     code: "Code: {code}",
     asOf: "As of {time}",
-    notOnWho: "Your Organization's Admin turns it on.",
+    whyAdmin: "Your Organization's Admin knows why.",
     openWindow: "Open Agent Desktop",
     help: "Help",
     problems: {
@@ -1347,7 +1353,8 @@ const en: Text = {
       signedOut: "Your sign-in to your Lazurio account ended.",
       unknownEnvironment:
         "Lazurio does not know this Environment. Personal ones cannot do this yet.",
-      notPermitted: "Agent Desktop is not turned on for this Environment yet.",
+      notPermitted: "Lazurio does not let this account connect this computer to this Environment.",
+      notMember: "Your account is not an active member of this Environment's Organization now.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
       helperUnavailable: `Agent Desktop is not answering. Start ${APP_NAME} again.`,
@@ -1371,7 +1378,9 @@ const en: Text = {
       unknownEnvironment:
         "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
-        "Lazurio has not turned Agent Desktop on for this Environment and your account yet. Your Organization's Admin turns it on. The Environment itself opens in the app as usual.",
+        "Agent Desktop can be turned on only for an Environment that Lazurio holds as yours. For this Environment that is not so for your account: either it belongs to someone else, or Lazurio has not assigned it to anyone yet, for example because it has not moved to the new sign-in yet. The app cannot tell which. Ask your Organization's Admin. The Environment itself opens in the app as usual.",
+      notMember:
+        "Lazurio holds this Environment as yours, but your account is not an active member of its Organization right now, so the computer cannot connect. Your Organization's Admin manages membership.",
       environmentStateConflict:
         "The Environment cannot connect a computer right now, for example because it is changing or updating. Turn the switch on again later.",
       rejected:
