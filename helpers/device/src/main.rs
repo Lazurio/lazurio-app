@@ -8,7 +8,12 @@ fn main() -> ExitCode {
     lazurio_device::close_fds::close_inherited();
     // Standard output itself, not its lock: the helper writes it from its writer thread.
     let mut output = io::stdout();
-    let result = unbuffered_stdin().and_then(|mut input| {
+    let result = unbuffered_stdin().and_then(|input| {
+        // Before any thread starts: SIGTERM then ends the helper as the end of its input does.
+        #[cfg(unix)]
+        let mut input = lazurio_device::sigterm::input_ending_at_sigterm(input)?;
+        #[cfg(windows)]
+        let mut input = input;
         lazurio_device::serve(
             &mut input,
             &mut output,

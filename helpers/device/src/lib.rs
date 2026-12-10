@@ -50,6 +50,8 @@ pub mod history;
 pub mod lock;
 pub mod mcp_stub;
 pub mod secret_start;
+#[cfg(unix)]
+pub mod sigterm;
 pub mod tap;
 #[cfg(test)]
 mod testkit;

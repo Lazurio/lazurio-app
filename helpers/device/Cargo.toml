@@ -17,11 +17,13 @@ tungstenite = { version = "=0.30.0", default-features = false, features = ["hand
 zeroize = "=1.8.2"
 
 [target.'cfg(unix)'.dependencies]
-# Ends the engine's process group (ADR 0006 point 8), closes inherited descriptors at startup and
-# reads who runs the helper (`clipboard_helper`).
+# Ends the engine's process group (ADR 0006 point 8), ends the helper's input at SIGTERM
+# (`sigterm`), closes inherited descriptors at startup and reads who runs the helper
+# (`clipboard_helper`).
 nix = { version = "=0.31.3", default-features = false, features = [
   "feature",
   "fs",
+  "poll",
   "resource",
   "signal",
   "user",
