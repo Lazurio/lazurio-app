@@ -2540,13 +2540,46 @@ describe("NativeChatSession", () => {
               }
               const query = typeof payload["query"] === "string" ? payload["query"] : "";
               const hasOlderBefore = typeof payload["olderSettledBefore"] === "string";
+              const includeActiveTitles = payload["includeActiveTitles"] === true;
               if (query === "Recent plan") {
+                assert.isFalse(includeActiveTitles);
                 // Real server response when no message contains the title phrase: empty matches.
                 reply(
                   JSON.stringify({
                     _tag: "Exit",
                     requestId: parsed.id,
                     exit: { _tag: "Success", value: { matches: [] } },
+                  }),
+                );
+                return;
+              }
+              if (query === "Active title only") {
+                reply(
+                  JSON.stringify({
+                    _tag: "Exit",
+                    requestId: parsed.id,
+                    exit: {
+                      _tag: "Success",
+                      value: {
+                        matches: [],
+                        ...(includeActiveTitles
+                          ? {
+                              threads: [
+                                {
+                                  id: "thread-active-title-only",
+                                  title: "Active title only roadmap",
+                                  archivedAt: null,
+                                  deletedAt: null,
+                                  updatedAt: "2026-12-09T15:05:00Z",
+                                  settledAt: null,
+                                  latestVisibleMessage: null,
+                                  lineage: { parentThreadId: null, relationshipToParent: null },
+                                },
+                              ],
+                            }
+                          : {}),
+                      },
+                    },
                   }),
                 );
                 return;
@@ -2834,6 +2867,27 @@ describe("NativeChatSession", () => {
             assert.strictEqual(truncatedSnap.state.olderThreadsCount, 25);
             assert.strictEqual(truncatedSnap.state.availableThreads.length, 50);
           }
+          // 8a. Truncated snapshot sends `includeActiveTitles: true`, finding an active thread
+          //     by title alone (zero message hits, zero snippets, no extra title/family RPCs).
+          const titlesBeforeActiveTitleSearch = rpcRequests.filter(
+            (req) => req.tag === "orchestration.getThreadTitles",
+          ).length;
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Active title only");
+          const activeTitleSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(activeTitleSnap.state.phase, "connected");
+          if (activeTitleSnap.state.phase === "connected") {
+            assert.deepStrictEqual(activeTitleSnap.state.search?.results, [
+              {
+                threadId: "thread-active-title-only",
+                title: "Active title only roadmap",
+                updatedAt: "2026-12-09T15:05:00Z",
+              },
+            ]);
+          }
+          assert.strictEqual(
+            rpcRequests.filter((req) => req.tag === "orchestration.getThreadTitles").length,
+            titlesBeforeActiveTitleSearch,
+          );
           yield* threadsManager.searchThreads(TARGET.environmentId, "Release");
           const truncatedChanges = yield* threadsManager.changes(TARGET.environmentId);
           const enrichedRelease = yield* truncatedChanges.pipe(

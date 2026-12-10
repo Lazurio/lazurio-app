@@ -2735,10 +2735,13 @@ export const make = Effect.fn("NativeChatSession.make")(function* (
 
     slot.rpcSeq += 1;
     const requestId = `search-${slot.rpcSeq}`;
+    const truncatedCutoffIso = slot.threadsSnapshotTruncated
+      ? DateTime.formatIso(DateTime.makeUnsafe(yield* nowMs))
+      : undefined;
+    const olderSettledBefore = truncatedCutoffIso ?? slot.olderSettledBefore;
     const encoded = encodeSearchThreadsRpcRequest(requestId, trimmed, {
-      ...(slot.olderSettledBefore === undefined
-        ? {}
-        : { olderSettledBefore: slot.olderSettledBefore }),
+      ...(olderSettledBefore === undefined ? {} : { olderSettledBefore }),
+      ...(slot.threadsSnapshotTruncated ? { includeActiveTitles: true } : {}),
       limit: WS_RPC_PAGE_LIMIT,
     });
     if (Option.isNone(encoded)) return;
