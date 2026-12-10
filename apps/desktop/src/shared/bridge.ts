@@ -277,6 +277,9 @@ export interface DeviceStatus {
   readonly switches: ReadonlyArray<DeviceSwitchStatus>;
   // The origin of the Environment the main window shows, when it is not in the list yet.
   readonly addable: string | null;
+  // The account's sign-in under way has handed its address to the browser, so the main process
+  // can copy it for another browser or profile; the address never comes here.
+  readonly signInCopyable?: true;
   // Only on a Mac: the guide at the first start, after a click on a switch in this run found a
   // permission missing (the switch stayed off), or from a guide started earlier, until both are
   // allowed and, for the guide, closed.

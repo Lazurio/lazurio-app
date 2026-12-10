@@ -39,6 +39,8 @@ export interface AgentDesktopActions {
   readonly checkScreenCapture: () => Promise<void>;
   readonly answerPermissionGuide: (answer: PermissionGuideAnswer) => Promise<void>;
   readonly restartApp: () => Promise<void>;
+  // Copies the address of the account's sign-in under way; the main process writes it.
+  readonly copySignIn: () => Promise<void>;
 }
 
 function Help({ label, children }: { readonly label: string; readonly children: string }) {
@@ -166,6 +168,36 @@ function Problem({
   );
 }
 
+// Under a switch that waits for the account's sign-in in the default browser: its address, for
+// another browser or profile on this computer, whose return reaches the app here too.
+function SignInElsewhere({
+  text,
+  actions,
+}: {
+  readonly text: DeviceText;
+  readonly actions: AgentDesktopActions;
+}) {
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
+  return (
+    <div className="ad__sign-in-elsewhere" data-sign-in-elsewhere="">
+      <p>{text.signInElsewhere}</p>
+      <button
+        type="button"
+        className="ad__quiet"
+        data-action="device-copy-sign-in"
+        onClick={() =>
+          actions.copySignIn().then(
+            () => setCopied("yes"),
+            () => setCopied("failed"),
+          )
+        }
+      >
+        {copied === "yes" ? text.copied : copied === "failed" ? text.copyFailed : text.copyAddress}
+      </button>
+    </div>
+  );
+}
+
 function EnvironmentRow({
   entry,
   text,
@@ -173,8 +205,10 @@ function EnvironmentRow({
   now,
   actions,
   onFailure,
+  signInCopyable,
 }: {
   readonly entry: DeviceSwitchStatus;
+  readonly signInCopyable: boolean;
   readonly text: DeviceText;
   readonly locale: Locale;
   readonly now: number;
@@ -233,6 +267,9 @@ function EnvironmentRow({
         now={now}
         onRetry={() => act(() => actions.setSwitch(entry.origin, true))}
       />
+      {entry.switch.phase === "signing-in" && signInCopyable ? (
+        <SignInElsewhere text={text} actions={actions} />
+      ) : null}
       <details className="ad__more">
         <summary aria-label={text.more} data-action="device-more">
           ⋯
@@ -499,6 +536,10 @@ export function AgentDesktopView({
       .finally(() => setStopping(false));
   };
   const agent = status.agent === null || status.agent === "unknown" ? null : status.agent;
+  // Every waiting switch waits for the one sign-in, so its address shows under the first one only.
+  const firstSigningIn = status.switches.find(
+    (entry) => entry.switch.phase === "signing-in",
+  )?.origin;
   const agentEntry =
     agent === null
       ? undefined
@@ -595,6 +636,7 @@ export function AgentDesktopView({
                 now={now}
                 actions={actions}
                 onFailure={failed}
+                signInCopyable={status.signInCopyable === true && entry.origin === firstSigningIn}
               />
             ))}
           </ul>

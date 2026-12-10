@@ -447,6 +447,10 @@ export interface DeviceText {
   readonly technical: string;
   readonly copy: string;
   readonly copied: string;
+  // Under a switch that waits for the account's sign-in: another browser or profile may finish it.
+  readonly signInElsewhere: string;
+  readonly copyAddress: string;
+  readonly copyFailed: string;
   // "{code}" stands for the code of a refusal.
   readonly code: string;
   // Under a switch's problem: the problem is the outcome of the last attempt, from "{time}" (the
@@ -801,6 +805,10 @@ const cs: Text = {
     technical: "Technické podrobnosti",
     copy: "Kopírovat",
     copied: "Zkopírováno",
+    signInElsewhere:
+      "Přihlášení se otevřelo ve výchozím prohlížeči. Pro jiný prohlížeč nebo profil zkopírujte adresu a otevřete ji tam.",
+    copyAddress: "Kopírovat adresu",
+    copyFailed: "Kopírování selhalo",
     code: "Kód: {code}",
     asOf: "Stav z {time}",
     whyAdmin: "Proč, ví Admin Organizace.",
@@ -1354,6 +1362,10 @@ const en: Text = {
     technical: "Technical details",
     copy: "Copy",
     copied: "Copied",
+    signInElsewhere:
+      "The sign-in opened in your default browser. For another browser or profile, copy the address and open it there.",
+    copyAddress: "Copy address",
+    copyFailed: "Copy failed",
     code: "Code: {code}",
     asOf: "As of {time}",
     whyAdmin: "Your Organization's Admin knows why.",

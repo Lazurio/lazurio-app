@@ -781,6 +781,21 @@ body {
   color: var(--muted);
 }
 
+/* Under a switch that waits for the sign-in: its address for another browser, said quietly. */
+.ad__sign-in-elsewhere {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding-left: 30px;
+}
+
+.ad__sign-in-elsewhere p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 /* Under the sentence: from when it is, as its cause may be gone since. */
 .ad__problem-when {
   margin: -4px 0 0;
