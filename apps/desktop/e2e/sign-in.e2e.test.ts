@@ -9,7 +9,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
@@ -329,6 +329,22 @@ const waitForCoverPage = async (problem: string): Promise<Page> => {
   throw new Error("no cover page");
 };
 
+// The step a test is at: a failure, such as a timeout, names it with the views, the requests the
+// test's server saw (no query) and the app's last lines, which carry no token, so a failure in CI
+// says which wait did not end.
+let step = "";
+afterEach(async (context) => {
+  if (context.task.result?.state !== "fail") return;
+  const views = await readViews().then(
+    (read) => `remote ${read.remoteVisible}, cover ${read.coverVisible} ${read.coverUrl}`,
+    (error: unknown) => `not read: ${String(error)}`,
+  );
+  const last = output.join("").split("\n").slice(-60).join("\n");
+  process.stderr.write(
+    `sign-in stopped at: ${step}\nviews: ${views}\nrequests: ${requests.slice(-12).join(", ")}\n${last}\n`,
+  );
+});
+
 describe("Lazurio App GEN4 sign-in", () => {
   it("explains why GitHub sign-in opened once per sign-in, keeps return_to, and does not repeat on password error or 2FA", async () => {
     await answeredFor("/login");
@@ -509,13 +525,16 @@ describe("Lazurio App GEN4 sign-in", () => {
   it("covers a 403 on /oauth2/callback and reloads the target Environment on Retry", async () => {
     const beforeSignIn = mark();
     const requestsBeforeSubmit = requests.length;
+    step = "submitting the password";
     await inRemotePage(`document.querySelector("#password-form").submit(); true`);
 
+    step = "waiting for the cover of the refused callback";
     const covered = await waitForCover("sign-in-callback-refused");
     assert.isFalse(covered.remoteVisible);
     assert.isTrue(covered.coverVisible);
     assert.include(covered.coverUrl, "problem=sign-in-callback-refused");
 
+    step = "waiting for the cover's page of the refused callback";
     const cover = await waitForCoverPage("sign-in-callback-refused");
     await cover.locator('main[data-problem="sign-in-callback-refused"]').waitFor();
     const text = await cover.locator("main").innerText();
@@ -530,7 +549,9 @@ describe("Lazurio App GEN4 sign-in", () => {
 
     // Clicking Try again reloads the target Environment (not the expired /oauth2/callback) and finishes sign-in.
     const requestsBeforeRetry = requests.length;
+    step = "clicking Try again";
     await cover.locator('[data-action="page-retry"]').click();
+    step = "waiting for the Launchpad after Try again";
     const shown = await remoteShows(LAUNCHPAD);
     const afterRetry = await readViews();
     assert.isTrue(afterRetry.remoteVisible);
