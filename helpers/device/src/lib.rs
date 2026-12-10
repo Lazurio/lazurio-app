@@ -655,6 +655,70 @@ mod tests {
         );
     }
 
+    // SIGTERM in a live helper with a running engine: the thread that serves blocks SIGTERM as
+    // the helper's main does, so every thread it starts (channels, the engine's pipes) inherits
+    // the block; the signal goes to the waiting thread alone, since the test runner's own threads
+    // do not block it (the helper's binary takes a SIGTERM sent to the process: tests/sigterm.rs).
+    #[cfg(unix)]
+    #[test]
+    fn sigterm_ends_the_engine_within_two_seconds() {
+        use std::os::unix::thread::JoinHandleExt;
+
+        let _forks = testkit::spawning();
+        let environment = testkit::FakeEnvironment::start(|session: &mut testkit::Session| {
+            if session.ready() {
+                session.until_closed();
+            }
+        });
+        let engines = testkit::FakeEngines::start();
+        let (input, app) = nix::unistd::pipe().expect("a pipe");
+        let mut app = std::fs::File::from(app);
+        let (mut tap, mut replies) = testkit::output();
+        let device =
+            device::Device::with_lock_path(Some(testkit::scratch("lock").join("agent.lock")))
+                .with_channels(environment.connector(), channel::Timing::default())
+                .with_engine(engines.spec());
+        let (waiting, waiter) = std::sync::mpsc::channel();
+        let helper = std::thread::spawn(move || {
+            let (mut input, sigterm) = sigterm::ending_at_sigterm(std::fs::File::from(input))?;
+            waiting
+                .send(sigterm.as_pthread_t())
+                .expect("the test hears of the waiting thread");
+            serve_with(&mut input, &mut tap, "1.2.3", device)
+        });
+        let sigterm = waiter.recv().expect("the waiting thread");
+        app.write_all(&frames(&[configure(1), start_channel(2, "env-a", None)]))
+            .expect("the helper reads");
+        for _ in 0..4 {
+            replies.next();
+        }
+        assert_eq!(engines.next(), testkit::EngineEvent::Started(1));
+
+        let started = std::time::Instant::now();
+        nix::sys::pthread::pthread_kill(sigterm, nix::sys::signal::Signal::SIGTERM)
+            .expect("SIGTERM is sent");
+        helper.join().expect("serve ends").expect("cleanly");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "the helper and its engine stopped within two seconds, took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            engines.until(|event| matches!(event, testkit::EngineEvent::Ended(_))),
+            testkit::EngineEvent::Ended(1)
+        );
+        let stopped = std::iter::from_fn(|| Some(replies.next()))
+            .find(|reply| matches!(reply.kind, Some(helper_message::Kind::DeviceStopped(_))))
+            .expect("DeviceStopped");
+        assert_eq!(
+            stopped.kind,
+            Some(helper_message::Kind::DeviceStopped(DeviceStopped {
+                all_engines_ended: true
+            }))
+        );
+        drop(app);
+    }
+
     /// Serves `device` on its own thread, and returns the pipe to its input, its replies and
     /// the thread.
     fn serve_device(

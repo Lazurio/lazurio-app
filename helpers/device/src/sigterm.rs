@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsFd, OwnedFd};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -63,18 +63,24 @@ impl Read for Interruptible {
 ///
 /// Fails when the signal cannot be blocked, or the pipe or its thread cannot be made.
 pub fn input_ending_at_sigterm(input: File) -> io::Result<Interruptible> {
+    Ok(ending_at_sigterm(input)?.0)
+}
+
+/// As [`input_ending_at_sigterm`], with the thread that waits for SIGTERM, so a test inside a test
+/// runner, whose own threads do not block the signal, can send it to that thread alone.
+pub(crate) fn ending_at_sigterm(input: File) -> io::Result<(Interruptible, JoinHandle<()>)> {
     let mut terminate = SigSet::empty();
     terminate.add(Signal::SIGTERM);
     terminate.thread_block().map_err(io::Error::from)?;
     let (stop, stopping) = stop_pipe()?;
-    thread::Builder::new()
+    let waiting = thread::Builder::new()
         .name("sigterm".to_owned())
         .spawn(move || {
             // Waits for SIGTERM only; then the pipe's writer closes and the input ends.
             while terminate.wait() != Ok(Signal::SIGTERM) {}
             drop(stopping);
         })?;
-    Ok(Interruptible::new(input, stop))
+    Ok((Interruptible::new(input, stop), waiting))
 }
 
 /// A pipe whose two ends no child inherits: the engine must not keep the writer open, or closing
