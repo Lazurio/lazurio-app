@@ -72,9 +72,26 @@ pub fn quick_timing() -> Timing {
 pub fn scratch(name: &str) -> std::path::PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let index = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir()
-        .join("lazurio-device-tests")
-        .join(format!("channel-{name}-{}-{index}", std::process::id()))
+    fresh(
+        std::env::temp_dir()
+            .join("lazurio-device-tests")
+            .join(format!("channel-{name}-{}-{index}", std::process::id())),
+    )
+}
+
+/// `path` without what an earlier test process left there. Windows hands a finished process's
+/// id to a new one soon, so a test of a later run can come to the same path, where a history
+/// file of the earlier run would add its entries to this test's.
+#[must_use]
+pub fn fresh(path: std::path::PathBuf) -> std::path::PathBuf {
+    if let Err(error) = std::fs::remove_dir_all(&path) {
+        assert!(
+            error.kind() == std::io::ErrorKind::NotFound,
+            "an earlier run's {} stays: {error}",
+            path.display()
+        );
+    }
+    path
 }
 
 /// What a fake server saw.
@@ -1077,4 +1094,26 @@ pub fn engine_start_pause_point(at: PauseAt) {
         .unwrap_or_else(PoisonError::into_inner)
         .0;
     *state = StartPause::Off;
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scratch_path_starts_without_what_an_earlier_run_left() {
+        let path = std::env::temp_dir()
+            .join("lazurio-device-tests")
+            .join(format!("fresh-{}", std::process::id()));
+        std::fs::create_dir_all(path.join("history")).expect("an earlier run's folder");
+        std::fs::write(path.join("history").join("entries"), b"connected").expect("its entry");
+        let path = fresh(path);
+        assert!(!path.exists(), "nothing of the earlier run stays");
+        assert_eq!(
+            fresh(path.clone()),
+            path,
+            "a path that is not there is fine"
+        );
+    }
 }

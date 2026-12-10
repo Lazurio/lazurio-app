@@ -597,9 +597,12 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let directory = std::env::temp_dir()
-            .join("lazurio-device-tests")
-            .join(format!("lock-{name}-{}", std::process::id()));
+        // Each name once per process; an earlier process with the same id leaves nothing here.
+        let directory = crate::testkit::fresh(
+            std::env::temp_dir()
+                .join("lazurio-device-tests")
+                .join(format!("lock-{name}-{}", std::process::id())),
+        );
         std::fs::create_dir_all(&directory).expect("a scratch directory");
         directory
     }
