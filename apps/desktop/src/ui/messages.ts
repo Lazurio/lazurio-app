@@ -147,6 +147,8 @@ interface PageText {
   // To the window's first page, the Overview (#68).
   readonly back: string;
   readonly failedTitles: Readonly<Record<PageKind, string>>;
+  readonly slowTitles: Readonly<Record<PageKind, string>>;
+  readonly slowLead: string;
   readonly reasons: Readonly<Record<FailureReason, string>>;
   readonly code: string;
   readonly proxyLead: string;
@@ -682,6 +684,14 @@ const cs: Text = {
       overview: "Přehled se nenačetl",
       page: "Stránka se nenačetla",
     },
+    slowTitles: {
+      environment: "Prostředí se načítá déle než obvykle",
+      application: "Aplikace se načítá déle než obvykle",
+      overview: "Přehled se načítá déle než obvykle",
+      page: "Stránka se načítá déle než obvykle",
+    },
+    slowLead:
+      "Adresa {host} zatím neodpověděla. Načítání běží dál a stránka se ukáže sama, jakmile odpoví.",
     reasons: {
       certificate: "Zabezpečené spojení s {host} se nepodařilo ověřit.",
       connection: "Spojení s {host} se přerušilo nebo nevzniklo.",
@@ -1239,6 +1249,14 @@ const en: Text = {
       overview: "The Overview did not load",
       page: "The page did not load",
     },
+    slowTitles: {
+      environment: "The Environment is taking longer than usual",
+      application: "The Application is taking longer than usual",
+      overview: "The Overview is taking longer than usual",
+      page: "The page is taking longer than usual",
+    },
+    slowLead:
+      "{host} has not answered yet. Loading continues, and the page will show as soon as it answers.",
     reasons: {
       certificate: "The secure connection to {host} could not be verified.",
       connection: "The connection to {host} broke or could not be made.",

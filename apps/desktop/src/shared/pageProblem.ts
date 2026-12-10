@@ -11,6 +11,8 @@ export type PageProblem =
       readonly tailnet?: string;
     }
   | { readonly kind: "failed"; readonly code: number; readonly host: string }
+  // A main-frame navigation neither committed nor failed within the wait threshold.
+  | { readonly kind: "slow"; readonly host: string }
   // A load failed while the Organization's network is not set up (#81): that is the reason.
   | { readonly kind: "network"; readonly code: number; readonly host: string }
   // The tailnet helper's proxy refused the page's tunnel (HTTP 407).
@@ -104,6 +106,7 @@ export const problemOf = (search: string): PageProblem | undefined => {
       const code = Number(query.get("code"));
       return Number.isInteger(code) ? { kind, code, host } : undefined;
     }
+    case "slow":
     case "proxy":
     case "refused":
     case "browser":

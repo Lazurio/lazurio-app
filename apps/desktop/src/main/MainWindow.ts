@@ -1,7 +1,8 @@
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -119,6 +120,8 @@ export interface MainWindowOptions {
   readonly downloadPath?: (name: string) => string;
   // Shows a file in the system's file manager (Finder, File Explorer); a test records it instead.
   readonly revealFile?: (path: string) => void;
+  // End-to-end tests only: how long a pending main-frame navigation waits before the slow cover.
+  readonly navigationStallAfter?: Duration.Duration;
 }
 
 export interface MainWindowControls {
@@ -259,6 +262,9 @@ const loadRemote = Effect.fn("MainWindow.loadRemote")(function* (
 const UNREACHABLE: ReadonlySet<number> = new Set([-21, -102, -105, -109, -111, -118, -130]);
 // How often a waiting page tries its address again.
 const RETRY_EVERY = "5 seconds";
+// How long a main-frame navigation may stay pending without committing or failing before the
+// window shows its slow-loading cover in the page's place.
+const STALLED_NAVIGATION_AFTER = Duration.seconds(20);
 
 interface PageWatch {
   readonly retry: () => Promise<void>;
@@ -266,6 +272,8 @@ interface PageWatch {
   readonly reload: () => void;
   // The first load waits for its tailnet: the app's page says why, until a page shows.
   readonly waitsForNetwork: (address: string) => void;
+  // A download took over the pending navigation: cancel the stall timer so no false cover shows.
+  readonly downloadStarted: () => void;
 }
 
 // The page never stays blank (#36): an unreachable tailnet's page waits and loads again every few
@@ -288,10 +296,14 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   readonly historyCleared: () => void;
   // A tab that a page opened went to the system's browser before it showed any page.
   readonly leftForBrowser?: () => void;
+  readonly stallAfter: Duration.Duration;
 }) {
   const { remote } = options;
   const contents = remote.webContents;
-  const log = Effect.runForkWith(yield* Effect.context<never>());
+  const watchScope = yield* Scope.Scope;
+  const watchContext = yield* Effect.context<never>();
+  const log = Effect.runForkWith(watchContext);
+  const nowMs = () => Effect.runSyncWith(watchContext)(Clock.currentTimeMillis);
   // A tailnet's address that waits to become reachable.
   let pending: string | undefined;
   // The address Retry loads, while the app's page shows instead of the page.
@@ -299,6 +311,9 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // The address of the app's page in the page's place, while it shows or loads.
   let covered: string | undefined;
   let lastShown: string | undefined;
+  let lastShownOutcome: PageOutcome | undefined;
+  let slowCovered = false;
+  let stoppingToReload = false;
   // When an in-window sign-in shows a cover over GitHub's loaded sign-in page, Retry uncovers
   // that intact page directly instead of reloading it.
   let uncoverOnRetry = false;
@@ -312,13 +327,40 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // Clear a stale 403 /oauth2/callback history entry once the next non-sign-in page loads, so
   // Back never returns to the expired callback URL.
   let clearCallbackHistory = false;
+  interface PendingNavigation {
+    readonly id: number;
+    address: string;
+    host: string;
+    readonly startedAtMs: number;
+    readonly timer: Fiber.Fiber<void>;
+  }
+  let navigationSeq = 0;
+  let activeNavigation: PendingNavigation | undefined;
+  const stallWaiters = new Set<() => void>();
+  const notifyStallWaiters = () => {
+    for (const resolve of stallWaiters) resolve();
+    stallWaiters.clear();
+  };
+  yield* Scope.addFinalizer(
+    watchScope,
+    Effect.sync(() => {
+      if (activeNavigation !== undefined) {
+        const timer = activeNavigation.timer;
+        activeNavigation = undefined;
+        log(Fiber.interrupt(timer));
+      }
+      notifyStallWaiters();
+    }),
+  );
 
   const uncover = () => {
+    slowCovered = false;
     uncoverOnRetry = false;
     covered = undefined;
     options.coverChanged(undefined);
   };
   const showCover = (address: string) => {
+    slowCovered = false;
     covered = address;
     options.coverChanged(address);
   };
@@ -330,12 +372,57 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
         lastShown !== undefined) ||
       (problem.kind === "sign-in-external" && problem.canReturn && lastShown !== undefined);
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
+    slowCovered = problem.kind === "slow";
     options.outcome(outcome);
+  };
+  const restoreSlowCover = () => {
+    if (!slowCovered || lastShownOutcome === undefined) return;
+    const outcome = lastShownOutcome;
+    retryAddress = undefined;
+    uncover();
+    options.outcome(outcome);
+  };
+  const finishNavigation = (outcome: string) => {
+    if (activeNavigation === undefined) return;
+    const finished = activeNavigation;
+    activeNavigation = undefined;
+    log(Fiber.interrupt(finished.timer));
+    const waitedMs = Math.max(0, nowMs() - finished.startedAtMs);
+    log(Effect.logInfo("navigation ended", { host: finished.host, outcome, waitedMs }));
+  };
+  const startNavigation = (address: string) => {
+    const host = hostOf(address);
+    if (host === "") return;
+    if (activeNavigation !== undefined) finishNavigation("superseded");
+    const id = ++navigationSeq;
+    const startedAtMs = nowMs();
+    log(Effect.logInfo("navigation started", { host }));
+    const timer = log(
+      Effect.sleep(options.stallAfter).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (activeNavigation?.id !== id || contents.isDestroyed()) return;
+            const waitedMs = Math.max(0, nowMs() - startedAtMs);
+            log(Effect.logWarning("navigation stalled", { host: activeNavigation.host, waitedMs }));
+            if (pending === undefined) {
+              showProblem(
+                { kind: "slow", host: activeNavigation.host },
+                { outcome: "slow" },
+                activeNavigation.address,
+              );
+            }
+            notifyStallWaiters();
+          }),
+        ),
+      ),
+    );
+    activeNavigation = { id, address, host, startedAtMs, timer };
   };
   // A refused navigation ends without any failure: a page that shows stays as it is, except when
   // an in-window sign-in left for Google/Apple or another foreign domain, or in place of nothing /
   // the app's cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
+    finishNavigation("refused");
     if (refused.signInRefusal !== undefined) {
       const host = hostOf(refused.address);
       const problem: PageProblem =
@@ -371,17 +458,27 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   contents.on("did-start-navigation", (event) => {
     if (!event.isMainFrame || event.isSameDocument) return;
     if (isSignInTarget(event.url)) signInTarget = event.url;
+    startNavigation(event.url);
+  });
+  contents.on("did-redirect-navigation", (event) => {
+    if (!event.isMainFrame || event.isSameDocument || activeNavigation === undefined) return;
+    const nextHost = hostOf(event.url);
+    if (nextHost === "") return;
+    activeNavigation.address = event.url;
+    activeNavigation.host = nextHost;
   });
   contents.on("did-navigate", (_event, address, responseCode) => {
     const host = hostOf(address);
     // The tailnet helper's proxy answered instead of the page: never an Environment's own page.
     if (responseCode === 407) {
+      finishNavigation("proxy-refused");
       log(Effect.logWarning("page refused by the proxy", { host }));
       showProblem({ kind: "proxy", host }, { outcome: "proxy-refused" }, address);
       return;
     }
     if (responseCode <= 0) return;
     if (responseCode === 403 && isOAuthCallback(address)) {
+      finishNavigation("sign-in-callback-refused");
       const retryTarget = signInTarget ?? `https://${host}/`;
       signInExplained = false;
       signInTarget = undefined;
@@ -394,6 +491,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       );
       return;
     }
+    finishNavigation("shown");
     const signingIn = isSigningIn(contents);
     if (!signingIn) {
       signInExplained = false;
@@ -405,6 +503,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       }
     }
     lastShown = address;
+    lastShownOutcome = { outcome: "shown", responseCode };
     pending = undefined;
     retryAddress = undefined;
     log(Effect.logInfo("page shown", { host, responseCode }));
@@ -425,11 +524,22 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   contents.on("did-fail-load", (_event, code, description, address, isMainFrame) => {
     if (!isMainFrame) return;
     // An abort follows a newer navigation, a page's stop or a download, or the proxy's 407 above.
-    if (code === -3) return;
+    if (code === -3) {
+      if (
+        activeNavigation !== undefined &&
+        activeNavigation.address === address &&
+        !contents.isLoadingMainFrame()
+      ) {
+        finishNavigation("aborted");
+        if (!stoppingToReload) restoreSlowCover();
+      }
+      return;
+    }
     signInExplained = false;
     signInTarget = undefined;
     const host = hostOf(address);
     if (UNREACHABLE.has(code) && options.servedByTailnet(address)) {
+      finishNavigation("waiting");
       log(Effect.logWarning("page waits for its tailnet", { host, code }));
       pending = address;
       retryAddress = address;
@@ -442,14 +552,23 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       options.outcome({ outcome: "waiting", code });
       return;
     }
+    finishNavigation("failed");
     log(Effect.logWarning("page failed", { host, code, description }));
     // Only a page of the Organization's network fails for want of it; any other failure, the
     // public Dashboard's for one, keeps its own reason (review of #84).
     const kind = options.networkMissing() && isOrganizationHost(host) ? "network" : "failed";
     showProblem({ kind, code, host }, { outcome: "failed", code }, address);
   });
+  contents.on("did-stop-loading", () => {
+    if (activeNavigation !== undefined && !contents.isLoadingMainFrame()) {
+      finishNavigation("stopped");
+      if (!stoppingToReload) restoreSlowCover();
+    }
+  });
   contents.on("render-process-gone", (_event, details) => {
     if (details.reason === "clean-exit") return;
+    finishNavigation("crashed");
+    lastShownOutcome = undefined;
     signInExplained = false;
     signInTarget = undefined;
     clearCallbackHistory = false;
@@ -478,6 +597,25 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     Effect.forever,
     Effect.forkScoped,
   );
+  const loadUntilSettledOrStalled = (address: string): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        stallWaiters.delete(done);
+        resolve();
+      };
+      // Stop any still-pending load first: Chromium coalesces loadURL to the same pending URL
+      // instead of opening a fresh request.
+      if (contents.isLoadingMainFrame()) {
+        stoppingToReload = true;
+        try {
+          contents.stop();
+        } finally {
+          stoppingToReload = false;
+        }
+      }
+      stallWaiters.add(done);
+      void contents.loadURL(address).then(done, done);
+    });
   const retry = async () => {
     if (contents.isDestroyed()) return;
     if (uncoverOnRetry && lastShown !== undefined) {
@@ -485,7 +623,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       return;
     }
     const address = retryAddress ?? (contents.getURL() || options.startAddress);
-    await contents.loadURL(address).catch(() => undefined);
+    await loadUntilSettledOrStalled(address);
   };
   return {
     retry,
@@ -498,7 +636,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       uncoverOnRetry = false;
       signInExplained = false;
       signInTarget = undefined;
-      await contents.loadURL(options.firstAddress).catch(() => undefined);
+      await loadUntilSettledOrStalled(options.firstAddress);
     },
     reload: () => {
       if (contents.isDestroyed()) return;
@@ -508,6 +646,10 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     waitsForNetwork: (address) => {
       if (covered !== undefined || lastShown !== undefined) return;
       showCover(`${LOCAL_ENTRY}${waitingQuery(options.servingTailnet(address))}#waiting`);
+    },
+    downloadStarted: () => {
+      finishNavigation("download");
+      restoreSlowCover();
     },
   } satisfies PageWatch;
 });
@@ -878,6 +1020,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             publish();
           },
           ...(fromPage ? { leftForBrowser: () => closeTab(id) } : {}),
+          stallAfter: options.navigationStallAfter ?? STALLED_NAVIGATION_AFTER,
         }),
       ),
     );
@@ -979,6 +1122,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       contents: Electron.WebContents,
     ) => {
       const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
+      tab?.watch?.downloadStarted();
       const closes = closesTab(tab);
       const host = hostOf(item.getURL());
       const id = nextDownload++;

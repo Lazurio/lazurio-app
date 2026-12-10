@@ -205,6 +205,11 @@ const wordsOf = (
         lead: withHost(page.reasons[reasonOf(problem.code)], problem.host),
         code: page.code.replace("{code}", String(problem.code)),
       };
+    case "slow":
+      return {
+        title: page.slowTitles[pageKindOf(problem.host)],
+        lead: withHost(page.slowLead, problem.host),
+      };
     case "proxy":
       return {
         title: page.failedTitles[pageKindOf(problem.host)],

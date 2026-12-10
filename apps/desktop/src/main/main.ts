@@ -122,6 +122,7 @@ const testHooks = Effect.gen(function* () {
       deviceHelper: Option.none<Helpers.HelperBinary>(),
       authIssuer: Option.none<string>(),
       revocationWithin: Option.none<number>(),
+      navigationStallAfter: Option.none<number>(),
       openBrowser: openInSystemBrowser,
       helperStarted: (_name: string, _pid: number) => {},
       fixtures: false,
@@ -186,6 +187,8 @@ const testHooks = Effect.gen(function* () {
   const revocationWithin = yield* Config.option(
     Config.Number("LAZURIO_APP_E2E_REVOCATION_WITHIN_MS"),
   );
+  // A test that stalls a remote server uses a shorter wait before the slow-navigation cover shows.
+  const navigationStallAfter = yield* Config.option(Config.Number("LAZURIO_APP_E2E_STALL_MS"));
   const observer: Hardening.NavigationObserver = {
     openExternally: (url) => {
       process.stdout.write(`lazurio-app-e2e system-browser ${url}\n`);
@@ -293,6 +296,7 @@ const testHooks = Effect.gen(function* () {
     deviceHelper,
     authIssuer,
     revocationWithin,
+    navigationStallAfter,
     openBrowser,
     helperStarted,
     nativeChatEnvironments,
@@ -1796,6 +1800,10 @@ const program = Effect.gen(function* () {
         ? {}
         : { downloadPath: (name: string) => path.join(downloadsFolder, name) }),
       ...(hooks.revealFile === undefined ? {} : { revealFile: hooks.revealFile }),
+      ...Option.match(hooks.navigationStallAfter, {
+        onNone: () => ({}),
+        onSome: (millis) => ({ navigationStallAfter: Duration.millis(millis) }),
+      }),
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {

@@ -22,6 +22,7 @@ describe("pageProblem", () => {
         tailnet: "example-org",
       },
       { kind: "failed", code: -324, host: "launchpad.ada.example-org.lazurio.io" },
+      { kind: "slow", host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "network", code: -105, host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "proxy", host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "refused", host: "evil.example" },
