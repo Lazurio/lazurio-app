@@ -939,6 +939,15 @@ describe("Lazurio App GEN4's tabs", () => {
       }, BROKEN);
       await failed;
       await stripHas(5);
+      // Wait for the failed tab's cover (#waiting) to finish loading and swap in before sending
+      // keys, so press() cannot land mid-swap inside showFront() on macOS.
+      const coverVisible = () =>
+        app.evaluate(({ BaseWindow }) =>
+          (BaseWindow.getAllWindows()[0]?.contentView.children ?? [])
+            .filter((child): child is Electron.WebContentsView => "webContents" in child)
+            .some((view) => view.getVisible() && view.webContents.getURL().endsWith("#waiting")),
+        );
+      await expect.poll(coverVisible, { timeout: 10_000 }).toBe(true);
       assert.strictEqual(await outcome(), "failed");
       await press("1", [command]);
       assert.strictEqual(await outcome(), "shown");
