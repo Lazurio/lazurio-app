@@ -2426,6 +2426,7 @@ describe("NativeChatSession", () => {
           let searchAuthRefuse = false;
           let titlesAuthRefuse = false;
           let countAuthRefuse = false;
+          let serverIgnoresActiveTitles = false;
           let heldSearchDeferred: Deferred.Deferred<() => void> | undefined;
           let heldTitlesDeferred: Deferred.Deferred<() => void> | undefined;
           harness.state.onWsSend = (raw, reply) => {
@@ -2563,7 +2564,7 @@ describe("NativeChatSession", () => {
                       _tag: "Success",
                       value: {
                         matches: [],
-                        ...(includeActiveTitles
+                        ...(includeActiveTitles && !serverIgnoresActiveTitles
                           ? {
                               threads: [
                                 {
@@ -2909,6 +2910,18 @@ describe("NativeChatSession", () => {
             rpcRequests.filter((req) => req.tag === "orchestration.getThreadTitles").length,
             titlesBeforeActiveTitleSearch,
           );
+          // 8b. Older server on a truncated snapshot ignores `includeActiveTitles`: title-only
+          //     search returns empty cleanly (no error, banner stays intact), and the omitted
+          //     active thread is still found via message text hit + getThreadTitles/Family.
+          serverIgnoresActiveTitles = true;
+          yield* threadsManager.searchThreads(TARGET.environmentId, "Active title only");
+          const olderServerTitleSnap = yield* threadsManager.snapshot(TARGET.environmentId);
+          assert.strictEqual(olderServerTitleSnap.state.phase, "connected");
+          if (olderServerTitleSnap.state.phase === "connected") {
+            assert.isTrue(olderServerTitleSnap.state.threadsSnapshotTruncated);
+            assert.isUndefined(olderServerTitleSnap.state.search?.failed);
+            assert.deepStrictEqual(olderServerTitleSnap.state.search?.results, []);
+          }
           yield* threadsManager.searchThreads(TARGET.environmentId, "Release");
           const truncatedChanges = yield* threadsManager.changes(TARGET.environmentId);
           const enrichedRelease = yield* truncatedChanges.pipe(
@@ -2927,6 +2940,7 @@ describe("NativeChatSession", () => {
           const truncatedSearchSnap = yield* threadsManager.snapshot(TARGET.environmentId);
           assert.strictEqual(truncatedSearchSnap.state.phase, "connected");
           if (truncatedSearchSnap.state.phase === "connected") {
+            assert.isTrue(truncatedSearchSnap.state.threadsSnapshotTruncated);
             assert.deepStrictEqual(truncatedSearchSnap.state.search?.results, [
               {
                 threadId: "thread-old-release",
@@ -2942,6 +2956,7 @@ describe("NativeChatSession", () => {
             ]);
             assert.notInclude(JSON.stringify(truncatedSearchSnap.state), "SECRET MESSAGE SNIPPET");
           }
+          serverIgnoresActiveTitles = false;
           yield* threadsManager.subscribeThread(TARGET.environmentId, "thread-active-release");
           yield* threadsManager.searchThreads(TARGET.environmentId, "");
           const afterSubscribeActive = yield* threadsManager.snapshot(TARGET.environmentId);
