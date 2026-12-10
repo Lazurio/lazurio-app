@@ -51,6 +51,8 @@ fn windows_resource() -> std::io::Result<()> {
         .set_version_info(winresource::VersionInfo::FILEVERSION, packed)
         .set_version_info(winresource::VersionInfo::PRODUCTVERSION, packed);
     if let Ok(icon) = std::env::var("LAZURIO_APP_ICON") {
+        // A changed icon file rebuilds too, not only a changed path.
+        println!("cargo:rerun-if-changed={icon}");
         resource.set_icon(&icon);
     }
     resource.compile()
