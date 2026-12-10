@@ -176,6 +176,7 @@ interface PageText {
   readonly crashedTitles: Readonly<Record<PageKind, string>>;
   // A load failed while the Organization's network is not set up (#81).
   readonly networkTitle: string;
+  readonly networkLead: string;
   readonly crashedLead: string;
   readonly persists: string;
 }
@@ -413,7 +414,7 @@ export interface DeviceText {
   readonly lostConfirmedDetail: string;
   readonly noEnvironments: string;
   readonly add: string;
-  // Behind "?" when the main window shows no Environment to add.
+  // Shown directly under noEnvironments when the main window shows no Environment to add.
   readonly addHint: string;
   // One short state per switch (deviceLabel.rowState).
   readonly states: {
@@ -731,6 +732,7 @@ const cs: Text = {
       page: "Stránka přestala fungovat",
     },
     networkTitle: "Síť vaší Organizace zatím není nastavená",
+    networkLead: `Přihlaste se účtem Lazurio, se kterým vás Admin přidal do Organizace. ${APP_NAME} pak síť načte a sama se spustí znovu. Když k účtu žádná síť nepatří, požádejte Admina své Organizace, aby vás přidal, a ${APP_NAME} spusťte znovu.`,
     crashedLead: "Načtěte stránku znovu.",
     persists: "Když se to opakuje, otevřete stav aplikace, zkopírujte ho a pošlete podpoře.",
   },
@@ -784,7 +786,7 @@ const cs: Text = {
     noEnvironments: "Zatím žádné Prostředí",
     add: "Přidat toto Prostředí",
     addHint:
-      "Otevřete v hlavním okně Lazurio svého Prostředí. Tady se pak objeví tlačítko Přidat toto Prostředí.",
+      "Otevřete své Prostředí v hlavním okně a tady se objeví tlačítko Přidat toto Prostředí.",
     states: {
       off: "Vypnuto",
       signingIn: "Přihlaste se v prohlížeči",
@@ -1299,6 +1301,7 @@ const en: Text = {
       page: "The page stopped working",
     },
     networkTitle: "Your Organization's network is not set up yet",
+    networkLead: `Sign in with the Lazurio account your Admin added to the Organization. ${APP_NAME} then reads the network and starts again by itself. If no network belongs to the account, ask your Organization's Admin to add you, then start ${APP_NAME} again.`,
     crashedLead: "Please load it again.",
     persists: "If it keeps happening, open the app's status, copy it and send it to support.",
   },
@@ -1351,8 +1354,7 @@ const en: Text = {
     lostConfirmedDetail: `The connection to Agent Desktop was lost. Before that it confirmed that every agent's work had ended. Updates do not install until you quit ${APP_NAME} and start it again.`,
     noEnvironments: "No Environment yet",
     add: "Add this Environment",
-    addHint:
-      "Open your Environment's Lazurio in the main window. The button Add this Environment then shows here.",
+    addHint: "Open your Environment in the main window, and Add this Environment will appear here.",
     states: {
       off: "Off",
       signingIn: "Sign in in your browser",
