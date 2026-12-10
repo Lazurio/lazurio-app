@@ -180,6 +180,11 @@ export const stateKey = Effect.fn("NodeKeys.stateKey")(function* (options: State
     if (key.length !== STATE_KEY_SIZE) {
       return yield* failure("key-unreadable", "its sealed key has the wrong size");
     }
+    // A start that stopped after the link, or whose removal failed, left an entry maybe never
+    // synced: no node uses the key before its folder is synced, at every start.
+    yield* syncFolder(options.path).pipe(
+      Effect.mapError(() => failure("key-inaccessible", "its key file's folder cannot be synced")),
+    );
     return key;
   }
 

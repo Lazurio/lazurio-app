@@ -9,7 +9,7 @@ import * as References from "effect/References";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { STATE_KEY_SIZE, stateKey, type Keystore } from "./NodeKeys.ts";
+import { STATE_KEY_SIZE, stateKey, type Keystore, type NodeKeyError } from "./NodeKeys.ts";
 
 // A keystore that seals by a marked prefix, so a test sees what reaches the disk.
 const PREFIX = new TextEncoder().encode("sealed:");
@@ -395,6 +395,35 @@ describe("stateKey", () => {
           assert.strictEqual((yield* stateKey(options)).length, STATE_KEY_SIZE);
         }),
       ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect.each([
+    { case: "its removal failed after a failed sync", stopAfterLink: false },
+    { case: "the start stopped after the link, before the sync", stopAfterLink: true },
+  ])("uses a key left unsynced only once its folder syncs, when $case", ({ stopAfterLink }) =>
+    inTempDirectory((directory) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = (yield* Path.Path).join(directory, "example.key");
+        const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+        const firstStart = stopAfterLink
+          ? folderSync(directory, "never opened")
+          : (start: Effect.Effect<Uint8Array, NodeKeyError, FileSystem.FileSystem | Path.Path>) =>
+              start.pipe(
+                folderSync(directory, { code: "EIO" }),
+                changedFileSystem(() => ({ remove: () => Effect.die("cannot remove") })),
+              );
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(firstStart(stateKey(options)))));
+        assert.isTrue(yield* fileSystem.exists(path));
+        const unsynced = yield* Effect.flip(
+          stateKey(options).pipe(folderSync(directory, { code: "EIO" })),
+        );
+        assert.strictEqual(unsynced.reason, "key-inaccessible");
+        const left = yield* stateKey(options);
+        assert.strictEqual(left.length, STATE_KEY_SIZE);
+        assert.deepStrictEqual([...(yield* stateKey(options))], [...left]);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("keeps the key where the file system cannot sync a folder at all, and says so", () =>
