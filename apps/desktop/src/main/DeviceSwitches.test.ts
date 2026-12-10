@@ -632,6 +632,10 @@ describe("DeviceSwitches", () => {
       assert.lengthOf(back, 2);
       assert.include(back[0], '"failedAttempts":2');
       assert.include(back[1], '"failedAttempts":3');
+      // Each since its own first failure: at the start, and a minute later plus the second the
+      // helper asked to wait before its new hand-over.
+      assert.include(back[0], '"since":"1970-01-01T00:00:00.000Z"');
+      assert.include(back[1], '"since":"1970-01-01T00:01:01.000Z"');
     }),
   );
 
