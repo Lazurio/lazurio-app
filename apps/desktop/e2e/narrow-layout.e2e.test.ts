@@ -254,4 +254,120 @@ describe("Lazurio App GEN4 in a narrow window", () => {
     assert.isTrue(closed.remoteVisible);
     assert.strictEqual(closed.remoteBounds.width, 390);
   });
+
+  it("sweeps 390 to 800 px in 10 px steps in both CS and EN with ? inside the strip", async () => {
+    const widths: Array<number> = [559];
+    for (let width = 390; width <= 800; width += 10) widths.push(width);
+    const pageAddress = pageServer.address();
+    const authAddress = authServer.address();
+    if (
+      pageAddress === null ||
+      typeof pageAddress === "string" ||
+      authAddress === null ||
+      typeof authAddress === "string"
+    ) {
+      throw new Error("missing server address");
+    }
+    const pageUrl = `http://127.0.0.1:${pageAddress.port}/`;
+    const authIssuer = `http://127.0.0.1:${authAddress.port}/realms/workspace`;
+    for (const locale of [
+      {
+        lang: "cs",
+        envLang: "cs_CZ.UTF-8",
+        shortCopy: "Kopírovat",
+        wideState: "Přihlášení v prohlížeči",
+      },
+      {
+        lang: "en",
+        envLang: "en_US.UTF-8",
+        shortCopy: "Copy",
+        wideState: "Signing in in your browser",
+      },
+    ] as const) {
+      const localeUserData = temporaryUserData();
+      const env = { ...process.env };
+      delete env["ELECTRON_RUN_AS_NODE"];
+      const localeApp = await _electron.launch({
+        args: [NodePath.resolve(import.meta.dirname, ".."), `--lang=${locale.lang}`],
+        chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
+        env: {
+          ...env,
+          LANG: locale.envLang,
+          LC_ALL: locale.envLang,
+          LAZURIO_APP_E2E: "true",
+          LAZURIO_APP_E2E_USER_DATA: localeUserData,
+          LAZURIO_APP_E2E_REMOTE_URL: pageUrl,
+          LAZURIO_APP_E2E_NETWORK_MISSING: "true",
+          LAZURIO_APP_E2E_AUTH_ISSUER: authIssuer,
+        },
+      });
+      try {
+        await localeApp.firstWindow();
+        const localeStrip = await localPage(localeApp, "view=tabs");
+        await localeStrip.locator('[data-action="networks-sign-in"]').click();
+        await localeStrip
+          .locator('[data-strip-label="network"] [data-action="networks-copy-sign-in"]')
+          .waitFor({ state: "visible" });
+        for (const width of widths) {
+          await localeApp.evaluate(({ BaseWindow }, nextWidth) => {
+            BaseWindow.getAllWindows()[0]?.setContentSize(nextWidth, 760);
+          }, width);
+          await localeStrip.waitForFunction(
+            (want) => document.documentElement.clientWidth === want,
+            width,
+          );
+          const measured = await localeStrip.evaluate(() => {
+            const doc = document.documentElement;
+            const tab = document.querySelector<HTMLElement>("[data-tab]");
+            const help = document.querySelector<HTMLElement>('[data-action="status-bubble"]');
+            const stateText = document.querySelector<HTMLElement>(".tabs__state-text");
+            const copy = document.querySelector<HTMLElement>(
+              '[data-strip-label="network"] [data-action="networks-copy-sign-in"]',
+            );
+            return {
+              clientWidth: doc.clientWidth,
+              scrollWidth: doc.scrollWidth,
+              clientHeight: doc.clientHeight,
+              scrollHeight: doc.scrollHeight,
+              tabWidth: tab?.getBoundingClientRect().width ?? 0,
+              helpRect: help?.getBoundingClientRect().toJSON() as
+                | { x: number; width: number; height: number }
+                | undefined,
+              stateLabel: stateText?.getAttribute("aria-label") ?? "",
+              copyText: copy?.innerText.trim() ?? "",
+            };
+          });
+          assert.isAtMost(
+            measured.scrollWidth,
+            measured.clientWidth,
+            `${locale.lang} ${width} scrollWidth`,
+          );
+          assert.isAtMost(
+            measured.scrollHeight,
+            measured.clientHeight,
+            `${locale.lang} ${width} scrollHeight`,
+          );
+          assert.isAtLeast(measured.tabWidth, 96, `${locale.lang} ${width} tabWidth`);
+          assert.isAtLeast(measured.helpRect?.x ?? -1, 0, `${locale.lang} ${width} help x`);
+          assert.isAtMost(
+            (measured.helpRect?.x ?? 999) + (measured.helpRect?.width ?? 0),
+            width,
+            `${locale.lang} ${width} help right edge`,
+          );
+          assert.isAbove(measured.helpRect?.height ?? 0, 0, `${locale.lang} ${width} help height`);
+          assert.strictEqual(
+            measured.stateLabel,
+            locale.wideState,
+            `${locale.lang} ${width} aria-label`,
+          );
+          if (width < 560) {
+            assert.strictEqual(measured.copyText, locale.shortCopy, `${locale.lang} ${width} copy`);
+          }
+        }
+      } finally {
+        await localeApp.close();
+        removeUserData(localeUserData);
+      }
+    }
+  });
 });

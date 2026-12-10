@@ -319,7 +319,12 @@ export function StripLabel({
             {...(stopFailed ? { role: "alert" } : {})}
           >
             <span className="tabs__state-dot" aria-hidden="true" />
-            <span className="tabs__state-text">{stopFailed ? words.stopFailed : words.agent}</span>
+            <span
+              className="tabs__state-text"
+              aria-label={stopFailed ? words.stopFailed : words.agent}
+            >
+              {stopFailed ? words.stopFailed : words.agent}
+            </span>
           </span>
           <button
             type="button"
@@ -351,7 +356,12 @@ export function StripLabel({
         >
           <span className="tabs__state">
             <span className="tabs__state-dot" aria-hidden="true" />
-            <span className="tabs__state-text">
+            <span
+              className="tabs__state-text"
+              aria-label={
+                network.signingIn ? words.signingIn : networkState(step, network.failed, text)
+              }
+            >
               {network.signingIn ? words.signingIn : networkState(step, network.failed, text)}
             </span>
           </span>
@@ -399,7 +409,10 @@ export function StripLabel({
             className="tabs__state"
           >
             <span className="tabs__state-dot" aria-hidden="true" />
-            <span className="tabs__state-text">
+            <span
+              className="tabs__state-text"
+              aria-label={words.version.replace("{version}", update.version)}
+            >
               {words.version.replace("{version}", update.version)}
             </span>
           </SaysFailure>
