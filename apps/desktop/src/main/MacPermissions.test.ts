@@ -182,6 +182,28 @@ describe("MacPermissions", () => {
     }),
   );
 
+  it.effect("saves the answer before it tells the window, so a quit right after it keeps it", () =>
+    Effect.gen(function* () {
+      const mac = fakeMac({ accessibility: false, screen: false });
+      const order: Array<string> = [];
+      const permissions = yield* MacPermissions.make({
+        platform: "darwin",
+        system: mac.system,
+        store: {
+          read: Effect.succeed({}),
+          write: (record) =>
+            Effect.sync(() => {
+              order.push(`saved ${record.answer ?? ""}`);
+            }),
+        },
+        offer: true,
+      });
+      permissions.subscribe(() => order.push("window told"));
+      yield* permissions.answer("done");
+      assert.deepStrictEqual(order, ["saved finished", "window told"]);
+    }),
+  );
+
   it.effect("lists the app for Accessibility with no question and opens its pane", () =>
     Effect.gen(function* () {
       const mac = fakeMac({ accessibility: false, screen: false });

@@ -167,11 +167,12 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
     allowed = now;
     changed();
   });
+  // Saved before the window hears of it: an answer the window shows as done is on disk, also when
+  // the person quits right after it.
   const keep = (next: GuideRecord) =>
     Effect.suspend(() => {
       record = next;
-      changed();
-      return store.write(next);
+      return store.write(next).pipe(Effect.ensuring(Effect.sync(changed)));
     });
   const current = (): DevicePermissions | undefined =>
     shown()
