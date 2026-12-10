@@ -9,7 +9,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, afterEach, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
@@ -333,6 +333,9 @@ const waitForCoverPage = async (problem: string): Promise<Page> => {
 // test's server saw (no query) and the app's last lines, which carry no token, so a failure in CI
 // says which wait did not end.
 let step = "";
+beforeEach(() => {
+  step = "not named";
+});
 afterEach(async (context) => {
   if (context.task.result?.state !== "fail") return;
   const views = await readViews().then(
