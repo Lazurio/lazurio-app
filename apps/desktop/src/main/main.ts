@@ -656,6 +656,11 @@ const program = Effect.gen(function* () {
       Electron.app.exit(1);
       return;
     }
+    if (session.kind === "unknown") {
+      yield* Effect.logInfo("windows session check skipped; continuing", {
+        reason: session.reason,
+      });
+    }
   }
   // From here a quit waits for the program's own (Lifecycle.startQuitStep): it is held until the
   // program's before-quit is registered and asked again then. Both listeners end with the scope, so

@@ -1,6 +1,7 @@
 # Verifies that the packaged Lazurio App on Windows refuses to run in non-interactive Session 0
 # (for example an S4U scheduled task "run whether the user is logged on or not"): it logs an
 # actionable message to logs\main.log and exits with code 1 instead of running invisibly or hanging.
+# Intended for an isolated Windows CI runner where no other Lazurio App instance is running.
 #
 #   windows-session0.ps1 -App "apps/desktop/release/win-unpacked/Lazurio App.exe"
 param(
@@ -99,10 +100,16 @@ try {
     throw "Expected log file at $logPath"
   }
 
-  $pidLines = (Get-Content -Path $logPath) | Where-Object { $_ -like "[$appPid] *" }
+  $prefix = "[$appPid] "
+  $allLines = @(Get-Content -Path $logPath)
+  $pidLines = @($allLines | Where-Object { $_.StartsWith($prefix) })
   $joined = $pidLines -join "`n"
   Write-Host "--- main.log lines for PID $appPid ---"
   Write-Host $joined
+  if ($pidLines.Count -eq 0) {
+    Write-Host "--- main.log tail ---"
+    Write-Host (($allLines | Select-Object -Last 20) -join "`n")
+  }
   if ($joined -notmatch 'requires a signed-in interactive user session') {
     throw "main.log for PID $appPid did not state the interactive session requirement"
   }
