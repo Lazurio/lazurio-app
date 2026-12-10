@@ -8,7 +8,7 @@ import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its fixture on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { localPage } from "./local-page.ts";
@@ -59,6 +59,20 @@ describe("Lazurio App GEN4 while an agent holds the computer", () => {
   });
 
   const file = () => NodePath.join(userData, "agent");
+  // The tray icon's pixel where the dot's centre is, at 100 %, in BGRA; none on a Mac, which has
+  // no tray.
+  const trayDot = () =>
+    app.evaluate(() => {
+      const image = Reflect.get(globalThis, "lazurioAppE2eTrayIcon") as
+        | Electron.NativeImage
+        | undefined;
+      if (image === undefined) return null;
+      const width = image.getSize().width;
+      const centre = Math.floor(width * 0.78);
+      const at = (centre * width + centre) * 4;
+      return Array.from(image.toBitmap({ scaleFactor: 1 }).subarray(at, at + 4));
+    });
+  const ORANGE = [0x08, 0x47, 0xb5, 0xff];
   const takeTheComputer = () => {
     NodeFS.writeFileSync(`${file()}.new`, "https://launchpad.bob.e2e.lazurio.io|Bob");
     NodeFS.renameSync(`${file()}.new`, file());
@@ -77,13 +91,18 @@ describe("Lazurio App GEN4 while an agent holds the computer", () => {
         shown = now;
       }).observe(document.body, { childList: true, subtree: true });
     });
+    const hasTray = !(await strip.evaluate(() => navigator.platform)).startsWith("Mac");
+    if (hasTray) assert.notDeepEqual(await trayDot(), ORANGE, "no dot before an agent works");
     takeTheComputer();
     const label = strip.locator('[data-strip-label="agent"]');
     await label.waitFor();
+    // The tray's icon gets the dot with the label, and loses it with the label.
+    if (hasTray) await expect.poll(trayDot).toEqual(ORANGE);
     // The hold ends after the steps, so the label goes once, and only then.
     NodeFS.rmSync(file());
     await label.waitFor({ state: "detached" });
     assert.strictEqual(await strip.evaluate(() => Reflect.get(window, "labelGone")), 1);
+    if (hasTray) await expect.poll(trayDot).not.toEqual(ORANGE);
   });
 
   it("takes the label away at once after Stop", async () => {
