@@ -16,14 +16,16 @@ let server: NodeHttp.Server;
 let userData: string;
 let app: ElectronApplication;
 let origin = "";
-// Answers the test holds back, so the navigations to them stall.
+// Answers the test holds back, so the navigations to them stall, and a wait for the next one.
 const held: Array<NodeHttp.ServerResponse> = [];
+let heldArrived = () => {};
 
 beforeAll(async () => {
   server = NodeHttp.createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     if (path.startsWith("/held")) {
       held.push(response);
+      heldArrived();
       return;
     }
     response.writeHead(200, { "content-type": "text/html" });
@@ -56,6 +58,18 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
 
+// The oldest held answer, once its request has reached the server: on a busy computer the window
+// can show its slow cover before that.
+const nextHeld = async (): Promise<NodeHttp.ServerResponse> => {
+  for (;;) {
+    const response = held.shift();
+    if (response !== undefined) return response;
+    await new Promise<void>((resolve) => {
+      heldArrived = resolve;
+    });
+  }
+};
+
 // Navigates the front tab, as a link in its page would.
 const navigate = (address: string) =>
   app.evaluate(({ BaseWindow }, to) => {
@@ -72,7 +86,7 @@ describe("Lazurio App GEN4 when the same cover shows again", () => {
     const first = await coverIs(app, { visible: true, problem: "slow" });
     const slowAddress = first.coverUrl;
     // Its late answer uncovers the page.
-    held.shift()?.end("<!doctype html><title>first</title><p>first</p>");
+    (await nextHeld()).end("<!doctype html><title>first</title><p>first</p>");
     await coverIs(app, { visible: false });
     // The second navigation to the same host stalls too: the window shows the same cover again
     // without loading it, and the wait still ends.
