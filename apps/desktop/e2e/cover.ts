@@ -9,9 +9,9 @@ export interface CoverState {
 }
 
 // Resolves with the views once the cover is shown or hidden as wanted, and, when a problem is
-// named, says that problem. The window shows the cover only once its load has settled, which may
-// be at the cover's did-stop-loading after its did-finish-load, so every event that can change
-// what shows is a reason to look again: none of them is missed between two looks.
+// named, says that problem. What it reads changes only through a view's setVisible or the cover's
+// navigation, so it looks again after each of them, also when the window shows a cover it has
+// already loaded, which takes no load at all. No timer: nothing that changes it goes unseen.
 export const coverIs = (
   app: ElectronApplication,
   wanted: { readonly visible: boolean; readonly problem?: string },
@@ -29,26 +29,35 @@ export const coverIs = (
     const fits = (state: ReturnType<typeof read>) =>
       state.coverVisible === want.visible &&
       (want.problem === undefined || state.coverUrl.includes(`problem=${want.problem}`));
+    // Woken by any change; a look runs after the change's task, as one change may set both views.
+    let wake = () => {};
+    const changed = () => setImmediate(() => wake());
     const events = [
+      [cover.webContents, "did-navigate"],
       [cover.webContents, "did-finish-load"],
       [cover.webContents, "did-stop-loading"],
       [cover.webContents, "did-fail-load"],
-      [remote.webContents, "did-navigate"],
-      [remote.webContents, "did-fail-load"],
-      [remote.webContents, "did-stop-loading"],
     ] as const;
-    let state = read();
-    while (!fits(state)) {
-      await new Promise<void>((resolve) => {
-        // After the event's own listeners and the promises they settle, such as loadURL's.
-        const next = () => {
-          for (const [contents, event] of events)
-            (contents as NodeJS.EventEmitter).off(event, next);
-          setImmediate(resolve);
-        };
-        for (const [contents, event] of events) (contents as NodeJS.EventEmitter).on(event, next);
-      });
-      state = read();
+    for (const [contents, event] of events) (contents as NodeJS.EventEmitter).on(event, changed);
+    // The views' own setVisible, for as long as this waits; each view gets its prototype's back.
+    for (const view of [remote, cover]) {
+      const setVisible = view.setVisible.bind(view);
+      view.setVisible = (visible: boolean) => {
+        setVisible(visible);
+        changed();
+      };
     }
-    return state;
+    try {
+      let state = read();
+      while (!fits(state)) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        state = read();
+      }
+      return state;
+    } finally {
+      for (const [contents, event] of events) (contents as NodeJS.EventEmitter).off(event, changed);
+      for (const view of [remote, cover]) Reflect.deleteProperty(view, "setVisible");
+    }
   }, wanted);
