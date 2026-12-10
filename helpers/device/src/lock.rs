@@ -986,12 +986,15 @@ mod tests {
     }
 
     // A call that ends a passed hold and then cannot take the device lock, as when another
-    // application took it meanwhile, still tells the main process that the hold ended.
+    // application took it meanwhile, still tells the main process that the hold ended: through
+    // `when`, as a channel's tool call takes the lock, and through `with`.
     #[cfg(unix)]
-    #[test]
-    fn a_hold_a_refused_call_ends_is_reported_too() {
+    fn a_refused_call_after_a_passed_hold(
+        name: &str,
+        begin: impl FnOnce(&SharedLock, Instant) -> Result<bool, Busy>,
+    ) {
         let _forks = in_process();
-        let directory = scratch("expired-by-a-call");
+        let directory = scratch(name);
         let path = directory.join("agent.lock");
         let (expired, reports) = std::sync::mpsc::channel();
         let shared = SharedLock::new(
@@ -1009,16 +1012,33 @@ mod tests {
         std::fs::remove_file(&path).expect("the lock file goes");
         std::fs::create_dir(&path).expect("something else is there");
         let later = start + Duration::from_secs(3601);
-        assert_eq!(
-            shared.with(|lock| lock.try_begin("b", "B", later, 2)),
-            Err(Busy::OtherApplication)
-        );
+        assert_eq!(begin(&shared, later), Err(Busy::OtherApplication));
         let (holder, state) = reports
             .recv_timeout(Duration::from_secs(30))
             .expect("the end of A's hold is reported");
         assert_eq!(holder, "a");
         assert!(state.idle, "{state:?}");
         assert!(reports.try_recv().is_err(), "reported once");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hold_a_refused_tool_call_ends_is_reported_too() {
+        a_refused_call_after_a_passed_hold("expired-by-a-tool-call", |shared, later| {
+            shared.when(
+                Duration::ZERO,
+                |_| true,
+                |lock, _| lock.try_begin("b", "B", later, 2),
+            )
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hold_a_refused_call_ends_is_reported_too() {
+        a_refused_call_after_a_passed_hold("expired-by-a-call", |shared, later| {
+            shared.with(|lock| lock.try_begin("b", "B", later, 2))
+        });
     }
 
     // A snapshot taken after a hold ended already tells of it, so it is not told again.
