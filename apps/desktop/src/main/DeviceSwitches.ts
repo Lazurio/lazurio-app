@@ -1,5 +1,6 @@
 import type { ChannelState } from "@lazurio/app-contracts/device/v1";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -40,6 +41,8 @@ import { environmentOriginOf } from "./Navigation.ts";
 // the limit; a hand-over resets it.
 const AUTH_RETRY_FIRST = Duration.seconds(1);
 const AUTH_RETRY_MAX = Duration.seconds(60);
+// How often an outage of Lazurio Auth that goes on is noted in the log, at its next attempt.
+const OUTAGE_NOTED_EVERY = Duration.hours(1);
 // A channel the helper could not start (it reports Off on its own) is started again after this.
 const CHANNEL_RETRY = Duration.seconds(5);
 // The helper confirms a channel's stop within this, or the app ends the helper (fail-safe).
@@ -366,6 +369,28 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
     // the switch off.
     let maySignIn = !resumed;
     let authRetry = AUTH_RETRY_FIRST;
+    // Lazurio Auth out of reach, as in each dark wake of a sleeping Mac: the outage's first failure
+    // is logged, the others only counted, an outage that goes on is noted once an hour, and the
+    // hand-over that ends it says how many attempts failed since when.
+    let outage: { readonly since: number; failed: number; noted: number } | undefined;
+    const unreachable = Effect.fn("DeviceSwitches.unreachable")(function* (
+      message: string,
+      problem: string,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      if (outage === undefined) {
+        outage = { since: now, failed: 1, noted: now };
+        return yield* Effect.logWarning(message, { origin, problem });
+      }
+      outage.failed += 1;
+      if (now - outage.noted < Duration.toMillis(OUTAGE_NOTED_EVERY)) return;
+      outage.noted = now;
+      yield* Effect.logWarning("Lazurio Auth still out of Agent Desktop's reach", {
+        origin,
+        attempts: outage.failed,
+        since: DateTime.formatIso(DateTime.makeUnsafe(outage.since)),
+      });
+    });
     const waitForAuth = Effect.gen(function* () {
       yield* setPhase(entry, { phase: "retrying", cause: "auth-unavailable" });
       yield* Effect.sleep(authRetry);
@@ -380,15 +405,16 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
         const signedIn = yield* Effect.result(signIn);
         if (Result.isFailure(signedIn)) {
           const error = signedIn.failure;
+          // The browser has not opened when the issuer's discovery fails, so it may be asked again.
+          if (error._tag === "AuthUnreachableError" && error.operation === "discovery") {
+            yield* unreachable("Agent Desktop's sign-in did not finish", error.message);
+            yield* waitForAuth;
+            continue;
+          }
           yield* Effect.logWarning("Agent Desktop's sign-in did not finish", {
             origin,
             problem: error.message,
           });
-          // The browser has not opened when the issuer's discovery fails, so it may be asked again.
-          if (error._tag === "AuthUnreachableError" && error.operation === "discovery") {
-            yield* waitForAuth;
-            continue;
-          }
           return yield* turnedOff(origin, entry, { from: "auth", reason: "sign-in-failed" });
         }
         maySignIn = false;
@@ -397,6 +423,11 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
       const handOver = yield* Effect.result(auth.handOver(origin));
       if (Result.isFailure(handOver)) {
         const error = handOver.failure;
+        if (error._tag === "AuthUnreachableError") {
+          yield* unreachable("Agent Desktop got no hand-over", error.message);
+          yield* waitForAuth;
+          continue;
+        }
         yield* Effect.logWarning("Agent Desktop got no hand-over", {
           origin,
           problem: error.message,
@@ -412,10 +443,6 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
           }
           return yield* turnedOff(origin, entry, { from: "auth", reason: "signed-out" });
         }
-        if (error._tag === "AuthUnreachableError") {
-          yield* waitForAuth;
-          continue;
-        }
         const problem = handOverProblem(error);
         if (Option.isNone(problem)) {
           yield* waitForAuth;
@@ -425,6 +452,14 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
       }
       maySignIn = false;
       authRetry = AUTH_RETRY_FIRST;
+      if (outage !== undefined) {
+        yield* Effect.logInfo("Agent Desktop got its hand-over again", {
+          origin,
+          failedAttempts: outage.failed,
+          since: DateTime.formatIso(DateTime.makeUnsafe(outage.since)),
+        });
+        outage = undefined;
+      }
 
       // Outcomes count from before the start, so none that comes quickly is missed.
       yield* Queue.clear(entry.outcomes);
