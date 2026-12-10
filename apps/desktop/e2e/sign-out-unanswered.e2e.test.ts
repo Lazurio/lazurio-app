@@ -9,7 +9,7 @@ import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app and its data on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { localPage } from "./local-page.ts";
@@ -202,38 +202,55 @@ afterAll(async () => {
   await new Promise<void>((resolve) => auth?.close(() => resolve()));
 });
 
+// The step the test is at: a failure, such as a timeout, names it with the app's last lines, which
+// carry no token, so a failure in CI says which wait did not end.
+let step = "";
+afterEach((context) => {
+  if (context.task.result?.state !== "fail") return;
+  const last = output.join("").split("\n").slice(-60).join("\n");
+  process.stderr.write(`sign-out-unanswered stopped at: ${step}\n${last}\n`);
+});
+
 describe("Lazurio App GEN4's sign-out while Lazurio Auth does not answer", () => {
   it("signs out at once, and revokes after a quit once Auth answers", async () => {
+    step = "signing in through the browser";
     await signInThroughBrowser();
+    step = "quitting after the sign-in";
     await app.close();
     // From the next start on, Lazurio Auth answers nothing: the start's own calls wait.
     discoveryGate = Promise.withResolvers<void>();
+    step = "starting again while Auth does not answer";
     await launch();
     assert.isTrue(NodeFS.existsSync(sessionFile()));
     const strip = await localPage(app, "view=tabs");
     const from = output.join("").length;
     void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
     // Before, the sign-out waited here for as long as Auth did not answer.
+    step = "signing out";
     await printed("auth: signed out", from);
     assert.isFalse(NodeFS.existsSync(sessionFile()));
     assert.isTrue(NodeFS.existsSync(revocationsFile()));
     assert.lengthOf(revocations, 0);
     // The sign-out's own attempt finds no answer within its limit: "not revoked", and the token
     // stays sealed for a later attempt.
+    step = "waiting for the sign-out's own revocation to give up";
     await printed("the sign-out was not revoked at Lazurio Auth", from);
     assert.include(output.join("").slice(from), "again later");
     assert.isTrue(NodeFS.existsSync(revocationsFile()));
     // The person quits while the revocation still waits.
+    step = "quitting while the revocation waits";
     await app.close();
     assert.isTrue(NodeFS.existsSync(revocationsFile()));
     assert.lengthOf(revocations, 0);
     // The next start is signed out; Auth still does not answer, then does.
+    step = "starting signed out";
     await launch();
     assert.isFalse(NodeFS.existsSync(sessionFile()));
     assert.notInclude(output.join(""), "auth: signed in");
     assert.lengthOf(revocations, 0);
     discoveryGate.resolve();
     discoveryGate = undefined;
+    step = "waiting for the earlier sign-out's revocation";
     await printed("auth: an earlier sign-out revoked at Lazurio Auth");
     assert.deepStrictEqual(revocations, ["refresh-1"]);
     assert.isFalse(NodeFS.existsSync(revocationsFile()));
