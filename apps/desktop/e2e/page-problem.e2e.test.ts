@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 let server: NodeHttp.Server;
@@ -69,30 +70,9 @@ afterAll(async () => {
 });
 
 // The remote view (second) and the app's page in its place (third), once the window shows the
-// expected one: read again after each load of either view, which is when it changes.
+// expected one.
 const viewsOnceShowing = (expected: "cover" | "page") =>
-  app.evaluate(async ({ BaseWindow }, want) => {
-    const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
-    const remote = views[1] as Electron.WebContentsView | undefined;
-    const cover = views[2] as Electron.WebContentsView | undefined;
-    if (remote === undefined || cover === undefined) throw new Error("no remote or cover view");
-    const read = () => ({
-      remoteVisible: remote.getVisible(),
-      coverVisible: cover.getVisible(),
-      coverUrl: cover.webContents.getURL(),
-    });
-    let state = read();
-    while (state.coverVisible !== (want === "cover")) {
-      await new Promise<void>((resolve) => {
-        const next = () => setImmediate(resolve);
-        cover.webContents.once("did-finish-load", next);
-        remote.webContents.once("did-navigate", next);
-        remote.webContents.once("did-fail-load", next);
-      });
-      state = read();
-    }
-    return state;
-  }, expected);
+  coverIs(app, { visible: expected === "cover" });
 
 const coverPage = (): Page => {
   const page = app.windows().find((window) => window.url().includes("#waiting"));

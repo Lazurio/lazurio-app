@@ -13,6 +13,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const LAUNCHPAD = "https://launchpad.e2e.lazurio.io/";
@@ -309,26 +310,7 @@ const readViews = () =>
     };
   });
 
-const waitForCover = (problem: string) =>
-  app.evaluate(async ({ BaseWindow }, expected) => {
-    const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
-    const remote = views[1] as Electron.WebContentsView | undefined;
-    const cover = views[2] as Electron.WebContentsView | undefined;
-    if (remote === undefined || cover === undefined) throw new Error("no remote or cover view");
-    const read = () => ({
-      remoteVisible: remote.getVisible(),
-      coverVisible: cover.getVisible(),
-      coverUrl: cover.webContents.getURL(),
-    });
-    let state = read();
-    while (!state.coverVisible || !state.coverUrl.includes(`problem=${expected}`)) {
-      await new Promise<void>((resolve) => {
-        cover.webContents.once("did-finish-load", () => setImmediate(resolve));
-      });
-      state = read();
-    }
-    return state;
-  }, problem);
+const waitForCover = (problem: string) => coverIs(app, { visible: true, problem });
 
 const waitForCoverPage = async (problem: string): Promise<Page> => {
   const matchesProblem = (url: URL) => url.searchParams.get("problem") === problem;

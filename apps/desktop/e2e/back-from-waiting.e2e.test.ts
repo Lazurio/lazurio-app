@@ -16,6 +16,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
@@ -116,12 +117,8 @@ describe("Lazurio App GEN4 leaving a waiting Environment", () => {
         });
       }
       void remote.webContents.executeJavaScript(`document.querySelector("a").click()`, true);
-      while (!cover.getVisible() || !cover.webContents.getURL().includes("problem=waiting")) {
-        await new Promise<void>((resolve) => {
-          cover.webContents.once("did-finish-load", () => setImmediate(resolve));
-        });
-      }
     }, overviewUrl);
+    await coverIs(app, { visible: true, problem: "waiting" });
     // The app's page in the page's place has #waiting in its address from its first load; Playwright
     // learns its newest address a moment after the main process (#74).
     const cover = app.windows().find((window) => window.url().includes("#waiting"));

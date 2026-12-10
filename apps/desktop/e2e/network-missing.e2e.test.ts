@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
@@ -50,17 +51,7 @@ afterAll(async () => {
 
 // The app's page in the page's place once it says the problem, and its text.
 const problemShown = async (kind: string) => {
-  await app.evaluate(async ({ BaseWindow }, wanted) => {
-    const cover = BaseWindow.getAllWindows()[0]?.contentView.children[2] as
-      | Electron.WebContentsView
-      | undefined;
-    if (cover === undefined) throw new Error("no cover view");
-    while (!cover.getVisible() || !cover.webContents.getURL().includes(`problem=${wanted}`)) {
-      await new Promise<void>((resolve) => {
-        cover.webContents.once("did-finish-load", () => setImmediate(resolve));
-      });
-    }
-  }, kind);
+  await coverIs(app, { visible: true, problem: kind });
   const page = app.windows().find((window) => window.url().includes("#waiting"));
   if (page === undefined) throw new Error("no cover page");
   await page.waitForURL(new RegExp(`problem=${kind}`, "u"));

@@ -16,6 +16,7 @@ import { _electron, type ElectronApplication, type Page } from "playwright-core"
 
 import { selfSigned } from "./certificate.ts";
 import { columnPage, localPage } from "./local-page.ts";
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 let server: NodeHttp.Server;
@@ -166,28 +167,7 @@ const viewsState = () =>
 
 const viewsOnceShowing = async (expected: "cover" | "page") => {
   await waitForPageOutcome(expected === "cover" ? "slow" : "shown");
-  return app.evaluate(async ({ BaseWindow }, want) => {
-    const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
-    const remote = views[1] as Electron.WebContentsView | undefined;
-    const cover = views[2] as Electron.WebContentsView | undefined;
-    if (remote === undefined || cover === undefined) throw new Error("no remote or cover view");
-    const read = () => ({
-      remoteVisible: remote.getVisible(),
-      coverVisible: cover.getVisible(),
-      coverUrl: cover.webContents.getURL(),
-    });
-    let state = read();
-    while (state.coverVisible !== (want === "cover")) {
-      await new Promise<void>((resolve) => {
-        const next = () => setImmediate(resolve);
-        cover.webContents.once("did-finish-load", next);
-        remote.webContents.once("did-navigate", next);
-        remote.webContents.once("did-fail-load", next);
-      });
-      state = read();
-    }
-    return state;
-  }, expected);
+  return coverIs(app, { visible: expected === "cover" });
 };
 
 describe("Lazurio App GEN4 when a navigation stalls", () => {
@@ -474,15 +454,8 @@ describe("Lazurio App GEN4 when a waiting tailnet retry stalls", () => {
         });
       }
       void remote.webContents.executeJavaScript(`document.querySelector("a").click()`, true);
-      while (
-        !waitingCover.getVisible() ||
-        !waitingCover.webContents.getURL().includes("problem=waiting")
-      ) {
-        await new Promise<void>((resolve) => {
-          waitingCover.webContents.once("did-finish-load", () => setImmediate(resolve));
-        });
-      }
     }, overviewUrl);
+    await coverIs(tailnetApp, { visible: true, problem: "waiting" });
     await tailnetCover.waitForURL(/problem=waiting/u);
     await tailnetCover.locator('main[data-problem="waiting"]').waitFor();
     assert.strictEqual(
