@@ -2724,9 +2724,10 @@ mod tests {
                 channel_state::State::Connected(Connected {})
             )
         );
-        // The first periodic check is held past its period.
-        utility.hang();
+        // The first periodic check is held past its period. The count comes first: a check asked
+        // before `hang` is counted and answers at once, and the one after it is held.
         let asked = utility.asked();
+        utility.hang();
         utility.wait_asked_more_than(asked);
         let held_since = utility.asked_at(asked);
         std::thread::sleep(EVERY.saturating_sub(held_since.elapsed()) + EVERY / 10);
