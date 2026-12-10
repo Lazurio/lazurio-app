@@ -17,6 +17,7 @@ const bridgeActions: AgentDesktopActions = {
   checkScreenCapture: () => window.lazurio.device.checkScreenCapture(),
   answerPermissionGuide: (answer) => window.lazurio.device.answerPermissionGuide(answer),
   restartApp: () => window.lazurio.device.restartApp(),
+  copySignIn: () => window.lazurio.copySignIn(),
 };
 
 // The Agent Desktop window's page (?view=agent-desktop, DevicePanel.ts): it follows Agent Desktop's

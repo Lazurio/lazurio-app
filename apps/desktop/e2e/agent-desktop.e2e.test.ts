@@ -449,10 +449,23 @@ describe("Agent Desktop's switch", () => {
     // The system's browser: it follows Lazurio Auth's redirect back to the app's loopback.
     const address = await handedToBrowser(from);
     assert.isTrue(address.startsWith(`${issuer}/protocol/openid-connect/auth?`));
+    // For another browser or profile, the row offers the very address; the window never gets it.
+    const copy = environmentRow().locator('[data-action="device-copy-sign-in"]');
+    await copy.click();
+    await environmentRow()
+      .locator('[data-action="device-copy-sign-in"]', { hasText: /^(Copied|Zkopírováno)$/u })
+      .waitFor();
+    assert.strictEqual(await app.evaluate(({ clipboard }) => clipboard.readText()), address);
+    const waiting = JSON.stringify(await shell.evaluate(() => window.lazurio.device.getState()));
+    assert.include(waiting, '"signInCopyable":true');
+    assert.notInclude(waiting, address);
+    assert.notInclude(await shell.content(), address);
     // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
     const back = await fetch(address);
     assert.strictEqual(back.status, 200);
     await inPhase("channel", "connected");
+    // The sign-in is over, and its address with it.
+    await copy.waitFor({ state: "detached" });
     await shell.locator('[data-device-account="signed-in"]').waitFor();
     assert.strictEqual(signIns, 1);
     assert.deepStrictEqual(handOverOrigins, [ENVIRONMENT]);
@@ -510,6 +523,26 @@ describe("Agent Desktop's switch", () => {
     await shell.locator('[data-action="device-sign-out"]').click();
     await shell.locator('[data-device-account="signed-out"]').waitFor();
     await inPhase("off");
+  });
+
+  it("takes the sign-in's address away when the switch goes off before the sign-in ends", async () => {
+    const from = mark();
+    await environmentRow().locator('[data-action="device-switch"]').click();
+    await inPhase("signing-in");
+    await handedToBrowser(from);
+    const copy = environmentRow().locator('[data-action="device-copy-sign-in"]');
+    await copy.waitFor();
+    assert.match(
+      await environmentRow().locator("[data-sign-in-elsewhere] p").innerText(),
+      /default browser|výchozím prohlížeči/u,
+    );
+    await environmentRow().locator('[data-action="device-switch"]').click();
+    await inPhase("off");
+    await copy.waitFor({ state: "detached" });
+    assert.notInclude(
+      JSON.stringify(await shell.evaluate(() => window.lazurio.device.getState())),
+      "signInCopyable",
+    );
   });
 
   // Last: it restarts the app. A switch the person left on goes on again by itself; signed out,

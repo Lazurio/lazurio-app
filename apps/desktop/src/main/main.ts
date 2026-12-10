@@ -887,7 +887,12 @@ const program = Effect.gen(function* () {
   const stateRoot = path.join(Electron.app.getPath("userData"), "tailnets");
   // The app's own sign-in with Lazurio Auth, one for the person's networks and Agent Desktop.
   // The address of the account's sign-in under way; a change reaches the windows' status.
-  const signInAddress = SignInAddress.make(() => broadcastStatus());
+  // Agent Desktop's window follows it too, for the address under a switch that waits.
+  const signInListeners = new Set<() => void>();
+  const signInAddress = SignInAddress.make(() => {
+    broadcastStatus();
+    for (const listener of signInListeners) listener();
+  });
   const auth = yield* Effect.service(AuthClient.AuthClient).pipe(
     Effect.provide(
       AuthClient.layer({
@@ -999,7 +1004,8 @@ const program = Effect.gen(function* () {
   const switches: DeviceSwitches.DeviceSwitches = Option.isSome(device)
     ? yield* DeviceSwitches.run({
         device: device.value,
-        auth,
+        // A switch's sign-in owns the address it opens, so it goes when that sign-in ends.
+        auth: { ...auth, signIn: signInAddress.attempt(auth.signIn) },
         environments: deviceEnvironments,
         // The Environment's names from its Lazurio, read as the main window's page reads them:
         // with that window's session, so its cookie and its tailnet's proxy, and nothing more.
@@ -1080,6 +1086,18 @@ const program = Effect.gen(function* () {
   );
   const deviceControls: DeviceIpc.DeviceControls = {
     ...switches,
+    current: () => ({
+      ...switches.current(),
+      ...(Option.isSome(signInAddress.current()) ? { signInCopyable: true as const } : {}),
+    }),
+    subscribe: (listener) => {
+      signInListeners.add(listener);
+      const stop = switches.subscribe(listener);
+      return () => {
+        signInListeners.delete(listener);
+        stop();
+      };
+    },
     signOut: signOutApp,
     openWindow,
     openPermissionSettings: permissions.openSettings,

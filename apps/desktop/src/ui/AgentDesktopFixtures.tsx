@@ -78,7 +78,10 @@ const AGENT_DESKTOP_FIXTURES: Readonly<Record<string, DeviceStatus>> = {
   empty: status([], { account: "signed-out", addable: BOB }),
   "empty-hint": status([], { account: "signed-out" }),
   off: status([row(BOB, OFF)], { account: "signed-out" }),
-  "signing-in": status([row(BOB, { phase: "signing-in" })], { account: "signed-out" }),
+  "signing-in": status([row(BOB, { phase: "signing-in" })], {
+    account: "signed-out",
+    signInCopyable: true,
+  }),
   connecting: named([row(BOB, { phase: "channel" }, { state: "connecting", failedAttempts: 0 })]),
   connected: named([row(BOB, { phase: "channel" }, { state: "connected" })]),
   working: named(
@@ -185,6 +188,7 @@ const inert: AgentDesktopActions = {
   checkScreenCapture: () => Promise.resolve(),
   answerPermissionGuide: () => Promise.resolve(),
   restartApp: () => Promise.resolve(),
+  copySignIn: () => Promise.resolve(),
 };
 
 export function AgentDesktopFixtures() {
