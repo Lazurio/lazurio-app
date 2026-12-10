@@ -366,6 +366,9 @@ describe("Lazurio App GEN4 in a narrow window", () => {
               helpRect: help?.getBoundingClientRect().toJSON() as
                 | { x: number; width: number; height: number }
                 | undefined,
+              copyRect: copy?.getBoundingClientRect().toJSON() as
+                | { x: number; width: number; height: number }
+                | undefined,
               stateLabel: stateText?.getAttribute("aria-label") ?? "",
               copyText: copy?.innerText.trim() ?? "",
             };
@@ -381,6 +384,12 @@ describe("Lazurio App GEN4 in a narrow window", () => {
             `${locale.lang} ${width} scrollHeight`,
           );
           assert.isAtLeast(measured.tabWidth, 96, `${locale.lang} ${width} tabWidth`);
+          assert.isAtLeast(measured.copyRect?.x ?? -1, 0, `${locale.lang} ${width} copy x`);
+          assert.isAtMost(
+            (measured.copyRect?.x ?? 999) + (measured.copyRect?.width ?? 0),
+            width,
+            `${locale.lang} ${width} copy right edge`,
+          );
           assert.isAtLeast(measured.helpRect?.x ?? -1, 0, `${locale.lang} ${width} help x`);
           assert.isAtMost(
             (measured.helpRect?.x ?? 999) + (measured.helpRect?.width ?? 0),
@@ -397,13 +406,44 @@ describe("Lazurio App GEN4 in a narrow window", () => {
             assert.strictEqual(measured.copyText, locale.shortCopy, `${locale.lang} ${width} copy`);
           }
         }
-        // Also sweep 640-760 px with App status open (strip width 280-400 px) in both CS and EN.
+        // Also sweep 390-800 px in 10 px steps with App status open in both CS and EN: below 640 px
+        // the status panel takes the full width and hides the strip; from 640 px up, Copy and "?"
+        // stay inside the strip.
         const localeColumn = await columnPage(localeApp);
         await localeColumn.evaluate(() => window.lazurio.setStatusPanel(true));
-        for (const width of [640, 660, 680, 700, 720, 740, 760]) {
+        for (let width = 390; width <= 800; width += 10) {
           await localeApp.evaluate(({ BaseWindow }, nextWidth) => {
             BaseWindow.getAllWindows()[0]?.setContentSize(nextWidth, 760);
           }, width);
+          if (width < 640) {
+            await localeColumn.waitForFunction(
+              () => document.querySelector("main")?.getAttribute("data-status-layout") === "full",
+            );
+            const fullState = await localeApp.evaluate(({ BaseWindow }) => {
+              const win = BaseWindow.getAllWindows()[0];
+              const children =
+                win?.contentView.children.filter(
+                  (child): child is Electron.WebContentsView => "webContents" in child,
+                ) ?? [];
+              const local = children[0];
+              const tabs = children.find((child) =>
+                child.webContents.getURL().includes("view=tabs"),
+              );
+              return {
+                localVisible: local?.getVisible() ?? false,
+                localWidth: local?.getBounds().width ?? 0,
+                stripVisible: tabs?.getVisible() ?? true,
+              };
+            });
+            assert.isTrue(fullState.localVisible, `${locale.lang} status-open ${width} local`);
+            assert.strictEqual(
+              fullState.localWidth,
+              width,
+              `${locale.lang} status-open ${width} localWidth`,
+            );
+            assert.isFalse(fullState.stripVisible, `${locale.lang} status-open ${width} strip`);
+            continue;
+          }
           const expectedStripWidth = width - 360;
           await localeStrip.waitForFunction(
             (want) => document.documentElement.clientWidth === want,
