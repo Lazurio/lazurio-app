@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { NodeFileSystem, NodePath as EffectNodePath } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -2859,6 +2860,7 @@ describe("NativeChatSession", () => {
           harness.state.listedThreads = [];
           harness.state.listedOlderSettled = undefined;
           harness.state.listedSnapshotTruncated = true;
+          const connectCutoffIso = DateTime.formatIso(DateTime.makeUnsafe(harness.state.nowMs));
           const truncatedSnap = yield* threadsManager.connect(TARGET);
           assert.strictEqual(truncatedSnap.state.phase, "connected");
           if (truncatedSnap.state.phase === "connected") {
@@ -2867,12 +2869,31 @@ describe("NativeChatSession", () => {
             assert.strictEqual(truncatedSnap.state.olderThreadsCount, 25);
             assert.strictEqual(truncatedSnap.state.availableThreads.length, 50);
           }
-          // 8a. Truncated snapshot sends `includeActiveTitles: true`, finding an active thread
-          //     by title alone (zero message hits, zero snippets, no extra title/family RPCs).
+          // 8a. Truncated snapshot sends `includeActiveTitles: true` and refreshes
+          //     `olderSettledBefore` to the current clock (`truncatedCutoffIso`) instead of
+          //     reusing the stale connect-time `slot.olderSettledBefore`, finding an active
+          //     thread by title alone (zero message hits, zero snippets, no extra title RPCs).
+          harness.state.nowMs += 60_000;
+          const expectedFreshCutoffIso = DateTime.formatIso(
+            DateTime.makeUnsafe(harness.state.nowMs),
+          );
           const titlesBeforeActiveTitleSearch = rpcRequests.filter(
             (req) => req.tag === "orchestration.getThreadTitles",
           ).length;
           yield* threadsManager.searchThreads(TARGET.environmentId, "Active title only");
+          const activeTitleSearchReq = rpcRequests.findLast(
+            (req) => req.tag === "orchestration.searchThreads",
+          );
+          assert.isDefined(activeTitleSearchReq);
+          assert.strictEqual(activeTitleSearchReq?.payload["includeActiveTitles"], true);
+          assert.strictEqual(
+            activeTitleSearchReq?.payload["olderSettledBefore"],
+            expectedFreshCutoffIso,
+          );
+          assert.notStrictEqual(
+            activeTitleSearchReq?.payload["olderSettledBefore"],
+            connectCutoffIso,
+          );
           const activeTitleSnap = yield* threadsManager.snapshot(TARGET.environmentId);
           assert.strictEqual(activeTitleSnap.state.phase, "connected");
           if (activeTitleSnap.state.phase === "connected") {
