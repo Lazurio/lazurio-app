@@ -433,7 +433,11 @@ export const encodeOlderSettledThreadsRpcRequest = (
 export const encodeSearchThreadsRpcRequest = (
   requestId: string,
   query: string,
-  options: { readonly olderSettledBefore?: string; readonly limit?: number } = {},
+  options: {
+    readonly olderSettledBefore?: string;
+    readonly includeActiveTitles?: boolean;
+    readonly limit?: number;
+  } = {},
 ): Option.Option<string> => {
   const trimmed = query.trim().slice(0, THREAD_SEARCH_MAX_LENGTH);
   if (trimmed.length < THREAD_SEARCH_MIN_LENGTH) return Option.none();
@@ -451,6 +455,7 @@ export const encodeSearchThreadsRpcRequest = (
       ...(options.olderSettledBefore === undefined
         ? {}
         : { olderSettledBefore: options.olderSettledBefore }),
+      ...(options.includeActiveTitles === true ? { includeActiveTitles: true } : {}),
     },
     headers: [],
   });

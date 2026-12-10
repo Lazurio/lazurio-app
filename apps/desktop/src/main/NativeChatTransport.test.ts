@@ -992,7 +992,8 @@ describe("NativeChatTransport", () => {
               assert.strictEqual(decodedReq.payload?.limit, 0);
             }
 
-            // Search request omits `titlesOnly` so the server returns active/recent message matches too.
+            // Search request omits `titlesOnly` so the server returns active/recent message matches too,
+            // and omits `includeActiveTitles` unless requested for a truncated shell snapshot.
             const searchReq = encodeSearchThreadsRpcRequest("search-1", "Quarterly", {
               olderSettledBefore: "2026-11-30T00:00:00Z",
               limit: 50,
@@ -1005,6 +1006,57 @@ describe("NativeChatTransport", () => {
               };
               assert.strictEqual(decodedReq.tag, WS_RPC_SEARCH_THREADS);
               assert.isUndefined(decodedReq.payload?.["titlesOnly"]);
+              assert.isUndefined(decodedReq.payload?.["includeActiveTitles"]);
+            }
+            const truncatedSearchReq = encodeSearchThreadsRpcRequest("search-active", "Quarterly", {
+              olderSettledBefore: "2026-12-10T01:00:00Z",
+              includeActiveTitles: true,
+              limit: 50,
+            });
+            assert.isTrue(Option.isSome(truncatedSearchReq));
+            if (Option.isSome(truncatedSearchReq)) {
+              const decodedReq = JSON.parse(truncatedSearchReq.value) as {
+                readonly tag?: string;
+                readonly payload?: Record<string, unknown>;
+              };
+              assert.strictEqual(decodedReq.tag, WS_RPC_SEARCH_THREADS);
+              assert.strictEqual(decodedReq.payload?.["includeActiveTitles"], true);
+              assert.strictEqual(
+                decodedReq.payload?.["olderSettledBefore"],
+                "2026-12-10T01:00:00Z",
+              );
+            }
+            const activeTitleResponse = parseSearchThreadsResponse({
+              matches: [],
+              threads: [
+                {
+                  id: "thread-active-title",
+                  title: "Quarterly planning",
+                  archivedAt: null,
+                  deletedAt: null,
+                  updatedAt: "2026-12-10T00:45:00Z",
+                  settledAt: null,
+                  latestVisibleMessage: {
+                    id: "msg-secret",
+                    role: "user",
+                    text: "DO_NOT_EXPOSE_SNIPPET",
+                    updatedAt: "2026-12-10T00:45:00Z",
+                  },
+                  lineage: { parentThreadId: null, relationshipToParent: null },
+                },
+              ],
+            });
+            assert.isTrue(Option.isSome(activeTitleResponse));
+            if (Option.isSome(activeTitleResponse)) {
+              assert.deepStrictEqual(activeTitleResponse.value.serverThreads, [
+                {
+                  threadId: "thread-active-title",
+                  title: "Quarterly planning",
+                  updatedAt: "2026-12-10T00:45:00Z",
+                },
+              ]);
+              assert.deepStrictEqual(activeTitleResponse.value.unresolvedMatchIds, []);
+              assert.notInclude(JSON.stringify(activeTitleResponse.value), "DO_NOT_EXPOSE_SNIPPET");
             }
             assert.isTrue(Option.isNone(encodeSearchThreadsRpcRequest("short", "a")));
 
