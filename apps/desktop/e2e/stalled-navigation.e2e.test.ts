@@ -27,10 +27,40 @@ let column: Page;
 let cover: Page;
 let origin: string;
 let firstAddress: string;
-const pendingResponses: Array<{
-  readonly path: string;
-  readonly response: NodeHttp.ServerResponse;
-}> = [];
+const pendingResponses: Array<NodeHttp.ServerResponse> = [];
+const pendingByPath = new Map<string, Array<NodeHttp.ServerResponse>>();
+const pendingWaiters = new Map<string, Array<(response: NodeHttp.ServerResponse) => void>>();
+
+const holdPendingResponse = (path: string, response: NodeHttp.ServerResponse) => {
+  pendingResponses.push(response);
+  const waiter = pendingWaiters.get(path)?.shift();
+  if (waiter !== undefined) {
+    waiter(response);
+    return;
+  }
+  const queued = pendingByPath.get(path);
+  if (queued !== undefined) {
+    queued.push(response);
+  } else {
+    pendingByPath.set(path, [response]);
+  }
+};
+
+// Waits for a held request on `path` even if the stall timer fired before the request reached the
+// test server (for example while Chromium's network service initializes on a busy runner).
+const waitForPendingResponse = (path: string): Promise<NodeHttp.ServerResponse> => {
+  const ready = pendingByPath.get(path)?.shift();
+  if (ready !== undefined) return Promise.resolve(ready);
+  return new Promise<NodeHttp.ServerResponse>((resolve) => {
+    const waiters = pendingWaiters.get(path);
+    if (waiters !== undefined) {
+      waiters.push(resolve);
+    } else {
+      pendingWaiters.set(path, [resolve]);
+    }
+  });
+};
+
 let releaseRetryOnRequest = false;
 let releaseFirstOnRequest = false;
 
@@ -43,7 +73,7 @@ beforeAll(async () => {
         response.end("<!doctype html><title>overview</title><p>overview-page</p>");
         return;
       }
-      pendingResponses.push({ path: parsed.pathname, response });
+      holdPendingResponse(parsed.pathname, response);
       return;
     }
     if (parsed.pathname === "/hang-retry") {
@@ -52,11 +82,11 @@ beforeAll(async () => {
         response.end("<!doctype html><title>retried</title><p>retried-ok</p>");
         return;
       }
-      pendingResponses.push({ path: parsed.pathname, response });
+      holdPendingResponse(parsed.pathname, response);
       return;
     }
     if (parsed.pathname === "/hang-always") {
-      pendingResponses.push({ path: parsed.pathname, response });
+      holdPendingResponse(parsed.pathname, response);
       return;
     }
     if (parsed.pathname === "/download") {
@@ -73,7 +103,7 @@ beforeAll(async () => {
       return;
     }
     if (parsed.pathname === "/slow-download") {
-      pendingResponses.push({ path: parsed.pathname, response });
+      holdPendingResponse(parsed.pathname, response);
       return;
     }
     if (parsed.pathname === "/with-slow-image") {
@@ -123,8 +153,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const entry of pendingResponses) {
-    entry.response.destroy();
+  for (const response of pendingResponses) {
+    response.destroy();
   }
   await app?.close();
   removeUserData(userData);
@@ -184,12 +214,12 @@ describe("Lazurio App GEN4 when a navigation stalls", () => {
       outcome: "slow",
     });
 
-    // Release the hanging first response: the in-flight navigation commits and hides the cover.
-    const pendingFirst = pendingResponses.find((entry) => entry.path === "/first");
-    assert.isDefined(pendingFirst);
+    // Release the hanging first response once it has reached the test server: the in-flight
+    // navigation commits and hides the cover.
+    const pendingFirst = await waitForPendingResponse("/first");
     releaseFirstOnRequest = true;
-    pendingFirst?.response.writeHead(200, { "content-type": "text/html" });
-    pendingFirst?.response.end("<!doctype html><title>overview</title><p>overview-page</p>");
+    pendingFirst.writeHead(200, { "content-type": "text/html" });
+    pendingFirst.end("<!doctype html><title>overview</title><p>overview-page</p>");
 
     const shown = await viewsOnceShowing("page");
     assert.isTrue(shown.remoteVisible);
@@ -213,6 +243,7 @@ describe("Lazurio App GEN4 when a navigation stalls", () => {
     assert.isFalse(covered.remoteVisible);
     assert.include(covered.coverUrl, "problem=slow");
     await cover.locator('main[data-problem="slow"]').waitFor();
+    await waitForPendingResponse("/hang-retry");
 
     releaseRetryOnRequest = true;
     await cover.locator('[data-action="page-retry"]').click();
@@ -235,6 +266,7 @@ describe("Lazurio App GEN4 when a navigation stalls", () => {
 
     await viewsOnceShowing("cover");
     await cover.locator('main[data-problem="slow"]').waitFor();
+    await waitForPendingResponse("/hang-always");
 
     // Retry while /hang-always still hangs: Retry settles once the new attempt stalls too,
     // keeping Back to the Overview enabled and clickable.
@@ -298,13 +330,12 @@ describe("Lazurio App GEN4 when a navigation stalls", () => {
       });
     }, `${origin}/slow-download`);
     await viewsOnceShowing("cover");
-    const pendingSlowDownload = pendingResponses.find((entry) => entry.path === "/slow-download");
-    assert.isDefined(pendingSlowDownload);
-    pendingSlowDownload?.response.writeHead(200, {
+    const pendingSlowDownload = await waitForPendingResponse("/slow-download");
+    pendingSlowDownload.writeHead(200, {
       "content-type": "application/octet-stream",
       "content-disposition": 'attachment; filename="late.txt"',
     });
-    pendingSlowDownload?.response.end("late-download");
+    pendingSlowDownload.end("late-download");
     assert.strictEqual(await lateDownloadDone, "completed");
 
     const restored = await viewsOnceShowing("page");
