@@ -6,12 +6,15 @@
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server simulates stalled, late, and download responses.
 import * as NodeHttp from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTPS server simulates a stalling Environment behind the fake tailnet helper.
+import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Resolving the desktop app and temp userData paths.
 import * as NodePath from "node:path";
 
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
+import { selfSigned } from "./certificate.ts";
 import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
@@ -70,6 +73,22 @@ beforeAll(async () => {
     }
     if (parsed.pathname === "/slow-download") {
       pendingResponses.push({ path: parsed.pathname, response });
+      return;
+    }
+    if (parsed.pathname === "/with-slow-image") {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(
+        '<!doctype html><title>with-image</title><p>with-image</p><img id="slow-img" src="/slow-image">',
+      );
+      return;
+    }
+    if (parsed.pathname === "/slow-image") {
+      // @effect-diagnostics-next-line globalTimers:off - A plain HTTP server holds the subresource past the stall threshold.
+      const timer = setTimeout(() => {
+        response.writeHead(200, { "content-type": "image/svg+xml" });
+        response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      }, 600);
+      response.on("close", () => clearTimeout(timer));
       return;
     }
     response.writeHead(request.url === "/favicon.ico" ? 404 : 200, { "content-type": "text/html" });
@@ -325,5 +344,180 @@ describe("Lazurio App GEN4 when a navigation stalls", () => {
     assert.include(logText, "127.0.0.1");
     assert.notInclude(logText, "never-log-this-token");
     assert.notInclude(logText, "/hang-retry");
+  });
+
+  it("does not show the slow cover over a committed page with a slow image", async () => {
+    const logPath = NodePath.join(userData, "logs", "main.log");
+    const stallsBefore = (NodeFS.readFileSync(logPath, "utf8").match(/navigation stalled/gu) ?? [])
+      .length;
+
+    await app.evaluate(({ BaseWindow }, address) => {
+      const remote = BaseWindow.getAllWindows()[0]?.contentView.children[1] as
+        | Electron.WebContentsView
+        | undefined;
+      if (remote === undefined) throw new Error("no remote view");
+      return new Promise<void>((resolve) => {
+        remote.webContents.once("did-stop-loading", () => resolve());
+        void remote.webContents.loadURL(address).catch(() => undefined);
+      });
+    }, `${origin}/with-slow-image`);
+
+    const state = await viewsState();
+    assert.isTrue(state.remoteVisible);
+    assert.isFalse(state.coverVisible);
+    assert.deepStrictEqual((await column.evaluate(() => window.lazurio.status())).page, {
+      outcome: "shown",
+      responseCode: 200,
+    });
+    assert.strictEqual(
+      (NodeFS.readFileSync(logPath, "utf8").match(/navigation stalled/gu) ?? []).length,
+      stallsBefore,
+    );
+  });
+});
+
+const TAILNET_ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
+
+const listenServer = async (target: NodeHttp.Server | NodeHttps.Server): Promise<number> => {
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const address = target.address();
+  if (address === null || typeof address === "string") throw new Error("no server address");
+  return address.port;
+};
+
+describe("Lazurio App GEN4 when a waiting tailnet retry stalls", () => {
+  let environmentServer: NodeHttps.Server;
+  let overviewServer: NodeHttp.Server;
+  let controlServer: NodeHttp.Server;
+  let tailnetUserData: string;
+  let refuseFile: string;
+  let tailnetApp: ElectronApplication;
+  let tailnetColumn: Page;
+  let tailnetCover: Page;
+  let overviewUrl: string;
+  const hangingEnvironmentResponses: Array<NodeHttp.ServerResponse> = [];
+
+  beforeAll(async () => {
+    const { cert, key } = selfSigned(["launchpad.e2e.lazurio.io"]);
+    environmentServer = NodeHttps.createServer({ cert, key }, (_request, response) => {
+      hangingEnvironmentResponses.push(response);
+    });
+    const environmentPort = await listenServer(environmentServer);
+    overviewServer = NodeHttp.createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(
+        `<!doctype html><title>Overview</title><a href="${TAILNET_ENVIRONMENT}">Environment</a>`,
+      );
+    });
+    overviewUrl = `http://127.0.0.1:${await listenServer(overviewServer)}/`;
+    controlServer = NodeHttp.createServer((_request, response) => response.end());
+    const controlPort = await listenServer(controlServer);
+
+    tailnetUserData = temporaryUserData();
+    refuseFile = NodePath.join(tailnetUserData, "refuse-tunnels");
+    NodeFS.writeFileSync(refuseFile, "");
+    const env = { ...process.env };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    tailnetApp = await _electron.launch({
+      args: [NodePath.resolve(import.meta.dirname, ".."), "--ignore-certificate-errors"],
+      chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
+      env: {
+        ...env,
+        LAZURIO_APP_E2E: "true",
+        LAZURIO_APP_E2E_USER_DATA: tailnetUserData,
+        LAZURIO_APP_E2E_REMOTE_URL: overviewUrl,
+        LAZURIO_APP_E2E_STALL_MS: "400",
+        LAZURIO_APP_E2E_NODE: process.execPath,
+        LAZURIO_APP_E2E_TAILNET_HELPER: NodePath.resolve(
+          import.meta.dirname,
+          "fake-tailnet-helper.ts",
+        ),
+        LAZURIO_FAKE_RUNNING_URL: `http://127.0.0.1:${controlPort}/running`,
+        LAZURIO_FAKE_UPSTREAM: `127.0.0.1:${environmentPort}`,
+        LAZURIO_FAKE_REFUSE_WHILE: refuseFile,
+        LAZURIO_APP_DEV_TAILNETS: JSON.stringify([
+          {
+            tailnet: "e2e",
+            controlUrl: "https://headscale.e2e.lazurio.invalid",
+            hostname: "e2e-app",
+            domains: ["e2e.lazurio.io"],
+          },
+        ]),
+      },
+    });
+    await tailnetApp.firstWindow();
+    tailnetColumn = await columnPage(tailnetApp);
+    tailnetCover = await localPage(tailnetApp, "#waiting");
+  });
+
+  afterAll(async () => {
+    for (const response of hangingEnvironmentResponses) response.destroy();
+    await tailnetApp?.close();
+    removeUserData(tailnetUserData);
+    for (const target of [environmentServer, overviewServer, controlServer]) {
+      target?.closeAllConnections();
+      await new Promise<void>((resolve) => target?.close(() => resolve()));
+    }
+  });
+
+  it("keeps the tailnet waiting cover instead of overwriting it with the slow cover", async () => {
+    await tailnetApp.evaluate(async ({ BaseWindow }, address) => {
+      const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
+      const remote = views[1] as Electron.WebContentsView | undefined;
+      const waitingCover = views[2] as Electron.WebContentsView | undefined;
+      if (remote === undefined || waitingCover === undefined) {
+        throw new Error("no remote or cover view");
+      }
+      while (remote.webContents.getURL() !== address || remote.webContents.isLoading()) {
+        await new Promise<void>((resolve) => {
+          remote.webContents.once("did-stop-loading", () => setImmediate(resolve));
+        });
+      }
+      void remote.webContents.executeJavaScript(`document.querySelector("a").click()`, true);
+      while (
+        !waitingCover.getVisible() ||
+        !waitingCover.webContents.getURL().includes("problem=waiting")
+      ) {
+        await new Promise<void>((resolve) => {
+          waitingCover.webContents.once("did-finish-load", () => setImmediate(resolve));
+        });
+      }
+    }, overviewUrl);
+    await tailnetCover.waitForURL(/problem=waiting/u);
+    await tailnetCover.locator('main[data-problem="waiting"]').waitFor();
+    assert.strictEqual(
+      (await tailnetColumn.evaluate(() => window.lazurio.status())).page.outcome,
+      "waiting",
+    );
+
+    // Let the tunnel connect to the hanging Environment server and retry while pending is active:
+    // retryPage resolves once the stall timer fires, yet the waiting cover must remain intact.
+    NodeFS.unlinkSync(refuseFile);
+    await tailnetCover.evaluate(() => window.lazurio.retryPage());
+
+    const afterStall = await tailnetApp.evaluate(({ BaseWindow }) => {
+      const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
+      const remote = views[1] as Electron.WebContentsView | undefined;
+      const waitingCover = views[2] as Electron.WebContentsView | undefined;
+      if (remote === undefined || waitingCover === undefined) {
+        throw new Error("no remote or cover view");
+      }
+      return {
+        remoteVisible: remote.getVisible(),
+        coverVisible: waitingCover.getVisible(),
+        coverUrl: waitingCover.webContents.getURL(),
+      };
+    });
+    assert.isFalse(afterStall.remoteVisible);
+    assert.isTrue(afterStall.coverVisible);
+    assert.include(afterStall.coverUrl, "problem=waiting");
+    assert.notInclude(afterStall.coverUrl, "problem=slow");
+    assert.strictEqual(
+      (await tailnetColumn.evaluate(() => window.lazurio.status())).page.outcome,
+      "waiting",
+    );
+
+    const logText = NodeFS.readFileSync(NodePath.join(tailnetUserData, "logs", "main.log"), "utf8");
+    assert.match(logText, /navigation stalled[^\n]*launchpad\.e2e\.lazurio\.io/u);
   });
 });
