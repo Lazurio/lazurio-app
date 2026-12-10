@@ -43,6 +43,7 @@ import {
 } from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
+import { windowLayout } from "./windowLayout.ts";
 import {
   destinationOf,
   isGitHubLoginForm,
@@ -73,7 +74,6 @@ import {
 
 // The session of every remote view; the tailnet gives it its PAC script (Tailnet.ts).
 export const REMOTE_PARTITION = "persist:lazurio-remote";
-const LOCAL_COLUMN_WIDTH = 360;
 // The local page's background, shown before a page paints instead of white.
 const WINDOW_BACKGROUND = "#111318";
 
@@ -111,6 +111,8 @@ export interface MainWindowOptions {
   readonly sessionEnds: () => void;
   // Whether the app's status column shows beside the page; hidden by default (2026-11-18).
   readonly statusShown: () => boolean;
+  // Notified when the status panel switches between full-width (below 640 px) and side-column layout.
+  readonly statusLayoutChanged?: (fullWidth: boolean) => void;
   // Whether the strip's label says something (shared/agentBar.stripLabelShown): without a page the
   // strip then spans the window over the column, so Stop and the sign-in stay in reach.
   readonly labelShown: () => boolean;
@@ -654,9 +656,6 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   } satisfies PageWatch;
 });
 
-// The strip of tabs over the page (#82, variant A): Back, Forward, Reload, the tabs and a new tab.
-const STRIP_HEIGHT = 40;
-
 // What the strip asks for, decoded before it acts (every value from outside goes through Schema).
 const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Activate", { id: Schema.Number }),
@@ -789,14 +788,16 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   const publish = () => {
     liveContents(strip)?.send(TABS_CHANGED_CHANNEL, tabsView());
   };
+  let pageVisible = true;
+  let lastStatusFullWidth = false;
   // The front tab's page shows, or the app's page in its place once that has loaded, so a previous
   // reason never flashes; every other tab is hidden.
   const showFront = () => {
     const shown = front();
     const want = shown?.cover;
     const ready = want !== undefined && coverLoaded === want;
-    for (const tab of tabs.values()) tab.view.setVisible(tab === shown && !ready);
-    waiting?.setVisible(ready);
+    for (const tab of tabs.values()) tab.view.setVisible(pageVisible && tab === shown && !ready);
+    waiting?.setVisible(pageVisible && ready);
     const cover = liveContents(waiting);
     if (cover === undefined || want === undefined || ready || coverLoading === want) return;
     coverLoading = want;
@@ -816,32 +817,32 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     if (window.isDestroyed()) return;
     // The content view's own size: on Linux the menu bar takes part of the content size.
     const { width, height } = window.contentView.getBounds();
-    const hasPage = list !== undefined;
-    const shown = !hasPage || options.statusShown();
-    const column = !hasPage ? width : shown ? Math.min(LOCAL_COLUMN_WIDTH, width) : 0;
-    const pageWidth = Math.max(0, width - column);
-    // Over the page; without a page over the whole window while its label says something, so
-    // Stop stays usable without a remote page (review of #62).
-    const stripHeight = hasPage || options.labelShown() ? Math.min(STRIP_HEIGHT, height) : 0;
-    // The bubble lies over the page, which keeps its place; the strip learns how much room it has.
-    const stripView = stripHeight === 0 ? 0 : Math.min(height, stripHeight + bubbleHeight);
-    const room = Math.max(0, height - stripHeight);
-    if (room !== bubbleRoom) {
-      bubbleRoom = room;
+    const laid = windowLayout({
+      width,
+      height,
+      hasPage: list !== undefined,
+      statusShown: options.statusShown(),
+      labelShown: options.labelShown(),
+      bubbleHeight,
+    });
+    if (laid.bubbleRoom !== bubbleRoom) {
+      bubbleRoom = laid.bubbleRoom;
       publish();
     }
-    strip.setBounds(
-      hasPage
-        ? { x: column, y: 0, width: pageWidth, height: stripView }
-        : { x: 0, y: 0, width, height: stripView },
-    );
-    const columnTop = hasPage ? 0 : stripHeight;
-    local.setVisible(shown);
-    local.setBounds({ x: 0, y: columnTop, width: column, height: height - columnTop });
-    const top = stripHeight;
-    const page = { x: column, y: top, width: pageWidth, height: Math.max(0, height - top) };
-    for (const tab of tabs.values()) tab.view.setBounds(page);
-    waiting?.setBounds(page);
+    strip.setVisible(laid.stripVisible);
+    strip.setBounds(laid.stripBounds);
+    local.setVisible(laid.localVisible);
+    local.setBounds(laid.localBounds);
+    for (const tab of tabs.values()) tab.view.setBounds(laid.pageBounds);
+    waiting?.setBounds(laid.pageBounds);
+    if (laid.pageVisible !== pageVisible) {
+      pageVisible = laid.pageVisible;
+      showFront();
+    }
+    if (laid.statusFullWidth !== lastStatusFullWidth) {
+      lastStatusFullWidth = laid.statusFullWidth;
+      options.statusLayoutChanged?.(laid.statusFullWidth);
+    }
   };
 
   // The front tab changed, or its page: the window shows it, the menu follows its history, Agent

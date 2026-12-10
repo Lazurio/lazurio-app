@@ -114,34 +114,59 @@ export function StripLabel({
     </button>
   );
   // While the sign-in waits in the browser, only its address can be copied, once it has one.
-  const networkAction =
-    step === undefined ? null : network.signingIn ? (
-      network.status?.signInCopyable === true ? (
+  const networkActionFor = (compact: boolean): ReactNode => {
+    if (step === undefined) return null;
+    if (network.signingIn) {
+      if (network.status?.signInCopyable !== true) return null;
+      const wideLabel =
+        network.copied === "copied"
+          ? text.networkBarSteps.copied
+          : network.copied === "failed"
+            ? text.networkBarSteps.copyFailed
+            : text.networkBarSteps.copy;
+      const narrowLabel =
+        network.copied === "copied"
+          ? text.networkBarSteps.copied
+          : network.copied === "failed"
+            ? text.networkBarSteps.copyFailedShort
+            : text.networkBarSteps.copyShort;
+      return (
         <button
           type="button"
           className="tabs__action"
           data-action="networks-copy-sign-in"
+          aria-label={compact ? wideLabel : undefined}
           onClick={network.copySignIn}
         >
-          {network.copied === "copied"
-            ? text.networkBarSteps.copied
-            : network.copied === "failed"
-              ? text.networkBarSteps.copyFailed
-              : text.networkBarSteps.copy}
+          {compact ? (
+            <>
+              <span className="tabs__wide">{wideLabel}</span>
+              <span className="tabs__narrow">{narrowLabel}</span>
+            </>
+          ) : (
+            wideLabel
+          )}
         </button>
-      ) : null
-    ) : step === "other-account" ? (
-      otherAccountButton(text.networkBarSteps.otherAccountActionShort)
-    ) : offersSignIn(step) ? (
-      <button
-        type="button"
-        className="tabs__action tabs__action--primary"
-        data-action="networks-sign-in"
-        onClick={network.signIn}
-      >
-        {signInLabel(step, network.failed, text, "short")}
-      </button>
-    ) : null;
+      );
+    }
+    if (step === "other-account") {
+      return otherAccountButton(text.networkBarSteps.otherAccountActionShort);
+    }
+    if (offersSignIn(step)) {
+      return (
+        <button
+          type="button"
+          className="tabs__action tabs__action--primary"
+          data-action="networks-sign-in"
+          onClick={network.signIn}
+        >
+          {signInLabel(step, network.failed, text, "short")}
+        </button>
+      );
+    }
+    return null;
+  };
+  const networkAction = networkActionFor(true);
   const status = network.status;
   const installs = status !== undefined && updateBarAction(status) === "install";
   const installButton = (
@@ -221,7 +246,7 @@ export function StripLabel({
               </button>
             </>
           ) : (
-            networkAction
+            networkActionFor(false)
           )}
           <button
             type="button"
@@ -294,7 +319,12 @@ export function StripLabel({
             {...(stopFailed ? { role: "alert" } : {})}
           >
             <span className="tabs__state-dot" aria-hidden="true" />
-            {stopFailed ? words.stopFailed : words.agent}
+            <span
+              className="tabs__state-text"
+              aria-label={stopFailed ? words.stopFailed : words.agent}
+            >
+              {stopFailed ? words.stopFailed : words.agent}
+            </span>
           </span>
           <button
             type="button"
@@ -326,7 +356,14 @@ export function StripLabel({
         >
           <span className="tabs__state">
             <span className="tabs__state-dot" aria-hidden="true" />
-            {network.signingIn ? words.signingIn : networkState(step, network.failed, text)}
+            <span
+              className="tabs__state-text"
+              aria-label={
+                network.signingIn ? words.signingIn : networkState(step, network.failed, text)
+              }
+            >
+              {network.signingIn ? words.signingIn : networkState(step, network.failed, text)}
+            </span>
           </span>
           {reasonFirst ? <span className="tabs__wide">{action}</span> : action}
           {reasonFirst ? (
@@ -349,7 +386,9 @@ export function StripLabel({
               <span aria-hidden="true"> ▾</span>
             </button>
           ) : null}
-          <span className={reasonFirst ? "tabs__wide" : undefined}>{help(text, open, toggle)}</span>
+          <span className={reasonFirst ? "tabs__wide tabs__help" : "tabs__help"}>
+            {help(text, open, toggle)}
+          </span>
         </div>
       );
     }
@@ -370,7 +409,12 @@ export function StripLabel({
             className="tabs__state"
           >
             <span className="tabs__state-dot" aria-hidden="true" />
-            {words.version.replace("{version}", update.version)}
+            <span
+              className="tabs__state-text"
+              aria-label={words.version.replace("{version}", update.version)}
+            >
+              {words.version.replace("{version}", update.version)}
+            </span>
           </SaysFailure>
           {installs ? installButton : null}
           {help(text, open, toggle)}

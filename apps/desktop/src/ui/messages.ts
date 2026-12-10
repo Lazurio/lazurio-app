@@ -62,8 +62,10 @@ export interface Text {
     readonly otherAccountDismiss: string;
     readonly otherAccountHelp: string;
     readonly copy: string;
+    readonly copyShort: string;
     readonly copied: string;
     readonly copyFailed: string;
+    readonly copyFailedShort: string;
   };
   // The heading of the nodes' addresses under the technical details.
   readonly addresses: string;
@@ -181,6 +183,7 @@ interface PageText {
 interface StatusText {
   readonly title: string;
   readonly hide: string;
+  readonly close: string;
   // Why Hide does not work while an agent holds the computer.
   readonly copy: string;
   readonly copied: string;
@@ -622,8 +625,10 @@ const cs: Text = {
     otherAccountHelp:
       "Přihlášený účet: {name}. Když to není ten, kterým jste se chtěli přihlásit, odhlaste se a přihlaste se znovu.",
     copy: "Kopírovat adresu",
+    copyShort: "Kopírovat",
     copied: "Zkopírováno",
     copyFailed: "Kopírování selhalo",
+    copyFailedShort: "Selhalo",
   },
   networksSignIn: "Přihlásit se účtem Lazurio",
   networksSignInElsewhere: "Přihlásit v jiném prohlížeči",
@@ -943,6 +948,7 @@ const cs: Text = {
   status: {
     title: "Stav aplikace",
     hide: "Skrýt",
+    close: "Zavřít",
     copy: "Kopírovat stav",
     copied: "Stav je zkopírovaný. Vložte ho do zprávy.",
     copyFailed: "Stav se nepodařilo zkopírovat.",
@@ -1185,8 +1191,10 @@ const en: Text = {
     otherAccountHelp:
       "Signed-in account: {name}. If it is not the one you meant to sign in with, sign out and sign in again.",
     copy: "Copy address",
+    copyShort: "Copy",
     copied: "Copied",
     copyFailed: "Copy failed",
+    copyFailedShort: "Failed",
   },
   networksSignIn: "Sign in with Lazurio",
   networksSignInElsewhere: "Sign in in another browser",
@@ -1504,6 +1512,7 @@ const en: Text = {
   status: {
     title: "App status",
     hide: "Hide",
+    close: "Close",
     copy: "Copy status",
     copied: "The status is copied. Paste it into a message.",
     copyFailed: "The status could not be copied.",

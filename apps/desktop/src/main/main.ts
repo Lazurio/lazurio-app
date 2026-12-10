@@ -722,6 +722,7 @@ const program = Effect.gen(function* () {
   // the menu, the tray, --show-status or the waiting page. An agent at work shows in the strip's
   // label (TabStrip.tsx), not by opening the column.
   let statusShown = Lifecycle.showsStatus(process.argv);
+  let statusFullWidth = false;
   let windowControls = Option.none<MainWindow.MainWindowControls>();
   // How the window's page last ended, for Copy status (MainWindow.pageOutcome).
   let page: PageOutcome = { outcome: "none" };
@@ -1319,6 +1320,7 @@ const program = Effect.gen(function* () {
     updates: updates.current(),
     updateWaits,
     page,
+    ...(statusFullWidth ? { statusFullWidth: true } : {}),
   });
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
@@ -1884,6 +1886,10 @@ const program = Effect.gen(function* () {
       },
       sessionEnds: () => Electron.app.quit(),
       statusShown: () => statusShown,
+      statusLayoutChanged: (fullWidth) => {
+        statusFullWidth = fullWidth;
+        broadcastStatus();
+      },
       controls: (controls) => {
         windowControls = Option.some(controls);
       },
