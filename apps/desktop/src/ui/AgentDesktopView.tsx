@@ -618,11 +618,11 @@ export function AgentDesktopView({
         )}
         {status.switches.length === 0 ? (
           <div className="ad__empty" data-device-environments="none">
-            <p>{text.noEnvironments}</p>
+            <p className="ad__empty-title">{text.noEnvironments}</p>
             {status.addable === null ? (
-              <div data-device-add="none">
-                <Help label={text.help}>{text.addHint}</Help>
-              </div>
+              <p className="ad__empty-hint" data-device-add="none">
+                {text.addHint}
+              </p>
             ) : null}
           </div>
         ) : (

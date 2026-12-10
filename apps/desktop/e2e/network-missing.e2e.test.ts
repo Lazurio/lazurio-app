@@ -65,6 +65,11 @@ describe("Lazurio App GEN4 without the Organization's network", () => {
     const text = await problemShown("network");
     assert.match(text, /not set up yet|zatím není nastavená/u);
     assert.match(text, /starts again by itself|sama se spustí znovu/u);
+    const page = app.windows().find((window) => window.url().includes("#waiting"));
+    if (page === undefined) throw new Error("no cover page");
+    const heading = await page.locator('main[data-problem="network"] h1').innerText();
+    const lead = await page.locator('main[data-problem="network"] p').first().innerText();
+    assert.notInclude(lead, heading);
     // It says it in the window's page, not by opening the status column.
     const shown = await app.evaluate(({ BaseWindow }) => {
       const window = BaseWindow.getAllWindows()[0];

@@ -187,7 +187,7 @@ const networkLead = (
   if (step === "skipped" && status !== undefined) {
     return `${skippedSentence(status.networksSkipped, text)} ${text.networkSkippedHelp}`;
   }
-  return text.networkMissing;
+  return text.page.networkLead;
 };
 
 const wordsOf = (
