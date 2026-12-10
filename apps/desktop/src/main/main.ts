@@ -1627,7 +1627,7 @@ const program = Effect.gen(function* () {
       iconPath: Electron.app.isPackaged
         ? path.join(process.resourcesPath, "icons", "icon.png")
         : path.join(appPath, "build", "icon.png"),
-      iconBuilt: hooks.trayIcon,
+      iconShown: hooks.trayIcon,
     });
   }
   const tabKey = (key: Tabs.TabKey) => {

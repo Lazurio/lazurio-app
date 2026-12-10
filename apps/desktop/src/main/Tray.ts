@@ -4,6 +4,7 @@ import * as Electron from "electron";
 
 import type { TrayText } from "../ui/messages.ts";
 import { trayMenu, trayTooltip } from "./Lifecycle.ts";
+import { paintDot } from "./trayDot.ts";
 
 // The app's icon in the notification area (Windows and Linux) for as long as the scope lives:
 // the tooltip names the app, its menu opens the window or quits, and a click or double-click shows
@@ -24,10 +25,10 @@ export interface TrayOptions {
   readonly changes: (listener: () => void) => () => void;
   // Each menu the tray shows, for the end-to-end tests.
   readonly menuBuilt: (menu: Electron.Menu) => void;
-  // Lazurio's own icon (build/icon.png, packaged under resources/icons), and the image the tray
+  // Lazurio's own icon (build/icon.png, packaged under resources/icons), and each image the tray
   // shows, for the end-to-end tests.
   readonly iconPath: string;
-  readonly iconBuilt: (image: Electron.NativeImage) => void;
+  readonly iconShown: (image: Electron.NativeImage) => void;
 }
 
 // Lazurio's icon at the notification area's size, 16 pixels, and 32 for a display scaled 200 %.
@@ -39,24 +40,28 @@ const TRAY_SIZES: ReadonlyArray<{ readonly scaleFactor: number; readonly size: n
   { scaleFactor: 2, size: 32 },
 ];
 
-const trayIcon = (iconPath: string): Electron.NativeImage => {
+const trayIcon = (iconPath: string, dot: boolean): Electron.NativeImage => {
   const source = Electron.nativeImage.createFromPath(iconPath);
   if (source.isEmpty()) return source;
   const image = Electron.nativeImage.createEmpty();
   for (const { scaleFactor, size } of TRAY_SIZES) {
+    const resized = source.resize({ width: size, height: size, quality: "best" });
+    const bitmap = resized.toBitmap();
+    if (dot) paintDot(bitmap, size);
     image.addRepresentation({
       scaleFactor,
       width: size,
       height: size,
-      buffer: source.resize({ width: size, height: size, quality: "best" }).toPNG(),
+      buffer: Electron.nativeImage.createFromBitmap(bitmap, { width: size, height: size }).toPNG(),
     });
   }
   return image;
 };
 
 export const serve = Effect.fn("Tray.serve")(function* (options: TrayOptions) {
-  const icon = trayIcon(options.iconPath);
-  options.iconBuilt(icon);
+  const icon = trayIcon(options.iconPath, false);
+  const working = trayIcon(options.iconPath, true);
+  options.iconShown(icon);
   yield* Effect.logInfo("tray icon", { empty: icon.isEmpty(), scales: icon.getScaleFactors() });
   const tray = yield* Effect.acquireRelease(
     Effect.sync(() => new Electron.Tray(icon)),
@@ -67,13 +72,19 @@ export const serve = Effect.fn("Tray.serve")(function* (options: TrayOptions) {
   );
   let shown: { readonly working: boolean; readonly ready: string | null } | undefined;
   const update = () => {
-    const working = options.agentWorking();
+    const agent = options.agentWorking();
     const ready = options.readyVersion();
-    if ((shown?.working === working && shown.ready === ready) || tray.isDestroyed()) return;
-    shown = { working, ready };
-    tray.setToolTip(trayTooltip(options.text, working));
+    if ((shown?.working === agent && shown.ready === ready) || tray.isDestroyed()) return;
+    // The dot comes and goes with the strip's label "Agent working" (the same agentWorking).
+    if ((shown?.working ?? false) !== agent) {
+      const image = agent ? working : icon;
+      tray.setImage(image);
+      options.iconShown(image);
+    }
+    shown = { working: agent, ready };
+    tray.setToolTip(trayTooltip(options.text, agent));
     const menu = Electron.Menu.buildFromTemplate(
-      trayMenu(options.text, options, working, ready).map((item) => ({
+      trayMenu(options.text, options, agent, ready).map((item) => ({
         label: item.label,
         click: item.click,
       })),
