@@ -4,8 +4,8 @@
 
 // Which app a tab shows; the local windows put it in words (messages.ts).
 export type TabApp =
-  // Launchpad's Apps of an Environment, and its Settings.
-  | "apps"
+  // An Environment's Launchpad, and its Settings.
+  | "environment"
   | "settings"
   // The Environment's Chat (T3 Code) and Automations (Lazurio MausBot).
   | "chat"

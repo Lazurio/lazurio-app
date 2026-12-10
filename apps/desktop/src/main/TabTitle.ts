@@ -7,7 +7,7 @@ import { isSignInHost } from "./Navigation.ts";
 // `<environment>.<organization>.lazurio.io`. A Map, so a module named like a property of every
 // object (`constructor`, `toString`) is a module (review of #96).
 const SERVICES: ReadonlyMap<string, TabApp> = new Map([
-  ["launchpad", "apps"],
+  ["launchpad", "environment"],
   ["t3code", "chat"],
   ["mausbot", "automations"],
 ]);
@@ -31,7 +31,7 @@ export const tabTitleOf = (address: string): TabTitle => {
   // <service or module>.<environment>.<organization>.lazurio.io.
   if (labels.length === 5) {
     const known = SERVICES.get(first);
-    if (known === "apps" && /^\/settings(?:\/|$)/u.test(url.pathname)) {
+    if (known === "environment" && /^\/settings(?:\/|$)/u.test(url.pathname)) {
       return { app: "settings", place: second };
     }
     if (known !== undefined) return { app: known, place: second };

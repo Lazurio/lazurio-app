@@ -1022,7 +1022,7 @@ const cs: Text = {
       updateReadyAtStart: `Lazurio App {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
     },
     apps: {
-      apps: "Aplikace",
+      environment: "Prostředí",
       settings: "Nastavení",
       chat: "Chat",
       automations: "Automatizace",
@@ -1587,7 +1587,7 @@ const en: Text = {
       updateReadyAtStart: `Lazurio App {version} installs the next time ${APP_NAME} starts.`,
     },
     apps: {
-      apps: "Apps",
+      environment: "Environment",
       settings: "Settings",
       chat: "Chat",
       automations: "Automations",

@@ -44,9 +44,16 @@ export function Waiting() {
     setRetrying(true);
     void window.lazurio.firstPage().finally(() => setRetrying(false));
   };
+  const hideMissingNetworkCode =
+    network.status === undefined || network.status.account === "signed-out";
   const words =
     step === undefined
-      ? wordsOf(problem, text, networkLead(network.status, network.step, text))
+      ? wordsOf(
+          problem,
+          text,
+          networkLead(network.status, network.step, text),
+          hideMissingNetworkCode,
+        )
       : stepWords(step, text);
   return (
     <main
@@ -187,6 +194,7 @@ const wordsOf = (
   problem: PageProblem | undefined,
   text: Text,
   networkMissing: string,
+  hideMissingNetworkCode: boolean,
 ): { readonly title: string; readonly lead: string; readonly code?: string } => {
   const page = text.page;
   const withHost = (template: string, host: string) => template.replace("{host}", host);
@@ -250,7 +258,9 @@ const wordsOf = (
       return {
         title: page.networkTitle,
         lead: networkMissing,
-        code: page.code.replace("{code}", String(problem.code)),
+        ...(problem.code === -105 && hideMissingNetworkCode
+          ? {}
+          : { code: page.code.replace("{code}", String(problem.code)) }),
       };
     case "crashed":
       return {

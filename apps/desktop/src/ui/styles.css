@@ -304,7 +304,6 @@ body {
   font-size: 13px;
 }
 
-.shell__copy button,
 .waiting button {
   margin: 4px 0 0;
   padding: 6px 12px;
@@ -312,6 +311,18 @@ body {
   border-radius: 6px;
   background: var(--text);
   color: var(--surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Copy status is a diagnostic action, secondary to sign-in and update actions below it. */
+.shell__copy button {
+  margin: 4px 0 0;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
   font: inherit;
   cursor: pointer;
 }
@@ -326,10 +337,19 @@ body {
 }
 
 .shell__sign-in button {
+  margin: 4px 8px 8px 0;
   padding: 4px 10px;
   background: transparent;
   color: var(--text);
   font-size: 13px;
+}
+
+.shell__sign-in button.shell__primary {
+  padding: 6px 12px;
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--surface);
+  font-size: inherit;
 }
 
 /* A sign-in in another browser: how to finish it, and the return address the person brings. */
@@ -1489,6 +1509,11 @@ body:has(.tabs) {
 
 .shell__sign-in p {
   margin: 0 0 8px;
+}
+
+.shell__signing-in {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 /* Isolated Native Chat window (?view=native-chat): feature-flagged off by default. */

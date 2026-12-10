@@ -1316,6 +1316,7 @@ const program = Effect.gen(function* () {
     networksProblem,
     networksByControlServer,
     networksSkipped,
+    ...(signInAddress.inProgress() ? { signingIn: true } : {}),
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
     updateWaits,

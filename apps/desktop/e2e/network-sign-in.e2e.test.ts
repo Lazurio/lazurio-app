@@ -12,11 +12,11 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
-import { localPage } from "./local-page.ts";
+import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 // Nothing serves it, so its name does not resolve: the page of a network the app does not have.
-const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
+const ENVIRONMENT = "https://launchpad.ada.e2e.lazurio.io/";
 const DIRECTORY_SCOPE = "lazurio-network-directory";
 
 let auth: NodeHttp.Server;
@@ -217,6 +217,9 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
     const strip = await localPage(app, "view=tabs");
     const network = strip.locator('[data-strip-label="network"][data-network-step="sign-in"]');
     await network.waitFor();
+    await strip
+      .locator("[data-tab] .tabs__title", { hasText: /^(Environment|Prostředí) · ada$/u })
+      .waitFor();
     assert.match(
       await network.locator(".tabs__state").innerText(),
       /Networks not connected|Sítě nepřipojené/u,
@@ -230,22 +233,79 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
       await page.locator("main").innerText(),
       /Sign in with Lazurio|Přihlásit se účtem Lazurio/u,
     );
+    // Before first sign-in, Chromium's -105 stays out of the cover while Copy status keeps it.
+    assert.strictEqual(await page.locator(".waiting__code").count(), 0);
+    assert.notMatch(await page.locator("main").innerText(), /-105/u);
+    const current = await page.evaluate(() => window.lazurio.status());
+    assert.deepStrictEqual(current.page, { outcome: "failed", code: -105 });
     assert.strictEqual(await page.locator('[data-action="networks-sign-in"]').count(), 1);
     await shot(page, "network-page-sign-in.png");
+    // In App status, Sign in with Lazurio is the primary action and Copy status is secondary.
+    const shell = await columnPage(app);
+    await shell.locator('[data-status="live"]').waitFor();
+    await shell.evaluate(() => window.lazurio.setStatusPanel(true));
+    const styles = await shell.evaluate(() => {
+      const body = getComputedStyle(document.body);
+      const signInButton = document.querySelector('[data-action="networks-sign-in"]');
+      const copyButton = document.querySelector('[data-action="status-copy"]');
+      if (signInButton === null || copyButton === null) return null;
+      return {
+        bodyText: body.color,
+        bodySurface: body.backgroundColor,
+        signInBackground: getComputedStyle(signInButton).backgroundColor,
+        signInColor: getComputedStyle(signInButton).color,
+        copyBackground: getComputedStyle(copyButton).backgroundColor,
+        copyColor: getComputedStyle(copyButton).color,
+      };
+    });
+    assert.isNotNull(styles);
+    assert.strictEqual(styles.signInBackground, styles.bodyText);
+    assert.strictEqual(styles.signInColor, styles.bodySurface);
+    assert.strictEqual(styles.copyBackground, "rgba(0, 0, 0, 0)");
+    assert.strictEqual(styles.copyColor, styles.bodyText);
+    await shell.locator('[data-action="status-copy"]').click();
+    await shell.locator('[data-copy-state="copied"]').waitFor();
+    assert.include(
+      await app.evaluate(({ clipboard }) => clipboard.readText()),
+      "Page: failed (-105)",
+    );
+    await shell.evaluate(() => window.lazurio.setStatusPanel(false));
   });
 
   it("signs in through the browser and reads the networks with exactly the directory's scope", async () => {
     const bar = await localPage(app, "view=tabs");
+    const shell = await columnPage(app);
     const from = output.join("").length;
     await bar.locator('[data-action="networks-sign-in"]').click();
     const address = await handedToBrowser(from);
     // While the sign-in waits, the label says so, and its address can be copied for another browser.
     await bar.locator('[data-action="networks-copy-sign-in"]').waitFor();
-    // The page in the Environment's place asks for a sign-in too while the label's attempt waits:
-    // that attempt and its address stay.
+    // Both the cover page and App status reflect the in-progress sign-in without a second click.
     const page = await localPage(app, "problem=network");
-    await page.locator('[data-action="networks-sign-in"]').click();
-    await page.locator('[data-action="networks-sign-in"]:not([disabled])').waitFor();
+    await page.locator('[data-action="networks-sign-in"][disabled]').waitFor();
+    assert.match(
+      await page.locator('[data-action="networks-sign-in"]').innerText(),
+      /Finish the sign-in in your browser|Dokončete přihlášení v prohlížeči/u,
+    );
+    await shell.evaluate(() => window.lazurio.setStatusPanel(true));
+    await shell.locator('[data-action="networks-sign-in"][disabled]').waitFor();
+    await shell.locator('[data-action="networks-sign-in-elsewhere"][disabled]').waitFor();
+    await shell.locator("[data-networks-signing-in]").waitFor();
+    assert.match(
+      await shell.locator("[data-networks-signing-in]").innerText(),
+      /Finish the sign-in in your browser|Dokončete přihlášení v prohlížeči/u,
+    );
+    assert.strictEqual(await shell.locator('[data-action="networks-copy-sign-in"]').count(), 1);
+    await shell.evaluate(() => window.lazurio.setStatusPanel(false));
+    // A concurrent IPC sign-in request while the label's attempt waits is refused and keeps the
+    // running attempt and its copyable address intact.
+    const concurrent = await page.evaluate(() =>
+      window.lazurio.signIn().then(
+        () => "resolved",
+        () => "refused",
+      ),
+    );
+    assert.strictEqual(concurrent, "refused");
     assert.strictEqual(await bar.locator('[data-action="networks-copy-sign-in"]').count(), 1);
     await fitsAtWidths(bar, "network-label-signing-in");
     await bar.locator('[data-action="networks-copy-sign-in"]').click();
@@ -267,6 +327,9 @@ describe("Lazurio App GEN4 at a first start without the Organization's network",
       await notRead.locator('[data-action="networks-sign-in"]').innerText(),
       /Try again|Zkusit znovu/u,
     );
+    // Once signed in, the network cover shows the error code again when the load still fails.
+    await page.locator(".waiting__code").waitFor();
+    assert.match(await page.locator(".waiting__code").innerText(), /-105/u);
     await shot(bar, "network-label-not-read.png");
     // The attempt ended: nothing to copy any more.
     assert.strictEqual(await bar.locator('[data-action="networks-copy-sign-in"]').count(), 0);

@@ -87,6 +87,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
     setReturnWrong(false);
     window.lazurio.finishSignInElsewhere(returnAddress).catch(() => setReturnWrong(true));
   };
+  const isSigningIn = signingIn || current.signingIn === true;
   const personal = current.tailnetSource === "built-in" || current.tailnetSource === "lazurio-auth";
   const offersSignIn = personal && current.account !== "signed-in";
   // Agent Desktop shows the account where its helper runs; otherwise the tailnets' section does.
@@ -152,8 +153,9 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             </p>
             <button
               type="button"
+              className="shell__primary"
               data-action="networks-sign-in"
-              disabled={signingIn}
+              disabled={isSigningIn}
               onClick={() => signIn()}
             >
               {text.networksSignIn}
@@ -162,7 +164,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
               type="button"
               className="shell__link"
               data-action="networks-sign-in-elsewhere"
-              disabled={signingIn}
+              disabled={isSigningIn}
               onClick={() => signIn(true)}
             >
               {text.networksSignInElsewhere}
@@ -176,6 +178,11 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
               >
                 {text.networkBarSteps.copy}
               </button>
+            ) : null}
+            {isSigningIn && !elsewhere ? (
+              <p className="shell__signing-in" role="status" data-networks-signing-in="">
+                {text.networkBarSteps.signingIn}
+              </p>
             ) : null}
             {elsewhere && signingIn ? (
               <form

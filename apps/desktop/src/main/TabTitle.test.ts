@@ -5,7 +5,7 @@ import { tabTitleOf } from "./TabTitle.ts";
 describe("a tab's name from its address", () => {
   it("names an Environment's own services by the Environment", () => {
     assert.deepStrictEqual(tabTitleOf("https://launchpad.env.example.lazurio.io/"), {
-      app: "apps",
+      app: "environment",
       place: "env",
     });
     assert.deepStrictEqual(tabTitleOf("https://launchpad.env.example.lazurio.io/settings/tools"), {
@@ -13,7 +13,7 @@ describe("a tab's name from its address", () => {
       place: "env",
     });
     assert.deepStrictEqual(tabTitleOf("https://launchpad.env.example.lazurio.io/settingsx"), {
-      app: "apps",
+      app: "environment",
       place: "env",
     });
     assert.deepStrictEqual(tabTitleOf("https://t3code.env.example.lazurio.io/chat/1"), {

@@ -439,7 +439,7 @@ describe("Lazurio App GEN4's tabs", () => {
     await stripHas(1);
     assert.deepStrictEqual(await shown(), {
       pages: [{ url: LAUNCHPAD, visible: true }],
-      strip: { titles: ["Apps · env"], active: 0, canClose: false },
+      strip: { titles: ["Environment · env"], active: 0, canClose: false },
     });
   });
 
@@ -452,7 +452,7 @@ describe("Lazurio App GEN4's tabs", () => {
         { url: LAUNCHPAD, visible: false },
         { url: PROD, visible: true },
       ],
-      strip: { titles: ["Apps · env", "notes · example"], active: 1, canClose: true },
+      strip: { titles: ["Environment · env", "notes · example"], active: 1, canClose: true },
     });
   });
 
@@ -472,7 +472,7 @@ describe("Lazurio App GEN4's tabs", () => {
         pages.map((page) => page.url),
         [LAUNCHPAD, PROD, STAGING],
       );
-      assert.deepStrictEqual(strip.titles, ["Apps · env", "notes · env", "notes · example"]);
+      assert.deepStrictEqual(strip.titles, ["Environment · env", "notes · env", "notes · example"]);
       assert.strictEqual(strip.active, 1);
     }),
   );
@@ -720,7 +720,7 @@ describe("Lazurio App GEN4's tabs", () => {
       await stripHas(4);
       const { strip } = await shown();
       assert.strictEqual(strip.active, 3);
-      assert.strictEqual(strip.titles[3], "Apps · env");
+      assert.strictEqual(strip.titles[3], "Environment · env");
     }),
   );
 
@@ -746,9 +746,9 @@ describe("Lazurio App GEN4's tabs", () => {
     });
     await stripHas(3);
     assert.deepStrictEqual((await shown()).strip.titles, [
-      "Apps · env",
+      "Environment · env",
       "notes · env",
-      "Apps · env",
+      "Environment · env",
     ]);
   });
 
@@ -986,7 +986,7 @@ describe("Lazurio App GEN4's tabs", () => {
     await stripHas(1);
     assert.deepStrictEqual(await shown(), {
       pages: [{ url: LAUNCHPAD, visible: true }],
-      strip: { titles: ["Apps · env"], active: 0, canClose: false },
+      strip: { titles: ["Environment · env"], active: 0, canClose: false },
     });
   });
   it.effect("closes the empty tab a link opened for a download, and says where the file went", () =>
