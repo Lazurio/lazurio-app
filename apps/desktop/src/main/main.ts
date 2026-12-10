@@ -44,6 +44,7 @@ import * as AuthClient from "./AuthClient.ts";
 import * as BrowserOpen from "./BrowserOpen.ts";
 import { DeviceActivity } from "./DeviceActivity.ts";
 import * as DeviceEnvironments from "./DeviceEnvironments.ts";
+import * as ChildProcessGone from "./ChildProcessGone.ts";
 import * as DeviceIpc from "./DeviceIpc.ts";
 import * as DevicePanel from "./DevicePanel.ts";
 import * as DeviceService from "./DeviceService.ts";
@@ -1562,6 +1563,17 @@ const program = Effect.gen(function* () {
   // waits for the computer joins it (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
   // once its installer started.
   const services = yield* Effect.context<never>();
+  // A Chromium process other than a page's renderer that ended, such as the GPU process, which
+  // could leave the window unpainted: only its type, reason and exit code go to the log.
+  const childGone = (_event: Electron.Event, details: Electron.Details) => {
+    const entry = ChildProcessGone.logEntry(details);
+    if (entry !== undefined)
+      Effect.runForkWith(services)(Effect.logError("child process gone", entry));
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => Electron.app.on("child-process-gone", childGone)),
+    () => Effect.sync(() => Electron.app.off("child-process-gone", childGone)),
+  );
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       const beforeQuit = (event: Electron.Event) => {
