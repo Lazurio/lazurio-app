@@ -93,6 +93,9 @@ pub struct DeviceLock {
     unconfirmed: bool,
     /// The sequence of the last snapshot [`DeviceLock::state`] took.
     sequence: u64,
+    /// The holder of a hold that ended on its own since the last snapshot: the main process does
+    /// not know of it yet, whichever call ended it.
+    expired_unreported: Option<Holder>,
     /// The engine that began the last tool call: with physical input, the only one whose end
     /// may release the mouse button.
     input_engine: Option<u64>,
@@ -121,6 +124,7 @@ impl DeviceLock {
             update_hold: false,
             unconfirmed: false,
             sequence: 0,
+            expired_unreported: None,
             input_engine: None,
             engines: std::collections::HashMap::new(),
             stops: std::collections::HashMap::new(),
@@ -299,9 +303,14 @@ impl DeviceLock {
                     && now.saturating_duration_since(hold.last) >= self.linger
             });
         if expired {
-            self.hold = None;
+            self.expired_unreported = self.hold.take().map(|hold| hold.holder);
         }
         expired
+    }
+
+    /// The holder whose hold ended on its own since the last snapshot, once.
+    pub fn take_expired(&mut self) -> Option<Holder> {
+        self.expired_unreported.take()
     }
 
     /// The updater's gate (ADR 0006 point 7): granted only while no agent holds the computer.
@@ -318,10 +327,6 @@ impl DeviceLock {
             self.update_hold = true;
         }
         self.update_hold
-    }
-
-    fn holder_unexpired(&self) -> Option<Holder> {
-        self.hold.as_ref().map(|hold| hold.holder.clone())
     }
 
     /// Who holds the computer, after expiring a passed hold.
@@ -392,6 +397,8 @@ impl DeviceLock {
     /// snapshot carries the next sequence, strictly increasing for this lock.
     pub fn state(&mut self, now: Instant) -> LockState {
         let holder = self.holder(now);
+        // This snapshot tells of any hold that ended on its own.
+        self.expired_unreported = None;
         self.sequence += 1;
         LockState {
             idle: holder.is_none() && !self.unconfirmed,
@@ -410,14 +417,19 @@ impl DeviceLock {
     }
 }
 
+/// Told of each hold that ended on its own, inside the lock.
+type OnExpire = Box<dyn Fn(&mut DeviceLock, Holder) + Send + Sync>;
+
 struct Shared {
     lock: Mutex<DeviceLock>,
     changed: Condvar,
     closed: Mutex<bool>,
+    on_expire: OnExpire,
 }
 
 /// A [`DeviceLock`] whose passed hold ends on its own: a thread waits for the hold's deadline and
-/// then releases the device lock, whether or not another request comes. Dropping the
+/// then releases the device lock, whether or not another request comes. Every hold that ends on
+/// its own, by the thread or by any work on the lock, is told to `on_expire`. Dropping the
 /// `SharedLock` stops the thread.
 pub struct SharedLock {
     shared: Arc<Shared>,
@@ -425,26 +437,30 @@ pub struct SharedLock {
 
 impl SharedLock {
     /// Wraps `lock` and starts its expiry thread. `on_expire` runs inside the lock with the holder
-    /// whose hold ended on its own, so a snapshot it takes keeps the order of sequences; it must
-    /// return at once.
+    /// whose hold ended on its own, unless a snapshot after it already told of it, so a snapshot
+    /// it takes keeps the order of sequences; it must return at once.
     #[must_use]
     pub fn new(
         lock: DeviceLock,
-        on_expire: impl Fn(&mut DeviceLock, Holder) + Send + 'static,
+        on_expire: impl Fn(&mut DeviceLock, Holder) + Send + Sync + 'static,
     ) -> Self {
         let shared = Arc::new(Shared {
             lock: Mutex::new(lock),
             changed: Condvar::new(),
             closed: Mutex::new(false),
+            on_expire: Box::new(on_expire),
         });
         let worker = Arc::clone(&shared);
-        thread::spawn(move || expire_on_deadline(&worker, &on_expire));
+        thread::spawn(move || expire_on_deadline(&worker));
         Self { shared }
     }
 
     /// Runs `work` on the lock, then wakes the expiry thread, since the deadline may have moved.
     pub fn with<T>(&self, work: impl FnOnce(&mut DeviceLock) -> T) -> T {
-        let result = work(&mut guard(&self.shared.lock));
+        let mut lock = guard(&self.shared.lock);
+        let result = work(&mut lock);
+        tell_expired(&self.shared, &mut lock);
+        drop(lock);
         self.shared.changed.notify_all();
         result
     }
@@ -465,6 +481,7 @@ impl SharedLock {
             .unwrap_or_else(PoisonError::into_inner);
         let held = !waited.timed_out() || ready(&lock);
         let result = work(&mut lock, held);
+        tell_expired(&self.shared, &mut lock);
         drop(lock);
         self.shared.changed.notify_all();
         result
@@ -486,17 +503,24 @@ fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn expire_on_deadline(shared: &Shared, on_expire: &impl Fn(&mut DeviceLock, Holder)) {
+/// Tells `on_expire` of a hold that ended on its own and that no snapshot told of yet.
+fn tell_expired(shared: &Shared, lock: &mut DeviceLock) {
+    if let Some(holder) = lock.take_expired() {
+        (shared.on_expire)(lock, holder);
+    }
+}
+
+fn expire_on_deadline(shared: &Shared) {
     let mut lock = guard(&shared.lock);
     loop {
         if *guard(&shared.closed) {
             return;
         }
         let now = Instant::now();
-        let expired = match lock.deadline() {
+        match lock.deadline() {
             Some(deadline) if deadline <= now => {
-                let holder = lock.holder_unexpired();
-                lock.expire(now).then_some(holder).flatten()
+                lock.expire(now);
+                tell_expired(shared, &mut lock);
             }
             Some(deadline) => {
                 lock = shared
@@ -504,18 +528,13 @@ fn expire_on_deadline(shared: &Shared, on_expire: &impl Fn(&mut DeviceLock, Hold
                     .wait_timeout(lock, deadline - now)
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
-                None
             }
             None => {
                 lock = shared
                     .changed
                     .wait(lock)
                     .unwrap_or_else(PoisonError::into_inner);
-                None
             }
-        };
-        if let Some(holder) = expired {
-            on_expire(&mut lock, holder);
         }
     }
 }
@@ -964,6 +983,64 @@ mod tests {
         assert_eq!(holder, "a");
         assert!(state.idle, "{state:?}");
         assert!(state.sequence > held.sequence, "{state:?} after {held:?}");
+    }
+
+    // A call that ends a passed hold and then cannot take the device lock, as when another
+    // application took it meanwhile, still tells the main process that the hold ended.
+    #[cfg(unix)]
+    #[test]
+    fn a_hold_a_refused_call_ends_is_reported_too() {
+        let _forks = in_process();
+        let directory = scratch("expired-by-a-call");
+        let path = directory.join("agent.lock");
+        let (expired, reports) = std::sync::mpsc::channel();
+        let shared = SharedLock::new(
+            DeviceLock::with_linger(path.clone(), Duration::from_secs(3600)),
+            move |lock: &mut DeviceLock, holder: Holder| {
+                let _ = expired.send((holder.environment_id, lock.state(Instant::now())));
+            },
+        );
+        let start = Instant::now();
+        shared.with(|lock| {
+            lock.try_begin("a", "A", start, 1).expect("A starts");
+            lock.end_call("a", start);
+        });
+        // The lock file's place is taken, so no call can take the device lock again.
+        std::fs::remove_file(&path).expect("the lock file goes");
+        std::fs::create_dir(&path).expect("something else is there");
+        let later = start + Duration::from_secs(3601);
+        assert_eq!(
+            shared.with(|lock| lock.try_begin("b", "B", later, 2)),
+            Err(Busy::OtherApplication)
+        );
+        let (holder, state) = reports
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the end of A's hold is reported");
+        assert_eq!(holder, "a");
+        assert!(state.idle, "{state:?}");
+        assert!(reports.try_recv().is_err(), "reported once");
+    }
+
+    // A snapshot taken after a hold ended already tells of it, so it is not told again.
+    #[test]
+    fn a_hold_a_snapshot_told_of_is_not_reported_again() {
+        let _forks = in_process();
+        let directory = scratch("expired-and-told");
+        let (expired, reports) = std::sync::mpsc::channel::<String>();
+        let shared = SharedLock::new(
+            DeviceLock::with_linger(directory.join("agent.lock"), Duration::from_secs(3600)),
+            move |_: &mut DeviceLock, holder: Holder| {
+                let _ = expired.send(holder.environment_id);
+            },
+        );
+        let start = Instant::now();
+        shared.with(|lock| {
+            lock.try_begin("a", "A", start, 1).expect("A starts");
+            lock.end_call("a", start);
+        });
+        let told = shared.with(|lock| lock.state(start + Duration::from_secs(3601)));
+        assert!(told.idle, "{told:?}");
+        assert!(reports.try_recv().is_err(), "the snapshot told of it");
     }
 
     #[test]
