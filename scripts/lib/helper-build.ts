@@ -48,3 +48,57 @@ export const appVersionArgument = (argv: ReadonlyArray<string>): string | undefi
   const index = argv.indexOf("--app-version");
   return index === -1 ? undefined : argv[index + 1];
 };
+
+// On Windows each helper's executable carries the app's icon and a file description, so Windows
+// names it in words a person understands, as in the firewall's question about the tailnet helper.
+// The Device helper embeds its own in build.rs from LAZURIO_APP_ICON and the version.
+const TAILNET_DESCRIPTION = "Lazurio App – síťový pomocník";
+
+const versionNumbers = (version: string) => {
+  const [major = 0, minor = 0, patch = 0] = version
+    .split(/[.-]/u)
+    .slice(0, 3)
+    .map((part) => Number.parseInt(part, 10) || 0);
+  return { Major: major, Minor: minor, Patch: patch, Build: 0 };
+};
+
+// goversioninfo's input for the tailnet helper (helpers/tailnet, `go tool goversioninfo`).
+export const tailnetVersionInfo = (version: string) => ({
+  FixedFileInfo: {
+    FileVersion: versionNumbers(version),
+    ProductVersion: versionNumbers(version),
+    FileFlagsMask: "3f",
+    FileFlags: "00",
+    FileOS: "040004",
+    FileType: "01",
+    FileSubType: "00",
+  },
+  StringFileInfo: {
+    CompanyName: "Lazurio",
+    FileDescription: TAILNET_DESCRIPTION,
+    FileVersion: version,
+    InternalName: "lazurio-tailnet",
+    LegalCopyright: "Copyright © 2026 Lazurio",
+    OriginalFilename: "lazurio-tailnet.exe",
+    ProductName: "Lazurio App",
+    ProductVersion: version,
+  },
+  VarFileInfo: { Translation: { LangID: "0409", CharsetID: "04B0" } },
+});
+
+// The resource the Go linker takes for windows/amd64 by its name, next to the helper's source.
+export const tailnetResource = (options: {
+  readonly icon: string;
+  readonly versionInfo: string;
+}): ReadonlyArray<string> => [
+  "-C",
+  "helpers/tailnet",
+  "tool",
+  "goversioninfo",
+  "-64",
+  "-icon",
+  options.icon,
+  "-o",
+  "resource_windows_amd64.syso",
+  options.versionInfo,
+];

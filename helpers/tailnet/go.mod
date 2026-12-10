@@ -2,7 +2,10 @@ module github.com/Lazurio/lazurio-app/helpers/tailnet
 
 go 1.27.4
 
-tool google.golang.org/protobuf/cmd/protoc-gen-go
+tool (
+	github.com/josephspurrier/goversioninfo/cmd/goversioninfo
+	google.golang.org/protobuf/cmd/protoc-gen-go
+)
 
 require (
 	golang.org/x/sys v0.49.0
@@ -12,6 +15,7 @@ require (
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
+	github.com/akavel/rsrc v0.10.2 // indirect
 	github.com/akutz/memconn v0.1.0 // indirect
 	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect
 	github.com/axiomhq/hyperloglog v0.2.6 // indirect
@@ -31,6 +35,7 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/hdevalence/ed25519consensus v0.2.0 // indirect
 	github.com/huin/goupnp v1.3.0 // indirect
+	github.com/josephspurrier/goversioninfo v1.7.0 // indirect
 	github.com/jsimonetti/rtnetlink v1.4.2 // indirect
 	github.com/kamstrup/intmap v0.5.2 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect

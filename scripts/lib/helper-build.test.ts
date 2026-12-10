@@ -1,6 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { appVersionArgument, helperBuild } from "./helper-build.ts";
+import {
+  appVersionArgument,
+  helperBuild,
+  tailnetResource,
+  tailnetVersionInfo,
+} from "./helper-build.ts";
 
 describe("helperBuild", () => {
   it("gives a release build the app's version in both helpers", () => {
@@ -60,5 +65,38 @@ describe("appVersionArgument", () => {
   it("reads --app-version and nothing else", () => {
     assert.strictEqual(appVersionArgument(["--release", "--app-version", "0.2.0"]), "0.2.0");
     assert.isUndefined(appVersionArgument(["--release"]));
+  });
+});
+
+describe("the tailnet helper's Windows resource", () => {
+  it("names the helper for a person, with the app's version in numbers and in words", () => {
+    const info = tailnetVersionInfo("0.1.15-nightly.20261209.159");
+    assert.strictEqual(info.StringFileInfo.FileDescription, "Lazurio App – síťový pomocník");
+    assert.strictEqual(info.StringFileInfo.ProductName, "Lazurio App");
+    assert.strictEqual(info.StringFileInfo.FileVersion, "0.1.15-nightly.20261209.159");
+    assert.deepStrictEqual(info.FixedFileInfo.FileVersion, {
+      Major: 0,
+      Minor: 1,
+      Patch: 15,
+      Build: 0,
+    });
+  });
+
+  it("makes the resource the Go linker takes for windows/amd64, with the given icon", () => {
+    assert.deepStrictEqual(
+      tailnetResource({ icon: "C:/b/lazurio.ico", versionInfo: "C:/b/v.json" }),
+      [
+        "-C",
+        "helpers/tailnet",
+        "tool",
+        "goversioninfo",
+        "-64",
+        "-icon",
+        "C:/b/lazurio.ico",
+        "-o",
+        "resource_windows_amd64.syso",
+        "C:/b/v.json",
+      ],
+    );
   });
 });
