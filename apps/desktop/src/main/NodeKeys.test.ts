@@ -426,29 +426,33 @@ describe("stateKey", () => {
     ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect("keeps the key where the file system cannot sync a folder at all, and says so", () =>
-    Effect.gen(function* () {
-      const logs: Array<string> = [];
-      const logger = Logger.map(Logger.formatJson, (line) => {
-        logs.push(line);
-      });
-      yield* inTempDirectory((directory) =>
-        Effect.gen(function* () {
-          const path = (yield* Path.Path).join(directory, "example.key");
-          const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
-          const key = yield* stateKey(options).pipe(folderSync(directory, { code: "EINVAL" }));
-          assert.deepStrictEqual([...(yield* stateKey(options))], [...key]);
-        }),
-      ).pipe(
-        Effect.provide(Logger.layer([logger])),
-        Effect.provideService(References.MinimumLogLevel, "All"),
-        Effect.provideService(HostProcess.Platform, "darwin"),
-      );
-      assert.lengthOf(
-        logs.filter((line) => line.includes("cannot be synced on this file system")),
-        1,
-      );
-    }),
+  it.effect.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP"])(
+    "makes and uses the key where the folder cannot be synced at all (%s), at every start",
+    (code) =>
+      Effect.gen(function* () {
+        const logs: Array<string> = [];
+        const logger = Logger.map(Logger.formatJson, (line) => {
+          logs.push(line);
+        });
+        yield* inTempDirectory((directory) =>
+          Effect.gen(function* () {
+            const path = (yield* Path.Path).join(directory, "example.key");
+            const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+            // A network home or NFS: no folder sync at the write, nor at any later start.
+            const noFolderSync = folderSync(directory, { code });
+            const key = yield* stateKey(options).pipe(noFolderSync);
+            assert.deepStrictEqual([...(yield* stateKey(options).pipe(noFolderSync))], [...key]);
+          }),
+        ).pipe(
+          Effect.provide(Logger.layer([logger])),
+          Effect.provideService(References.MinimumLogLevel, "All"),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+        assert.lengthOf(
+          logs.filter((line) => line.includes("cannot be synced on this file system")),
+          2,
+        );
+      }),
   );
 
   it.effect("opens no folder to sync on Windows, whose NTFS keeps the entry", () =>
