@@ -33,6 +33,7 @@ export const make = (changed: () => void) => {
           ),
         );
       }),
+    inProgress: (): boolean => running,
     current: (): Option.Option<string> => address,
   };
 };

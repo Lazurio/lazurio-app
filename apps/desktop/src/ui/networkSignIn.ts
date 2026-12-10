@@ -9,7 +9,7 @@ import type { Text } from "./messages.ts";
 // person's networks the app starts again with them (NetworkDirectory).
 export const useNetworkSignIn = () => {
   const [status, setStatus] = useState<AppStatus | undefined>(undefined);
-  const [signingIn, setSigningIn] = useState(false);
+  const [localSigningIn, setLocalSigningIn] = useState(false);
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
@@ -18,17 +18,23 @@ export const useNetworkSignIn = () => {
     return stop;
   }, []);
   const signIn = () => {
-    setSigningIn(true);
+    setLocalSigningIn(true);
     setFailed(false);
     setCopied(null);
     window.lazurio.signIn().then(
-      () => setSigningIn(false),
+      () => setLocalSigningIn(false),
       () => {
-        setSigningIn(false);
+        setLocalSigningIn(false);
         setFailed(true);
       },
     );
   };
+  const signingIn = localSigningIn || status?.signingIn === true;
+  const [wasSigningIn, setWasSigningIn] = useState(false);
+  if (wasSigningIn !== signingIn) {
+    setWasSigningIn(signingIn);
+    if (signingIn) setCopied(null);
+  }
   const step: NetworkBarStep | undefined =
     status === undefined ? undefined : networkBarStep(status);
   // While the sign-in waits, its address can be copied, for a browser other than the system's.

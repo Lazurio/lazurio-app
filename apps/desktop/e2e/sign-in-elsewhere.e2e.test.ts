@@ -272,11 +272,16 @@ const fitsWithReason = async (strip: Page, lang: string) => {
 
 describe("Lazurio App GEN4's sign-in in another browser", () => {
   it("opens no browser here, copies the address, and finishes with the return address pasted from another computer", async () => {
+    const strip = await localPage(app, "view=tabs");
     const shell = await columnPage(app);
     await shell.locator('[data-action="networks-sign-in-elsewhere"]').click();
     const address = await offered();
     assert.strictEqual(new URL(address).searchParams.get("prompt"), "login");
     assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
+    // Starting sign-in from App status reflects in the tab strip too, while keeping the elsewhere form.
+    await strip.locator('[data-action="networks-copy-sign-in"]').waitFor();
+    assert.match(await strip.locator(".tabs__state").innerText(), /Signing in|Přihlašování/u);
+    assert.strictEqual(await shell.locator("[data-networks-signing-in]").count(), 0);
     await shell.locator('[data-action="networks-copy-sign-in"]').click();
     await shell.waitForFunction(() => true);
     assert.strictEqual(await app.evaluate(({ clipboard }) => clipboard.readText()), address);
