@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -55,18 +56,19 @@ const WRITING = ".writing";
 // A folder without hard links, such as a network share, gets the key written in place as before.
 const writeWhole = Effect.fn("NodeKeys.writeWhole")(function* (path: string, sealed: Uint8Array) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const paths = yield* Path.Path;
   const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   const writing = `${path}.${random}${WRITING}`;
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const file = yield* fileSystem.open(writing, { flag: "wx", mode: 0o600 });
-      yield* file.writeAll(sealed);
-      yield* file.sync;
-    }),
-  ).pipe(
+  const writeSynced = (target: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(target, { flag: "wx", mode: 0o600 });
+        yield* file.writeAll(sealed);
+        yield* file.sync;
+      }),
+    );
+  yield* writeSynced(writing).pipe(
     Effect.andThen(
       fileSystem.link(writing, path).pipe(
         Effect.catchIf(
@@ -74,18 +76,42 @@ const writeWhole = Effect.fn("NodeKeys.writeWhole")(function* (path: string, sea
           () =>
             Effect.logWarning(
               "tailnet node key: its folder takes no hard link, so the key is written in place",
-            ).pipe(Effect.andThen(fileSystem.writeFile(path, sealed, { flag: "wx", mode: 0o600 }))),
+            ).pipe(Effect.andThen(writeSynced(path))),
         ),
       ),
     ),
     Effect.ensuring(fileSystem.remove(writing, { force: true }).pipe(Effect.ignore)),
   );
-  // The link itself lasts once the folder is synced. Windows opens no folder, and NTFS keeps it.
+  yield* syncFolder(path).pipe(
+    Effect.tapError(() => fileSystem.remove(path, { force: true }).pipe(Effect.ignore)),
+  );
+});
+
+// System errors that say a file system cannot sync a folder at all, such as a network share.
+const NO_FOLDER_SYNC: ReadonlySet<string> = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP"]);
+
+// The key's new entry in its folder lasts a power loss once the folder is synced. Windows opens
+// no folder, and NTFS keeps the entry in its journal. A file system that cannot sync a folder is
+// noted; any other failure fails, and the new key is removed, so no start uses it unsynced.
+const syncFolder = Effect.fn("NodeKeys.syncFolder")(function* (path: string) {
+  if ((yield* HostProcess.Platform) === "win32") return;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
   yield* Effect.scoped(
     fileSystem
       .open(paths.dirname(path), { flag: "r" })
       .pipe(Effect.flatMap((folder) => folder.sync)),
-  ).pipe(Effect.ignore);
+  ).pipe(
+    Effect.catchIf(
+      (error) => {
+        const cause = error.reason.cause;
+        const code =
+          typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "";
+        return NO_FOLDER_SYNC.has(code);
+      },
+      () => Effect.logWarning("tailnet node key: its folder cannot be synced on this file system"),
+    ),
+  );
 });
 
 // Files of a new key left by a start that ended before it linked one into place: exactly the key's

@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -353,6 +354,83 @@ describe("stateKey", () => {
       assert.lengthOf(noted, 2);
       for (const line of noted) assert.notInclude(line, "sealed:");
     }),
+  );
+
+  // The key's folder, whose sync fails with the system's code, or dies if anything opens it.
+  const folderSync = (folder: string, outcome: { readonly code: string } | "never opened") =>
+    changedFileSystem((fileSystem) => ({
+      open: (path, options) =>
+        path !== folder
+          ? fileSystem.open(path, options)
+          : outcome === "never opened"
+            ? Effect.die("the folder is opened")
+            : Effect.map(fileSystem.open(path, options), (file) => ({
+                ...file,
+                sync: Effect.fail(
+                  new PlatformError.PlatformError(
+                    new PlatformError.SystemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "sync",
+                      cause: { code: outcome.code },
+                    }),
+                  ),
+                ),
+              })),
+    }));
+
+  it.effect(
+    "fails and leaves no key when its folder does not sync, so no start uses it unsynced",
+    () =>
+      inTempDirectory((directory) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = (yield* Path.Path).join(directory, "example.key");
+          const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+          const failed = yield* Effect.flip(
+            stateKey(options).pipe(folderSync(directory, { code: "EIO" })),
+          );
+          assert.strictEqual(failed.reason, "key-not-saved");
+          assert.deepStrictEqual(yield* fileSystem.readDirectory(directory), []);
+          assert.strictEqual((yield* stateKey(options)).length, STATE_KEY_SIZE);
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("keeps the key where the file system cannot sync a folder at all, and says so", () =>
+    Effect.gen(function* () {
+      const logs: Array<string> = [];
+      const logger = Logger.map(Logger.formatJson, (line) => {
+        logs.push(line);
+      });
+      yield* inTempDirectory((directory) =>
+        Effect.gen(function* () {
+          const path = (yield* Path.Path).join(directory, "example.key");
+          const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+          const key = yield* stateKey(options).pipe(folderSync(directory, { code: "EINVAL" }));
+          assert.deepStrictEqual([...(yield* stateKey(options))], [...key]);
+        }),
+      ).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.provideService(References.MinimumLogLevel, "All"),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      );
+      assert.lengthOf(
+        logs.filter((line) => line.includes("cannot be synced on this file system")),
+        1,
+      );
+    }),
+  );
+
+  it.effect("opens no folder to sync on Windows, whose NTFS keeps the entry", () =>
+    inTempDirectory((directory) =>
+      Effect.gen(function* () {
+        const path = (yield* Path.Path).join(directory, "example.key");
+        const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+        const key = yield* stateKey(options).pipe(folderSync(directory, "never opened"));
+        assert.strictEqual(key.length, STATE_KEY_SIZE);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect("never writes a new key over a key file that is there", () =>
