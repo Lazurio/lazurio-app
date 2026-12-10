@@ -106,6 +106,7 @@ export type PageOutcome =
   | { readonly outcome: "none" }
   | { readonly outcome: "shown"; readonly responseCode: number }
   | { readonly outcome: "waiting"; readonly code: number }
+  | { readonly outcome: "slow" }
   | { readonly outcome: "failed"; readonly code: number }
   | { readonly outcome: "proxy-refused" }
   | { readonly outcome: "refused"; readonly inBrowser: boolean }

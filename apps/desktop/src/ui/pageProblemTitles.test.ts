@@ -10,6 +10,8 @@ describe("Page problem headings by page kind", () => {
         host: "launchpad.ada.example-org.lazurio.io",
         csFailed: "Prostředí se nenačetlo",
         enFailed: "The Environment did not load",
+        csSlow: "Prostředí se načítá déle než obvykle",
+        enSlow: "The Environment is taking longer than usual",
         csCrashed: "Stránka Prostředí přestala fungovat",
         enCrashed: "The Environment's page stopped working",
       },
@@ -17,6 +19,8 @@ describe("Page problem headings by page kind", () => {
         host: "deals.example-org.lazurio.app",
         csFailed: "Aplikace se nenačetla",
         enFailed: "The Application did not load",
+        csSlow: "Aplikace se načítá déle než obvykle",
+        enSlow: "The Application is taking longer than usual",
         csCrashed: "Aplikace přestala fungovat",
         enCrashed: "The Application stopped working",
       },
@@ -24,6 +28,8 @@ describe("Page problem headings by page kind", () => {
         host: "dashboard.lazurio.ai",
         csFailed: "Přehled se nenačetl",
         enFailed: "The Overview did not load",
+        csSlow: "Přehled se načítá déle než obvykle",
+        enSlow: "The Overview is taking longer than usual",
         csCrashed: "Přehled přestal fungovat",
         enCrashed: "The Overview stopped working",
       },
@@ -31,6 +37,8 @@ describe("Page problem headings by page kind", () => {
         host: "auth.lazurio.ai",
         csFailed: "Stránka se nenačetla",
         enFailed: "The page did not load",
+        csSlow: "Stránka se načítá déle než obvykle",
+        enSlow: "The page is taking longer than usual",
         csCrashed: "Stránka přestala fungovat",
         enCrashed: "The page stopped working",
       },
@@ -38,6 +46,8 @@ describe("Page problem headings by page kind", () => {
         host: undefined,
         csFailed: "Stránka se nenačetla",
         enFailed: "The page did not load",
+        csSlow: "Stránka se načítá déle než obvykle",
+        enSlow: "The page is taking longer than usual",
         csCrashed: "Stránka přestala fungovat",
         enCrashed: "The page stopped working",
       },
@@ -47,6 +57,8 @@ describe("Page problem headings by page kind", () => {
       const kind = pageKindOf(item.host);
       assert.strictEqual(messages.cs.page.failedTitles[kind], item.csFailed, String(item.host));
       assert.strictEqual(messages.en.page.failedTitles[kind], item.enFailed, String(item.host));
+      assert.strictEqual(messages.cs.page.slowTitles[kind], item.csSlow, String(item.host));
+      assert.strictEqual(messages.en.page.slowTitles[kind], item.enSlow, String(item.host));
       assert.strictEqual(messages.cs.page.crashedTitles[kind], item.csCrashed, String(item.host));
       assert.strictEqual(messages.en.page.crashedTitles[kind], item.enCrashed, String(item.host));
     }
