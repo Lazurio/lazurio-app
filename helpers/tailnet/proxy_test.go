@@ -161,6 +161,36 @@ func TestProxyRefusesNamesNoTailnetServes(t *testing.T) {
 	}
 }
 
+func TestProxyLogsANameNoTailnetServesWithoutAnyAddress(t *testing.T) {
+	log := &lockedBuffer{}
+	proxy := startLoggingTestProxy(t, routeTo{domain: "example-org.lazurio.io"}, log)
+
+	status, _, _ := connect(t, proxy, "launchpad.other-org.lazurio.io:443", proxy.username+":"+proxy.password)
+	if status != "403 Forbidden" {
+		t.Fatalf("status = %q", status)
+	}
+	if line := log.String(); !strings.Contains(line, "no tailnet serves a name") ||
+		!strings.Contains(line, "launchpad.other-org.lazurio.io") {
+		t.Fatalf("log = %q", line)
+	}
+
+	for _, target := range []string{"100.64.0.7:443", "[fd7a:115c:a1e0::7]:443"} {
+		status, _, _ := connect(t, proxy, target, proxy.username+":"+proxy.password)
+		if status != "403 Forbidden" {
+			t.Fatalf("target %q: status = %q", target, status)
+		}
+	}
+	line := log.String()
+	if strings.Count(line, "no tailnet serves a name") != 3 {
+		t.Fatalf("one line per refusal: %q", line)
+	}
+	for _, address := range []string{"100.64.0.7", "fd7a:115c"} {
+		if strings.Contains(line, address) {
+			t.Fatalf("log names %q: %q", address, line)
+		}
+	}
+}
+
 func TestProxyAcceptsOnlyConnect(t *testing.T) {
 	proxy := startTestProxy(t, routeTo{domain: "example-org.lazurio.io"})
 	request, err := http.NewRequest(http.MethodGet, "http://launchpad.example-org.lazurio.io/", nil)

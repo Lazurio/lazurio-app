@@ -143,6 +143,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	dial, ok := p.router.DialerFor(hostname)
 	if !ok {
+		// Chromium shows this refusal as ERR_TUNNEL_CONNECTION_FAILED, as a failed dial: the log
+		// tells them apart. A target given as an address is logged without it.
+		p.logger.Warn("no tailnet serves a name", "name", redactNetworkAddresses(hostname))
 		http.Error(w, "no tailnet serves this name", http.StatusForbidden)
 		return
 	}
