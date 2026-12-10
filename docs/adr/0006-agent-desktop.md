@@ -26,7 +26,7 @@ Decision 0248 puts the Device's capabilities into Lazurio App GEN4 as a Rust hel
 2. **The main process and the helper speak a new package, `lazurio.app.device.v1`.**
    - It joins the envelope of `lazurio.app.helper.v1` from field 20 on, after the tailnet's fields. Nothing is renumbered and `buf breaking` against `main` must pass.
    - From the main process: `ConfigureDevice` (the data directory, the computer's name), `StartChannel` (the Environment, its attach address, the device id, the key and, when the Environment is reached through the app's tailnet node, the tailnet proxy and its credentials), `StopChannel`, `StopAgent` (Stop) and `ListHistory`.
-   - From the helper, also unsolicited with `request_id` 0: `ChannelState` (off, connecting, connected, refused with a reason, working with the tool's name and the app it works in), `LockState` (who holds the computer) and `HistoryPage`.
+   - From the helper, also unsolicited with `request_id` 0: `ChannelState` (off, connecting, connected, refused with a reason, working with the tool's name and the app it works in), `LockState` (who holds the computer; sent on its own also when an agent's first call takes the computer and when its hold ends after the last call, so the app shows the agent for the whole hold) and `HistoryPage`.
    - The key is the 32-byte Ed25519 seed. The main process keeps it only sealed by the system's keystore with `safeStorage`, as ADR 0003 does for a node's state key, and gives it to the helper in `StartChannel`. The helper holds it in memory, zeroed on drop, and never writes it.
    - The helper still listens on nothing.
 

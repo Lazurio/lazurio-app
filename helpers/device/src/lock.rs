@@ -127,7 +127,8 @@ impl DeviceLock {
         }
     }
 
-    /// A tool call of `environment_id` starts at `now`.
+    /// A tool call of `environment_id` starts at `now`. Returns whether it took a new hold, which
+    /// the main process does not know of yet.
     ///
     /// # Errors
     ///
@@ -140,7 +141,7 @@ impl DeviceLock {
         environment_label: &str,
         now: Instant,
         now_unix_ms: u64,
-    ) -> Result<(), Busy> {
+    ) -> Result<bool, Busy> {
         if self.unconfirmed {
             return Err(Busy::Unconfirmed);
         }
@@ -152,7 +153,7 @@ impl DeviceLock {
             if hold.holder.environment_id == environment_id {
                 hold.active += 1;
                 hold.last = now;
-                return Ok(());
+                return Ok(false);
             }
             return Err(Busy::Environment(hold.holder.clone()));
         }
@@ -168,7 +169,7 @@ impl DeviceLock {
             last: now,
             _device_lock: device_lock,
         });
-        Ok(())
+        Ok(true)
     }
 
     /// A tool call of `environment_id` finished at `now`.
@@ -423,10 +424,14 @@ pub struct SharedLock {
 }
 
 impl SharedLock {
-    /// Wraps `lock` and starts its expiry thread. `on_expire` runs, outside the lock, with the
-    /// holder whose hold ended on its own.
+    /// Wraps `lock` and starts its expiry thread. `on_expire` runs inside the lock with the holder
+    /// whose hold ended on its own, so a snapshot it takes keeps the order of sequences; it must
+    /// return at once.
     #[must_use]
-    pub fn new(lock: DeviceLock, on_expire: impl Fn(Holder) + Send + 'static) -> Self {
+    pub fn new(
+        lock: DeviceLock,
+        on_expire: impl Fn(&mut DeviceLock, Holder) + Send + 'static,
+    ) -> Self {
         let shared = Arc::new(Shared {
             lock: Mutex::new(lock),
             changed: Condvar::new(),
@@ -481,7 +486,7 @@ fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn expire_on_deadline(shared: &Shared, on_expire: &impl Fn(Holder)) {
+fn expire_on_deadline(shared: &Shared, on_expire: &impl Fn(&mut DeviceLock, Holder)) {
     let mut lock = guard(&shared.lock);
     loop {
         if *guard(&shared.closed) {
@@ -510,9 +515,7 @@ fn expire_on_deadline(shared: &Shared, on_expire: &impl Fn(Holder)) {
             }
         };
         if let Some(holder) = expired {
-            drop(lock);
-            on_expire(holder);
-            lock = guard(&shared.lock);
+            on_expire(&mut lock, holder);
         }
     }
 }
@@ -610,10 +613,17 @@ mod tests {
         let directory = scratch("hold");
         let mut lock = lock_in(&directory);
         let start = Instant::now();
-        lock.try_begin("a", "Environment A", start, 1)
-            .expect("A starts");
-        lock.try_begin("a", "Environment A", start, 1)
-            .expect("A again");
+        assert!(
+            lock.try_begin("a", "Environment A", start, 1)
+                .expect("A starts"),
+            "A's first call takes a new hold"
+        );
+        assert!(
+            !lock
+                .try_begin("a", "Environment A", start, 1)
+                .expect("A again"),
+            "A's next call joins its hold"
+        );
         assert!(matches!(
             lock.try_begin("b", "Environment B", start, 1),
             Err(Busy::Environment(ref holder)) if holder.environment_label == "Environment A"
@@ -898,7 +908,7 @@ mod tests {
         let (expired, released) = std::sync::mpsc::channel();
         let shared = SharedLock::new(
             DeviceLock::with_linger(path.clone(), Duration::from_millis(50)),
-            move |holder| {
+            move |_: &mut DeviceLock, holder: Holder| {
                 let _ = expired.send(holder.environment_id);
             },
         );
@@ -931,13 +941,39 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_hold_is_reported_inside_the_lock_after_the_snapshots_before_it() {
+        let _forks = in_process();
+        let directory = scratch("expiry-report");
+        let (expired, reports) = std::sync::mpsc::channel();
+        let shared = SharedLock::new(
+            DeviceLock::with_linger(directory.join("agent.lock"), Duration::from_millis(50)),
+            move |lock: &mut DeviceLock, holder: Holder| {
+                let _ = expired.send((holder.environment_id, lock.state(Instant::now())));
+            },
+        );
+        let held = shared.with(|lock| {
+            lock.try_begin("a", "A", Instant::now(), 1)
+                .expect("A starts");
+            lock.end_call("a", Instant::now());
+            lock.state(Instant::now())
+        });
+        assert!(!held.idle);
+        let (holder, state) = reports
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the hold ends on its own");
+        assert_eq!(holder, "a");
+        assert!(state.idle, "{state:?}");
+        assert!(state.sequence > held.sequence, "{state:?} after {held:?}");
+    }
+
+    #[test]
     fn a_running_call_is_never_expired_by_the_thread() {
         let _forks = in_process();
         let directory = scratch("no-expiry");
         let (expired, released) = std::sync::mpsc::channel::<String>();
         let shared = SharedLock::new(
             DeviceLock::with_linger(directory.join("agent.lock"), Duration::from_millis(1)),
-            move |holder| {
+            move |_: &mut DeviceLock, holder: Holder| {
                 let _ = expired.send(holder.environment_id);
             },
         );

@@ -292,9 +292,12 @@ impl Device {
             .clone()
             .ok_or_else(|| invalid("the system gives no place for the device lock"))?;
         let history = Arc::new(History::new(Path::new(&request.data_directory)));
-        // The hold ends on its own at its deadline; telling the main process about it
-        // comes with the channel, which owns the helper's output.
-        let lock = Arc::new(SharedLock::new(DeviceLock::new(lock_path), |_| {}));
+        // The hold ends on its own at its deadline, and the main process hears of it at once.
+        let expired = Arc::clone(&self.channels.lock_report);
+        let lock = Arc::new(SharedLock::new(
+            DeviceLock::new(lock_path),
+            move |lock: &mut DeviceLock, _| expired(0, lock.state(Instant::now())),
+        ));
         let guard = Arc::new(Guard::new(
             Arc::clone(&self.channels.utility),
             self.channels.utility_every,
@@ -1074,6 +1077,13 @@ mod tests {
         send(&a, call(1, "desktop_wait"));
         engines.until(
             |event| matches!(event, EngineEvent::Got { engine: 1, tool, .. } if tool == "desktop_wait"),
+        );
+        let held = lock_states
+            .recv_timeout(PATIENCE)
+            .expect("A's hold is reported");
+        assert!(
+            !held.idle && held.holder_environment_id == "env-a",
+            "the app hears of A's hold when its first call starts: {held:?}"
         );
         start_channel(&mut device, "env-b", "Environment B");
         send(&b, initialize("b0"));
