@@ -45,6 +45,7 @@ import { tabTitleOf } from "./TabTitle.ts";
 import {
   destinationOf,
   isGitHubLoginForm,
+  isGitHubSignIn,
   isOAuthCallback,
   isOrganizationHost,
   isSignInTarget,
@@ -325,18 +326,29 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     pending = undefined;
     retryAddress = retry;
     uncoverOnRetry =
-      (problem.kind === "sign-in-provider" || problem.kind === "sign-in-required") &&
-      lastShown !== undefined;
+      ((problem.kind === "sign-in-provider" || problem.kind === "sign-in-required") &&
+        lastShown !== undefined) ||
+      (problem.kind === "sign-in-external" && problem.canReturn && lastShown !== undefined);
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
     options.outcome(outcome);
   };
   // A refused navigation ends without any failure: a page that shows stays as it is, except when
-  // an in-window sign-in tried an external provider, or in place of nothing / the app's cover page
-  // where the reason must show.
+  // an in-window sign-in left for Google/Apple or another foreign domain, or in place of nothing /
+  // the app's cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
-    if (refused.signInProvider) {
+    if (refused.signInRefusal !== undefined) {
+      const host = hostOf(refused.address);
+      const problem: PageProblem =
+        refused.signInRefusal === "provider"
+          ? { kind: "sign-in-provider", host }
+          : {
+              kind: "sign-in-external",
+              host,
+              canReturn:
+                isSigningIn(contents) && lastShown !== undefined && isGitHubSignIn(lastShown),
+            };
       showProblem(
-        { kind: "sign-in-provider", host: hostOf(refused.address) },
+        problem,
         { outcome: "refused", inBrowser: false },
         lastShown ?? options.startAddress,
       );

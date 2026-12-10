@@ -370,7 +370,7 @@ describe("the guard's steps, in Electron's order", () => {
     assert.deepStrictEqual(local.refused, [`Navigate ${LOGIN}`]);
   });
 
-  it("flags Google and Apple sign-in handoffs during sign-in while keeping help links, SSO redirects and normal pages in the browser", () => {
+  it("flags Google/Apple handoffs as provider and GitHub-to-foreign-host redirects as external while keeping clicks, GitHub redirects and normal pages in the browser", () => {
     const onGitHub = run(toGitHub).tracked;
     const googleAuth = "https://accounts.google.com/o/oauth2/v2/auth?client_id=gh";
     const googleHelp = "https://accounts.google.com/help";
@@ -380,6 +380,7 @@ describe("the guard's steps, in Electron's order", () => {
     const socialStart = "https://github.com/sessions/social/google";
     const ssoStart = "https://github.com/sessions/saml/consume";
     const forgotPassword = "https://github.com/password_reset";
+    const githubSupport = "https://support.github.com/request";
     const externalLink = "https://example.com/privacy";
 
     // Redirect from GitHub's social sign-in endpoint to Google during sign-in.
@@ -389,34 +390,66 @@ describe("the guard's steps, in Electron's order", () => {
     assert.isTrue(navigatedSocial.allowed);
     const redirectedToGoogle = step(navigatedSocial.tracked, redirect(googleAuth));
     assert.isFalse(redirectedToGoogle.allowed);
-    assert.isTrue(redirectedToGoogle.leftSignInForProvider);
+    assert.strictEqual(redirectedToGoogle.signInRefusal, "provider");
     assert.isTrue(redirectedToGoogle.tracked.shown.signingIn);
 
     // Direct navigation from GitHub's login page to Google/Apple sign-in endpoints.
     const navigatedToGoogle = step(step(onGitHub, start(googleAuth)).tracked, navigate(googleAuth));
     assert.isFalse(navigatedToGoogle.allowed);
-    assert.isTrue(navigatedToGoogle.leftSignInForProvider);
+    assert.strictEqual(navigatedToGoogle.signInRefusal, "provider");
     const navigatedToApple = step(step(onGitHub, start(appleAuth)).tracked, navigate(appleAuth));
     assert.isFalse(navigatedToApple.allowed);
-    assert.isTrue(navigatedToApple.leftSignInForProvider);
+    assert.strictEqual(navigatedToApple.signInRefusal, "provider");
 
-    // Non-sign-in pages on accounts.google.com / appleid.apple.com stay normal browser opens.
+    // Non-sign-in pages on accounts.google.com / appleid.apple.com stay normal browser opens on click.
     const clickedGoogleHelp = step(step(onGitHub, start(googleHelp)).tracked, navigate(googleHelp));
     assert.isFalse(clickedGoogleHelp.allowed);
-    assert.isFalse(clickedGoogleHelp.leftSignInForProvider);
+    assert.isUndefined(clickedGoogleHelp.signInRefusal);
     const clickedApplePrivacy = step(
       step(onGitHub, start(applePrivacy)).tracked,
       navigate(applePrivacy),
     );
     assert.isFalse(clickedApplePrivacy.allowed);
-    assert.isFalse(clickedApplePrivacy.leftSignInForProvider);
+    assert.isUndefined(clickedApplePrivacy.signInRefusal);
 
-    // Third-party Organization SSO redirect behaves as on main (opens system browser, no social cover).
+    // Server redirect from GitHub during sign-in to a foreign HTTP(S) host triggers the external cover.
     const startedSso = step(onGitHub, start(ssoStart));
     const navigatedSso = step(startedSso.tracked, navigate(ssoStart));
     const redirectedToSso = step(navigatedSso.tracked, redirect(orgSso));
     assert.isFalse(redirectedToSso.allowed);
-    assert.isFalse(redirectedToSso.leftSignInForProvider);
+    assert.strictEqual(redirectedToSso.signInRefusal, "external");
+    assert.isTrue(redirectedToSso.tracked.shown.signingIn);
+
+    // Direct click or popup to the same foreign SSO host stays a normal system-browser open.
+    const clickedSso = step(step(onGitHub, start(orgSso)).tracked, navigate(orgSso));
+    assert.isFalse(clickedSso.allowed);
+    assert.isUndefined(clickedSso.signInRefusal);
+    assert.strictEqual(windowOpenOf(onGitHub.shown, orgSso), "SystemBrowser");
+
+    // Server redirect from GitHub to github.com or *.github.com outside sign-in stays a browser open.
+    const redirectedToForgot = step(navigatedSso.tracked, redirect(forgotPassword));
+    assert.isFalse(redirectedToForgot.allowed);
+    assert.isUndefined(redirectedToForgot.signInRefusal);
+    const redirectedToGitHubSupport = step(navigatedSso.tracked, redirect(githubSupport));
+    assert.isFalse(redirectedToGitHubSupport.allowed);
+    assert.isUndefined(redirectedToGitHubSupport.signInRefusal);
+
+    // Server redirect from Lazurio Auth (not GitHub) to a foreign host does not trigger the cover.
+    const startedAuth = step(onGitHub, start(AUTH));
+    const redirectedFromAuth = step(startedAuth.tracked, redirect(orgSso));
+    assert.isFalse(redirectedFromAuth.allowed);
+    assert.isUndefined(redirectedFromAuth.signInRefusal);
+
+    // Blocked schemes or URLs with credentials never trigger the external cover.
+    const redirectedToJs = step(navigatedSso.tracked, redirect("javascript:alert(1)"));
+    assert.isFalse(redirectedToJs.allowed);
+    assert.isUndefined(redirectedToJs.signInRefusal);
+    const redirectedWithCreds = step(
+      navigatedSso.tracked,
+      redirect("https://user:pass@sso.corp.example/saml/login"),
+    );
+    assert.isFalse(redirectedWithCreds.allowed);
+    assert.isUndefined(redirectedWithCreds.signInRefusal);
 
     // Clicking an ordinary external link outside github.com still opens in the system browser.
     const clickedExternal = step(
@@ -424,28 +457,38 @@ describe("the guard's steps, in Electron's order", () => {
       navigate(externalLink),
     );
     assert.isFalse(clickedExternal.allowed);
-    assert.isFalse(clickedExternal.leftSignInForProvider);
+    assert.isUndefined(clickedExternal.signInRefusal);
 
     // GitHub's own links outside the allowlist (such as "Forgot password?") stay normal browser opens.
     const startedForgot = step(onGitHub, start(forgotPassword));
     const navigatedForgot = step(startedForgot.tracked, navigate(forgotPassword));
     assert.isFalse(navigatedForgot.allowed);
-    assert.isFalse(navigatedForgot.leftSignInForProvider);
+    assert.isUndefined(navigatedForgot.signInRefusal);
 
-    // Subframes during sign-in never trigger the external sign-in provider cover.
+    // Subframes during sign-in never trigger any sign-in cover.
     const subGoogle = step(onGitHub, { _tag: "Navigate", address: googleAuth, frame: "sub" });
     assert.isFalse(subGoogle.allowed);
-    assert.isFalse(subGoogle.leftSignInForProvider);
+    assert.isUndefined(subGoogle.signInRefusal);
+    const subSsoRedirect = step(navigatedSso.tracked, {
+      _tag: "Redirect",
+      address: orgSso,
+      frame: "sub",
+    });
+    assert.isFalse(subSsoRedirect.allowed);
+    assert.isUndefined(subSsoRedirect.signInRefusal);
 
-    // Outside sign-in, Google remains a normal system-browser open (e.g. Composio integrations).
+    // Outside sign-in, external redirects and Google remain normal system-browser opens.
     const outsideStart = step(signedIn, start(googleAuth));
     const outsideNav = step(outsideStart.tracked, navigate(googleAuth));
     assert.isFalse(outsideNav.allowed);
-    assert.isFalse(outsideNav.leftSignInForProvider);
+    assert.isUndefined(outsideNav.signInRefusal);
     const outsideRedirectStart = step(signedIn, start(LAUNCHPAD));
     const outsideRedirect = step(outsideRedirectStart.tracked, redirect(googleAuth));
     assert.isFalse(outsideRedirect.allowed);
-    assert.isFalse(outsideRedirect.leftSignInForProvider);
+    assert.isUndefined(outsideRedirect.signInRefusal);
+    const outsideSsoRedirect = step(outsideRedirectStart.tracked, redirect(orgSso));
+    assert.isFalse(outsideSsoRedirect.allowed);
+    assert.isUndefined(outsideSsoRedirect.signInRefusal);
   });
 });
 

@@ -60,6 +60,7 @@ export function Waiting() {
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
       problem.kind === "sign-in-provider" ||
+      problem.kind === "sign-in-external" ||
       problem.kind === "sign-in-required" ||
       problem.kind === "network" ? null : (
         <p>{text.page.persists}</p>
@@ -103,24 +104,30 @@ export function Waiting() {
                 : signInLabel(network.step, network.failed, text)}
             </button>
           ) : null}
+          {problem?.kind === "sign-in-external" && !problem.canReturn ? null : (
+            <button
+              type="button"
+              className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
+              data-action="page-retry"
+              disabled={retrying}
+              onClick={retry}
+            >
+              {retrying
+                ? text.page.retrying
+                : problem?.kind === "sign-in-provider" || problem?.kind === "sign-in-external"
+                  ? text.page.signInProviderBack
+                  : problem?.kind === "sign-in-required"
+                    ? text.page.signInRequiredContinue
+                    : text.page.retry}
+            </button>
+          )}
           <button
             type="button"
-            className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
-            data-action="page-retry"
-            disabled={retrying}
-            onClick={retry}
-          >
-            {retrying
-              ? text.page.retrying
-              : problem?.kind === "sign-in-provider"
-                ? text.page.signInProviderBack
-                : problem?.kind === "sign-in-required"
-                  ? text.page.signInRequiredContinue
-                  : text.page.retry}
-          </button>
-          <button
-            type="button"
-            className="waiting__secondary"
+            className={
+              problem?.kind === "sign-in-external" && !problem.canReturn
+                ? undefined
+                : "waiting__secondary"
+            }
             data-action="page-first"
             disabled={retrying}
             onClick={back}
@@ -215,6 +222,14 @@ const wordsOf = (
         lead: page.signInProviderLead.replace("{service}", service),
       };
     }
+    case "sign-in-external":
+      return {
+        title: withHost(page.signInExternalTitle, problem.host),
+        lead: withHost(
+          problem.canReturn ? page.signInExternalLead : page.signInExternalNoBackLead,
+          problem.host,
+        ),
+      };
     case "sign-in-required":
       return {
         title: page.signInRequiredTitle,
