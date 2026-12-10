@@ -599,6 +599,42 @@ describe("DeviceSwitches", () => {
     }),
   );
 
+  it.effect("starts a new outage after a hand-over, as on each night of a sleeping Mac", () =>
+    Effect.gen(function* () {
+      const logged = yield* logsOf(
+        Effect.gen(function* () {
+          const { helper, auth, switches } = yield* setUp({ account: "signedIn" });
+          auth.handOverAnswers.push(
+            new AuthUnreachableError({ operation: "refresh" }),
+            new AuthUnreachableError({ operation: "refresh" }),
+          );
+          yield* switches.setSwitch(ORIGIN, true);
+          yield* stateWhere(switches, phaseIs("retrying"));
+          yield* TestClock.adjust(Duration.minutes(1));
+          yield* stateWhere(switches, phaseIs("channel"));
+          // The channel needs a new hand-over, and Lazurio Auth is out of reach again.
+          auth.handOverAnswers.push(
+            new AuthUnreachableError({ operation: "refresh" }),
+            new AuthUnreachableError({ operation: "refresh" }),
+            new AuthUnreachableError({ operation: "refresh" }),
+          );
+          yield* helper.send(needsHandOver(1000));
+          yield* TestClock.adjust(Duration.minutes(1));
+          yield* stateWhere(
+            switches,
+            (status) => phaseIs("channel")(status) && startsOf(helper).length === 2,
+          );
+          assert.lengthOf(auth.handOverOrigins, 7);
+        }).pipe(Effect.scoped),
+      );
+      assert.lengthOf(logged("Agent Desktop got no hand-over"), 2, "one per outage");
+      const back = logged("Agent Desktop got its hand-over again");
+      assert.lengthOf(back, 2);
+      assert.include(back[0], '"failedAttempts":2');
+      assert.include(back[1], '"failedAttempts":3');
+    }),
+  );
+
   it.effect("still logs a different failure in the middle of an outage", () =>
     Effect.gen(function* () {
       const logged = yield* logsOf(
