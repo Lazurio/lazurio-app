@@ -679,12 +679,17 @@ mod tests {
                 .with_channels(environment.connector(), channel::Timing::default())
                 .with_engine(engines.spec());
         let (waiting, waiter) = std::sync::mpsc::channel();
-        let helper = std::thread::spawn(move || {
-            let (mut input, sigterm) = sigterm::ending_at_sigterm(std::fs::File::from(input))?;
-            waiting
-                .send(sigterm.as_pthread_t())
-                .expect("the test hears of the waiting thread");
-            serve_with(&mut input, &mut tap, "1.2.3", device)
+        let (ending, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let served = sigterm::ending_at_sigterm(std::fs::File::from(input)).and_then(
+                |(mut input, sigterm)| {
+                    waiting
+                        .send(sigterm.as_pthread_t())
+                        .expect("the test hears of the waiting thread");
+                    serve_with(&mut input, &mut tap, "1.2.3", device)
+                },
+            );
+            let _ = ending.send(served);
         });
         let sigterm = waiter.recv().expect("the waiting thread");
         app.write_all(&frames(&[configure(1), start_channel(2, "env-a", None)]))
@@ -697,7 +702,11 @@ mod tests {
         let started = std::time::Instant::now();
         nix::sys::pthread::pthread_kill(sigterm, nix::sys::signal::Signal::SIGTERM)
             .expect("SIGTERM is sent");
-        helper.join().expect("serve ends").expect("cleanly");
+        // A helper that does not end fails the test instead of stopping the run.
+        ended
+            .recv_timeout(testkit::PATIENCE)
+            .expect("the helper ends after SIGTERM")
+            .expect("cleanly");
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "the helper and its engine stopped within two seconds, took {:?}",
