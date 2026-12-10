@@ -1,6 +1,14 @@
-# Lazurio App
+# Lazurio App (Alpha) — Frozen Legacy Web-Wrapper
 
-Lazurio App GEN4: a native app on Electron for macOS and Windows that shows the web Lazurio of a person's Environments. It carries a built-in tailnet node and the Device's capabilities (decision 0248). Lazurio App GEN5, the native app on T3 Code, will replace it as an update, so every choice here keeps that path open. Read [docs/adr/0001](docs/adr/0001-technological-foundation.md) before changing tools, versions or boundaries, and [docs/adr/0002](docs/adr/0002-sign-in-pages.md) before changing which pages a remote view shows.
+> **Repository Boundary — Read First (decisions 0241 and 0248, amended 2026-12-05, 2026-12-06, and 2026-12-10)**
+>
+> - **This repository (`Lazurio/lazurio-app`) holds legacy `Lazurio App (Alpha)`**, the earlier Electron web-wrapper generation. Its web-wrapper tab UI is **frozen** and the full-browser direction is **deprecated**.
+> - **Allowed here:** critical pilot maintenance fixes only (sign-in/sign-out security, crashes, updater reliability, and release blockers for active `0.1.x` pilots).
+> - **Not allowed here without explicit Product Owner approval:** new web-wrapper tab-strip features, browser cover-page polish, first-run walkthrough redesigns, or new unified-app features.
+> - **Active unified `Lazurio App` development** (the T3-Code-based desktop/mobile client, shell with hard `Local environment: OFF`, and ongoing `helpers/tailnet` / `helpers/device` evolution) lives in **[`Lazurio/lazurio-app-v2`](https://github.com/Lazurio/lazurio-app-v2)** together with the thin fork **[`Lazurio/t3code`](https://github.com/Lazurio/t3code)** (`→ Lazurio/lazurio-chat`).
+> - **`GEN5`** is reserved strictly for the future system architecture generation, not for the Lazurio App repository or product name.
+
+Read [docs/adr/0001](docs/adr/0001-technological-foundation.md) before changing tools, versions or boundaries, and [docs/adr/0002](docs/adr/0002-sign-in-pages.md) before changing which pages a remote view shows.
 
 ## Layout
 
