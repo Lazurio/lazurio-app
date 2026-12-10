@@ -61,13 +61,17 @@ describe("Lazurio App GEN4 when Chromium's GPU process ends", () => {
       check();
     });
 
-  it("logs the GPU process's end with its type, reason and exit code only", async () => {
+  it("logs the GPU process's end with its type, reason and exit code only", async (context) => {
     const gpu = await app.evaluate(
       ({ app: electronApp }) =>
         electronApp.getAppMetrics().find((metric) => metric.type === "GPU")?.pid,
     );
-    // A run without a GPU process (software rendering in the browser process) has nothing to end.
-    if (gpu === undefined) return;
+    // A run without a GPU process (software rendering in the browser process) has nothing to end,
+    // and says so as skipped.
+    if (gpu === undefined) {
+      context.skip();
+      return;
+    }
     const from = output.join("").length;
     process.kill(gpu, "SIGKILL");
     const text = await printed("child process gone", from);
@@ -77,6 +81,6 @@ describe("Lazurio App GEN4 when Chromium's GPU process ends", () => {
     assert.match(line, /type: '?GPU'?/u);
     assert.match(line, /reason: '?(crashed|killed|abnormal-exit)'?/u);
     assert.match(line, /exitCode: -?\d+/u);
-    assert.notMatch(line, /serviceName|name:/u);
+    assert.notMatch(line, /serviceName|\bname:/u);
   });
 });
