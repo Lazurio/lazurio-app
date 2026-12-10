@@ -239,6 +239,39 @@ describe("Lazurio App GEN4 in a narrow window", () => {
       (await column.locator('[data-action="status-hide"]').innerText()).trim(),
       /^(Hide|Skrýt)$/u,
     );
+    // At the 640 px transition with App status open, the 280 px strip must keep both the copy
+    // action and "?" unclipped and reachable.
+    await strip.waitForFunction(() => document.documentElement.clientWidth === 280);
+    const stripAt640 = await strip.evaluate(() => {
+      const doc = document.documentElement;
+      const help = document.querySelector<HTMLElement>('[data-action="status-bubble"]');
+      const copy = document.querySelector<HTMLElement>(
+        '[data-strip-label="network"] [data-action="networks-copy-sign-in"]',
+      );
+      return {
+        clientWidth: doc.clientWidth,
+        scrollWidth: doc.scrollWidth,
+        clientHeight: doc.clientHeight,
+        scrollHeight: doc.scrollHeight,
+        helpRect: help?.getBoundingClientRect().toJSON() as
+          | { x: number; width: number; height: number }
+          | undefined,
+        copyRect: copy?.getBoundingClientRect().toJSON() as
+          | { x: number; width: number; height: number }
+          | undefined,
+      };
+    });
+    assert.strictEqual(stripAt640.clientWidth, 280);
+    assert.isAtMost(stripAt640.scrollWidth, 280);
+    assert.isAtMost(stripAt640.scrollHeight, stripAt640.clientHeight);
+    assert.isAtLeast(stripAt640.copyRect?.x ?? -1, 0);
+    assert.isAtMost((stripAt640.copyRect?.x ?? 999) + (stripAt640.copyRect?.width ?? 0), 280);
+    assert.isAtLeast(stripAt640.helpRect?.x ?? -1, 0);
+    assert.isAtMost((stripAt640.helpRect?.x ?? 999) + (stripAt640.helpRect?.width ?? 0), 280);
+    assert.isAbove(stripAt640.helpRect?.height ?? 0, 0);
+    await strip.locator('[data-action="status-bubble"]').click();
+    await strip.locator("[data-status-bubble]").waitFor({ state: "visible" });
+    await strip.locator('[data-action="status-bubble-close"]').click();
 
     // Closing from the full-width layout restores the strip and remote page across all 390 px.
     await setWindowSize(390, 760);
@@ -363,6 +396,73 @@ describe("Lazurio App GEN4 in a narrow window", () => {
           if (width < 560) {
             assert.strictEqual(measured.copyText, locale.shortCopy, `${locale.lang} ${width} copy`);
           }
+        }
+        // Also sweep 640-760 px with App status open (strip width 280-400 px) in both CS and EN.
+        const localeColumn = await columnPage(localeApp);
+        await localeColumn.evaluate(() => window.lazurio.setStatusPanel(true));
+        for (const width of [640, 660, 680, 700, 720, 740, 760]) {
+          await localeApp.evaluate(({ BaseWindow }, nextWidth) => {
+            BaseWindow.getAllWindows()[0]?.setContentSize(nextWidth, 760);
+          }, width);
+          const expectedStripWidth = width - 360;
+          await localeStrip.waitForFunction(
+            (want) => document.documentElement.clientWidth === want,
+            expectedStripWidth,
+          );
+          const measured = await localeStrip.evaluate(() => {
+            const doc = document.documentElement;
+            const help = document.querySelector<HTMLElement>('[data-action="status-bubble"]');
+            const copy = document.querySelector<HTMLElement>(
+              '[data-strip-label="network"] [data-action="networks-copy-sign-in"]',
+            );
+            return {
+              clientWidth: doc.clientWidth,
+              scrollWidth: doc.scrollWidth,
+              clientHeight: doc.clientHeight,
+              scrollHeight: doc.scrollHeight,
+              helpRect: help?.getBoundingClientRect().toJSON() as
+                | { x: number; width: number; height: number }
+                | undefined,
+              copyRect: copy?.getBoundingClientRect().toJSON() as
+                | { x: number; width: number; height: number }
+                | undefined,
+            };
+          });
+          assert.isAtMost(
+            measured.scrollWidth,
+            measured.clientWidth,
+            `${locale.lang} status-open ${width} scrollWidth`,
+          );
+          assert.isAtMost(
+            measured.scrollHeight,
+            measured.clientHeight,
+            `${locale.lang} status-open ${width} scrollHeight`,
+          );
+          assert.isAtLeast(
+            measured.copyRect?.x ?? -1,
+            0,
+            `${locale.lang} status-open ${width} copy x`,
+          );
+          assert.isAtMost(
+            (measured.copyRect?.x ?? 999) + (measured.copyRect?.width ?? 0),
+            expectedStripWidth,
+            `${locale.lang} status-open ${width} copy right edge`,
+          );
+          assert.isAtLeast(
+            measured.helpRect?.x ?? -1,
+            0,
+            `${locale.lang} status-open ${width} help x`,
+          );
+          assert.isAtMost(
+            (measured.helpRect?.x ?? 999) + (measured.helpRect?.width ?? 0),
+            expectedStripWidth,
+            `${locale.lang} status-open ${width} help right edge`,
+          );
+          assert.isAbove(
+            measured.helpRect?.height ?? 0,
+            0,
+            `${locale.lang} status-open ${width} help height`,
+          );
         }
       } finally {
         await localeApp.close();

@@ -1348,6 +1348,36 @@ button.tabs__note-text:focus-visible {
   }
 }
 
+/* Beside the 360 px status column at 640-749 px the strip is narrower than 390 px: let the tab
+   strip shrink and compact the chrome so the action and "?" stay inside the strip and reachable. */
+@media (max-width: 389px) {
+  .tabs {
+    gap: 2px;
+    padding: 0 4px;
+  }
+
+  .tabs__icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .tabs__strip {
+    min-width: 0;
+  }
+
+  .tabs__label {
+    gap: 4px;
+  }
+
+  .tabs__action {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 /* The strip's page is see-through below the strip, where its bubble lies over the page. */
 html:has(.tabs),
 body:has(.tabs) {
