@@ -888,11 +888,13 @@ pub struct FakeUtility {
     /// Answers taken one per check before `answer`, as a check that fails now and then.
     next: Mutex<std::collections::VecDeque<Pairing>>,
     asked: Mutex<usize>,
+    /// When each check was asked, in order.
+    asked_at: Mutex<Vec<std::time::Instant>>,
+    /// The checks, counted from 0, that found the utility held when they were asked.
+    held: Mutex<Vec<usize>>,
     changed: std::sync::Condvar,
     hanging: Mutex<bool>,
     released: std::sync::Condvar,
-    /// How long each check takes after it read its answer, as a slow `cmdkey` does.
-    takes: Mutex<Duration>,
 }
 
 impl FakeUtility {
@@ -915,11 +917,6 @@ impl FakeUtility {
             .extend(answers.iter().copied());
     }
 
-    /// From now on, each check takes `takes` after it read its answer.
-    pub fn take(&self, takes: Duration) {
-        *self.takes.lock().unwrap_or_else(PoisonError::into_inner) = takes;
-    }
-
     /// From now on, a check waits until [`FakeUtility::release`] before it answers.
     pub fn hang(&self) {
         *self.hanging.lock().unwrap_or_else(PoisonError::into_inner) = true;
@@ -934,6 +931,38 @@ impl FakeUtility {
     /// How often the check was asked so far.
     pub fn asked(&self) -> usize {
         *self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// When the check was asked the `nth` time, counted from 0.
+    pub fn asked_at(&self, nth: usize) -> std::time::Instant {
+        *self
+            .asked_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(nth)
+            .unwrap_or_else(|| panic!("the check was asked {nth} times or fewer"))
+    }
+
+    /// Waits for the first check that [`FakeUtility::hang`] held, and gives its number, counted
+    /// from 0. Whether a check is held is decided as it is counted, so none falls between.
+    pub fn wait_held(&self) -> usize {
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_asked, timeout) = self
+            .changed
+            .wait_timeout_while(asked, PATIENCE, |_| {
+                self.held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(!timeout.timed_out(), "a check was held");
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("a check was held"))
     }
 
     /// Waits until the check was asked more than `times` times.
@@ -960,14 +989,23 @@ impl UtilityCheck for FakeUtility {
                 .unwrap_or_else(PoisonError::into_inner)
                 .unwrap_or(Pairing::Absent)
         });
-        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        self.changed.notify_all();
-        let takes = *self.takes.lock().unwrap_or_else(PoisonError::into_inner);
-        if !takes.is_zero() {
-            // A stand-in for a check's own work, not a wait for an event.
-            thread::sleep(takes);
-        }
+        // Counted while `hanging` is locked, so whether this check is held is decided with it.
         let hanging = self.hanging.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            self.asked_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(std::time::Instant::now());
+            if *hanging {
+                self.held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(*asked);
+            }
+            *asked += 1;
+        }
+        self.changed.notify_all();
         let _released = self
             .released
             .wait_timeout_while(hanging, PATIENCE, |hanging| *hanging)

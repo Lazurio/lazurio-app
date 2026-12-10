@@ -2694,31 +2694,65 @@ mod tests {
         assert!(device.shutdown(Instant::now() + PATIENCE));
     }
 
-    /// The utility is paired right after a periodic check read the keychain, the worst moment:
-    /// the channel closes within the window, counted from the pairing, when the next check answers
-    /// `Paired`, and within the window of a retried check when it hangs until its limit (the guard's
-    /// `RETRY_WINDOW`: a failed check is asked again once, after waiting for its search). The times are the guard's shortened (window
-    /// 2 s, period 1 s, limit 1 s) and each check takes 700 ms: 300 ms below the limit, so a slow
-    /// runner still answers in time, and long enough that a period counted from the end of a
-    /// check (1 s + 2 × 700 ms) would overshoot the window and its tolerance.
+    /// The guard starts a periodic check `every` after the start of the one before
+    /// (`guard::watch`), so the time a check takes never lengthens the period: a check that
+    /// outlasts the period is followed by the next at once, not a whole period after its end. The
+    /// test holds a check past the period and then lets it answer; the next must start within half
+    /// a period, where one counted from the end would start a whole period later at the earliest.
     #[test]
-    fn a_utility_paired_while_a_channel_is_open_closes_it_within_the_window() {
+    fn a_check_that_outlasts_the_period_is_followed_by_the_next_at_once() {
         use crate::lazurio::app::device::v1::Connected;
         use crate::testkit::{FakeEnvironment, FakeUtility, PATIENCE, Session};
 
-        const WINDOW: Duration = Duration::from_millis(2000);
+        const EVERY: Duration = Duration::from_millis(1500);
+        // Far beyond how long the test holds a check, so the held one is never cut off.
+        const LIMIT: Duration = Duration::from_secs(20);
+
+        let environment = FakeEnvironment::start(|session: &mut Session| {
+            if session.ready() {
+                session.until_closed();
+            }
+        });
+        let utility = FakeUtility::absent();
+        let (mut device, states, _locks, _) =
+            guarded_device(&environment, &utility, EVERY, LIMIT, None);
+        start_env(&mut device, "env-a", &crate::testkit::hand_over(1));
+        assert_eq!(
+            state_of(&states),
+            (
+                "env-a".to_owned(),
+                channel_state::State::Connected(Connected {})
+            )
+        );
+        // The next periodic check is held past its period.
+        utility.hang();
+        let held = utility.wait_held();
+        let held_since = utility.asked_at(held);
+        std::thread::sleep(EVERY.saturating_sub(held_since.elapsed()) + EVERY / 10);
+        let released = Instant::now();
+        utility.release();
+        utility.wait_asked_more_than(held + 1);
+        let next_after = utility
+            .asked_at(held + 1)
+            .saturating_duration_since(released);
+        assert!(
+            next_after < EVERY / 2,
+            "the next check started {next_after:?} after the held one answered; a period counted \
+             from its start had passed already"
+        );
+        assert!(device.shutdown(Instant::now() + PATIENCE));
+    }
+
+    /// A utility paired while a channel is open closes it with `paired`, and a check that never
+    /// answers closes it with `check failed` after asking once more. What it checks is the
+    /// outcome, not its time; the period is the test above.
+    #[test]
+    fn a_utility_paired_while_a_channel_is_open_closes_it() {
+        use crate::lazurio::app::device::v1::Connected;
+        use crate::testkit::{FakeEnvironment, FakeUtility, PATIENCE, Session};
+
         const EVERY: Duration = Duration::from_millis(1000);
         const LIMIT: Duration = Duration::from_millis(1000);
-        const TAKES: Duration = Duration::from_millis(700);
-        // Waking the guard's thread and closing the channel; below what a period counted from
-        // the end of a check adds (700 ms).
-        const TOLERANCE: Duration = Duration::from_millis(250);
-        const _: () = assert!(EVERY.as_millis() + LIMIT.as_millis() <= WINDOW.as_millis());
-        // A period from the end of a check overshoots: EVERY + 2 × TAKES > WINDOW + TOLERANCE.
-        const _: () = assert!(
-            EVERY.as_millis() + 2 * TAKES.as_millis() > WINDOW.as_millis() + TOLERANCE.as_millis()
-        );
-        const _: () = assert!(TAKES.as_millis() + 300 <= LIMIT.as_millis());
 
         for hangs in [false, true] {
             let environment = FakeEnvironment::start(|session: &mut Session| {
@@ -2727,7 +2761,6 @@ mod tests {
                 }
             });
             let utility = FakeUtility::absent();
-            utility.take(TAKES);
             let (mut device, states, _locks, _) =
                 guarded_device(&environment, &utility, EVERY, LIMIT, None);
             start_env(&mut device, "env-a", &crate::testkit::hand_over(1));
@@ -2738,19 +2771,13 @@ mod tests {
                     channel_state::State::Connected(Connected {})
                 )
             );
-
-            // The first periodic check has read "absent" and still works on: now the utility
-            // is paired.
-            let asked = utility.asked();
-            utility.wait_asked_more_than(asked);
-            utility.set(guard::Pairing::Paired);
+            // The hold comes first: every check that can read `Paired` is then held, so a check
+            // that never answers is what closes the channel.
             if hangs {
                 utility.hang();
             }
-            let paired = Instant::now();
-
+            utility.set(guard::Pairing::Paired);
             let (id, state) = state_of(&states);
-            let took = paired.elapsed();
             assert_eq!(id, "env-a");
             assert_eq!(
                 state,
@@ -2760,12 +2787,6 @@ mod tests {
                     guard::PAIRED
                 }),
                 "hangs: {hangs}"
-            );
-            let window = if hangs { WINDOW + 2 * LIMIT } else { WINDOW };
-            assert!(
-                took <= window + TOLERANCE,
-                "hangs: {hangs}: the channel closed {took:?} after the pairing, past the window \
-                 of {window:?}"
             );
             utility.release();
             assert!(device.shutdown(Instant::now() + PATIENCE));
