@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
+import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -240,8 +241,10 @@ describe("stateKey", () => {
     inTempDirectory((directory) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const path = (yield* Path.Path).join(directory, "example.key");
+        // The key of tailnet "a", beside tailnet "a.key", whose own key is "a.key.key".
+        const path = (yield* Path.Path).join(directory, "a.key");
         yield* fileSystem.writeFile(`${path}.0123456789abcdef.writing`, PREFIX);
+        yield* fileSystem.writeFile(`${path}.key.0123456789abcdef.writing`, PREFIX);
         yield* fileSystem.writeFile(
           (yield* Path.Path).join(directory, "other.key.writing"),
           PREFIX,
@@ -252,9 +255,10 @@ describe("stateKey", () => {
           allowWithoutKeystore: false,
         });
         assert.strictEqual(key.length, STATE_KEY_SIZE);
-        // Only this key's leftovers go; another tailnet's stay for its own start.
+        // Only this key's leftovers go; other tailnets' stay for their own start.
         assert.deepStrictEqual([...(yield* fileSystem.readDirectory(directory))].sort(), [
-          "example.key",
+          "a.key",
+          "a.key.key.0123456789abcdef.writing",
           "other.key.writing",
         ]);
       }),
@@ -302,6 +306,53 @@ describe("stateKey", () => {
         assert.deepStrictEqual([...(yield* fileSystem.readFile(path))], [...foreign]);
       }),
     ),
+  );
+
+  it.effect("writes the key in place where the folder takes no hard link, such as a share", () =>
+    Effect.gen(function* () {
+      const logs: Array<string> = [];
+      const logger = Logger.map(Logger.formatJson, (line) => {
+        logs.push(line);
+      });
+      yield* inTempDirectory((directory) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = (yield* Path.Path).join(directory, "example.key");
+          const options = { keystore: fakeKeystore(), path, allowWithoutKeystore: false };
+          const noLinks = changedFileSystem(() => ({
+            link: () =>
+              Effect.fail(
+                new PlatformError.PlatformError(
+                  new PlatformError.SystemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "link",
+                  }),
+                ),
+              ),
+          }));
+          const key = yield* stateKey(options).pipe(noLinks);
+          assert.deepStrictEqual([...(yield* stateKey(options))], [...key]);
+          assert.deepStrictEqual(yield* fileSystem.readDirectory(directory), ["example.key"]);
+          // Still never over a key that is there.
+          const before = yield* fileSystem.readFile(path);
+          const raced = yield* Effect.flip(
+            stateKey(options).pipe(
+              noLinks,
+              changedFileSystem(() => ({ exists: () => Effect.succeed(false) })),
+            ),
+          );
+          assert.strictEqual(raced.reason, "key-not-saved");
+          assert.deepStrictEqual([...(yield* fileSystem.readFile(path))], [...before]);
+        }),
+      ).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.provideService(References.MinimumLogLevel, "All"),
+      );
+      const noted = logs.filter((line) => line.includes("takes no hard link"));
+      assert.lengthOf(noted, 2);
+      for (const line of noted) assert.notInclude(line, "sealed:");
+    }),
   );
 
   it.effect("never writes a new key over a key file that is there", () =>

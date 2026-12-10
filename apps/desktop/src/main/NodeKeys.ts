@@ -52,6 +52,7 @@ const WRITING = ".writing";
 // Writes the sealed key whole to a file of its own in the key's folder, syncs it, and links it
 // into place, which fails rather than replace a file there (rename would replace it, also on
 // Windows). A start cut off on the way leaves at most that file of its own, never a part key.
+// A folder without hard links, such as a network share, gets the key written in place as before.
 const writeWhole = Effect.fn("NodeKeys.writeWhole")(function* (path: string, sealed: Uint8Array) {
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -66,7 +67,17 @@ const writeWhole = Effect.fn("NodeKeys.writeWhole")(function* (path: string, sea
       yield* file.sync;
     }),
   ).pipe(
-    Effect.andThen(fileSystem.link(writing, path)),
+    Effect.andThen(
+      fileSystem.link(writing, path).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag !== "AlreadyExists",
+          () =>
+            Effect.logWarning(
+              "tailnet node key: its folder takes no hard link, so the key is written in place",
+            ).pipe(Effect.andThen(fileSystem.writeFile(path, sealed, { flag: "wx", mode: 0o600 }))),
+        ),
+      ),
+    ),
     Effect.ensuring(fileSystem.remove(writing, { force: true }).pipe(Effect.ignore)),
   );
   // The link itself lasts once the folder is synced. Windows opens no folder, and NTFS keeps it.
@@ -77,14 +88,16 @@ const writeWhole = Effect.fn("NodeKeys.writeWhole")(function* (path: string, sea
   ).pipe(Effect.ignore);
 });
 
-// Files of a new key left by a start that ended before it linked one into place.
+// Files of a new key left by a start that ended before it linked one into place: exactly the key's
+// name, 16 hexadecimal digits and the ending, so another tailnet's key (`a.key` beside `a`) stays.
 const removeLeftovers = Effect.fn("NodeKeys.removeLeftovers")(function* (path: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
-  const prefix = `${paths.basename(path)}.`;
+  const key = paths.basename(path);
   const names = yield* fileSystem.readDirectory(paths.dirname(path));
   for (const name of names) {
-    if (name.startsWith(prefix) && name.endsWith(WRITING)) {
+    const middle = name.slice(key.length + 1, name.length - WRITING.length);
+    if (name.startsWith(`${key}.`) && name.endsWith(WRITING) && /^[0-9a-f]{16}$/u.test(middle)) {
       yield* fileSystem.remove(paths.join(paths.dirname(path), name), { force: true });
     }
   }
