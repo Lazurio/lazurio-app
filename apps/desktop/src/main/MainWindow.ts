@@ -45,6 +45,7 @@ import { tabTitleOf } from "./TabTitle.ts";
 import {
   destinationOf,
   isGitHubLoginForm,
+  isGitHubSignIn,
   isOAuthCallback,
   isOrganizationHost,
   isSignInTarget,
@@ -325,10 +326,9 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     pending = undefined;
     retryAddress = retry;
     uncoverOnRetry =
-      (problem.kind === "sign-in-provider" ||
-        problem.kind === "sign-in-external" ||
-        problem.kind === "sign-in-required") &&
-      lastShown !== undefined;
+      ((problem.kind === "sign-in-provider" || problem.kind === "sign-in-required") &&
+        lastShown !== undefined) ||
+      (problem.kind === "sign-in-external" && problem.canReturn && lastShown !== undefined);
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
     options.outcome(outcome);
   };
@@ -337,11 +337,18 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // the app's cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
     if (refused.signInRefusal !== undefined) {
+      const host = hostOf(refused.address);
+      const problem: PageProblem =
+        refused.signInRefusal === "provider"
+          ? { kind: "sign-in-provider", host }
+          : {
+              kind: "sign-in-external",
+              host,
+              canReturn:
+                isSigningIn(contents) && lastShown !== undefined && isGitHubSignIn(lastShown),
+            };
       showProblem(
-        {
-          kind: refused.signInRefusal === "provider" ? "sign-in-provider" : "sign-in-external",
-          host: hostOf(refused.address),
-        },
+        problem,
         { outcome: "refused", inBrowser: false },
         lastShown ?? options.startAddress,
       );

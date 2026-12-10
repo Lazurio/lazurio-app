@@ -159,6 +159,7 @@ interface PageText {
   // GitHub redirected an in-window sign-in to another foreign HTTP(S) host.
   readonly signInExternalTitle: string;
   readonly signInExternalLead: string;
+  readonly signInExternalNoBackLead: string;
   // An in-window sign-in reached GitHub's login form; explain why before uncovering it.
   readonly signInRequiredTitle: string;
   readonly signInRequiredLead: string;
@@ -692,6 +693,7 @@ const cs: Text = {
     signInProviderBack: "Zpět na přihlášení GitHubu",
     signInExternalTitle: "Přihlášení přes {host} v okně aplikace nefunguje",
     signInExternalLead: `GitHub při přihlášení přesměroval na {host}. ${APP_NAME} tuto adresu ve svém okně neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a přihlaste se e-mailem a heslem. Jinak se obraťte na Admina své Organizace.`,
+    signInExternalNoBackLead: `GitHub při přihlášení přesměroval na {host}. ${APP_NAME} tuto adresu ve svém okně neotevírá. Obraťte se na Admina své Organizace.`,
     signInRequiredTitle: "Přihlášení přes GitHub",
     signInRequiredLead:
       "Tato stránka chce, abyste se přihlásili přes GitHub. Přihlášení v okně po čase vyprší, proto se ptá znovu. Po přihlášení se vrátíte na stránku, kterou jste otevřeli.",
@@ -1238,6 +1240,7 @@ const en: Text = {
     signInProviderBack: "Back to GitHub sign-in",
     signInExternalTitle: "Signing in with {host} does not work in the app's window",
     signInExternalLead: `GitHub redirected sign-in to {host}. ${APP_NAME} does not open this address in its window. If your account allows it, return to GitHub and sign in with your email and password. Otherwise, ask your Organization's Admin.`,
+    signInExternalNoBackLead: `GitHub redirected sign-in to {host}. ${APP_NAME} does not open this address in its window. Ask your Organization's Admin.`,
     signInRequiredTitle: "Sign in with GitHub",
     signInRequiredLead:
       "This page asks you to sign in with GitHub. Sign-in in the window ends after a while, so it asks again. Once you sign in, you return to the page you opened.",

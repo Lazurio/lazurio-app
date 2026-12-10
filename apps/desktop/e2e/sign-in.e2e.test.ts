@@ -79,7 +79,11 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
       else redirect(response, 302, `${ENVIRONMENT}/oauth2/start`);
       return;
     case "env.e2e.lazurio.io/oauth2/start":
-      redirect(response, 302, `${AUTH}/protocol/openid-connect/auth?client_id=e2e&state=s`);
+      redirect(
+        response,
+        302,
+        `${AUTH}/protocol/openid-connect/auth?client_id=e2e&state=${url.searchParams.get("sso") === "1" ? "sso" : "s"}`,
+      );
       return;
     case "env.e2e.lazurio.io/oauth2/callback":
       if (refuseCallbackOnce) {
@@ -92,10 +96,18 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
       redirect(response, 302, LAUNCHPAD);
       return;
     case "auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth":
-      redirect(response, 303, `${AUTH}/broker/github/login?state=s`);
+      redirect(
+        response,
+        303,
+        `${AUTH}/broker/github/login?state=${url.searchParams.get("state") ?? "s"}`,
+      );
       return;
     case "auth.lazurio.ai/realms/workspace/broker/github/login":
-      redirect(response, 303, `${GITHUB}/login/oauth/authorize?client_id=e2e&state=s`);
+      redirect(
+        response,
+        303,
+        `${GITHUB}/login/oauth/authorize?client_id=e2e&state=${url.searchParams.get("state") ?? "s"}`,
+      );
       return;
     case "auth.lazurio.ai/realms/workspace/broker/github/endpoint":
       redirect(response, 302, `${ENVIRONMENT}/oauth2/callback?code=c&state=s`);
@@ -113,7 +125,9 @@ const serve = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerRespo
       markAnswered("/hang/requested");
       return;
     case "github.com/login/oauth/authorize":
-      if (githubSession) redirect(response, 302, `${AUTH}/broker/github/endpoint?code=g&state=s`);
+      if (url.searchParams.get("state") === "sso") redirect(response, 302, ORG_SSO_AUTH);
+      else if (githubSession)
+        redirect(response, 302, `${AUTH}/broker/github/endpoint?code=g&state=s`);
       else redirect(response, 302, "/login?return_to=%2Flogin%2Foauth%2Fauthorize");
       return;
     case "github.com/login":
@@ -467,6 +481,7 @@ describe("Lazurio App GEN4 sign-in", () => {
     assert.isTrue(ssoCovered.coverVisible);
     assert.include(ssoCovered.coverUrl, "problem=sign-in-external");
     assert.include(ssoCovered.coverUrl, "host=sso.corp.example");
+    assert.include(ssoCovered.coverUrl, "back=1");
     assert.notInclude(output.join("").slice(beforeSso), "lazurio-app-e2e system-browser");
 
     const ssoCover = await waitForCoverPage("sign-in-external");
@@ -553,6 +568,57 @@ describe("Lazurio App GEN4 sign-in", () => {
     assert.notInclude(signInOutput, "navigation refused");
     // The finished sign-in left no page of GitHub in the view's history.
     assert.strictEqual(shown.history, 1);
+  });
+
+  it("recovers to Overview without offering Back to GitHub sign-in when an initial Auth-to-GitHub chain redirects to SSO", async () => {
+    const beforeChain = mark();
+    const ssoRefused = outputLine(`lazurio-app-e2e refused main ${ORG_SSO_AUTH}`, beforeChain);
+    await inRemotePage(`location.href = "${ENVIRONMENT}/oauth2/start?sso=1"; true`);
+    await ssoRefused;
+
+    const covered = await waitForCover("sign-in-external");
+    assert.isFalse(covered.remoteVisible);
+    assert.isTrue(covered.coverVisible);
+    assert.include(covered.coverUrl, "problem=sign-in-external");
+    assert.include(covered.coverUrl, "host=sso.corp.example");
+    assert.notInclude(covered.coverUrl, "back=1");
+    assert.notInclude(output.join("").slice(beforeChain), "lazurio-app-e2e system-browser");
+
+    const cover = await waitForCoverPage("sign-in-external");
+    await cover.locator('main[data-problem="sign-in-external"]').waitFor();
+    const text = await cover.locator("main").innerText();
+    assert.include(text, "sso.corp.example");
+    assert.match(text, /Organization's Admin|Admina své Organizace/u);
+    assert.notMatch(text, /return to GitHub|vraťte se na GitHub/u);
+    assert.strictEqual(await cover.locator('[data-action="page-retry"]').count(), 0);
+    assert.match(
+      await cover.locator('[data-action="page-first"]').innerText(),
+      /Back to the Overview|Zpět na Přehled/u,
+    );
+
+    // Clicking the primary Overview button recovers cleanly without uncovering an unrelated page or looping.
+    const loadsBeforeBack = requests.filter(
+      (request) => request === "GET launchpad.e2e.lazurio.io/",
+    ).length;
+    const reloaded = app.evaluate(async ({ BaseWindow }) => {
+      const view = BaseWindow.getAllWindows()
+        .flatMap((window) => window.contentView.children.slice(1))
+        .find((child): child is Electron.WebContentsView => "webContents" in child);
+      if (view === undefined) throw new Error("no remote view");
+      await new Promise<void>((resolve) =>
+        view.webContents.once("did-finish-load", () => resolve()),
+      );
+    });
+    await cover.locator('[data-action="page-first"]').click();
+    await reloaded;
+    assert.strictEqual((await remoteShows(LAUNCHPAD)).url, LAUNCHPAD);
+    assert.isAbove(
+      requests.filter((request) => request === "GET launchpad.e2e.lazurio.io/").length,
+      loadsBeforeBack,
+    );
+    const afterBack = await readViews();
+    assert.isTrue(afterBack.remoteVisible);
+    assert.isFalse(afterBack.coverVisible);
   });
 
   it("keeps opening external providers in the system browser once the sign-in ended", async () => {

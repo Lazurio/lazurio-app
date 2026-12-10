@@ -129,7 +129,7 @@ const isLazurioAuth = (address: string): boolean => {
   return url !== undefined && url.port === "" && nameOf(url.hostname) === LAZURIO_AUTH_HOST;
 };
 
-const isGitHubSignIn = (address: string): boolean => {
+export const isGitHubSignIn = (address: string): boolean => {
   const url = httpsUrl(address);
   return (
     url !== undefined &&

@@ -20,8 +20,9 @@ export type PageProblem =
   | { readonly kind: "browser"; readonly host: string }
   // An in-window sign-in tried to leave for Google or Apple social sign-in.
   | { readonly kind: "sign-in-provider"; readonly host: string }
-  // GitHub redirected an in-window sign-in to another foreign HTTP(S) host.
-  | { readonly kind: "sign-in-external"; readonly host: string }
+  // GitHub redirected an in-window sign-in to another foreign HTTP(S) host. `canReturn` is true
+  // only when a GitHub sign-in page is actually displayed underneath to return to.
+  | { readonly kind: "sign-in-external"; readonly host: string; readonly canReturn: boolean }
   // An in-window sign-in reached GitHub's login form; the cover explains why before uncovering it.
   | { readonly kind: "sign-in-required" }
   // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
@@ -73,6 +74,9 @@ export const problemQuery = (problem: PageProblem): string => {
   if (problem.kind === "waiting" && problem.tailnet !== undefined) {
     query.set("tailnet", problem.tailnet);
   }
+  if (problem.kind === "sign-in-external" && problem.canReturn) {
+    query.set("back", "1");
+  }
   return `?${query.toString()}`;
 };
 
@@ -104,8 +108,9 @@ export const problemOf = (search: string): PageProblem | undefined => {
     case "refused":
     case "browser":
     case "sign-in-provider":
-    case "sign-in-external":
       return { kind, host };
+    case "sign-in-external":
+      return { kind, host, canReturn: query.get("back") === "1" };
     case "sign-in-required":
     case "sign-in-callback-refused":
       return { kind };
