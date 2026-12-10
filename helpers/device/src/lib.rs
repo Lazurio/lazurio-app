@@ -39,6 +39,8 @@ pub mod lazurio {
 }
 
 pub mod channel;
+#[cfg(unix)]
+pub mod clipboard_helper;
 pub mod close_fds;
 pub mod device;
 pub mod engine;

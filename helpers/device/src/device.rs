@@ -303,6 +303,10 @@ impl Device {
             .clone()
             .ok_or_else(|| invalid("the system gives no place for the device lock"))?;
         let history = Arc::new(History::new(Path::new(&request.data_directory)));
+        #[cfg(unix)]
+        if cfg!(target_os = "macos") {
+            self.give_engine_its_clipboard_helper(Path::new(&request.data_directory));
+        }
         // The hold ends on its own at its deadline, and the main process hears of it at once.
         let expired = Arc::clone(&self.channels.lock_report);
         let lock = Arc::new(SharedLock::new(
@@ -325,6 +329,33 @@ impl Device {
         Ok(helper_message::Kind::DeviceReady(DeviceReady {
             contract_version: CONTRACT_VERSION,
         }))
+    }
+
+    /// On a Mac, the engine's clipboard helper from a private copy (`clipboard_helper`), which the
+    /// engine accepts where it refuses the one in `/Applications`. Without a copy the engine looks
+    /// next to itself, as before, and refuses the clipboard; the reason goes to the log by kind only.
+    #[cfg(unix)]
+    fn give_engine_its_clipboard_helper(&mut self, data_directory: &Path) {
+        let Some(engine) = self.channels.engine.as_mut() else {
+            return;
+        };
+        let Some(source) = engine
+            .program
+            .parent()
+            .map(|folder| folder.join(crate::clipboard_helper::HELPER_NAME))
+        else {
+            return;
+        };
+        match crate::clipboard_helper::private_copy(&source, data_directory) {
+            Ok(copy) => engine.env.push((
+                crate::clipboard_helper::HELPER_PATH_VARIABLE.to_owned(),
+                copy.to_string_lossy().into_owned(),
+            )),
+            Err(error) => eprintln!(
+                "lazurio-device: the clipboard helper was not copied ({:?})",
+                error.kind()
+            ),
+        }
     }
 
     /// Answers a `StartChannel`, read apart from the other requests (`secret_start`): after its
@@ -1247,6 +1278,53 @@ mod tests {
         assert!(ended.idle, "{ended:?}");
         assert!(ended.sequence > held.sequence, "{ended:?} after {held:?}");
         assert!(device.shutdown(Instant::now() + PATIENCE));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mac_gives_the_engine_its_clipboard_helper_from_a_private_copy() {
+        let app = scratch("helper-app");
+        std::fs::create_dir_all(&app).expect("the app's folder");
+        std::fs::write(app.join(crate::clipboard_helper::HELPER_NAME), b"helper").expect("helper");
+        let data = scratch("helper-data");
+        std::fs::create_dir_all(&data).expect("the data directory");
+        let mut device = test_device().with_engine(EngineSpec {
+            program: app.join("agent-desktop"),
+            args: Vec::new(),
+            env: Vec::new(),
+            physical_input: false,
+        });
+        device.give_engine_its_clipboard_helper(&data);
+        let engine = device.channels.engine.as_ref().expect("an engine");
+        let copy = data
+            .join("engine-helpers")
+            .join(crate::clipboard_helper::HELPER_NAME);
+        assert_eq!(
+            engine.env,
+            vec![(
+                crate::clipboard_helper::HELPER_PATH_VARIABLE.to_owned(),
+                copy.to_string_lossy().into_owned()
+            )]
+        );
+        assert_eq!(std::fs::read(&copy).expect("the copy"), b"helper");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_a_packaged_clipboard_helper_the_engine_gets_no_path() {
+        let data = scratch("no-helper-data");
+        std::fs::create_dir_all(&data).expect("the data directory");
+        let mut device = test_device().with_engine(EngineSpec {
+            program: scratch("no-helper-app").join("agent-desktop"),
+            args: Vec::new(),
+            env: Vec::new(),
+            physical_input: false,
+        });
+        device.give_engine_its_clipboard_helper(&data);
+        assert_eq!(
+            device.channels.engine.as_ref().expect("an engine").env,
+            Vec::<(String, String)>::new()
+        );
     }
 
     #[test]
