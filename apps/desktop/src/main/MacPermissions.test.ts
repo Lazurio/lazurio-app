@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
@@ -182,25 +184,75 @@ describe("MacPermissions", () => {
     }),
   );
 
-  it.effect("saves the answer before it tells the window, so a quit right after it keeps it", () =>
+  // A store whose writes wait until the test lets them finish, and what it saved last.
+  const heldStore = Effect.gen(function* () {
+    const writing = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const saved: { record: MacPermissions.GuideRecord; writes: number } = { record: {}, writes: 0 };
+    const store: MacPermissions.GuideStore = {
+      read: Effect.succeed({}),
+      write: (record) =>
+        Deferred.succeed(writing, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.andThen(
+            Effect.sync(() => {
+              saved.record = record;
+              saved.writes += 1;
+            }),
+          ),
+        ),
+    };
+    return { finish, saved, store, writing };
+  });
+
+  it.effect("shows an answer, to a read and to the window, only once it is written", () =>
     Effect.gen(function* () {
       const mac = fakeMac({ accessibility: false, screen: false });
-      const order: Array<string> = [];
+      const held = yield* heldStore;
       const permissions = yield* MacPermissions.make({
         platform: "darwin",
         system: mac.system,
-        store: {
-          read: Effect.succeed({}),
-          write: (record) =>
-            Effect.sync(() => {
-              order.push(`saved ${record.answer ?? ""}`);
-            }),
-        },
+        store: held.store,
         offer: true,
       });
-      permissions.subscribe(() => order.push("window told"));
-      yield* permissions.answer("done");
-      assert.deepStrictEqual(order, ["saved finished", "window told"]);
+      const told: Array<DevicePermissions | undefined> = [];
+      permissions.subscribe(() => told.push(permissions.current()));
+      const before = permissions.current();
+      const answered = yield* Effect.forkChild(permissions.answer("done"));
+      yield* Deferred.await(held.writing);
+      // The write is under way: a read, as a new window or another event's broadcast makes,
+      // still finds the guide as it was, and the window has heard nothing.
+      assert.deepStrictEqual(permissions.current(), before);
+      assert.deepStrictEqual(told, []);
+      yield* Deferred.succeed(held.finish, undefined);
+      yield* Fiber.join(answered);
+      assert.deepStrictEqual(held.saved.record, { answer: "finished" });
+      assert.isUndefined(permissions.current());
+      assert.deepStrictEqual(told, [undefined]);
+    }),
+  );
+
+  it.effect("loses neither of two changes made at once", () =>
+    Effect.gen(function* () {
+      const mac = fakeMac({ accessibility: true, screen: false });
+      const held = yield* heldStore;
+      const permissions = yield* MacPermissions.make({
+        platform: "darwin",
+        system: mac.system,
+        store: held.store,
+        offer: true,
+      });
+      const answered = yield* Effect.forkChild(permissions.answer("start"));
+      const asked = yield* Effect.forkChild(permissions.askScreen);
+      yield* Deferred.await(held.writing);
+      // The other change runs as far as it can while the first write waits: without one write at
+      // a time it would start its own, from the record before the first.
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      yield* Deferred.succeed(held.finish, undefined);
+      yield* Fiber.join(answered);
+      yield* Fiber.join(asked);
+      assert.strictEqual(held.saved.writes, 2);
+      assert.deepStrictEqual(held.saved.record, { answer: "started", screenAsked: true });
     }),
   );
 

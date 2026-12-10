@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import type {
   DevicePermissionKind,
@@ -167,13 +168,24 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
     allowed = now;
     changed();
   });
-  // Saved before the window hears of it: an answer the window shows as done is on disk, also when
-  // the person quits right after it.
-  const keep = (next: GuideRecord) =>
-    Effect.suspend(() => {
-      record = next;
-      return store.write(next).pipe(Effect.ensuring(Effect.sync(changed)));
-    });
+  // A change shows only once it is on disk, or its write failed: neither current() nor the window
+  // sees an answer that a quit right after it could still lose. One write at a time, each on the
+  // record the one before left, so no change is lost to another.
+  const saving = yield* Semaphore.make(1);
+  const keep = (update: (saved: GuideRecord) => GuideRecord) =>
+    saving.withPermits(1)(
+      Effect.suspend(() => {
+        const next = update(record);
+        return store.write(next).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              record = next;
+              changed();
+            }),
+          ),
+        );
+      }),
+    );
   const current = (): DevicePermissions | undefined =>
     shown()
       ? {
@@ -187,7 +199,7 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
   const screenAsked = Effect.suspend(() => {
     if (screenAskedNow) return Effect.void;
     screenAskedNow = true;
-    return keep({ ...record, screenAsked: true });
+    return keep((saved) => ({ ...saved, screenAsked: true }));
   });
   const notMac = new MacPermissionsError({ problem: "not-mac" });
 
@@ -223,10 +235,10 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
     answer: Effect.fn("MacPermissions.answer")(function* (answer: PermissionGuideAnswer) {
       if (!mac) return yield* notMac;
       yield* Effect.logInfo("the person answered the permission guide", { answer });
-      yield* keep({
-        ...record,
+      yield* keep((saved) => ({
+        ...saved,
         answer: answer === "start" ? "started" : answer === "later" ? "later" : "finished",
-      });
+      }));
     }),
     openSettings: Effect.fn("MacPermissions.openSettings")(function* (kind: DevicePermissionKind) {
       if (!mac) return yield* notMac;
@@ -253,9 +265,14 @@ export const make = Effect.fn("MacPermissions.make")(function* (options: {
       changed();
       const went = yield* system.captureOnce;
       yield* Effect.logInfo("the permission guide's screen capture", { wentThrough: went });
-      capture = went ? "idle" : "failed";
-      if (went) yield* keep({ ...record, captureChecked: true });
-      else changed();
+      if (went) {
+        // Still "checking" while the result is written; then the record says it is allowed.
+        yield* keep((saved) => ({ ...saved, captureChecked: true }));
+        capture = "idle";
+      } else {
+        capture = "failed";
+        changed();
+      }
     }),
     restartApp: Effect.gen(function* () {
       if (!mac) return yield* notMac;
