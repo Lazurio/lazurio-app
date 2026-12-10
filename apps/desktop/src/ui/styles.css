@@ -1213,22 +1213,37 @@ button.tabs__note-text:focus-visible {
    state, one action and "?". */
 .tabs__label {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   gap: 6px;
   align-items: center;
   min-width: 0;
   padding-left: 6px;
 }
 
+.tabs__help {
+  display: inline-flex;
+  flex: none;
+}
+
 .tabs__state {
   display: inline-flex;
+  flex: 0 1 auto;
   gap: 6px;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
   white-space: nowrap;
 }
 
+.tabs__state-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tabs__state-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;

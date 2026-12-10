@@ -170,7 +170,27 @@ describe("Lazurio App GEN4 in a narrow window", () => {
     assert.match((await bubbleCopy.innerText()).trim(), /^(Copy address|Kopírovat adresu)$/u);
     await strip.locator('[data-action="status-bubble-close"]').click();
 
-    // After clicking Copy, the "Copied" / "Zkopírováno" state also fits without overflow.
+    // At and right above the 560 px wide-strip threshold the state text yields before "?",
+    // so "?" and the >= 96 px tab never clip at any width.
+    for (const width of [559, 560, 565, 600]) {
+      await setWindowSize(width, 760);
+      await strip.waitForFunction((want) => document.documentElement.clientWidth === want, width);
+      const measured = await measureStrip();
+      assert.isAtMost(measured.scrollWidth, measured.clientWidth, `width ${width} scrollWidth`);
+      assert.isAtMost(measured.scrollHeight, measured.clientHeight, `width ${width} scrollHeight`);
+      assert.isAtLeast(measured.tabWidth, 96, `width ${width} tabWidth`);
+      assert.isAtLeast(measured.helpRect?.x ?? -1, 0, `width ${width} help x`);
+      assert.isAtMost(
+        (measured.helpRect?.x ?? 999) + (measured.helpRect?.width ?? 0),
+        width,
+        `width ${width} help right edge`,
+      );
+      assert.isAbove(measured.helpRect?.height ?? 0, 0, `width ${width} help height`);
+    }
+
+    // Back at 390 px: after clicking Copy, "Copied" / "Zkopírováno" also fits without overflow.
+    await setWindowSize(390, 760);
+    await strip.waitForFunction(() => document.documentElement.clientWidth === 390);
     await copyButton.click();
     await strip.waitForFunction(() => {
       const copy = document.querySelector<HTMLElement>(
