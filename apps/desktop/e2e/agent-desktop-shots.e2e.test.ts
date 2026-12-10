@@ -26,6 +26,7 @@ const STATES = [
   "error-unknown-environment",
   "not-turned-on",
   "not-member",
+  "signing-in-two",
   "error-device-not-approved",
   "permissions-offer",
   "permissions-missing",
@@ -291,6 +292,15 @@ describe("Agent Desktop's panel in its sample states", () => {
     assert.match(await problem.locator(".ad__problem-text").innerText(), sentence);
     assert.strictEqual(await problem.locator("[data-switch-problem-at]").count(), 0);
     assert.strictEqual(await problem.locator('[data-action="device-retry"]').count(), 0);
+  });
+
+  it("offers the one sign-in's address once, under the first switch that waits for it", async () => {
+    const page = await localPage(app, "view=agent-desktop");
+    await show("signing-in-two", "en", "light");
+    const rows = page.locator("[data-device-switch]");
+    assert.strictEqual(await rows.count(), 2);
+    assert.strictEqual(await rows.nth(0).locator("[data-sign-in-elsewhere]").count(), 1);
+    assert.strictEqual(await rows.nth(1).locator("[data-sign-in-elsewhere]").count(), 0);
   });
 
   it("says from when a problem is, in each language", async () => {

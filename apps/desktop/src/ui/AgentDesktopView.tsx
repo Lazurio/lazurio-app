@@ -536,6 +536,10 @@ export function AgentDesktopView({
       .finally(() => setStopping(false));
   };
   const agent = status.agent === null || status.agent === "unknown" ? null : status.agent;
+  // Every waiting switch waits for the one sign-in, so its address shows under the first one only.
+  const firstSigningIn = status.switches.find(
+    (entry) => entry.switch.phase === "signing-in",
+  )?.origin;
   const agentEntry =
     agent === null
       ? undefined
@@ -632,7 +636,7 @@ export function AgentDesktopView({
                 now={now}
                 actions={actions}
                 onFailure={failed}
-                signInCopyable={status.signInCopyable === true}
+                signInCopyable={status.signInCopyable === true && entry.origin === firstSigningIn}
               />
             ))}
           </ul>

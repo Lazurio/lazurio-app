@@ -82,6 +82,11 @@ const AGENT_DESKTOP_FIXTURES: Readonly<Record<string, DeviceStatus>> = {
     account: "signed-out",
     signInCopyable: true,
   }),
+  // Two switches wait for the one sign-in: its address shows once.
+  "signing-in-two": status(
+    [row(BOB, { phase: "signing-in" }), row(LONG_C, { phase: "signing-in" })],
+    { account: "signed-out", signInCopyable: true },
+  ),
   connecting: named([row(BOB, { phase: "channel" }, { state: "connecting", failedAttempts: 0 })]),
   connected: named([row(BOB, { phase: "channel" }, { state: "connected" })]),
   working: named(
