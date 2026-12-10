@@ -86,6 +86,7 @@ import * as Tray from "./Tray.ts";
 import * as Updates from "./Updates.ts";
 import * as UpdatesIpc from "./UpdatesIpc.ts";
 import * as WindowIpc from "./WindowIpc.ts";
+import * as WindowsSession from "./WindowsSession.ts";
 import * as MacLoginItem from "./MacLoginItem.ts";
 
 // Lazurio App GEN4 (decision 0248): the main process. It serves the app's own windows, guards
@@ -632,15 +633,34 @@ const program = Effect.gen(function* () {
   // The log also in a file a person can send (LogFile.ts), once this start holds the data folder.
   const log = LogFile.rotatingLog(path.join(Electron.app.getPath("userData"), LogFile.LOG_FOLDER));
   LogFile.teeProcessOutput(log);
+  const platform = yield* HostProcess.Platform;
   const logFileShown = LogFile.displayPath(log.file, {
     home: Electron.app.getPath("home"),
     appData: Electron.app.getPath("appData"),
-    platform: yield* HostProcess.Platform,
+    platform,
   });
   // `--quit` with no app running has nothing to quit, and starts none.
   if (Lifecycle.secondStart(process.argv) === "quit") {
     yield* Effect.logInfo("--quit, and the app does not run");
     return;
+  }
+  // Windows Session 0 (services and non-interactive S4U scheduled tasks) has no visible desktop
+  // and no user logon credentials for DPAPI (docs/adr/0005). Exit cleanly with a log message
+  // before starting helpers, keystore checks, or windows.
+  if (platform === "win32") {
+    const session = yield* WindowsSession.check(process.pid);
+    if (session.kind === "non-interactive") {
+      yield* Effect.logError(WindowsSession.NON_INTERACTIVE_MESSAGE, {
+        sessionId: session.sessionId,
+      });
+      Electron.app.exit(1);
+      return;
+    }
+    if (session.kind === "unknown") {
+      yield* Effect.logInfo("windows session check skipped; continuing", {
+        reason: session.reason,
+      });
+    }
   }
   // From here a quit waits for the program's own (Lifecycle.startQuitStep): it is held until the
   // program's before-quit is registered and asked again then. Both listeners end with the scope, so
@@ -660,7 +680,6 @@ const program = Effect.gen(function* () {
     }),
     (holdQuit) => Effect.sync(() => Electron.app.off("before-quit", holdQuit)),
   );
-  const platform = yield* HostProcess.Platform;
   // Windows: the same AppUserModelID as the Start menu shortcut, so the hidden-window toast shows.
   if (platform === "win32") Electron.app.setAppUserModelId(Lifecycle.APP_USER_MODEL_ID);
   // A start right after a quiet install (QuietInstall.ts) stays hidden as the app was, though the

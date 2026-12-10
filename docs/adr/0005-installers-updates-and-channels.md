@@ -15,7 +15,7 @@ Three facts shape the design:
 
 - **Squirrel.Mac installs only a signed update.** Electron's updater on macOS refuses an app without a Developer ID signature. Lazurio's Apple Developer ID is not there yet; Apple has not confirmed when.
 - **macOS ties more than updates to the signature.** It keeps the Accessibility and Screen Recording permissions, and the access to the Keychain item that `safeStorage` uses (ADR 0003, cookie encryption), with the app's designated requirement: its identity and its signing team. An unsigned or ad-hoc signed build has no stable requirement, so every new build is a stranger to macOS.
-- **Windows SmartScreen warns about an unsigned installer** until the publisher has a reputation, and company antivirus may block it. Windows itself lets an unsigned app update itself. DPAPI, which `safeStorage` uses there, is tied to the Windows user, not to the signature.
+- **Windows SmartScreen warns about an unsigned installer** until the publisher has a reputation, and company antivirus may block it. Windows itself lets an unsigned app update itself. DPAPI, which `safeStorage` uses there, is tied to the Windows user, not to the signature. On Windows the app requires a signed-in interactive user session with the user's profile loaded (both for its window and for DPAPI); it is not meant to run in non-interactive Session 0 (a Windows service or an S4U scheduled task), where it logs that requirement and exits with code `1`.
 
 ## Decision
 
