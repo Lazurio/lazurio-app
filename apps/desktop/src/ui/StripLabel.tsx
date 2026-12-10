@@ -114,34 +114,59 @@ export function StripLabel({
     </button>
   );
   // While the sign-in waits in the browser, only its address can be copied, once it has one.
-  const networkAction =
-    step === undefined ? null : network.signingIn ? (
-      network.status?.signInCopyable === true ? (
+  const networkActionFor = (compact: boolean): ReactNode => {
+    if (step === undefined) return null;
+    if (network.signingIn) {
+      if (network.status?.signInCopyable !== true) return null;
+      const wideLabel =
+        network.copied === "copied"
+          ? text.networkBarSteps.copied
+          : network.copied === "failed"
+            ? text.networkBarSteps.copyFailed
+            : text.networkBarSteps.copy;
+      const narrowLabel =
+        network.copied === "copied"
+          ? text.networkBarSteps.copied
+          : network.copied === "failed"
+            ? text.networkBarSteps.copyFailedShort
+            : text.networkBarSteps.copyShort;
+      return (
         <button
           type="button"
           className="tabs__action"
           data-action="networks-copy-sign-in"
+          aria-label={compact ? wideLabel : undefined}
           onClick={network.copySignIn}
         >
-          {network.copied === "copied"
-            ? text.networkBarSteps.copied
-            : network.copied === "failed"
-              ? text.networkBarSteps.copyFailed
-              : text.networkBarSteps.copy}
+          {compact ? (
+            <>
+              <span className="tabs__wide">{wideLabel}</span>
+              <span className="tabs__narrow">{narrowLabel}</span>
+            </>
+          ) : (
+            wideLabel
+          )}
         </button>
-      ) : null
-    ) : step === "other-account" ? (
-      otherAccountButton(text.networkBarSteps.otherAccountActionShort)
-    ) : offersSignIn(step) ? (
-      <button
-        type="button"
-        className="tabs__action tabs__action--primary"
-        data-action="networks-sign-in"
-        onClick={network.signIn}
-      >
-        {signInLabel(step, network.failed, text, "short")}
-      </button>
-    ) : null;
+      );
+    }
+    if (step === "other-account") {
+      return otherAccountButton(text.networkBarSteps.otherAccountActionShort);
+    }
+    if (offersSignIn(step)) {
+      return (
+        <button
+          type="button"
+          className="tabs__action tabs__action--primary"
+          data-action="networks-sign-in"
+          onClick={network.signIn}
+        >
+          {signInLabel(step, network.failed, text, "short")}
+        </button>
+      );
+    }
+    return null;
+  };
+  const networkAction = networkActionFor(true);
   const status = network.status;
   const installs = status !== undefined && updateBarAction(status) === "install";
   const installButton = (
@@ -221,7 +246,7 @@ export function StripLabel({
               </button>
             </>
           ) : (
-            networkAction
+            networkActionFor(false)
           )}
           <button
             type="button"

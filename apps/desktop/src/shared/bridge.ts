@@ -326,6 +326,9 @@ export interface AppStatus {
   // its "?" opened the app's status.
   readonly updateWaits: UpdateNotInstalled | null;
   readonly page: PageOutcome;
+  // True while the status panel takes the whole window width (below 640 px) instead of sitting
+  // beside the page as a side column.
+  readonly statusFullWidth?: boolean;
 }
 
 // The strip of the main window's tabs, as the main process gives it: no address, only each

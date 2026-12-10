@@ -97,7 +97,11 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
     window.lazurio.signOut().catch(() => setSignInFailed(true));
   };
   return (
-    <main className="shell" data-status={live ? "live" : "initial"}>
+    <main
+      className="shell"
+      data-status={live ? "live" : "initial"}
+      data-status-layout={current.statusFullWidth === true ? "full" : "column"}
+    >
       <header className="shell__header">
         <div className="shell__title">
           <h1>{APP_NAME}</h1>
@@ -107,7 +111,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             data-action="status-hide"
             onClick={() => void window.lazurio.setStatusPanel(false)}
           >
-            {text.status.hide}
+            {current.statusFullWidth === true ? text.status.close : text.status.hide}
           </button>
         </div>
         <p className="shell__subtitle">{text.status.title}</p>
