@@ -94,6 +94,98 @@ jobs:
             -InstallerN (Get-Item out/0.0.1/Lazurio-App-Setup-0.0.1.exe).FullName `
             -Feed (Resolve-Path out/0.0.2).Path `
             -ExpectedVersion 0.0.2
+      # Proves on Windows pwsh that the pinned TrustedSigning loader imports only the explicit
+      # manifest version even when a newer decoy module sits first on PSModulePath, rejects a
+      # mismatched version manifest, and rejects a corrupted archive before extraction.
+      - name: Verify pinned TrustedSigning loader isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/verify-trusted-signing-loader.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Synthetic dry run of apps/desktop/trial/signed-acceptance.ps1 on this disposable runner,
+      # using an ephemeral runner-only self-signed certificate with a dedicated test subject.
+      # Nothing here uses secrets, OIDC, Azure or protected Environments, and nothing is uploaded,
+      # cached or attested; the temporary certificate and signed trial builds are removed in finally.
+      - name: Dry run of signed acceptance (ephemeral test certificate)
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $subject = 'CN=Lazurio CI Trial Ephemeral Signer'
+          $trialRoot = Join-Path $env:RUNNER_TEMP "signed-trial-$PID"
+          $nightlyOut = Join-Path $trialRoot 'nightly'
+          $candidateOut = Join-Path $trialRoot 'candidate'
+          $certPath = Join-Path $trialRoot 'ephemeral.cer'
+          $thumbprint = $null
+          New-Item -ItemType Directory -Force -Path $nightlyOut, $candidateOut | Out-Null
+          try {
+            $cert = New-SelfSignedCertificate `
+              -Type CodeSigningCert `
+              -Subject $subject `
+              -KeyAlgorithm RSA `
+              -KeyLength 2048 `
+              -HashAlgorithm SHA256 `
+              -CertStoreLocation 'Cert:\CurrentUser\My' `
+              -NotAfter (Get-Date).AddHours(2)
+            $thumbprint = $cert.Thumbprint
+            Export-Certificate -Cert $cert -FilePath $certPath | Out-Null
+            Import-Certificate -FilePath $certPath -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+
+            # Synthetic unsigned nightly sharing the candidate's core version (0.0.2-nightly.* -> 0.0.2)
+            # to exercise the exact nightly-to-stable prefix case.
+            $nightlyVersion = '0.0.2-nightly.20261213.1'
+            pnpm -w build:helpers --release --app-version $nightlyVersion
+            if ($LASTEXITCODE -ne 0) { throw "Building helpers for $nightlyVersion failed." }
+            pnpm exec electron-builder --config trial/electron-builder.trial.yml `
+              --win nsis --x64 --publish never `
+              "-c.extraMetadata.version=$nightlyVersion" `
+              "-c.directories.output=$nightlyOut" `
+              '-c.nsis.differentialPackage=false'
+            if ($LASTEXITCODE -ne 0) { throw "Packaging $nightlyVersion failed." }
+
+            # Synthetic candidate 0.0.2 signed only with the ephemeral runner certificate via
+            # signtoolOptions.sign (scripts/sign-windows-trial.ts), writing publisherName to app-update.yml.
+            pnpm -w build:helpers --release --app-version 0.0.2
+            if ($LASTEXITCODE -ne 0) { throw 'Building helpers for signed trial 0.0.2 failed.' }
+            $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $thumbprint
+            pnpm exec electron-builder --config trial/electron-builder.trial-signed.yml `
+              --win nsis --x64 --publish never `
+              '-c.extraMetadata.version=0.0.2' `
+              "-c.directories.output=$candidateOut" `
+              '-c.nsis.differentialPackage=false' `
+              "-c.win.signtoolOptions.publisherName=$subject"
+            if ($LASTEXITCODE -ne 0) { throw 'Packaging signed trial 0.0.2 failed.' }
+            $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $null
+
+            & trial/signed-acceptance.ps1 `
+              -Candidate (Join-Path $candidateOut 'Lazurio-App-Setup-0.0.2.exe') `
+              -CandidateFeed $candidateOut `
+              -CandidateVersion '0.0.2' `
+              -Stable (Resolve-Path 'trial/out/0.0.1/Lazurio-App-Setup-0.0.1.exe').Path `
+              -Nightlies @((Join-Path $nightlyOut "Lazurio-App-Setup-$nightlyVersion.exe")) `
+              -Unsigned (Join-Path $nightlyOut "Lazurio-App-Setup-$nightlyVersion.exe") `
+              -ForeignSigned (Join-Path $PSHOME 'pwsh.exe')
+          } finally {
+            $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $null
+            foreach ($store in 'Cert:\CurrentUser\My', 'Cert:\CurrentUser\Root') {
+              if ($thumbprint) {
+                Remove-Item -LiteralPath "$store\$thumbprint" -Force -ErrorAction SilentlyContinue
+              }
+              Get-ChildItem -Path $store -ErrorAction SilentlyContinue |
+                Where-Object { $_.Subject -ceq $subject } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $trialRoot -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($store in 'Cert:\CurrentUser\My', 'Cert:\CurrentUser\Root') {
+              $left = @(Get-ChildItem -Path $store -ErrorAction SilentlyContinue | Where-Object { $_.Subject -ceq $subject })
+              if ($left.Count -gt 0) {
+                throw "Ephemeral trial certificate remained in $store after cleanup."
+              }
+            }
+          }
 
   linux:
     # A draft pull request gets only CI's Linux checks; these run once it is ready for review.

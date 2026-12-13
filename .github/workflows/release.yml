@@ -160,7 +160,9 @@ jobs:
         run: pnpm build:helpers --release --app-version "$VERSION"
       - run: pnpm --filter @lazurio/app-desktop build
       # Signs only with a complete set of a system's names; a partial set, as while someone enters
-      # them one by one, builds as before and says what is missing, so no run fails on it.
+      # them one by one, builds as before and says what is missing, so no run fails on it. Windows
+      # in this matrix is always unsigned (lazurio-app-unsigned); stable Windows signs in
+      # build-windows-stable below.
       - name: Signing identities
         id: identities
         shell: bash
@@ -172,13 +174,6 @@ jobs:
             APPLE_API_KEY_ID=${{ secrets.APPLE_API_KEY_ID != '' }}
             APPLE_API_ISSUER=${{ secrets.APPLE_API_ISSUER != '' }}
             APPLE_TEAM_ID=${{ vars.APPLE_TEAM_ID != '' }}
-          WINDOWS_NAMES: >-
-            AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID != '' }}
-            AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID != '' }}
-            AZURE_SIGNING_ENDPOINT=${{ vars.AZURE_SIGNING_ENDPOINT != '' }}
-            AZURE_SIGNING_ACCOUNT=${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
-            AZURE_SIGNING_PROFILE=${{ vars.AZURE_SIGNING_PROFILE != '' }}
-            AZURE_SIGNING_PUBLISHER=${{ vars.AZURE_SIGNING_PUBLISHER != '' }}
         run: |
           set -euo pipefail
           complete() {
@@ -196,18 +191,9 @@ jobs:
             fi
           }
           case "${{ runner.os }}" in
-            macOS) complete mac "$MAC_NAMES"; echo "windows=false" >> "$GITHUB_OUTPUT" ;;
-            Windows) complete windows "$WINDOWS_NAMES"; echo "mac=false" >> "$GITHUB_OUTPUT" ;;
-            *) printf 'mac=false\nwindows=false\n' >> "$GITHUB_OUTPUT" ;;
+            macOS) complete mac "$MAC_NAMES" ;;
+            *) echo "mac=false" >> "$GITHUB_OUTPUT" ;;
           esac
-      # Windows: Artifact Signing signs through the Azure CLI's session, from GitHub's OIDC token,
-      # with no secret, once the Environment names the identity (docs/signing.md).
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        if: steps.identities.outputs.windows == 'true'
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          allow-no-subscriptions: true
       # The channel is set, not left to electron-builder, which with --publish never writes latest*.yml
       # for a nightly too (#31): a nightly writes nightly*.yml, a stable latest*.yml. The feed is this
       # repository's GitHub Releases (electron-builder.yml).
@@ -261,22 +247,17 @@ jobs:
             -out "$RUNNER_TEMP/developer-id.p12"
           chmod 600 "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/developer-id.pass"
       # Signed and notarized on a Mac only with the Environment's Developer ID and notary key, ad hoc
-      # otherwise; signed on Windows only once the Artifact Signing identity is named.
+      # otherwise; Windows here is always unsigned (stable Windows signs in build-windows-stable).
       - name: Package
         shell: bash
         working-directory: apps/desktop
         env:
           SIGN_MAC: ${{ steps.identities.outputs.mac }}
-          SIGN_WINDOWS: ${{ steps.identities.outputs.windows }}
           CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
           APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
           APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
           APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
-          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
         run: |
           set -euo pipefail
           sign=()
@@ -301,14 +282,6 @@ jobs:
               sign=(-c.mac.identity=- -c.mac.hardenedRuntime=false)
               echo "Mac: ad hoc, no Developer ID in the Environment"
             fi
-          elif [[ "$SIGN_WINDOWS" == "true" ]]; then
-            sign=(
-              -c.win.azureSignOptions.endpoint="$AZURE_SIGNING_ENDPOINT"
-              -c.win.azureSignOptions.codeSigningAccountName="$AZURE_SIGNING_ACCOUNT"
-              -c.win.azureSignOptions.certificateProfileName="$AZURE_SIGNING_PROFILE"
-              -c.win.azureSignOptions.publisherName="$AZURE_SIGNING_PUBLISHER"
-            )
-            echo "Windows: Artifact Signing as $AZURE_SIGNING_PUBLISHER"
           fi
           feed_channel=latest
           if [[ "$CHANNEL" == "nightly" ]]; then feed_channel=nightly; fi
@@ -337,7 +310,6 @@ jobs:
         working-directory: apps/desktop
         env:
           SIGNED_MAC: ${{ steps.identities.outputs.mac }}
-          SIGNED_WINDOWS: ${{ steps.identities.outputs.windows }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
@@ -392,11 +364,6 @@ jobs:
             trial/launch-check-macos.sh "$copy/Lazurio App.app"
             rm -rf "$copy"
             echo "The app in $dmg is version $VERSION and starts"
-          elif [[ "$SIGNED_WINDOWS" == "true" ]]; then
-            powershell -NoProfile -Command '
-              $s = Get-AuthenticodeSignature "release/Lazurio-App-Setup-$env:VERSION.exe"
-              if ($s.Status -ne "Valid") { throw "installer signature: $($s.Status)" }
-              $s.SignerCertificate.Subject'
           else
             echo "Not signed: no signing identity in the Environment"
           fi
@@ -500,14 +467,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pnpm build:helpers --release --app-version "$VERSION"
       - run: pnpm --filter @lazurio/app-desktop build
+      # Downloads, verifies by SHA-256 before extraction, and installs pinned TrustedSigning 0.5.8
+      # and its three runtime NuGet packages before logging into Azure, so electron-builder never
+      # runs `Install-Module -MinimumVersion 0.5.0 -Force` and NugetInstall.psm1 makes no unverified
+      # download (docs/signing.md).
+      - name: Prepare pinned TrustedSigning
+        shell: pwsh
+        env:
+          LAZURIO_APP_TRUSTED_SIGNING_DIR: ${{ runner.temp }}\trusted-signing-pinned
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LAZURIO_APP_TRUSTED_SIGNING_DEPS_DIR = Join-Path $env:LOCALAPPDATA 'TrustedSigning'
+          node scripts/prepare-trusted-signing.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
       # electron-builder signs Lazurio App.exe, the helpers, the engine, elevate.exe, the uninstaller
-      # and the installer, and writes the publisher into resources/app-update.yml, so that the
-      # installed app refuses an update another publisher signed.
+      # and the installer through our pinned TrustedSigning 0.5.8 hook
+      # (apps/desktop/electron-builder.windows-signing.yml), and writes the publisher into
+      # resources/app-update.yml, so that the installed app refuses an update another publisher signed.
       - name: Package
         shell: bash
         working-directory: apps/desktop
@@ -518,12 +499,10 @@ jobs:
           AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
         run: |
           set -euo pipefail
-          pnpm exec electron-builder --win nsis --x64 --publish never \
+          pnpm exec electron-builder --config electron-builder.windows-signing.yml \
+            --win nsis --x64 --publish never \
             -c.extraMetadata.version="$VERSION" -c.publish.channel=latest \
-            -c.win.azureSignOptions.endpoint="$AZURE_SIGNING_ENDPOINT" \
-            -c.win.azureSignOptions.codeSigningAccountName="$AZURE_SIGNING_ACCOUNT" \
-            -c.win.azureSignOptions.certificateProfileName="$AZURE_SIGNING_PROFILE" \
-            -c.win.azureSignOptions.publisherName="$AZURE_SIGNING_PUBLISHER"
+            -c.win.signtoolOptions.publisherName="$AZURE_SIGNING_PUBLISHER"
       - run: pnpm --filter @lazurio/app-desktop check:fuses
       - name: Helper versions
         shell: bash

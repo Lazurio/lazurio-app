@@ -27,6 +27,7 @@ interface Job {
 
 interface Workflow {
   readonly on: Readonly<Record<string, unknown>>;
+  readonly permissions?: Readonly<Record<string, string>>;
   readonly jobs: Readonly<Record<string, Job>>;
 }
 
@@ -35,21 +36,25 @@ class UnreadableWorkflow extends Schema.TaggedError<UnreadableWorkflow>()(
   {},
 ) {}
 
-const readWorkflow = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const text = yield* fileSystem.readFileString(
-    path.resolve(import.meta.dirname, "..", ".github", "workflows", "release.yml"),
-  );
-  // js-yaml parses `on` as a key, unlike YAML 1.1's boolean.
-  return yield* Effect.try({
-    try: () => load(text) as Workflow,
-    catch: () => new UnreadableWorkflow(),
-  });
-}).pipe(Effect.provide(NodeServices.layer));
+const readWorkflowFile = (fileName: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const text = yield* fileSystem.readFileString(
+      path.resolve(import.meta.dirname, "..", ".github", "workflows", fileName),
+    );
+    // js-yaml parses `on` as a key, unlike YAML 1.1's boolean.
+    return yield* Effect.try({
+      try: () => load(text) as Workflow,
+      catch: () => new UnreadableWorkflow(),
+    });
+  }).pipe(Effect.provide(NodeServices.layer));
 
-// The job as text, to look for a name anywhere in it.
+const readWorkflow = readWorkflowFile("release.yml");
+
+// The job or step as text, to look for a name anywhere in it.
 const textOf = (job: Job | undefined): string => JSON.stringify(job ?? {});
+const stepText = (step: Step | undefined): string => JSON.stringify(step ?? {});
 
 const needsOf = (job: Job | undefined): ReadonlyArray<string> =>
   job?.needs === undefined ? [] : typeof job.needs === "string" ? [job.needs] : job.needs;
@@ -150,6 +155,102 @@ describe("release.yml", () => {
         assert.strictEqual(release?.environment, "lazurio-app-${{ needs.plan.outputs.channel }}");
         // The manifests job never sees a readable Windows file of a stable.
         assert.notInclude(textOf(workflow.jobs["manifests"]), "windows-stable-sealed");
+      }),
+  );
+
+  it.effect(
+    "uses pinned TrustedSigning via signtoolOptions.sign and never azureSignOptions in release.yml",
+    () =>
+      Effect.gen(function* () {
+        const workflow = yield* readWorkflow;
+        for (const [name, job] of Object.entries(workflow.jobs)) {
+          assert.notInclude(
+            textOf(job),
+            "azureSignOptions",
+            `job ${name} must not invoke WindowsSignAzureManager`,
+          );
+        }
+        const signed = workflow.jobs["build-windows-stable"];
+        const names = (signed?.steps ?? []).map((step) => step.name ?? step.uses ?? "");
+        const prepareIndex = names.indexOf("Prepare pinned TrustedSigning");
+        const loginIndex = names.findIndex((name) => name.startsWith("azure/login@"));
+        const packageIndex = names.indexOf("Package");
+        assert.isAbove(prepareIndex, -1);
+        assert.isBelow(prepareIndex, loginIndex);
+        assert.isBelow(loginIndex, packageIndex);
+        assert.include(textOf(signed), "electron-builder.windows-signing.yml");
+        assert.include(textOf(signed), "signtoolOptions.publisherName");
+        // Matrix build job never logs into Azure or signs Windows.
+        assert.lengthOf(uses(workflow.jobs["build"], "azure/login"), 0);
+      }),
+  );
+
+  it.effect(
+    "checks exact candidate identity and event-driven refusal in signed-acceptance.ps1",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const script = yield* fileSystem.readFileString(
+          path.resolve(
+            import.meta.dirname,
+            "..",
+            "apps",
+            "desktop",
+            "trial",
+            "signed-acceptance.ps1",
+          ),
+        );
+        // Prefix matching (`-like "$CandidateVersion*"`) falsely accepts 0.1.15-nightly.* as 0.1.15.
+        assert.notInclude(script, '-like "$CandidateVersion*"');
+        assert.notInclude(script, '-notlike "$CandidateVersion*"');
+        assert.notInclude(script, "Start-Sleep -Seconds 30");
+        assert.include(script, "scripts\\check-windows-acceptance.ts");
+        assert.include(script, "Capture-CandidateReference");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "keeps desktop-update-trial.yml dry run isolated, unuploaded, unattested, secret-free and cleaned up",
+    () =>
+      Effect.gen(function* () {
+        const trial = yield* readWorkflowFile("desktop-update-trial.yml");
+        assert.deepStrictEqual(Object.keys(trial.on).sort(), [
+          "pull_request",
+          "workflow_call",
+          "workflow_dispatch",
+        ]);
+        assert.deepStrictEqual(trial.permissions, { contents: "read" });
+        const win = trial.jobs["windows"];
+        assert.strictEqual(
+          win?.if,
+          "github.event_name != 'pull_request' || !github.event.pull_request.draft",
+        );
+        assert.isUndefined(win?.environment);
+        assert.isUndefined(win?.permissions);
+        assert.lengthOf(uses(win, "azure/login"), 0);
+        assert.lengthOf(uses(win, "actions/attest-build-provenance"), 0);
+        assert.notInclude(textOf(win), "secrets.");
+        assert.notInclude(textOf(win), "AZURE_");
+        assert.notInclude(textOf(win), "lazurio-app-windows-signing");
+        // Only the pre-existing unsigned N/N+1 artifact upload exists, and it runs BEFORE the dry run.
+        const uploads = uses(win, "actions/upload-artifact");
+        assert.lengthOf(uploads, 1);
+        assert.strictEqual(uploads[0]?.with?.["name"], "lazurio-app-windows-trial");
+        const names = (win?.steps ?? []).map((step) => step.name ?? step.uses ?? "");
+        const uploadIndex = names.findIndex((name) => name.startsWith("actions/upload-artifact@"));
+        const loaderIndex = names.indexOf("Verify pinned TrustedSigning loader isolation");
+        const dryRunIndex = names.indexOf(
+          "Dry run of signed acceptance (ephemeral test certificate)",
+        );
+        assert.isAbove(loaderIndex, uploadIndex);
+        assert.isAbove(dryRunIndex, loaderIndex);
+        const dryRunStep = (win?.steps ?? [])[dryRunIndex];
+        const dryRunText = stepText(dryRunStep);
+        assert.include(dryRunText, "signed-acceptance.ps1");
+        assert.include(dryRunText, "CN=Lazurio CI Trial Ephemeral Signer");
+        assert.include(dryRunText, "finally");
+        assert.include(dryRunText, "Remove-Item -LiteralPath $trialRoot");
       }),
   );
 });

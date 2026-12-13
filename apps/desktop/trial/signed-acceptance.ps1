@@ -2,10 +2,14 @@
 # runner without the signing identity. Every app here reads its updates from a feed on the loopback
 # (serve-feed.ps1). Only this runner's installed test copies have their app-update.yml pointed at
 # it; the candidate's files are never changed. It proves, each from a clean install:
-#   1. the public stable before it updates to the candidate, keeping the data folder;
-#   2. each given nightly updates to it once the person chose Stable (updates.json), keeping data;
-#   3. the candidate refuses a newer update that is unsigned, and one validly signed by another
-#      publisher, each with electron-updater's ERR_UPDATER_INVALID_SIGNATURE, and stays itself.
+#   0. clean install of the candidate: records its exact full SemVer version (from app.asar),
+#      installed EXE and ASAR SHA-256 digests, publisherName, and first-run DPAPI keystore check;
+#   1. the public stable before it updates to the exact candidate, keeping data content and DPAPI;
+#   2. each given nightly updates to the exact candidate once Stable is chosen (updates.json),
+#      keeping data content, updates.json, and DPAPI;
+#   3. the candidate refuses a newer update that is unsigned (Status 2, NotSigned) and one validly
+#      signed by another publisher (Status 0, different Subject), each with NsisUpdater's signature
+#      error, and stays the exact candidate across a restart (verified by events, no fixed sleep).
 # It stops only the processes it started, by their PIDs.
 param(
   [Parameter(Mandatory)] [string]$Candidate,
@@ -15,14 +19,21 @@ param(
   [Parameter(Mandatory)] [string[]]$Nightlies,
   [Parameter(Mandatory)] [string]$Unsigned,
   [Parameter(Mandatory)] [string]$ForeignSigned,
+  [string]$OfferedVersion = '0.1.99',
   [int]$Port = 47123,
   [int]$TimeoutMinutes = 6
 )
 $ErrorActionPreference = 'Stop'
-$temp = [System.IO.Path]::GetTempPath()
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
+$checker = Join-Path $repoRoot 'scripts\check-windows-acceptance.ts'
+$runTemp = Join-Path ([System.IO.Path]::GetTempPath()) "lazurio-signed-acceptance-$PID"
+New-Item -ItemType Directory -Force -Path $runTemp | Out-Null
 $data = Join-Path $env:APPDATA 'Lazurio App'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $script:started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+$script:expectedExeSha256 = ''
+$script:expectedAsarSha256 = ''
+$script:expectedPublisher = ''
 
 function Wait-Until([scriptblock]$Condition, [string]$What, [string[]]$Logs = @()) {
   $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
@@ -32,6 +43,112 @@ function Wait-Until([scriptblock]$Condition, [string]$What, [string[]]$Logs = @(
       throw "Timed out waiting until $What."
     }
     Start-Sleep -Seconds 2
+  }
+}
+
+function Invoke-Checker([hashtable]$EnvVars, [switch]$AllowFailure) {
+  $saved = @{}
+  foreach ($key in $EnvVars.Keys) {
+    $saved[$key] = [System.Environment]::GetEnvironmentVariable($key, 'Process')
+    [System.Environment]::SetEnvironmentVariable($key, [string]$EnvVars[$key], 'Process')
+  }
+  try {
+    $output = & node $checker 2>&1
+    $code = $LASTEXITCODE
+    if (-not $AllowFailure -and $code -ne 0) {
+      throw ($output | Out-String)
+    }
+    return [pscustomobject]@{
+      ExitCode = $code
+      Output = (($output | ForEach-Object { "$_" }) -join "`n").Trim()
+    }
+  } finally {
+    foreach ($key in $saved.Keys) {
+      [System.Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process')
+    }
+  }
+}
+
+function Read-AsarVersion([string]$Exe) {
+  (Invoke-Checker @{ ACCEPTANCE_MODE = 'asar-version'; ACCEPTANCE_EXE = $Exe }).Output
+}
+
+function Read-InstalledPublisher([string]$Exe) {
+  (Invoke-Checker @{ ACCEPTANCE_MODE = 'publisher'; ACCEPTANCE_EXE = $Exe }).Output
+}
+
+function Test-CandidateIdentity([string]$Exe) {
+  if (-not (Test-Path -LiteralPath $Exe)) { return $false }
+  $asar = Join-Path (Split-Path -Parent $Exe) 'resources\app.asar'
+  if (-not (Test-Path -LiteralPath $asar)) { return $false }
+  $result = Invoke-Checker -AllowFailure @{
+    ACCEPTANCE_MODE = 'identity'
+    ACCEPTANCE_EXE = $Exe
+    ACCEPTANCE_EXPECTED_VERSION = $CandidateVersion
+    ACCEPTANCE_EXPECTED_EXE_SHA256 = $script:expectedExeSha256
+    ACCEPTANCE_EXPECTED_ASAR_SHA256 = $script:expectedAsarSha256
+  }
+  $result.ExitCode -eq 0
+}
+
+function Assert-CandidateIdentity([string]$Exe) {
+  $null = Invoke-Checker @{
+    ACCEPTANCE_MODE = 'identity'
+    ACCEPTANCE_EXE = $Exe
+    ACCEPTANCE_EXPECTED_VERSION = $CandidateVersion
+    ACCEPTANCE_EXPECTED_EXE_SHA256 = $script:expectedExeSha256
+    ACCEPTANCE_EXPECTED_ASAR_SHA256 = $script:expectedAsarSha256
+  }
+}
+
+function Test-KeystoreCheck([string]$ExpectedVersion, [string]$ExpectedResult) {
+  $file = Join-Path $data 'keystore-check.json'
+  if (-not (Test-Path -LiteralPath $file)) { return $false }
+  $result = Invoke-Checker -AllowFailure @{
+    ACCEPTANCE_MODE = 'keystore'
+    ACCEPTANCE_FILE = $file
+    ACCEPTANCE_EXPECTED_VERSION = $ExpectedVersion
+    ACCEPTANCE_EXPECTED_RESULT = $ExpectedResult
+  }
+  $result.ExitCode -eq 0
+}
+
+function Assert-Marker([string]$ExpectedContent) {
+  $null = Invoke-Checker @{
+    ACCEPTANCE_MODE = 'marker'
+    ACCEPTANCE_FILE = (Join-Path $data 'signed-acceptance-marker.txt')
+    ACCEPTANCE_EXPECTED_CONTENT = $ExpectedContent
+  }
+}
+
+function Assert-UpdatesChannel([string]$ExpectedChannel) {
+  $null = Invoke-Checker @{
+    ACCEPTANCE_MODE = 'updates-channel'
+    ACCEPTANCE_FILE = (Join-Path $data 'updates.json')
+    ACCEPTANCE_EXPECTED_CHANNEL = $ExpectedChannel
+  }
+}
+
+function Test-RefusalLogs([string]$Kind, [string]$RunName) {
+  $result = Invoke-Checker -AllowFailure @{
+    ACCEPTANCE_MODE = 'refusal'
+    ACCEPTANCE_REFUSAL_KIND = $Kind
+    ACCEPTANCE_EXPECTED_VERSION = $OfferedVersion
+    ACCEPTANCE_EXPECTED_PUBLISHER = $script:expectedPublisher
+    ACCEPTANCE_STDOUT = (Join-Path $runTemp "$RunName.log")
+    ACCEPTANCE_STDERR = (Join-Path $runTemp "$RunName.err")
+  }
+  $result.ExitCode -eq 0
+}
+
+function Assert-RefusalLogs([string]$Kind, [string]$RunName) {
+  $null = Invoke-Checker @{
+    ACCEPTANCE_MODE = 'refusal'
+    ACCEPTANCE_REFUSAL_KIND = $Kind
+    ACCEPTANCE_EXPECTED_VERSION = $OfferedVersion
+    ACCEPTANCE_EXPECTED_PUBLISHER = $script:expectedPublisher
+    ACCEPTANCE_STDOUT = (Join-Path $runTemp "$RunName.log")
+    ACCEPTANCE_STDERR = (Join-Path $runTemp "$RunName.err")
   }
 }
 
@@ -50,17 +167,33 @@ function Install-App([string]$Installer) {
   $exe
 }
 
+function Quit-InstalledApp([string]$Exe) {
+  if (-not (Test-Path -LiteralPath $Exe)) { return }
+  $probeOut = Join-Path $runTemp 'quit-probe.log'
+  $probeErr = Join-Path $runTemp 'quit-probe.err'
+  Wait-Until {
+    Remove-Item -LiteralPath $probeOut, $probeErr -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $Exe -ArgumentList '--quit' -Wait `
+      -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+    $files = @($probeOut, $probeErr) | Where-Object { Test-Path -LiteralPath $_ }
+    $files.Count -gt 0 -and (Select-String -LiteralPath $files -Pattern '--quit, and the app does not run' -SimpleMatch -Quiet)
+  } 'the installed app has released its single-instance lock' @($probeOut, $probeErr)
+}
+
 function Uninstall-App {
   $entry = Get-Entry
-  if ($null -eq $entry) { return }
-  & cmd.exe /d /c $entry.QuietUninstallString | Write-Host
-  Wait-Until { $null -eq (Get-Entry) } 'the uninstall entry is gone'
+  if ($null -ne $entry) {
+    $exe = ($entry.DisplayIcon -replace ',\d+$', '').Trim('"')
+    if ($exe -and (Test-Path -LiteralPath $exe)) {
+      Quit-InstalledApp $exe
+    }
+    & cmd.exe /d /c $entry.QuietUninstallString | Write-Host
+    Wait-Until { $null -eq (Get-Entry) } 'the uninstall entry is gone'
+  }
   # A test starts from a clean runner each time: no data folder and no updater cache are left.
   Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'lazurio-app-updater') -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-function Version-Of([string]$Exe) { (Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion }
 
 # The test copy reads its updates from the loopback instead of GitHub. publisherName, if the copy
 # has one, stays as it is, so the copy checks signatures exactly as the shipped app does.
@@ -71,16 +204,24 @@ function Set-LoopbackFeed([string]$Exe) {
 }
 
 function Start-Feed([string]$Root, [string]$Name) {
+  $feedLog = Join-Path $runTemp "feed-$Name.log"
+  Remove-Item -LiteralPath $feedLog -Force -ErrorAction SilentlyContinue
   $process = Start-Process -FilePath (Get-Process -Id $PID).Path -PassThru -NoNewWindow `
-    -RedirectStandardOutput (Join-Path $temp "feed-$Name.log") `
+    -RedirectStandardOutput $feedLog `
     -ArgumentList @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'serve-feed.ps1'), '-Root', $Root, '-Port', $Port)
   $script:started.Add($process)
+  Wait-Until {
+    (Test-Path -LiteralPath $feedLog) -and (Select-String -LiteralPath $feedLog -Pattern 'Serving ' -SimpleMatch -Quiet)
+  } "the loopback feed $Name is listening on 127.0.0.1:$Port" @($feedLog)
   $process
 }
 
 function Start-App([string]$Exe, [string]$Name) {
+  $out = Join-Path $runTemp "$Name.log"
+  $err = Join-Path $runTemp "$Name.err"
+  Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
   $process = Start-Process -FilePath $Exe -PassThru `
-    -RedirectStandardOutput (Join-Path $temp "$Name.log") -RedirectStandardError (Join-Path $temp "$Name.err")
+    -RedirectStandardOutput $out -RedirectStandardError $err
   $script:started.Add($process)
   $process
 }
@@ -95,23 +236,50 @@ function Quit-App([string]$Exe, [System.Diagnostics.Process]$App) {
   Wait-Until { $App.HasExited } 'the app has quit'
 }
 
-function Logs-Of([string]$Name) { @((Join-Path $temp "$Name.log"), (Join-Path $temp "$Name.err")) }
+function Logs-Of([string]$Name) { @((Join-Path $runTemp "$Name.log"), (Join-Path $runTemp "$Name.err")) }
 
 function Find-In([string]$Name, [string]$Pattern) {
   $files = Logs-Of $Name | Where-Object { Test-Path -LiteralPath $_ }
   $files.Count -gt 0 -and (Select-String -LiteralPath $files -Pattern $Pattern -SimpleMatch -Quiet)
 }
 
+# Clean install of the candidate: proves first-run start and records exact reference digests and
+# publisherName so every subsequent update and refusal check verifies exact candidate identity.
+function Capture-CandidateReference {
+  Uninstall-App
+  $exe = Install-App $Candidate
+  $asar = Join-Path (Split-Path -Parent $exe) 'resources\app.asar'
+  if (-not (Test-Path -LiteralPath $asar)) { throw "No installed app.asar at $asar." }
+  $script:expectedExeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+  $script:expectedAsarSha256 = (Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant()
+  $script:expectedPublisher = Read-InstalledPublisher $exe
+  Assert-CandidateIdentity $exe
+  $app = Start-App $exe 'candidate-clean'
+  try {
+    Wait-Until { Test-KeystoreCheck $CandidateVersion 'created' } `
+      "clean candidate $CandidateVersion sealed its DPAPI check key" (Logs-Of 'candidate-clean')
+    Quit-App $exe $app
+  } finally {
+    Stop-Started
+  }
+  Write-Host "Clean candidate $CandidateVersion verified (publisher: $($script:expectedPublisher), exe: $($script:expectedExeSha256.Substring(0, 12))...)."
+}
+
 # From an installed earlier build to the candidate, as a person's app updates: it finds the
-# candidate, downloads and checks it, and installs it at the next start; the data folder stays.
+# candidate, downloads and checks it, and installs it at the next start; data and DPAPI survive.
 function Test-UpdateToCandidate([string]$From, [string]$Name, [bool]$ChooseStable) {
   Uninstall-App
   $exe = Install-App $From
-  $before = Version-Of $exe
+  $before = Read-AsarVersion $exe
+  $beforeExeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($before -ceq $CandidateVersion -or $beforeExeSha256 -ceq $script:expectedExeSha256) {
+    throw "$Name already matches the candidate ($before) before updating."
+  }
   Write-Host "$Name installed: $before"
   New-Item -ItemType Directory -Force -Path $data | Out-Null
   $marker = Join-Path $data 'signed-acceptance-marker.txt'
-  Set-Content -LiteralPath $marker -Value 'kept'
+  $expectedMarker = "kept-$Name-$before"
+  Set-Content -LiteralPath $marker -Value $expectedMarker
   if ($ChooseStable) {
     # The file the app writes when a person chooses Stable in App status (UpdateChannel.ts).
     Set-Content -LiteralPath (Join-Path $data 'updates.json') -Value "{`n  `"channel`": `"latest`"`n}"
@@ -120,13 +288,19 @@ function Test-UpdateToCandidate([string]$From, [string]$Name, [bool]$ChooseStabl
   $null = Start-Feed $CandidateFeed $Name
   try {
     $app = Start-App $exe "$Name-n"
+    Wait-Until { Test-KeystoreCheck $before 'created' } "$Name ($before) sealed its DPAPI check key" (Logs-Of "$Name-n")
     Wait-Until { Find-In "$Name-n" 'update ready' } "$Name has the candidate ready" (Logs-Of "$Name-n")
     Quit-App $exe $app
     $start = Start-App $exe "$Name-start"
     Wait-Until { $start.HasExited } "the start of $Name has ended for the installer" (Logs-Of "$Name-start")
-    Wait-Until { (Version-Of $exe) -like "$CandidateVersion*" } "$Name has become the candidate" (Logs-Of "$Name-start")
-    if (-not (Test-Path -LiteralPath $marker)) { throw "$Name lost its data folder in the update." }
-    Write-Host "$Name updated to $(Version-Of $exe) and kept its data folder."
+    Wait-Until {
+      (Test-CandidateIdentity $exe) -and (Test-KeystoreCheck $CandidateVersion 'opened')
+    } "$Name became exact candidate $CandidateVersion and opened the DPAPI check key" (Logs-Of "$Name-start")
+    Assert-CandidateIdentity $exe
+    Assert-Marker $expectedMarker
+    if ($ChooseStable) { Assert-UpdatesChannel 'latest' }
+    Quit-InstalledApp $exe
+    Write-Host "$Name ($before) updated to exact candidate $CandidateVersion and preserved data and DPAPI."
   } finally {
     Stop-Started
   }
@@ -134,38 +308,72 @@ function Test-UpdateToCandidate([string]$From, [string]$Name, [bool]$ChooseStabl
 
 # A newer version offered to the installed candidate, whose file it must refuse by its signature.
 function Test-Refusal([string]$Offered, [string]$Name) {
+  $sig = Get-AuthenticodeSignature -LiteralPath $Offered
+  if ($Name -eq 'unsigned' -and [int]$sig.Status -eq 0) {
+    throw "The offered unsigned file $Offered is validly signed."
+  }
+  if ($Name -eq 'foreign' -and ([int]$sig.Status -ne 0 -or $null -eq $sig.SignerCertificate)) {
+    throw "The offered foreign file $Offered does not carry a valid Authenticode signature (status $($sig.Status))."
+  }
   Uninstall-App
   $exe = Install-App $Candidate
-  $config = Join-Path (Split-Path -Parent $exe) 'resources\app-update.yml'
-  if (-not (Select-String -LiteralPath $config -Pattern '^publisherName:' -Quiet)) {
-    throw 'The installed candidate names no publisher, so it would not check an update.'
+  Assert-CandidateIdentity $exe
+  if ((Read-InstalledPublisher $exe) -cne $script:expectedPublisher) {
+    throw 'The installed candidate publisherName did not match the clean reference.'
   }
+  New-Item -ItemType Directory -Force -Path $data | Out-Null
+  $marker = Join-Path $data 'signed-acceptance-marker.txt'
+  $expectedMarker = "kept-refusal-$Name-$CandidateVersion"
+  Set-Content -LiteralPath $marker -Value $expectedMarker
   Set-LoopbackFeed $exe
-  $root = Join-Path $temp "feed-$Name"
+  $root = Join-Path $runTemp "feed-$Name"
+  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force -Path $root | Out-Null
-  $file = 'Lazurio-App-Setup-0.1.99.exe'
+  $file = "Lazurio-App-Setup-$OfferedVersion.exe"
   Copy-Item -LiteralPath $Offered -Destination (Join-Path $root $file)
   $bytes = [System.IO.File]::ReadAllBytes((Join-Path $root $file))
   $sha512 = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData($bytes))
   Set-Content -LiteralPath (Join-Path $root 'latest.yml') -Value @(
-    'version: 0.1.99', 'files:', "  - url: $file", "    sha512: $sha512", "    size: $($bytes.Length)",
+    "version: $OfferedVersion", 'files:', "  - url: $file", "    sha512: $sha512", "    size: $($bytes.Length)",
     "path: $file", "sha512: $sha512", "releaseDate: '2026-12-13T00:00:00.000Z'")
   $null = Start-Feed $root $Name
   try {
     $app = Start-App $exe "$Name-n"
-    Wait-Until { Find-In "$Name-n" 'is not signed by the application owner' } "the candidate refused the $Name update by its signature" (Logs-Of "$Name-n")
-    if (Find-In "$Name-n" 'update ready') { throw "The candidate made the $Name update ready." }
+    Wait-Until { Test-KeystoreCheck $CandidateVersion 'created' } `
+      "candidate sealed its DPAPI check key before $Name refusal" (Logs-Of "$Name-n")
+    Wait-Until { Test-RefusalLogs $Name "$Name-n" } `
+      "the candidate refused the $Name update for the expected signature reason" (Logs-Of "$Name-n")
+    Assert-RefusalLogs $Name "$Name-n"
+    if (Test-Path -LiteralPath (Join-Path $data 'update-ready.json')) {
+      throw "The candidate wrote update-ready.json for the refused $Name update."
+    }
     Quit-App $exe $app
-    $null = Start-App $exe "$Name-start"
-    Start-Sleep -Seconds 30
-    if ((Version-Of $exe) -notlike "$CandidateVersion*") { throw "The $Name update replaced the candidate." }
-    Write-Host "The candidate refused the $Name update with ERR_UPDATER_INVALID_SIGNATURE and stayed $(Version-Of $exe)."
+
+    # Restart after refusal: prove by events (re-created keystore-check.json + second refusal check)
+    # that the candidate starts as itself, runs no installer, refuses again, and keeps its data.
+    Remove-Item -LiteralPath (Join-Path $data 'keystore-check.json') -Force -ErrorAction SilentlyContinue
+    $restart = Start-App $exe "$Name-start"
+    Wait-Until {
+      (Test-KeystoreCheck $CandidateVersion 'opened') -and (Test-RefusalLogs $Name "$Name-start")
+    } "the restarted candidate opened its DPAPI check key and refused $Name again" (Logs-Of "$Name-start")
+    if ($restart.HasExited) {
+      throw "The restarted candidate exited unexpectedly during the $Name refusal check."
+    }
+    Assert-RefusalLogs $Name "$Name-start"
+    Assert-CandidateIdentity $exe
+    Assert-Marker $expectedMarker
+    if (Test-Path -LiteralPath (Join-Path $data 'update-ready.json')) {
+      throw "The restarted candidate wrote update-ready.json for the refused $Name update."
+    }
+    Quit-App $exe $restart
+    Write-Host "The candidate refused the $Name update for the verified signature reason and stayed exact candidate $CandidateVersion."
   } finally {
     Stop-Started
   }
 }
 
 try {
+  Capture-CandidateReference
   Test-UpdateToCandidate $Stable 'stable' $false
   $index = 0
   foreach ($nightly in $Nightlies) {
@@ -177,4 +385,5 @@ try {
 } finally {
   Stop-Started
   Uninstall-App
+  Remove-Item -LiteralPath $runTemp -Recurse -Force -ErrorAction SilentlyContinue
 }
