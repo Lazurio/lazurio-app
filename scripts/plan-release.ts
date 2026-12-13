@@ -15,6 +15,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import {
   buildMatrix,
+  encodeBuildMatrix,
   planNightly,
   planStable,
   runsByItself,
@@ -116,6 +117,7 @@ const program = Effect.gen(function* () {
             ),
         });
 
+  const matrix = plan.release ? yield* encodeBuildMatrix(buildMatrix(plan.channel)) : "";
   const lines = plan.release
     ? [
         "release=true",
@@ -124,7 +126,7 @@ const program = Effect.gen(function* () {
         `tag=v${plan.version}`,
         `ref=${plan.ref}`,
         `prerelease=${plan.channel === "nightly"}`,
-        `build_matrix=${JSON.stringify(buildMatrix(plan.channel))}`,
+        `build_matrix=${matrix}`,
       ]
     : ["release=false"];
   yield* Effect.logInfo(

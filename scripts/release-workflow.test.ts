@@ -36,8 +36,14 @@ const readWorkflow = Effect.gen(function* () {
     path.resolve(import.meta.dirname, "..", ".github", "workflows", "release.yml"),
   );
   // js-yaml parses `on` as a key, unlike YAML 1.1's boolean.
-  return load(text) as Workflow;
+  return yield* Effect.try({
+    try: () => load(text) as Workflow,
+    catch: () => new Error("release.yml is not readable as YAML"),
+  });
 }).pipe(Effect.provide(NodeServices.layer));
+
+// The job as text, to look for a name anywhere in it.
+const textOf = (job: Job | undefined): string => JSON.stringify(job ?? {});
 
 const needsOf = (job: Job | undefined): ReadonlyArray<string> =>
   job?.needs === undefined ? [] : typeof job.needs === "string" ? [job.needs] : job.needs;
@@ -75,7 +81,7 @@ describe("release.yml", () => {
         environment,
         /^\$\{\{ matrix\.name == 'win-x64' && 'lazurio-app-unsigned' \|\|/u,
       );
-      assert.notInclude(JSON.stringify(workflow.jobs["build"]), "lazurio-app-windows-signing");
+      assert.notInclude(textOf(workflow.jobs["build"]), "lazurio-app-windows-signing");
     }),
   );
 
@@ -108,7 +114,7 @@ describe("release.yml", () => {
         assert.deepStrictEqual([...needsOf(verify)].sort(), ["build-windows-stable", "plan"]);
         assert.strictEqual(verify?.environment, "lazurio-app-windows-verify");
         assert.lengthOf(uses(verify, "azure/login"), 0);
-        assert.notInclude(JSON.stringify(verify), "AZURE_SIGNING_ENDPOINT");
+        assert.notInclude(textOf(verify), "AZURE_SIGNING_ENDPOINT");
         assert.lengthOf(uses(verify, "actions/upload-artifact"), 0);
         const names = (verify?.steps ?? []).map((step) => step.name ?? step.uses ?? "");
         const attest = names.findIndex((name) =>
@@ -135,7 +141,7 @@ describe("release.yml", () => {
         );
         assert.strictEqual(release?.environment, "lazurio-app-${{ needs.plan.outputs.channel }}");
         // The manifests job never sees a readable Windows file of a stable.
-        assert.notInclude(JSON.stringify(workflow.jobs["manifests"]), "windows-stable-sealed");
+        assert.notInclude(textOf(workflow.jobs["manifests"]), "windows-stable-sealed");
       }),
   );
 });

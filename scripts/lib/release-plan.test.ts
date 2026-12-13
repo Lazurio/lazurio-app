@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit";
 
 import {
   buildMatrix,
+  encodeBuildMatrix,
   latestNightly,
   planNightly,
   planStable,
@@ -182,6 +183,14 @@ describe("buildMatrix", () => {
       ["mac-arm64", "mac-x64"],
     );
   });
+
+  it.effect("writes the matrix as one line of JSON for $GITHUB_OUTPUT", () =>
+    Effect.gen(function* () {
+      const line = yield* encodeBuildMatrix(buildMatrix("nightly"));
+      assert.notInclude(line, "\n");
+      assert.include(line, '"name":"win-x64"');
+    }),
+  );
 
   it("keeps each Mac build on its runner and targets as before", () => {
     assert.deepStrictEqual(buildMatrix("stable"), [

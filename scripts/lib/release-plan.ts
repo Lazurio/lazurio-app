@@ -128,6 +128,16 @@ export const planStable = Effect.fn("ReleasePlan.planStable")(function* <E>(inpu
 
 // The build job's matrix: the Mac always, Windows only for a nightly, unsigned. A stable build for
 // Windows signs in a job of its own behind the guard, build-windows-stable (docs/signing.md).
+const BuildEntry = Schema.Struct({
+  name: Schema.String,
+  os: Schema.String,
+  targets: Schema.String,
+});
+// The matrix as JSON for $GITHUB_OUTPUT, read back by fromJSON in release.yml.
+export const encodeBuildMatrix = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(BuildEntry)),
+);
+
 export const buildMatrix = (channel: "nightly" | "stable") => [
   ...(channel === "nightly"
     ? [{ name: "win-x64", os: "windows-2025", targets: "--win nsis --x64" }]
