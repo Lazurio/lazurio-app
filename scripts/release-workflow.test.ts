@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { load } from "js-yaml";
 
 // The release workflow as committed, read the way GitHub reads it: a stable build for Windows
@@ -29,6 +30,11 @@ interface Workflow {
   readonly jobs: Readonly<Record<string, Job>>;
 }
 
+class UnreadableWorkflow extends Schema.TaggedError<UnreadableWorkflow>()(
+  "UnreadableWorkflow",
+  {},
+) {}
+
 const readWorkflow = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -38,7 +44,7 @@ const readWorkflow = Effect.gen(function* () {
   // js-yaml parses `on` as a key, unlike YAML 1.1's boolean.
   return yield* Effect.try({
     try: () => load(text) as Workflow,
-    catch: () => new Error("release.yml is not readable as YAML"),
+    catch: () => new UnreadableWorkflow(),
   });
 }).pipe(Effect.provide(NodeServices.layer));
 
