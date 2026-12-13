@@ -127,6 +127,8 @@ describe("release.yml", () => {
           name.startsWith("actions/attest-build-provenance@"),
         );
         assert.isAbove(attest, names.indexOf("Signatures of the installed copy"));
+        assert.isAbove(attest, names.indexOf("Isolated acceptance of the candidate"));
+        assert.isAbove(names.indexOf("Isolated acceptance of the candidate"), -1);
         assert.isAbove(names.indexOf("Signatures of the installed copy"), -1);
       }),
   );

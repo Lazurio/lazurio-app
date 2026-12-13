@@ -682,6 +682,41 @@ jobs:
           $env:UPDATE_FEED_REPO = 'lazurio-app'
           node scripts/check-windows-signatures.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The isolated acceptance of exactly this candidate (trial/signed-acceptance.ps1): the public
+      # stable before it and the nightlies (.207 and this run's own) update to it once Stable is
+      # chosen, keeping their data; it refuses an unsigned and a foreign-signed newer update by
+      # their signature. The earlier releases come from this repository, checked by provenance.
+      - name: Isolated acceptance of the candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $earlier = Join-Path $env:RUNNER_TEMP 'earlier'
+          New-Item -ItemType Directory -Force -Path $earlier | Out-Null
+          function Get-Installer([string]$Tag) {
+            $dir = Join-Path $earlier $Tag
+            gh release download $Tag --pattern 'Lazurio-App-Setup-*.exe' --dir $dir
+            if ($LASTEXITCODE -ne 0) { throw "No Windows installer in $Tag." }
+            $file = Get-ChildItem -LiteralPath $dir -Filter 'Lazurio-App-Setup-*.exe' | Select-Object -First 1
+            gh attestation verify $file.FullName --repo $env:GH_REPO `
+              --signer-workflow "$env:GH_REPO/.github/workflows/release.yml" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "The installer of $Tag has no provenance from this repository." }
+            $file.FullName
+          }
+          $stable = Get-Installer 'v0.1.14'
+          $nightlies = @(@('v0.1.15-nightly.20261211.207', $env:SOURCE_TAG) | Select-Object -Unique |
+            ForEach-Object { Get-Installer $_ })
+          $feed = Join-Path $env:RUNNER_TEMP 'candidate-feed'
+          New-Item -ItemType Directory -Force -Path $feed | Out-Null
+          Copy-Item -LiteralPath "windows-files\Lazurio-App-Setup-$env:VERSION.exe", 'windows-files\latest.yml' -Destination $feed
+          & apps/desktop/trial/signed-acceptance.ps1 `
+            -Candidate (Resolve-Path "windows-files\Lazurio-App-Setup-$env:VERSION.exe").Path `
+            -CandidateFeed $feed -CandidateVersion $env:VERSION `
+            -Stable $stable -Nightlies $nightlies `
+            -Unsigned $nightlies[-1] -ForeignSigned (Join-Path $PSHOME 'pwsh.exe')
       # The provenance of exactly the bytes checked above, before the approver sees the release.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
