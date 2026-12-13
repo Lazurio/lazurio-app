@@ -125,3 +125,13 @@ export const planStable = Effect.fn("ReleasePlan.planStable")(function* <E>(inpu
   }
   return { release: true, channel: "stable", version, ref } as const;
 });
+
+// The build job's matrix: the Mac always, Windows only for a nightly, unsigned. A stable build for
+// Windows signs in a job of its own behind the guard, build-windows-stable (docs/signing.md).
+export const buildMatrix = (channel: "nightly" | "stable") => [
+  ...(channel === "nightly"
+    ? [{ name: "win-x64", os: "windows-2025", targets: "--win nsis --x64" }]
+    : []),
+  { name: "mac-arm64", os: "macos-15", targets: "--mac dmg zip --arm64" },
+  { name: "mac-x64", os: "macos-15-intel", targets: "--mac dmg zip --x64" },
+];

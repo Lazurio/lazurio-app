@@ -56,6 +56,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       ref: ${{ steps.plan.outputs.ref }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
+      build_matrix: ${{ steps.plan.outputs.build_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -112,25 +113,19 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     strategy:
       fail-fast: true
+      # The Mac always, Windows only for a nightly (buildMatrix in scripts/lib/release-plan.ts). A
+      # stable build for Windows signs in build-windows-stable, behind the guard.
       matrix:
-        include:
-          - name: win-x64
-            os: windows-2025
-            targets: --win nsis --x64
-          - name: mac-arm64
-            os: macos-15
-            targets: --mac dmg zip --arm64
-          - name: mac-x64
-            os: macos-15-intel
-            targets: --mac dmg zip --x64
+        include: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
     runs-on: ${{ matrix.os }}
-    # The signing identities live in lazurio-app-signing, open only to main and the v* tags
+    # The Mac's identity lives in lazurio-app-signing, open only to main and the v* tags
     # (docs/signing.md). The variable LAZURIO_APP_SIGNED_CHANNELS says which channels sign; a build
-    # of another channel takes lazurio-app-unsigned, which holds nothing. Without identities each
-    # build is what it was: Windows unsigned, the Mac ad hoc.
+    # of another channel takes lazurio-app-unsigned, which holds nothing. A nightly for Windows
+    # always takes lazurio-app-unsigned: Windows signs only a stable build, in build-windows-stable.
     environment: >-
-      ${{ contains(format(' {0} ', vars.LAZURIO_APP_SIGNED_CHANNELS || 'nightly stable'),
-      format(' {0} ', needs.plan.outputs.channel)) && 'lazurio-app-signing' || 'lazurio-app-unsigned' }}
+      ${{ matrix.name == 'win-x64' && 'lazurio-app-unsigned' ||
+      (contains(format(' {0} ', vars.LAZURIO_APP_SIGNED_CHANNELS || 'nightly stable'),
+      format(' {0} ', needs.plan.outputs.channel)) && 'lazurio-app-signing' || 'lazurio-app-unsigned') }}
     # Each build attests what it built, from the run's own commit; the token also signs in to Azure.
     permissions:
       contents: read
@@ -445,6 +440,257 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The stable build for Windows, signed with Artifact Signing, and only here: after the guard
+  # proved that lazurio-app-windows-signing opens to this run's nightly tag alone, and after the
+  # approver let this job reach it (docs/signing.md). Nothing signed leaves this job in the open:
+  # it checks every signature first, then hands the files on sealed for the verify job's key only.
+  # It neither attests nor uploads a readable file; the verify job attests what it checked.
+  build-windows-stable:
+    needs: [plan, trial, guard]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.channel == 'stable'
+    runs-on: windows-2025
+    environment: lazurio-app-windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      manifest: ${{ steps.seal.outputs.manifest }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - run: rustup toolchain install
+        working-directory: helpers/device
+      # A stable build signs with the complete identity or not at all: unlike the matrix, a missing
+      # name stops the run instead of building unsigned.
+      - name: Signing identity
+        shell: bash
+        env:
+          NAMES: >-
+            AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID != '' }}
+            AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID != '' }}
+            AZURE_SIGNING_ENDPOINT=${{ vars.AZURE_SIGNING_ENDPOINT != '' }}
+            AZURE_SIGNING_ACCOUNT=${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
+            AZURE_SIGNING_PROFILE=${{ vars.AZURE_SIGNING_PROFILE != '' }}
+            AZURE_SIGNING_PUBLISHER=${{ vars.AZURE_SIGNING_PUBLISHER != '' }}
+            LAZURIO_APP_WINDOWS_SEAL_RECIPIENT=${{ vars.LAZURIO_APP_WINDOWS_SEAL_RECIPIENT != '' }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for pair in $NAMES; do [[ "${pair#*=}" == "true" ]] || missing+=("${pair%%=*}"); done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::lazurio-app-windows-signing lacks ${missing[*]}; nothing is built or signed"
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lazurio/app-desktop ensure:electron
+      - name: Helpers at the release's version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm build:helpers --release --app-version "$VERSION"
+      - run: pnpm --filter @lazurio/app-desktop build
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      # electron-builder signs Lazurio App.exe, the helpers, the engine, elevate.exe, the uninstaller
+      # and the installer, and writes the publisher into resources/app-update.yml, so that the
+      # installed app refuses an update another publisher signed.
+      - name: Package
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          set -euo pipefail
+          pnpm exec electron-builder --win nsis --x64 --publish never \
+            -c.extraMetadata.version="$VERSION" -c.publish.channel=latest \
+            -c.win.azureSignOptions.endpoint="$AZURE_SIGNING_ENDPOINT" \
+            -c.win.azureSignOptions.codeSigningAccountName="$AZURE_SIGNING_ACCOUNT" \
+            -c.win.azureSignOptions.certificateProfileName="$AZURE_SIGNING_PROFILE" \
+            -c.win.azureSignOptions.publisherName="$AZURE_SIGNING_PUBLISHER"
+      - run: pnpm --filter @lazurio/app-desktop check:fuses
+      - name: Helper versions
+        shell: bash
+        working-directory: apps/desktop
+        run: node scripts/check-helper-versions.ts release/win-unpacked/resources/helpers "$VERSION"
+      # The first check, before anything leaves the runner: every .exe of the installer and of
+      # win-unpacked validly signed and timestamped by the publisher, and app-update.yml naming it
+      # for this repository's feed over HTTPS (scripts/check-windows-signatures.ts). The installed
+      # uninstaller is checked by the verify job.
+      - name: Signatures before anything leaves
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = (Resolve-Path release).Path
+          $files = @(Get-Item -LiteralPath "$release\Lazurio-App-Setup-$env:VERSION.exe") +
+            @(Get-ChildItem -LiteralPath "$release\win-unpacked" -Recurse -File -Filter *.exe)
+          $files | ForEach-Object {
+            $s = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            [pscustomobject]@{
+              Path = $_.FullName
+              Status = [int]$s.Status
+              Subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { $null }
+              Timestamped = $null -ne $s.TimeStamperCertificate
+            }
+          } | ConvertTo-Json -AsArray | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\signatures.json"
+          $env:WINDOWS_SIGNATURES = "$env:RUNNER_TEMP\signatures.json"
+          $env:WINDOWS_STAGE = 'unpacked'
+          $env:WINDOWS_RELEASE_DIR = $release
+          $env:WINDOWS_INSTALL_DIR = "$release\win-unpacked"
+          $env:RELEASE_VERSION = $env:VERSION
+          $env:UPDATE_FEED_OWNER = 'Lazurio'
+          $env:UPDATE_FEED_REPO = 'lazurio-app'
+          node ../../scripts/check-windows-signatures.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The release's Windows files, sealed with CMS for the verify job's certificate
+      # (LAZURIO_APP_WINDOWS_SEAL_RECIPIENT; its key is only in lazurio-app-windows-verify and
+      # lazurio-app-stable). The artifact holds only the sealed file and lives one day; the job's
+      # output names each file's SHA-256, which the verify and release jobs check.
+      - name: Seal the Windows files
+        id: seal
+        shell: bash
+        working-directory: apps/desktop/release
+        env:
+          RECIPIENT: ${{ vars.LAZURIO_APP_WINDOWS_SEAL_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          files="$RUNNER_TEMP/windows-files"
+          mkdir -p "$files" "$RUNNER_TEMP/sealed"
+          cp "Lazurio-App-Setup-$VERSION.exe" "Lazurio-App-Setup-$VERSION.exe.blockmap" latest.yml "$files/"
+          # The same installer under a name without its version (releases/latest/download).
+          cp "Lazurio-App-Setup-$VERSION.exe" "$files/Lazurio-App-Setup.exe"
+          manifest="$(cd "$files" && sha256sum -- * | jq -Rsc 'split("\n") | map(select(. != "")
+            | capture("^(?<sha256>[0-9a-f]{64}) [ *](?<name>.+)$")) | sort_by(.name)')"
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
+          tar -cf "$RUNNER_TEMP/windows.tar" -C "$files" .
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$RUNNER_TEMP/windows.tar" \
+            -out "$RUNNER_TEMP/sealed/windows-files.cms" "$RUNNER_TEMP/recipient.pem"
+          rm -rf "$files" "$RUNNER_TEMP/windows.tar"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: windows-stable-sealed
+          path: ${{ runner.temp }}/sealed/windows-files.cms
+          retention-days: 1
+          if-no-files-found: error
+
+  # Opens the sealed build on a clean runner without the signing identity, installs it for the
+  # user as a person would, and checks the installed copy: every .exe, the uninstaller among them,
+  # validly signed and timestamped by the publisher, and app-update.yml naming it. Only then does
+  # it attest the exact files it checked. It uploads nothing: the files stay sealed until the
+  # approver lets the release job publish them.
+  verify-windows-stable:
+    needs: [plan, build-windows-stable]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.channel == 'stable'
+    runs-on: windows-2025
+    environment: lazurio-app-windows-verify
+    # The token signs the provenance (Sigstore); the Azure identity trusts only
+    # lazurio-app-windows-signing, so it cannot sign in from here.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: windows-stable-sealed
+          path: ${{ runner.temp }}/sealed
+      - name: Open the sealed files
+        shell: bash
+        env:
+          SEAL_KEY: ${{ secrets.LAZURIO_APP_WINDOWS_SEAL_KEY }}
+          MANIFEST: ${{ needs.build-windows-stable.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$SEAL_KEY" ]] || { echo "::error::lazurio-app-windows-verify lacks LAZURIO_APP_WINDOWS_SEAL_KEY"; exit 1; }
+          printf '%s\n' "$SEAL_KEY" > "$RUNNER_TEMP/seal-key.pem"
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed/windows-files.cms" \
+            -inkey "$RUNNER_TEMP/seal-key.pem" -out "$RUNNER_TEMP/windows.tar"
+          rm -f "$RUNNER_TEMP/seal-key.pem"
+          mkdir -p windows-files
+          tar -xf "$RUNNER_TEMP/windows.tar" -C windows-files
+          rm -f "$RUNNER_TEMP/windows.tar"
+          # Exactly the files the signed build named, byte for byte.
+          actual="$(cd windows-files && sha256sum -- * | jq -Rsc 'split("\n") | map(select(. != "")
+            | capture("^(?<sha256>[0-9a-f]{64}) [ *](?<name>.+)$")) | sort_by(.name)')"
+          [[ "$(jq -c . <<<"$MANIFEST")" == "$actual" ]] ||
+            { echo "::error::the sealed files are not the ones the signed build named"; exit 1; }
+      - name: Install for the user, as a person would
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "windows-files\Lazurio-App-Setup-$env:VERSION.exe"
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "the installer ended with $($process.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\lazurio-app"
+          if (-not (Test-Path -LiteralPath "$app\Lazurio App.exe")) { throw "nothing installed in $app" }
+      - name: Signatures of the installed copy
+        shell: pwsh
+        env:
+          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = (Resolve-Path windows-files).Path
+          $app = "$env:LOCALAPPDATA\Programs\lazurio-app"
+          $files = @(Get-Item -LiteralPath "$release\Lazurio-App-Setup-$env:VERSION.exe") +
+            @(Get-ChildItem -LiteralPath $app -Recurse -File -Filter *.exe)
+          $files | ForEach-Object {
+            $s = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            [pscustomobject]@{
+              Path = $_.FullName
+              Status = [int]$s.Status
+              Subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { $null }
+              Timestamped = $null -ne $s.TimeStamperCertificate
+            }
+          } | ConvertTo-Json -AsArray | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\signatures.json"
+          $env:WINDOWS_SIGNATURES = "$env:RUNNER_TEMP\signatures.json"
+          $env:WINDOWS_STAGE = 'installed'
+          $env:WINDOWS_RELEASE_DIR = $release
+          $env:WINDOWS_INSTALL_DIR = $app
+          $env:RELEASE_VERSION = $env:VERSION
+          $env:UPDATE_FEED_OWNER = 'Lazurio'
+          $env:UPDATE_FEED_REPO = 'lazurio-app'
+          node scripts/check-windows-signatures.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The provenance of exactly the bytes checked above, before the approver sees the release.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: windows-files/*
+      - name: Leave nothing readable behind
+        if: always()
+        shell: bash
+        run: rm -rf windows-files
+
   # Merges the two Mac manifests and attests them, without an Environment, so that a run with
   # publishing off also yields every release file (docs/adr/0005, point 3).
   manifests:
@@ -480,15 +726,18 @@ jobs:
           done
           ls -la release-assets
       # Every release carries exactly its channel's manifests: nightly.yml and nightly-mac.yml for a
-      # nightly, latest.yml and latest-mac.yml for stable (#31).
+      # nightly, latest.yml and latest-mac.yml for stable (#31). A stable's latest.yml stays sealed
+      # with the signed Windows files until the release job; here it has only latest-mac.yml.
       - name: Check the manifests' channel
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
         run: |
           set -euo pipefail
-          feed_channel=latest
-          if [[ "$CHANNEL" == "nightly" ]]; then feed_channel=nightly; fi
-          expected="$(printf '%s\n' "$feed_channel-mac.yml" "$feed_channel.yml" | sort)"
+          if [[ "$CHANNEL" == "nightly" ]]; then
+            expected="$(printf '%s\n' nightly-mac.yml nightly.yml | sort)"
+          else
+            expected="latest-mac.yml"
+          fi
           actual="$(cd release-assets && ls -1 ./*.yml | sed 's#^\./##' | sort)"
           if [[ "$actual" != "$expected" ]]; then
             echo "Manifests for the $CHANNEL channel should be:" >&2
@@ -509,16 +758,22 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [plan, guard, manifests]
+    needs: [plan, guard, manifests, build-windows-stable, verify-windows-stable]
+    # A nightly skips the two Windows stable jobs, so this job states what it needs: a stable only
+    # after the signed Windows files passed the verify job.
     if: >-
-      needs.plan.outputs.release == 'true' &&
-      (needs.plan.outputs.channel == 'stable' || vars.LAZURIO_APP_NIGHTLY_PUBLISH == 'true')
+      ${{ !cancelled() && needs.plan.outputs.release == 'true' &&
+      needs.guard.result == 'success' && needs.manifests.result == 'success' &&
+      (needs.plan.outputs.channel == 'stable' || vars.LAZURIO_APP_NIGHTLY_PUBLISH == 'true') &&
+      (needs.plan.outputs.channel != 'stable' || needs.verify-windows-stable.result == 'success') }}
     runs-on: ubuntu-24.04
     # The approval of this Environment is the Publication (docs/adr/0005, point 3).
     environment: lazurio-app-${{ needs.plan.outputs.channel }}
-    # It only publishes the files the manifests job collected and attested.
+    # It only publishes the files the manifests job collected and attested, and for stable the
+    # Windows files the verify job checked and attested.
     permissions:
       contents: write
+      attestations: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -529,6 +784,42 @@ jobs:
         with:
           name: release-files
           path: release-assets
+      # A stable's Windows files are opened only now, after the approver let this job run: the
+      # exact files the signed build named and the verify job checked and attested.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: env.CHANNEL == 'stable'
+        with:
+          name: windows-stable-sealed
+          path: ${{ runner.temp }}/sealed
+      - name: Open the signed Windows files
+        if: env.CHANNEL == 'stable'
+        env:
+          SEAL_KEY: ${{ secrets.LAZURIO_APP_WINDOWS_SEAL_KEY }}
+          MANIFEST: ${{ needs.build-windows-stable.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$SEAL_KEY" ]] || { echo "::error::lazurio-app-stable lacks LAZURIO_APP_WINDOWS_SEAL_KEY"; exit 1; }
+          printf '%s\n' "$SEAL_KEY" > "$RUNNER_TEMP/seal-key.pem"
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed/windows-files.cms" \
+            -inkey "$RUNNER_TEMP/seal-key.pem" -out "$RUNNER_TEMP/windows.tar"
+          rm -f "$RUNNER_TEMP/seal-key.pem"
+          mkdir -p "$RUNNER_TEMP/windows-files"
+          tar -xf "$RUNNER_TEMP/windows.tar" -C "$RUNNER_TEMP/windows-files"
+          actual="$(cd "$RUNNER_TEMP/windows-files" && sha256sum -- * | jq -Rsc 'split("\n") | map(select(. != "")
+            | capture("^(?<sha256>[0-9a-f]{64}) [ *](?<name>.+)$")) | sort_by(.name)')"
+          [[ "$(jq -c . <<<"$MANIFEST")" == "$actual" ]] ||
+            { echo "::error::the sealed files are not the ones the signed build named"; exit 1; }
+          # The provenance the verify job made for these bytes, from this run's workflow.
+          for file in "$RUNNER_TEMP"/windows-files/*; do
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" >/dev/null
+          done
+          cp "$RUNNER_TEMP"/windows-files/* release-assets/
+          rm -rf "$RUNNER_TEMP/windows.tar" "$RUNNER_TEMP/windows-files"
+          expected="$(printf '%s\n' latest-mac.yml latest.yml | sort)"
+          actual="$(cd release-assets && ls -1 ./*.yml | sed 's#^\./##' | sort)"
+          [[ "$actual" == "$expected" ]] || { echo "::error::the stable release lacks a manifest"; exit 1; }
       # The release's own notes, when the commit it ships has them (docs/release-notes/<tag>.md):
       # a published release is never edited, so they come with it or not at all.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

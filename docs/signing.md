@@ -4,16 +4,18 @@ Lazurio App is signed by Lazurio's own identities: on macOS with a Developer ID 
 
 ## Where the identities live
 
-They live in the GitHub Environment **`lazurio-app-signing`** of `Lazurio/lazurio-app`. Only the `build` job of `release.yml` uses it.
+The Mac's identity lives in the GitHub Environment **`lazurio-app-signing`** of `Lazurio/lazurio-app`. Only the `build` job of `release.yml` uses it. The Windows identity lives apart, in `lazurio-app-windows-signing` (Windows: Artifact Signing below).
 
 **Deployment refs:** set the Environment to `main` and the tags `v*`, so that no pull request and no other branch can read it.
+
+**Windows signs only a stable build, never from `lazurio-app-signing`**; see Windows: Artifact Signing below. The rest of this part is about the Mac.
 
 **Which channels sign** is set by the repository variable `LAZURIO_APP_SIGNED_CHANNELS`. A build of a channel not in it takes the Environment `lazurio-app-unsigned`, which holds no identity, and builds as before.
 
 - **`nightly stable`** (the default, also when the variable is unset): every nightly is signed. Whatever review lets into `main` comes out signed. `lazurio-app-signing` has no required reviewer, and Publication stays at the gate `lazurio-app-stable`.
 - **`stable`:** only a stable build signs. Stable builds run from a nightly's tag. Give `lazurio-app-signing` a required reviewer, so that no build reaches the identities before someone approves it.
 
-**Create the Environment with these rules before adding a secret.** A workflow run creates it by itself, but without any rules.
+**Create the Environment with these rules before adding a secret.** A workflow run creates it by itself, but without any rules. The six `AZURE_*` names in the table go into `lazurio-app-windows-signing`, never into `lazurio-app-signing`.
 
 | Name                      | Kind     | What it is                                                                            |
 | ------------------------- | -------- | ------------------------------------------------------------------------------------- |
@@ -30,7 +32,7 @@ They live in the GitHub Environment **`lazurio-app-signing`** of `Lazurio/lazuri
 | `AZURE_SIGNING_PROFILE`   | variable | the certificate profile (Public Trust)                                                |
 | `AZURE_SIGNING_PUBLISHER` | variable | the publisher exactly as in the certificate's subject; updates are checked against it |
 
-- **A system signs only with its complete set:** a Mac with all five Apple secrets and `APPLE_TEAM_ID`, Windows with all six `AZURE_*` variables. With a partial set, as while someone enters them one by one, the build stays as before. The step Signing identities names what is missing in a warning, and no run fails on it.
+- **A Mac signs only with its complete set**: all five Apple secrets and `APPLE_TEAM_ID`. With a partial set, as while someone enters them one by one, the build stays as before. The step Signing identities names what is missing in a warning, and no run fails on it. A stable Windows build is stricter: without its complete set it stops the run.
 - **Before a Mac build signs, the step Developer ID certificate opens the certificate with OpenSSL 3.** It stops the run with the reason:
   - when `CSC_KEY_PASSWORD` does not open the certificate in `CSC_LINK`;
   - when the password opens it only without spaces or line ends;
@@ -42,11 +44,11 @@ They live in the GitHub Environment **`lazurio-app-signing`** of `Lazurio/lazuri
   - The build then has hardened runtime and is notarized, and the ticket is stapled.
   - It carries `macSelfUpdate=true`, so that it updates itself through Squirrel.Mac.
   - The notary key exists as a file only on the runner, during the Package step.
-- **A Windows build that signs** signs in to Azure with GitHub's OIDC token (`azure/login`) and holds no client secret.
+- **The stable Windows build** signs in to Azure with GitHub's OIDC token (`azure/login`) and holds no client secret.
 - **The Signature step proves a signed build:**
   - on a Mac, that the authority is a Developer ID Application of the team `APPLE_TEAM_ID`, then `codesign --verify --deep --strict`, the Apple Events entitlement, `spctl --assess` and `xcrun stapler validate`. A build that kept its ad hoc signature fails the run;
   - on a Mac also the app inside the disk image a person downloads. The disk image itself is not signed. The step mounts it read-only, gives its app the same checks, and fails the run unless its `CDHash` equals the unpacked app's (#182);
-  - on Windows, `Get-AuthenticodeSignature` on the installer.
+  - on Windows, the steps of Windows: Artifact Signing below check every `.exe` and the installed copy.
 
 ## What the Apple account holder does
 
@@ -67,12 +69,34 @@ The account holder supplies these, in order:
 
 ## Windows: Artifact Signing
 
-These steps follow Microsoft's validation of the Organization's identity:
+Windows signs **only a stable build, in the job `build-windows-stable`**. A nightly for Windows always builds unsigned in `lazurio-app-unsigned`, so no automatic run reaches the identity, and the Mac keeps its own path above. The six `AZURE_*` variables never go into `lazurio-app-signing` (LZD-0017, task-2026-12-13-171).
+
+**Two Environments, which a workflow run must not create by itself:**
+
+| Environment                   | Rules                                                                                                                                                         | Holds                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `lazurio-app-windows-signing` | exactly one deployment rule, the tag of the nightly being released, and no branch; the stable approver as its only required reviewer; no administrator bypass | the six `AZURE_*` variables and `LAZURIO_APP_WINDOWS_SEAL_RECIPIENT`, the certificate the signed files are sealed for |
+| `lazurio-app-windows-verify`  | a deployment policy                                                                                                                                           | `LAZURIO_APP_WINDOWS_SEAL_KEY`, the key that opens them                                                               |
+
+`lazurio-app-stable` holds the same `LAZURIO_APP_WINDOWS_SEAL_KEY`, so that the release job opens the files only once the approver let it run. Before each stable release for Windows, the Environment's administrator sets its tag rule to the new nightly's tag, with the coordinator's go-ahead.
+
+**What a stable run does:**
+
+1. **The guard** (`scripts/check-release-environment.ts`) stops the run unless the run's ref is a nightly's tag, `lazurio-app-windows-signing` opens to that tag alone with the rules above, and `lazurio-app-windows-verify` exists with a policy. Only then may the approver let `build-windows-stable` reach the identity.
+2. **`build-windows-stable`** stops at once without the complete set of names. It builds, signs the app, the helpers, the engine, `elevate.exe`, the uninstaller and the installer, and writes the publisher into `resources/app-update.yml`.
+3. **Before anything leaves**, `scripts/check-windows-signatures.ts` checks every `.exe` of the installer and of `win-unpacked`: a valid signature, the publisher, a timestamp. It also checks that `app-update.yml` names exactly that publisher for this repository's feed over HTTPS.
+4. **The job then seals the release's Windows files** with CMS for the recipient certificate. It uploads only the sealed file, for one day. It neither attests nor uploads a readable file.
+5. **`verify-windows-stable`** runs on a clean runner without the identity. It opens the sealed file and checks each file's SHA-256 against the signed build's list. It installs the app for the user and checks the installed copy, the uninstaller included. Only then does it attest exactly those files. It uploads nothing.
+6. **The release job** opens the Windows files only after the approver let it run. It checks their SHA-256 and the verify job's provenance, then publishes them with the Mac's.
+
+If any step fails, nothing is published or attested, and the sealed file expires. A new attempt is a new run with new approvals.
+
+**Setting up the identity** follows Microsoft's validation of the Organization's identity:
 
 1. **Create a certificate profile** (Public Trust) in the Artifact Signing account.
 2. **Register an app in Entra.**
-   - Give it a federated credential for GitHub: repository `Lazurio/lazurio-app`, Environment `lazurio-app-signing`.
-   - Give it the role Certificate Profile Signer on the profile.
-3. **Fill in the six `AZURE_*` variables.**
+   - Give it one federated credential for GitHub, for the Environment only: subject `repo:Lazurio@309688040/lazurio-app@1458087659:environment:lazurio-app-windows-signing`.
+   - Give it the role Certificate Profile Signer on that profile alone.
+3. **Fill in the six `AZURE_*` variables** in `lazurio-app-windows-signing`.
 
-The first signed Windows build installs over an unsigned one. From then on the app refuses an update that is not signed by `AZURE_SIGNING_PUBLISHER`. Fill in the variables only with a verified certificate.
+The first signed Windows build installs over an unsigned one. From then on the app refuses an update that is not signed by `AZURE_SIGNING_PUBLISHER`, so every later stable release for Windows must be signed, and the identity must stay available. A signed install that switched to the Nightly channel would refuse the unsigned nightlies. People stay on Stable until a supported way back is proven.

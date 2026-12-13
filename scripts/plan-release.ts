@@ -13,7 +13,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { planNightly, planStable, runsByItself, type ReleasePlan } from "./lib/release-plan.ts";
+import {
+  buildMatrix,
+  planNightly,
+  planStable,
+  runsByItself,
+  type ReleasePlan,
+} from "./lib/release-plan.ts";
 
 const Releases = Schema.Array(
   Schema.Struct({
@@ -118,6 +124,7 @@ const program = Effect.gen(function* () {
         `tag=v${plan.version}`,
         `ref=${plan.ref}`,
         `prerelease=${plan.channel === "nightly"}`,
+        `build_matrix=${JSON.stringify(buildMatrix(plan.channel))}`,
       ]
     : ["release=false"];
   yield* Effect.logInfo(

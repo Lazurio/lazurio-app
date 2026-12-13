@@ -2,7 +2,13 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { latestNightly, planNightly, planStable, runsByItself } from "./release-plan.ts";
+import {
+  buildMatrix,
+  latestNightly,
+  planNightly,
+  planStable,
+  runsByItself,
+} from "./release-plan.ts";
 
 const NOW = Date.parse("2026-11-16T03:08:00Z");
 // Release dates as GitHub gives them, a number of hours before NOW.
@@ -162,5 +168,25 @@ describe("runsByItself", () => {
     assert.isTrue(runsByItself("workflow_run"));
     assert.isFalse(runsByItself("workflow_dispatch"));
     assert.isFalse(runsByItself("push"));
+  });
+});
+
+describe("buildMatrix", () => {
+  it("builds Windows in the matrix only for a nightly; a stable Windows build signs on its own", () => {
+    assert.deepStrictEqual(
+      buildMatrix("nightly").map((entry) => entry.name),
+      ["win-x64", "mac-arm64", "mac-x64"],
+    );
+    assert.deepStrictEqual(
+      buildMatrix("stable").map((entry) => entry.name),
+      ["mac-arm64", "mac-x64"],
+    );
+  });
+
+  it("keeps each Mac build on its runner and targets as before", () => {
+    assert.deepStrictEqual(buildMatrix("stable"), [
+      { name: "mac-arm64", os: "macos-15", targets: "--mac dmg zip --arm64" },
+      { name: "mac-x64", os: "macos-15-intel", targets: "--mac dmg zip --x64" },
+    ]);
   });
 });
