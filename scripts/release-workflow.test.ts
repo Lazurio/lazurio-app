@@ -11,6 +11,9 @@ import { load } from "js-yaml";
 // the verify job checked it and the approver let the release job publish it (docs/signing.md).
 
 interface Step {
+  readonly id?: string;
+  readonly run?: string;
+  readonly env?: Readonly<Record<string, string>>;
   readonly uses?: string;
   readonly name?: string;
   readonly if?: string;
@@ -18,6 +21,9 @@ interface Step {
 }
 
 interface Job {
+  readonly "runs-on"?: string;
+  readonly outputs?: Readonly<Record<string, string>>;
+  readonly env?: Readonly<Record<string, string>>;
   readonly needs?: ReadonlyArray<string> | string;
   readonly if?: string;
   readonly environment?: string;
@@ -79,6 +85,129 @@ describe("release.yml", () => {
     }),
   );
 
+  it.effect("notarizes each stable Mac image separately and keeps the ZIP as the update", () =>
+    Effect.gen(function* () {
+      const steps = (yield* readWorkflow).jobs["build"]?.steps ?? [];
+      const pack = steps.find((step) => step.name === "Package")?.run ?? "";
+      const collect = steps.find((step) => step.name === "Collect the release files")?.run ?? "";
+      const stable = pack.slice(
+        pack.indexOf('image=""'),
+        pack.indexOf('if [[ "${{ runner.os }}" == "macOS"'),
+      );
+      assert.include(stable, '"$CHANNEL" == stable');
+      assert.include(stable, '[[ "$SIGN_MAC" == true ]] ||');
+      for (const arch of ["arm64", "x64"]) {
+        assert.include(stable, `mac-${arch}) image="release/Lazurio-App-$VERSION-${arch}.dmg"`);
+      }
+      // A nightly still gets its original feed and can use the ad hoc fallback.
+      assert.include(pack, 'if [[ "$CHANNEL" == "nightly" ]]; then feed_channel=nightly; fi');
+      assert.include(pack, "sign=(-c.mac.identity=- -c.mac.hardenedRuntime=false)");
+      assert.include(pack, "sign=(-c.mac.notarize=true -c.extraMetadata.macSelfUpdate=true)");
+      assert.match(
+        pack,
+        /if \[\[ -n "\$image" \]\]; then[^]*?sign\+=\(-c\.dmg\.sign=true -c\.dmg\.writeUpdateInfo=false\)\s+fi/u,
+      );
+      const finish = pack.slice(pack.indexOf("pnpm exec electron-builder"));
+      assert.include(finish, 'if [[ -n "$image" ]]; then');
+      assert.include(finish, '! -e "$image.blockmap"');
+      assert.include(finish, 'zip="${image%.dmg}-mac.zip"');
+      assert.include(finish, '[[ -s "$zip" && -s "$zip.blockmap" ]]');
+      assert.include(finish, '[[ "$manifest" != *.dmg* && "$manifest" == *"${zip##*/}"* ]]');
+      const submit = finish.indexOf('xcrun notarytool submit "$image"');
+      const accept = finish.indexOf('length == 1 and .[0].status == "Accepted"');
+      assert.isAbove(submit, 0);
+      assert.isAbove(accept, submit);
+      assert.isAbove(finish.indexOf('xcrun stapler staple "$image"'), accept);
+      assert.include(
+        collect,
+        'cmp "Lazurio-App-$VERSION-${arch#mac-}.dmg" "../release-files/Lazurio-App-${arch#mac-}.dmg"',
+      );
+    }),
+  );
+
+  it.effect("checks the stapled image and the app inside it before the launch check", () =>
+    Effect.gen(function* () {
+      const steps = (yield* readWorkflow).jobs["build"]?.steps ?? [];
+      const run = steps.find((step) => step.name === "Signature")?.run ?? "";
+      const app = run.slice(run.indexOf("check_app()"), run.indexOf("cdhash()"));
+      const image = run.slice(run.indexOf("verify_image()"), run.indexOf('if [[ "$SIGNED_MAC"'));
+      for (const check of [app, image]) {
+        assert.include(check, "Authority=Developer ID Application: ");
+        assert.include(check, "TeamIdentifier=$APPLE_TEAM_ID");
+        assert.include(check, "Timestamp=.");
+        assert.include(check, "xcrun stapler validate");
+      }
+      assert.include(app, '[[ "$bundle" == io.lazurio.app ]]');
+      assert.include(app, "codesign --verify --deep --strict");
+      assert.include(app, "spctl --assess --type execute");
+      assert.include(image, 'codesign --verify --strict "$image"');
+      assert.include(
+        image,
+        'spctl --assess --type open --context context:primary-signature "$image"',
+      );
+      let last = -1;
+      for (const action of [
+        'check_app "$app"',
+        'if [[ "$CHANNEL" == stable ]]; then',
+        'verify_image "$dmg"',
+        "hdiutil attach -readonly",
+        'check_app "$mount/Lazurio App.app"',
+        'if [[ "$CHANNEL" == stable ]]; then',
+        'lipo -archs "$mount/Lazurio App.app/Contents/MacOS/Lazurio App"',
+        '"$shipped" == "$checked"',
+        '"$shown" == "$VERSION"',
+        "trial/launch-check-macos.sh",
+      ]) {
+        const next = run.indexOf(action, last + 1);
+        assert.isAbove(next, last, action);
+        last = next;
+      }
+    }),
+  );
+
+  it.effect("matches the Mac artifact names to the CPU names reported by lipo", () =>
+    Effect.gen(function* () {
+      const steps = (yield* readWorkflow).jobs["build"]?.steps ?? [];
+      const run = steps.find((step) => step.name === "Signature")?.run ?? "";
+      assert.include(run, 'case "${{ matrix.name }}:$actual" in');
+      assert.include(run, "mac-arm64:arm64|mac-x64:x86_64) ;;");
+      assert.include(run, '*) echo "Unexpected architecture"; exit 1 ;;');
+    }),
+  );
+
+  it.effect("imports the original pinned module only on a separate unsigned PR runner", () =>
+    Effect.gen(function* () {
+      const trial = yield* readWorkflowFile("desktop-update-trial.yml");
+      const job = trial.jobs["trusted-signing-import"];
+      assert.strictEqual(
+        job?.if,
+        "github.event_name == 'pull_request' && !github.event.pull_request.draft",
+      );
+      assert.strictEqual(job?.["runs-on"], "windows-2025");
+      assert.isUndefined(job?.environment);
+      assert.isUndefined(job?.permissions);
+      assert.isUndefined(job?.needs);
+      assert.deepStrictEqual(trial.permissions, { contents: "read" });
+      assert.strictEqual(uses(job, "actions/checkout")[0]?.with?.["persist-credentials"], false);
+      assert.strictEqual(
+        uses(job, "actions/setup-node")[0]?.with?.["package-manager-cache"],
+        false,
+      );
+      assert.deepStrictEqual(
+        (job?.steps ?? []).flatMap((step) => (step.run ? [step.run] : [])),
+        [
+          "pnpm --filter '@lazurio/app-scripts...' install --frozen-lockfile --ignore-scripts",
+          "node scripts/prepare-trusted-signing.ts",
+          "node scripts/verify-trusted-signing-loader.ts --prepared",
+        ],
+      );
+      assert.notMatch(
+        textOf(job),
+        /secrets\.|azure|id-token|upload|attest|certificate|sign-windows-trusted|LOCAL_CACHE|actions\/cache/iu,
+      );
+    }),
+  );
+
   it.effect("signs Windows only in build-windows-stable, for stable, behind the guard", () =>
     Effect.gen(function* () {
       const workflow = yield* readWorkflow;
@@ -94,6 +223,47 @@ describe("release.yml", () => {
       );
       assert.notInclude(textOf(workflow.jobs["build"]), "lazurio-app-windows-signing");
     }),
+  );
+
+  it.effect(
+    "requires the signing job's publisher binding before installation and again in Z1",
+    () =>
+      Effect.gen(function* () {
+        const { jobs } = yield* readWorkflow;
+        const build = jobs["build-windows-stable"];
+        const verify = jobs["verify-windows-stable"];
+        assert.notInclude(textOf(verify), "AZURE_");
+        const check = build?.steps?.find((step) => step.id === "signatures");
+        assert.strictEqual(
+          check?.env?.["AZURE_SIGNING_PUBLISHER"],
+          "${{ vars.AZURE_SIGNING_PUBLISHER }}",
+        );
+        assert.include(check?.run ?? "", "check-windows-signatures.ts");
+        assert.strictEqual(
+          build?.outputs?.["publisher"],
+          "${{ steps.signatures.outputs.publisher }}",
+        );
+        assert.strictEqual(
+          verify?.env?.["WINDOWS_PUBLISHER_BINDING"],
+          "${{ needs.build-windows-stable.outputs.publisher }}",
+        );
+        const install =
+          verify?.steps?.find((step) => step.run?.includes("Start-Process"))?.run ?? "";
+        const gate = install.indexOf("node scripts/check-windows-signatures.ts");
+        assert.isAbove(gate, install.indexOf("Get-AuthenticodeSignature"));
+        assert.include(install.slice(0, gate), "Get-AuthenticodeSignature");
+        assert.include(install.slice(0, gate), "WINDOWS_STAGE = 'installer'");
+        assert.isBelow(gate, install.indexOf("Start-Process"));
+        assert.include(
+          install.slice(gate, install.indexOf("Start-Process")),
+          "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+        );
+        const installed =
+          verify?.steps?.find((step) => step.name === "Signatures of the installed copy")?.run ??
+          "";
+        assert.include(installed, "WINDOWS_STAGE = 'installed'");
+        assert.include(installed, "node scripts/check-windows-signatures.ts");
+      }),
   );
 
   it.effect("lets nothing signed leave the signing job readable or attested", () =>
@@ -186,6 +356,89 @@ describe("release.yml", () => {
   );
 
   it.effect(
+    "checks hidden executables recursively and stops on enumeration or signature errors",
+    () =>
+      Effect.gen(function* () {
+        const { jobs } = yield* readWorkflow;
+        for (const job of ["build-windows-stable", "verify-windows-stable"]) {
+          const run =
+            jobs[job]?.steps?.find((step) => step.name?.startsWith("Signatures "))?.run ?? "";
+          assert.include(run, "-Recurse -Force -File -Filter *.exe -ErrorAction Stop");
+          assert.include(run, "$files | ForEach-Object");
+          assert.include(
+            run,
+            "Get-AuthenticodeSignature -LiteralPath $_.FullName -ErrorAction Stop",
+          );
+          assert.include(run, "check-windows-signatures.ts");
+        }
+      }),
+  );
+
+  it.effect(
+    "limits trial cleanup to the run's certificate and key, even after partial creation",
+    () =>
+      Effect.gen(function* () {
+        const workflow = yield* readWorkflowFile("desktop-update-trial.yml");
+        const run =
+          workflow.jobs["windows"]?.steps?.find((step) =>
+            step.name?.startsWith("Dry run of signed"),
+          )?.run ?? "";
+        const cleanup = run.slice(run.indexOf("} finally {"));
+        assert.include(run, "[guid]::NewGuid()");
+        assert.include(run, "-Container $keyName");
+        assert.include(run, "-FriendlyName $keyName");
+        assert.include(cleanup, "$_.FriendlyName -ceq $keyName");
+        assert.notInclude(cleanup, "SilentlyContinue");
+        assert.notInclude(cleanup, "Where-Object { $_.Subject");
+        assert.include(
+          cleanup,
+          "Remove-Item -LiteralPath $myPath -DeleteKey -Force -ErrorAction Stop",
+        );
+        assert.include(cleanup, "Remove-Item -LiteralPath $rootPath -Force -ErrorAction Stop");
+        assert.notInclude(cleanup, "$rootPath -DeleteKey");
+        assert.include(
+          cleanup,
+          "[System.Security.Cryptography.CngKey]::Exists($keyName, $provider)",
+        );
+        for (const path of ["$rootPath", "$myPath", "$trialRoot"]) {
+          assert.include(cleanup, "Test-Path -LiteralPath " + path);
+        }
+        assert.isAtLeast(cleanup.split("catch {").length - 1, 4);
+        assert.isAbove(
+          cleanup.indexOf("if ($failures.Count"),
+          cleanup.indexOf("Remove-Item -LiteralPath $trialRoot"),
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps checker output, process logs and publisher information out of trial diagnostics",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const script = yield* fs.readFileString(
+          path.resolve(import.meta.dirname, "../apps/desktop/trial/signed-acceptance.ps1"),
+        );
+        assert.notInclude(script, "Get-Content -LiteralPath $file | Write-Host");
+        assert.notInclude(script, "throw ($output");
+        assert.notInclude(script, "| Write-Host");
+        assert.notMatch(
+          script,
+          /(?:Write-Host|throw).*\$(?:script:expectedPublisher|before\b|output)/iu,
+        );
+        assert.include(script, "$EnvVars.ACCEPTANCE_MODE");
+        assert.include(script, "exit code $code");
+        assert.include(script, "Timed out waiting");
+        assert.include(script, "-RedirectStandardError $feedErr");
+        const cli = yield* fs.readFileString(
+          path.resolve(import.meta.dirname, "check-windows-acceptance.ts"),
+        );
+        assert.notInclude(cli, "Console.log(publisher)");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "checks exact candidate identity and event-driven refusal in signed-acceptance.ps1",
     () =>
       Effect.gen(function* () {
@@ -207,6 +460,11 @@ describe("release.yml", () => {
         assert.notInclude(script, "Start-Sleep -Seconds 30");
         assert.include(script, "scripts\\check-windows-acceptance.ts");
         assert.include(script, "Capture-CandidateReference");
+        for (const check of ["Test-RefusalLogs", "Assert-RefusalLogs"]) {
+          assert.include(script, check + ' $Name "$Name-n" $exe $app.Id');
+          assert.include(script, check + ' $Name "$Name-start" $exe $restart.Id');
+        }
+        assert.lengthOf(script.match(/ACCEPTANCE_EXPECTED_PID = \$ExpectedPid/gu) ?? [], 2);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

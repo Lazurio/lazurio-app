@@ -7,7 +7,7 @@
 // `signtoolOptions.sign` (scripts/sign-windows-trusted.ts) bypasses WindowsSignAzureManager
 // completely: each archive is verified by SHA-256 before extraction, the module's manifest and
 // files are re-verified before signing, PowerShell runs with `$PSModuleAutoloadingPreference = 'None'`
-// and `Import-Module -LiteralPath ... -RequiredVersion 0.5.8`, and the pre-populated verified NuGet
+// and `Import-Module -Name ... -RequiredVersion 0.5.8`, and the pre-populated verified NuGet
 // packages prevent NugetInstall.psm1 from making any unverified download.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - SHA-256 digests of pinned archives and files.
 import * as NodeCrypto from "node:crypto";
@@ -357,6 +357,24 @@ export const manifestProblems = (
   return problems;
 };
 
+// A module name or relative path could let PowerShell search PSModulePath.
+export const verifySigningManifest = Effect.fn("windowsTrustedSigning.verifySigningManifest")(
+  function* (manifest: string) {
+    const path = yield* Path.Path;
+    if (
+      !path.isAbsolute(manifest) ||
+      path.resolve(manifest) !== manifest ||
+      path.basename(manifest) !== "TrustedSigning.psd1" ||
+      /[*?[\]`]/u.test(manifest)
+    ) {
+      return yield* new InvalidPinnedModule({
+        problems: ["expected an absolute path to TrustedSigning.psd1 without wildcards"],
+      });
+    }
+    return yield* verifyInstalledModule(path.dirname(manifest));
+  },
+);
+
 // Re-verifies the installed pinned TrustedSigning module directory on disk: exact manifest version,
 // GUID, RootModule, and SHA-256 of every pinned PowerShell source file.
 export const verifyInstalledModule = Effect.fn("windowsTrustedSigning.verifyInstalledModule")(
@@ -437,20 +455,33 @@ export const verifyInstalledDependencies = Effect.fn(
 // every input arrives through `$env:LAZURIO_SIGN_*`). Disables implicit module auto-loading so
 // neither a different TrustedSigning version on PSModulePath nor PackageManagement/Install-Package
 // can ever load behind our back.
-export const PINNED_TRUSTED_SIGNING_SCRIPT = [
+const pinnedImport = [
   "$ErrorActionPreference = 'Stop'",
   "$PSModuleAutoloadingPreference = 'None'",
-  "Import-Module -Name Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility -ErrorAction Stop",
+  'Import-Module -Name "$PSHOME/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1", "$PSHOME/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop',
   "Remove-Module -Name TrustedSigning -Force -ErrorAction SilentlyContinue",
   "$manifest = $env:LAZURIO_SIGN_MANIFEST",
   "$expectedVersion = $env:LAZURIO_SIGN_VERSION",
   "if ([string]::IsNullOrWhiteSpace($manifest) -or [string]::IsNullOrWhiteSpace($expectedVersion)) { throw 'Missing pinned TrustedSigning environment variables.' }",
+  "if (-not [System.IO.Path]::IsPathFullyQualified($manifest) -or [System.IO.Path]::GetFileName($manifest) -cne 'TrustedSigning.psd1') { throw 'Expected an absolute TrustedSigning manifest path.' }",
   "$expectedRoot = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $manifest) 'TrustedSigning.psm1'))",
-  "Import-Module -LiteralPath $manifest -RequiredVersion $expectedVersion -Force -ErrorAction Stop",
+  "Import-Module -Name $manifest -RequiredVersion $expectedVersion -Force -ErrorAction Stop",
   "$loaded = @(Get-Module -Name TrustedSigning)",
   'if ($loaded.Count -ne 1) { throw "Expected exactly 1 TrustedSigning module, got $($loaded.Count)." }',
+  `if ($loaded[0].Guid -ne [guid]'${TRUSTED_SIGNING_GUID}') { throw 'Unexpected TrustedSigning GUID.' }`,
   'if ($loaded[0].Version.ToString() -cne $expectedVersion) { throw "Loaded TrustedSigning version $($loaded[0].Version) does not match pinned $expectedVersion." }',
   'if ([System.IO.Path]::GetFullPath($loaded[0].Path) -ine $expectedRoot) { throw "Loaded TrustedSigning path $($loaded[0].Path) does not match pinned $expectedRoot." }',
-  "if ($env:LAZURIO_SIGN_MODE -ceq 'verify-load-only') { Write-Output \"VERIFIED:$($loaded[0].Version):$($loaded[0].Path)\"; exit 0 }",
+  "if (-not $loaded[0].ExportedFunctions.ContainsKey('Invoke-TrustedSigning')) { throw 'Missing Invoke-TrustedSigning function.' }",
+].join("\n");
+
+// The probe shares the full import but carries no signing command, even if its environment changes.
+export const PINNED_TRUSTED_SIGNING_PROBE = [
+  pinnedImport,
+  'Write-Output "VERIFIED:$($loaded[0].Version):$($loaded[0].Path)"',
+].join("\n");
+
+export const PINNED_TRUSTED_SIGNING_SCRIPT = [
+  pinnedImport,
+  "if ($env:LAZURIO_SIGN_MODE -cne 'sign') { throw 'Missing explicit signing mode.' }",
   "TrustedSigning\\Invoke-TrustedSigning -Endpoint $env:LAZURIO_SIGN_ENDPOINT -CodeSigningAccountName $env:LAZURIO_SIGN_ACCOUNT -CertificateProfileName $env:LAZURIO_SIGN_PROFILE -FileDigest 'SHA256' -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest 'SHA256' -Files $env:LAZURIO_SIGN_FILE",
 ].join("\n");

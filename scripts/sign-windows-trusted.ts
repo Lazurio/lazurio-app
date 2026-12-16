@@ -1,11 +1,10 @@
 // Custom electron-builder `win.signtoolOptions.sign` hook (electron-builder.windows-signing.yml).
 // Replaces WindowsSignAzureManager so `Install-Module -MinimumVersion 0.5.0 -Force` never runs:
 // re-verifies pinned TrustedSigning 0.5.8 and its NuGet deps, then runs Invoke-TrustedSigning with
-// `$PSModuleAutoloadingPreference = 'None'` and `-LiteralPath -RequiredVersion 0.5.8`.
+// `$PSModuleAutoloadingPreference = 'None'` and `Import-Module -Name <absolute manifest> -RequiredVersion 0.5.8`.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -13,7 +12,7 @@ import {
   PINNED_TRUSTED_SIGNING_MODULE,
   PINNED_TRUSTED_SIGNING_SCRIPT,
   verifyInstalledDependencies,
-  verifyInstalledModule,
+  verifySigningManifest,
 } from "./lib/windows-trusted-signing.ts";
 
 export class PinnedSigningFailed extends Schema.TaggedError<PinnedSigningFailed>()(
@@ -31,7 +30,6 @@ export class PinnedSigningFailed extends Schema.TaggedError<PinnedSigningFailed>
 export const signWithPinnedTrustedSigning = Effect.fn("signWithPinnedTrustedSigning")(function* (
   file: string,
 ) {
-  const path = yield* Path.Path;
   const manifestPath = yield* Config.String("LAZURIO_APP_TRUSTED_SIGNING_MANIFEST");
   const endpoint = yield* Config.String("AZURE_SIGNING_ENDPOINT");
   const account = yield* Config.String("AZURE_SIGNING_ACCOUNT");
@@ -39,7 +37,7 @@ export const signWithPinnedTrustedSigning = Effect.fn("signWithPinnedTrustedSign
   const depsRoot = yield* Config.String("LAZURIO_APP_TRUSTED_SIGNING_DEPS_DIR");
   const pwsh = yield* Config.String("LAZURIO_APP_PWSH").pipe(Config.withDefault("pwsh"));
 
-  const verifiedManifest = yield* verifyInstalledModule(path.dirname(manifestPath));
+  const verifiedManifest = yield* verifySigningManifest(manifestPath);
   yield* verifyInstalledDependencies(depsRoot);
 
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

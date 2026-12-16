@@ -1,7 +1,5 @@
-// Fails unless the release Environment of RELEASE_CHANNEL protects its publication
-// (lib/release-environment.ts), and for stable unless the signed Windows build may reach its
-// identity only on this run's nightly tag (lib/windows-signing-environment.ts). Reads GitHub's API
-// through HttpClient and Schema.
+// Check the publication gate for both channels. For stable, also check the deployment rules
+// on the Windows signing and verification Environments against this run's nightly tag.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -48,9 +46,8 @@ const Environments = Schema.Struct({
 const decodeEnvironments = Schema.decodeUnknownEffect(Environments);
 
 const DeploymentRules = Schema.Struct({
-  branch_policies: Schema.Array(
-    Schema.Struct({ name: Schema.String, type: Schema.optional(Schema.String) }),
-  ),
+  total_count: Schema.Number.check(Schema.isInt()),
+  branch_policies: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })),
 });
 const decodeDeploymentRules = Schema.decodeUnknownEffect(DeploymentRules);
 
@@ -98,40 +95,46 @@ const program = Effect.gen(function* () {
   yield* Effect.logInfo(`the Environment lazurio-app-${channel} protects the release`);
   if (channel !== "stable") return;
   // Only a stable build signs Windows, and only through these two Environments (docs/signing.md).
-  const signing = listed.environments.find((item) => item.name === WINDOWS_SIGNING);
-  const verify = listed.environments.find((item) => item.name === WINDOWS_VERIFY);
-  const rules =
-    signing === undefined
-      ? []
-      : (yield* get(
-          `/environments/${WINDOWS_SIGNING}/deployment-branch-policies?per_page=100`,
-        ).pipe(Effect.flatMap(decodeDeploymentRules))).branch_policies;
-  const policyOf = (environment: typeof signing) =>
-    environment?.deployment_branch_policy == null
-      ? null
-      : {
-          protectedBranches: environment.deployment_branch_policy.protected_branches,
-          custom: environment.deployment_branch_policy.custom_branch_policies,
-        };
-  const windowsProblems = windowsSigningProblems({
-    ref: yield* Config.String("GITHUB_REF"),
-    approver: stableApprover,
-    signing: {
-      exists: signing !== undefined,
-      reviewers: (signing?.protection_rules ?? [])
+  const readProtection = Effect.fn("readProtection")(function* (
+    name: typeof WINDOWS_SIGNING | typeof WINDOWS_VERIFY,
+  ) {
+    const item = listed.environments.find((entry) => entry.name === name);
+    const policy = item?.deployment_branch_policy;
+    const rules = policy?.custom_branch_policies
+      ? yield* get(`/environments/${name}/deployment-branch-policies?per_page=100`).pipe(
+          Effect.flatMap(decodeDeploymentRules),
+        )
+      : undefined;
+    return {
+      exists: item !== undefined,
+      adminsCanBypass: item?.can_admins_bypass,
+      policy:
+        policy == null
+          ? null
+          : {
+              protectedBranches: policy.protected_branches,
+              custom: policy.custom_branch_policies,
+            },
+      totalCount: rules?.total_count ?? 0,
+      rules: rules?.branch_policies ?? [],
+      reviewers: (item?.protection_rules ?? [])
         .filter((rule) => rule.type === "required_reviewers")
         .flatMap((rule) => rule.reviewers ?? [])
         .map((entry) => ({ type: entry.type, id: entry.reviewer.id })),
-      adminsCanBypass: signing?.can_admins_bypass,
-      policy: policyOf(signing),
-      rules: rules.map((rule) => ({ type: rule.type, name: rule.name })),
-    },
-    verify: { exists: verify !== undefined, policy: policyOf(verify) },
+    };
+  });
+  const windowsProblems = windowsSigningProblems({
+    ref: yield* Config.String("GITHUB_REF"),
+    approver: stableApprover,
+    signing: yield* readProtection(WINDOWS_SIGNING),
+    verify: yield* readProtection(WINDOWS_VERIFY),
   });
   if (windowsProblems.length > 0) {
     return yield* new UnprotectedEnvironment({ problem: windowsProblems.join("; ") });
   }
-  yield* Effect.logInfo(`the Environment ${WINDOWS_SIGNING} opens only to this run's nightly tag`);
+  yield* Effect.logInfo(
+    `${WINDOWS_SIGNING} and ${WINDOWS_VERIFY} open only to this run's nightly tag`,
+  );
 });
 
 NodeRuntime.runMain(

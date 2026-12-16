@@ -15,6 +15,7 @@ import {
   PINNED_TRUSTED_SIGNING_DEPS,
   PINNED_TRUSTED_SIGNING_MODULE,
   PINNED_TRUSTED_SIGNING_SCRIPT,
+  PINNED_TRUSTED_SIGNING_PROBE,
   readZipEntries,
   releaseAgeProblems,
   sha256Hex,
@@ -297,12 +298,36 @@ describe("windows-trusted-signing", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it("rejects a missing signing function before reporting a verified import", () => {
+    const probe = PINNED_TRUSTED_SIGNING_PROBE;
+    assert.isString(probe);
+    const check = probe.indexOf(
+      "if (-not $loaded[0].ExportedFunctions.ContainsKey('Invoke-TrustedSigning')) { throw",
+    );
+    assert.isAbove(check, probe.indexOf("$loaded[0].Path"));
+    assert.isAbove(probe.indexOf("VERIFIED:"), check);
+    assert.isTrue(
+      PINNED_TRUSTED_SIGNING_SCRIPT.startsWith(probe.slice(0, probe.indexOf("Write-Output"))),
+    );
+    assert.notInclude(probe, "TrustedSigning\\Invoke-TrustedSigning");
+    assert.notInclude(probe, "LAZURIO_SIGN_FILE");
+  });
+
   it("isolates PowerShell module loading and never invokes Install-Module or Install-Package", () => {
     assert.include(PINNED_TRUSTED_SIGNING_SCRIPT, "$PSModuleAutoloadingPreference = 'None'");
     assert.include(
       PINNED_TRUSTED_SIGNING_SCRIPT,
-      "Import-Module -LiteralPath $manifest -RequiredVersion $expectedVersion -Force",
+      "Import-Module -Name $manifest -RequiredVersion $expectedVersion -Force",
     );
+    assert.notInclude(PINNED_TRUSTED_SIGNING_SCRIPT, "Import-Module -LiteralPath");
+    assert.include(
+      PINNED_TRUSTED_SIGNING_SCRIPT,
+      "[System.IO.Path]::IsPathFullyQualified($manifest)",
+    );
+    assert.include(PINNED_TRUSTED_SIGNING_SCRIPT, "$loaded[0].Guid");
+    assert.include(PINNED_TRUSTED_SIGNING_SCRIPT, TRUSTED_SIGNING_GUID);
+    assert.include(PINNED_TRUSTED_SIGNING_SCRIPT, "$loaded[0].Version");
+    assert.include(PINNED_TRUSTED_SIGNING_SCRIPT, "$loaded[0].Path");
     assert.include(PINNED_TRUSTED_SIGNING_SCRIPT, "TrustedSigning\\Invoke-TrustedSigning");
     assert.notInclude(PINNED_TRUSTED_SIGNING_SCRIPT, "Install-Module");
     assert.notInclude(PINNED_TRUSTED_SIGNING_SCRIPT, "Install-Package");

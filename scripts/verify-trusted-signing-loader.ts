@@ -1,4 +1,5 @@
-// Offline Windows CI check (desktop-update-trial.yml) proving pinned TrustedSigning isolation on
+// With --prepared, recheck and import the original module without a signing command.
+// Otherwise run the offline Windows CI check (desktop-update-trial.yml) proving pinned TrustedSigning isolation on
 // real pwsh: loads only pinned 0.5.8 despite a decoy 0.5.9 on PSModulePath, rejects a 0.5.9
 // manifest, and rejects a corrupted archive before extraction.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -14,8 +15,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   extractVerifiedPackage,
   PINNED_TRUSTED_SIGNING_MODULE,
-  PINNED_TRUSTED_SIGNING_SCRIPT,
+  PINNED_TRUSTED_SIGNING_PROBE,
   TRUSTED_SIGNING_GUID,
+  verifySigningManifest,
+  verifyInstalledDependencies,
 } from "./lib/windows-trusted-signing.ts";
 
 class LoaderCheckFailed extends Schema.TaggedError<LoaderCheckFailed>()("LoaderCheckFailed", {
@@ -37,6 +40,8 @@ const makeSyntheticManifest = (version: string): string =>
     "",
   ].join("\n");
 
+const prepared = process.argv.includes("--prepared");
+
 const runPwsh = Effect.fn("verifyTrustedSigningLoader.runPwsh")(function* (
   pwsh: string,
   env: Readonly<Record<string, string>>,
@@ -45,24 +50,17 @@ const runPwsh = Effect.fn("verifyTrustedSigningLoader.runPwsh")(function* (
   const child = yield* spawner.spawn(
     ChildProcess.make(
       pwsh,
-      ["-NoProfile", "-NonInteractive", "-Command", PINNED_TRUSTED_SIGNING_SCRIPT],
+      ["-NoProfile", "-NonInteractive", "-Command", PINNED_TRUSTED_SIGNING_PROBE],
       {
         extendEnv: true,
         env: { ...env },
-        stderr: "pipe",
+        stderr: prepared ? "inherit" : "ignore",
       },
     ),
   );
-  const [stdout, stderr, exitCode] = yield* Effect.all(
+  const [stdout, exitCode] = yield* Effect.all(
     [
       child.stdout.pipe(
-        Stream.decodeText(),
-        Stream.runFold(
-          () => "",
-          (acc, chunk) => acc + chunk,
-        ),
-      ),
-      child.stderr.pipe(
         Stream.decodeText(),
         Stream.runFold(
           () => "",
@@ -73,14 +71,45 @@ const runPwsh = Effect.fn("verifyTrustedSigningLoader.runPwsh")(function* (
     ],
     { concurrency: "unbounded" },
   );
-  return { stdout: stdout.trim(), stderr: stderr.trim(), exitCode };
+  return { stdout: stdout.trim(), exitCode };
 }, Effect.scoped);
+
+const checkImport = Effect.fn("verifyTrustedSigningLoader.checkImport")(function* (
+  pwsh: string,
+  manifest: string,
+  env: Readonly<Record<string, string>>,
+) {
+  const path = yield* Path.Path;
+  const root = path.join(path.dirname(manifest), PINNED_TRUSTED_SIGNING_MODULE.rootModule);
+  const version = PINNED_TRUSTED_SIGNING_MODULE.version;
+  const result = yield* runPwsh(pwsh, {
+    ...env,
+    LAZURIO_SIGN_MANIFEST: manifest,
+    LAZURIO_SIGN_VERSION: version,
+  });
+  const expected = `VERIFIED:${version}:${root}`;
+  if (result.exitCode !== 0 || result.stdout.toLowerCase() !== expected.toLowerCase()) {
+    return yield* new LoaderCheckFailed({
+      reason: `pinned module load failed or returned unexpected metadata (exit code ${result.exitCode})`,
+    });
+  }
+  yield* Effect.logInfo(
+    `Verified TrustedSigning ${version} at ${root} and its Invoke-TrustedSigning export`,
+  );
+});
 
 const program = Effect.scoped(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const pwsh = yield* Config.String("LAZURIO_APP_PWSH").pipe(Config.withDefault("pwsh"));
+    if (prepared) {
+      const manifest = yield* Config.String("LAZURIO_APP_TRUSTED_SIGNING_MANIFEST");
+      const depsRoot = yield* Config.String("LAZURIO_APP_TRUSTED_SIGNING_DEPS_DIR");
+      const verified = yield* verifySigningManifest(manifest);
+      yield* verifyInstalledDependencies(depsRoot);
+      return yield* checkImport(pwsh, verified, {});
+    }
     const existingModulePath = yield* Config.String("PSModulePath").pipe(Config.withDefault(""));
     const tmp = yield* fs.makeTempDirectoryScoped();
 
@@ -122,32 +151,28 @@ const program = Effect.scoped(
         : `${decoyModulesRoot}${path.sep === "\\" ? ";" : ":"}${existingModulePath}`;
 
     // Case A: pinned 0.5.8 loads from pinnedDir even with decoy 0.5.9 first on PSModulePath.
-    const good = yield* runPwsh(pwsh, {
+    yield* checkImport(pwsh, pinnedManifest, { PSModulePath: poisonedModulePath });
+
+    // The right manifest and version without the actual function must also fail.
+    yield* fs.writeFileString(pinnedRoot, "# No exported function\n");
+    const missingExport = yield* runPwsh(pwsh, {
       PSModulePath: poisonedModulePath,
-      LAZURIO_SIGN_MODE: "verify-load-only",
       LAZURIO_SIGN_MANIFEST: pinnedManifest,
       LAZURIO_SIGN_VERSION: PINNED_TRUSTED_SIGNING_MODULE.version,
     });
-    const expectedLine = `VERIFIED:${PINNED_TRUSTED_SIGNING_MODULE.version}:${pinnedRoot}`;
-    if (good.exitCode !== 0 || good.stdout.toLowerCase() !== expectedLine.toLowerCase()) {
-      return yield* new LoaderCheckFailed({
-        reason: `expected "${expectedLine}" (exit 0), got exit ${good.exitCode}, stdout="${good.stdout}", stderr="${good.stderr}"`,
-      });
+    if (missingExport.exitCode === 0) {
+      return yield* new LoaderCheckFailed({ reason: "missing function accepted" });
     }
-    yield* Effect.logInfo(
-      `pwsh loaded only pinned ${PINNED_TRUSTED_SIGNING_MODULE.version} while decoy 0.5.9 was on PSModulePath`,
-    );
 
     // Case B: pointing LAZURIO_SIGN_MANIFEST at the 0.5.9 manifest fails closed.
     const wrongVersion = yield* runPwsh(pwsh, {
       PSModulePath: poisonedModulePath,
-      LAZURIO_SIGN_MODE: "verify-load-only",
       LAZURIO_SIGN_MANIFEST: path.join(decoyDir, "TrustedSigning.psd1"),
       LAZURIO_SIGN_VERSION: PINNED_TRUSTED_SIGNING_MODULE.version,
     });
     if (wrongVersion.exitCode === 0) {
       return yield* new LoaderCheckFailed({
-        reason: `expected wrong version 0.5.9 manifest to fail, but got exit 0 (${wrongVersion.stdout})`,
+        reason: "wrong version 0.5.9 manifest was accepted (exit code 0)",
       });
     }
     yield* Effect.logInfo("pwsh refused a TrustedSigning 0.5.9 manifest as expected");

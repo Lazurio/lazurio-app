@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -290,6 +291,59 @@ describe("Updates", () => {
     assert.deepStrictEqual(failureState(Option.some(true), "x"), { phase: "failed", problem: "x" });
     assert.deepStrictEqual(failureState(Option.none(), "x"), { phase: "failed", problem: "x" });
   });
+
+  it.effect(
+    "reports only a signature code from the rejected download, never a later error event",
+    () =>
+      Effect.gen(function* () {
+        const currentConsole = yield* Console.Console;
+        const message =
+          "New version 0.1.99 is not signed by the application owner: private fixture";
+        const exact = "ERR_UPDATER_INVALID_SIGNATURE";
+        for (const [code, offered] of [
+          [undefined, "0.1.99"],
+          ["ERR_FAKE_NETWORK", "0.1.99"],
+          [exact + "_OTHER", "0.1.99"],
+          [exact, "0.1.98"],
+          [exact, "0.1.99"],
+        ] as const) {
+          const cause = Object.assign(new Error(message), code === undefined ? {} : { code });
+          const updater = fakeUpdater();
+          const errors: Array<unknown> = [];
+          const service = ElectronUpdater.of({
+            ...updater.service,
+            downloadUpdate: Effect.fail(new ElectronUpdaterError({ operation: "download", cause })),
+          });
+          yield* withUpdates({ updater: { ...updater, service } }, (updates) =>
+            Effect.gen(function* () {
+              yield* updates.check;
+              yield* updater.emit("update-available", { version: offered });
+              yield* waitFor(updates, "failed");
+              assert.deepStrictEqual(updates.current().state, {
+                phase: "failed",
+                problem: "electron-updater failed to download",
+              });
+              yield* updates.check;
+              yield* updater.emit("error", Object.assign(new Error(message), { code: exact }));
+              yield* waitFor(updates, "failed");
+              assert.deepStrictEqual(
+                errors,
+                code === exact && offered === "0.1.99"
+                  ? [`[${process.pid}] downloadUpdate rejected: ERR_UPDATER_INVALID_SIGNATURE`]
+                  : [],
+              );
+            }),
+          ).pipe(
+            Effect.provideService(Console.Console, {
+              ...currentConsole,
+              error: (...args: ReadonlyArray<unknown>) => {
+                errors.push(...args);
+              },
+            }),
+          );
+        }
+      }),
+  );
 
   it.effect("downloads an offered update and is ready once it is downloaded", () => {
     const updater = fakeUpdater();

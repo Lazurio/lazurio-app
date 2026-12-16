@@ -3,6 +3,9 @@ import * as Effect from "effect/Effect";
 
 import {
   VALID,
+  bindPublisher,
+  matchesInstaller,
+  verifiedPublisher,
   publisherMatches,
   readListing,
   readUpdateConfig,
@@ -39,6 +42,64 @@ const signed = (path: string, subject: string = SUBJECT): SignedFile => ({
   timestamped: true,
 });
 const allSigned = (): Array<SignedFile> => SEVEN.map((path) => signed(path));
+
+describe("publisher binding across the signing and verification jobs", () => {
+  const installer = { sha256: "ab".repeat(32), subject: SUBJECT };
+  const config = { ...FEED, provider: "github", publisherName: [PUBLISHER] };
+  it("binds the configured name to one verified installer, then checks every installed signature", () => {
+    const binding = bindPublisher(PUBLISHER, installer);
+    assert.isDefined(binding);
+    assert.notInclude(binding ?? "", PUBLISHER);
+    assert.isTrue(matchesInstaller(binding, installer));
+    const expectedPublisher = verifiedPublisher(binding, installer, config);
+    assert.strictEqual(expectedPublisher, PUBLISHER);
+    assert.deepStrictEqual(updateConfigProblems({ expectedPublisher, config, feed: FEED }), []);
+    const required = requiredWindowsFiles(VERSION);
+    assert.deepStrictEqual(
+      signatureProblems({ expectedPublisher, required, files: allSigned() }),
+      [],
+    );
+    for (const path of SEVEN) {
+      const files = allSigned().map((file) =>
+        file.path === path ? signed(path, "CN=Foreign") : file,
+      );
+      assert.deepStrictEqual(signatureProblems({ expectedPublisher, required, files }), [
+        `signed by another publisher: ${path}`,
+      ]);
+    }
+  });
+
+  it("blocks missing, changed or replayed evidence before install, even with a valid-looking configuration", () => {
+    for (const name of ["", " ", "Foreign"]) assert.isUndefined(bindPublisher(name, installer));
+    const good = bindPublisher(PUBLISHER, installer) ?? "";
+    for (const binding of [
+      undefined,
+      "",
+      "bad",
+      good.slice(1),
+      "0".repeat(good.length),
+      (good.startsWith("0") ? "1" : "0") + good.slice(1),
+      good + "0",
+    ]) {
+      assert.isFalse(matchesInstaller(binding, installer));
+      assert.isUndefined(verifiedPublisher(binding, installer, config));
+    }
+    for (const other of [
+      { ...installer, subject: "CN=Foreign" },
+      { ...installer, subject: "" },
+      { ...installer, sha256: "" },
+      { ...installer, sha256: "cd".repeat(32) },
+    ]) {
+      assert.isFalse(matchesInstaller(good, other));
+      assert.isUndefined(verifiedPublisher(good, other, config));
+    }
+    for (const publisherName of [undefined, [], [PUBLISHER, PUBLISHER], ["Foreign"], [SUBJECT]]) {
+      assert.isUndefined(verifiedPublisher(good, installer, { ...config, publisherName }));
+    }
+    const foreign = { ...installer, subject: "CN=Foreign" };
+    assert.isUndefined(verifiedPublisher(good, foreign, { ...config, publisherName: ["Foreign"] }));
+  });
+});
 
 describe("publisherMatches, as electron-updater 6.8.9 compares a signer", () => {
   it("matches a plain name against the subject's CN only", () => {
@@ -295,6 +356,20 @@ describe("signedFilesFrom", () => {
     Status: 0,
     Subject: SUBJECT,
     Timestamped: true,
+  });
+
+  it("checks a discovered nested EXE outside the required list even when the seven are valid", () => {
+    const extra = listed(FOLDERS.installed + ".hidden\\nested\\extra.EXE");
+    const result = signedFilesFrom([{ ...extra, Subject: "CN=Foreign" }], FOLDERS);
+    assert.deepStrictEqual(result.problems, []);
+    assert.deepStrictEqual(
+      signatureProblems({
+        expectedPublisher: PUBLISHER,
+        required: SEVEN,
+        files: [...allSigned(), ...result.files],
+      }),
+      ["signed by another publisher: installed/.hidden/nested/extra.EXE"],
+    );
   });
 
   it("names files under each folder, whatever the case of the folder", () => {

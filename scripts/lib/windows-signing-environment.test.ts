@@ -16,10 +16,14 @@ const signing: SigningEnvironmentFacts = {
   reviewers: [{ type: "User", id: APPROVER }],
   adminsCanBypass: false,
   policy: { protectedBranches: false, custom: true },
+  totalCount: 1,
   rules: [{ type: "tag", name: TAG }],
 };
 const verify: VerifyEnvironmentFacts = {
   exists: true,
+  adminsCanBypass: false,
+  totalCount: 1,
+  rules: [{ type: "tag", name: TAG }],
   policy: { protectedBranches: false, custom: true },
 };
 const check = (
@@ -123,15 +127,55 @@ describe("windowsSigningProblems", () => {
     }
   });
 
+  it("checks the verification Environment independently even when signing is restricted", () => {
+    for (const rules of [
+      [],
+      [{ type: "branch", name: TAG }],
+      [{ type: "tag", name: "v*" }],
+      [{ type: "tag", name: "v0.1.15-nightly.20261211.207" }],
+      [{ type: undefined, name: TAG }],
+      [
+        { type: "tag", name: TAG },
+        { type: "branch", name: "main" },
+      ],
+    ]) {
+      assert.deepStrictEqual(check({ verify: { rules } }), [
+        `the Environment ${WINDOWS_VERIFY} must open to exactly one rule, the tag ${TAG}, and no branch`,
+      ]);
+    }
+  });
+
+  it("refuses a truncated or inconsistent rule count in either Environment", () => {
+    for (const totalCount of [0, 2, 101]) {
+      assert.isNotEmpty(check({ verify: { totalCount } }));
+      assert.isNotEmpty(check({ signing: { totalCount } }));
+    }
+  });
+
+  it("requires a custom tag policy and an explicit refusal of bypass for verification", () => {
+    for (const policy of [
+      { protectedBranches: true, custom: false },
+      null,
+      { protectedBranches: true, custom: true },
+      { protectedBranches: false, custom: false },
+    ]) {
+      assert.deepStrictEqual(check({ verify: { policy } }), [
+        `the Environment ${WINDOWS_VERIFY} must open to custom rules only, not to any ref or protected branches`,
+      ]);
+    }
+    for (const adminsCanBypass of [true, undefined]) {
+      assert.deepStrictEqual(check({ verify: { adminsCanBypass } }), [
+        `the Environment ${WINDOWS_VERIFY} must not let administrators bypass its protection rules`,
+      ]);
+    }
+  });
+
   it("fails closed on a missing signing or verification Environment, which GitHub would create open", () => {
     assert.deepStrictEqual(check({ signing: { exists: false } }), [
       `the Environment ${WINDOWS_SIGNING} does not exist`,
     ]);
     assert.deepStrictEqual(check({ verify: { exists: false } }), [
       `the Environment ${WINDOWS_VERIFY} does not exist`,
-    ]);
-    assert.deepStrictEqual(check({ verify: { policy: null } }), [
-      `the Environment ${WINDOWS_VERIFY} allows deployments from any ref`,
     ]);
   });
 });

@@ -247,22 +247,22 @@ export const refusalLogProblems = Effect.fn("windowsAcceptance.refusalLogProblem
     readonly kind: RefusalKind;
     readonly expectedVersion: string;
     readonly expectedPublisher: string;
+    readonly expectedPid: string;
+    // The pinned verifier, NsisUpdater and the candidate all report to this run's stderr.
     readonly logText: string;
+    readonly stdoutText?: string;
   }) {
     const problems: Array<string> = [];
-    if (input.logText.includes("update ready")) {
+    if (input.logText.includes("update ready") || input.stdoutText?.includes("update ready")) {
       problems.push(`candidate marked the refused ${input.kind} update as ready`);
     }
-    if (
-      !input.logText.includes(
-        "Sign verification failed, installer signed with incorrect certificate:",
-      )
-    ) {
-      problems.push(
-        `log lacks electron-updater's signature verification failure warning for ${input.kind}`,
-      );
+    const warning = "Sign verification failed, installer signed with incorrect certificate: ";
+    const warningIndex = input.logText.indexOf(warning);
+    if (warningIndex === -1 || warningIndex !== input.logText.lastIndexOf(warning)) {
+      problems.push(`expected one signature verification warning for ${input.kind}`);
     }
-    const prefix = `New version ${input.expectedVersion} is not signed by the application owner: publisherNames: `;
+    const rejection = " is not signed by the application owner: ";
+    const prefix = `New version ${input.expectedVersion}${rejection}publisherNames: `;
     const markerIndex = input.logText.indexOf(prefix);
     if (markerIndex === -1) {
       problems.push(
@@ -283,15 +283,31 @@ export const refusalLogProblems = Effect.fn("windowsAcceptance.refusalLogProblem
       .map((entry) => entry.trim())
       .filter((entry) => entry !== "");
     if (!listedPublishers.includes(input.expectedPublisher.trim())) {
-      problems.push(
-        `refusal line publisherNames did not include expected publisher "${input.expectedPublisher}"`,
-      );
+      problems.push("refusal line publisherNames did not include the expected publisher");
     }
-    const jsonStart = input.logText.indexOf("{", rawIndex + rawMarker.length);
-    const jsonText = jsonStart === -1 ? null : extractBalancedJsonObject(input.logText, jsonStart);
+    const jsonStart = rawIndex + rawMarker.length;
+    const jsonText = extractBalancedJsonObject(input.logText, jsonStart);
     if (jsonText === null) {
       problems.push(`refusal line for ${input.kind} has no complete JSON raw info object`);
       return problems;
+    }
+    // Require one complete warning/error pair followed by the exact process-bound marker.
+    // A code in arbitrary text, stdout, another attempt or a previous start is not evidence.
+    const end = jsonStart + jsonText.length;
+    const refusal = "publisherNames: " + input.logText.slice(afterPrefix, end);
+    const marker = "downloadUpdate rejected:";
+    const expected = `[${input.expectedPid}] ${marker} ERR_UPDATER_INVALID_SIGNATURE`;
+    if (
+      !/^[1-9]\d*$/u.test(input.expectedPid) ||
+      !input.logText.slice(0, markerIndex).includes(warning + refusal) ||
+      input.logText.indexOf(rejection) !== input.logText.lastIndexOf(rejection) ||
+      input.logText.indexOf(marker) !== input.logText.lastIndexOf(marker) ||
+      input.stdoutText?.includes(marker) ||
+      !input.logText.slice(end).split(/\r?\n/u).slice(1).includes(expected)
+    ) {
+      problems.push(
+        `missing or ambiguous ERR_UPDATER_INVALID_SIGNATURE download evidence for ${input.kind}`,
+      );
     }
     const rawInfo = yield* decodeSignatureRawInfo(jsonText).pipe(Effect.option);
     if (rawInfo._tag === "None") {

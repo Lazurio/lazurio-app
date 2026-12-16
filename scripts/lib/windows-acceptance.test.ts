@@ -196,37 +196,97 @@ describe("windows-acceptance", () => {
   });
 
   describe("refusalLogProblems", () => {
+    const markerLine = "[1234] downloadUpdate rejected: ERR_UPDATER_INVALID_SIGNATURE";
     const makeLog = (rawInfo: Record<string, unknown>, extra = "") =>
       [
         `Sign verification failed, installer signed with incorrect certificate: publisherNames: ${PUBLISHER}, raw info: ${JSON.stringify(rawInfo, null, 2)}`,
         `Error: Error: New version 0.1.99 is not signed by the application owner: publisherNames: ${PUBLISHER}, raw info: ${JSON.stringify(rawInfo, null, 2)}`,
         "    at NsisUpdater.doDownloadUpdate (NsisUpdater.js:56:41)",
+        markerLine,
         extra,
       ].join("\n");
 
-    it.effect("accepts a real unsigned refusal with Status 2 (NotSigned) and null signer", () =>
+    it.effect("rejects matching refusal text without one exact marker from this process", () =>
       Effect.gen(function* () {
-        const logText = makeLog({
-          SignerCertificate: null,
-          TimeStamperCertificate: null,
-          Status: 2,
-          StatusMessage: "The file is not digitally signed.",
-          Path: "C:\\temp\\Lazurio-App-Setup-0.1.99.exe",
+        for (const kind of ["unsigned", "foreign"] as const) {
+          const log = makeLog(
+            kind === "unsigned"
+              ? { Status: 2, SignerCertificate: null }
+              : { Status: 0, SignerCertificate: { Subject: "CN=Other" } },
+          );
+          for (const [label, logText, stdoutText] of [
+            ["missing", log.replace(markerLine, "")],
+            ["stdout only", log.replace(markerLine, ""), markerLine],
+            ["ready on stdout", log, "update ready"],
+            ["different warning", log.replace(PUBLISHER, "CN=Another")],
+            ["mismatched version", log.replace("0.1.99", "0.1.98")],
+            ["wrong code", log.replace("ERR_UPDATER_INVALID_SIGNATURE", "ERR_FAKE_NETWORK")],
+            ["bare code", log.replace(markerLine, "ERR_UPDATER_INVALID_SIGNATURE")],
+            ["other process", log.replace("[1234]", "[1235]")],
+            ["prefix", log.replace(markerLine, markerLine + "_OTHER")],
+            ["embedded", log.replace(markerLine, "unrelated " + markerLine)],
+            ["before rejection", markerLine + "\n" + log.replace(markerLine, "")],
+            ["combined runs", log.replace("[1234]", "[1235]") + "\n" + log],
+            ["duplicate", log + "\n" + markerLine],
+            ["update ready", log + "\nupdate ready"],
+          ] as const) {
+            const problems = yield* refusalLogProblems({
+              kind,
+              expectedPid: "1234",
+              expectedVersion: "0.1.99",
+              expectedPublisher: PUBLISHER,
+              stdoutText: stdoutText ?? "",
+              logText,
+            });
+            assert.isNotEmpty(problems, kind + " " + label);
+          }
+        }
+      }),
+    );
+
+    it.effect("reports publisher mismatch without echoing the name, certificate or log", () =>
+      Effect.gen(function* () {
+        const marker = "SYNTHETIC-PRIVATE-MARKER";
+        const problems = yield* refusalLogProblems({
+          expectedPid: "1234",
+          kind: "unsigned",
+          expectedVersion: "0.1.99",
+          expectedPublisher: marker,
+          logText: makeLog({ Status: 2, SignerCertificate: null }, "Authorization: " + marker),
         });
-        assert.deepStrictEqual(
-          yield* refusalLogProblems({
-            kind: "unsigned",
-            expectedVersion: "0.1.99",
-            expectedPublisher: PUBLISHER,
-            logText,
-          }),
-          [],
-        );
+        assert.isAbove(problems.length, 0);
+        assert.include(problems.join(" "), "publisher");
+        assert.notInclude(problems.join(" "), marker);
+        assert.notInclude(problems.join(" "), PUBLISHER);
       }),
     );
 
     it.effect(
-      "accepts a real foreign-signed refusal with Status 0 (Valid) and another publisher",
+      "accepts a synthetic unsigned refusal with Status 2 (NotSigned) and null signer",
+      () =>
+        Effect.gen(function* () {
+          const logText = makeLog({
+            SignerCertificate: null,
+            TimeStamperCertificate: null,
+            Status: 2,
+            StatusMessage: "The file is not digitally signed.",
+            Path: "C:\\temp\\Lazurio-App-Setup-0.1.99.exe",
+          });
+          assert.deepStrictEqual(
+            yield* refusalLogProblems({
+              expectedPid: "1234",
+              kind: "unsigned",
+              expectedVersion: "0.1.99",
+              expectedPublisher: PUBLISHER,
+              logText,
+            }),
+            [],
+          );
+        }),
+    );
+
+    it.effect(
+      "accepts a synthetic foreign-signed refusal with Status 0 (Valid) and another publisher",
       () =>
         Effect.gen(function* () {
           const logText = makeLog({
@@ -241,6 +301,7 @@ describe("windows-acceptance", () => {
           });
           assert.deepStrictEqual(
             yield* refusalLogProblems({
+              expectedPid: "1234",
               kind: "foreign",
               expectedVersion: "0.1.99",
               expectedPublisher: PUBLISHER,
@@ -260,6 +321,7 @@ describe("windows-acceptance", () => {
             Status: 2,
           });
           const problems = yield* refusalLogProblems({
+            expectedPid: "1234",
             kind: "foreign",
             expectedVersion: "0.1.99",
             expectedPublisher: PUBLISHER,
@@ -276,6 +338,7 @@ describe("windows-acceptance", () => {
         Effect.gen(function* () {
           const withReady = makeLog({ SignerCertificate: null, Status: 2 }, "INFO update ready");
           const readyProblems = yield* refusalLogProblems({
+            expectedPid: "1234",
             kind: "unsigned",
             expectedVersion: "0.1.99",
             expectedPublisher: PUBLISHER,
@@ -289,6 +352,7 @@ describe("windows-acceptance", () => {
             Status: 0,
           });
           const sameProblems = yield* refusalLogProblems({
+            expectedPid: "1234",
             kind: "foreign",
             expectedVersion: "0.1.99",
             expectedPublisher: PUBLISHER,

@@ -1,6 +1,6 @@
 # Signing Lazurio App
 
-Lazurio App is signed by Lazurio's own identities: on macOS with a Developer ID Application certificate, with notarization, and on Windows with Microsoft's Artifact Signing. Until an identity is in place, `release.yml` builds exactly as before: Windows unsigned and the Mac ad hoc ([ADR 0005](adr/0005-installers-updates-and-channels.md), point 7). Nothing secret goes into this repository, a log or a chat.
+Lazurio App is signed by Lazurio's own identities: on macOS with a Developer ID Application certificate, with notarization, and on Windows with Microsoft's Artifact Signing. Stable Mac builds require the Apple identity. A nightly without it can still build ad hoc ([ADR 0005](adr/0005-installers-updates-and-channels.md), point 7). Nothing secret goes into this repository, a log or a chat.
 
 ## Where the identities live
 
@@ -10,7 +10,7 @@ The Mac's identity lives in the GitHub Environment **`lazurio-app-signing`** of 
 
 **Windows signs only a stable build, never from `lazurio-app-signing`**; see Windows: Artifact Signing below. The rest of this part is about the Mac.
 
-**Which channels sign** is set by the repository variable `LAZURIO_APP_SIGNED_CHANNELS`. A build of a channel not in it takes the Environment `lazurio-app-unsigned`, which holds no identity, and builds as before.
+**Which channels sign** is set by the repository variable `LAZURIO_APP_SIGNED_CHANNELS`. A build of a channel not in it takes the Environment `lazurio-app-unsigned`, which holds no identity. Omitting stable blocks the stable Mac build.
 
 - **`nightly stable`** (the default, also when the variable is unset): every nightly is signed. Whatever review lets into `main` comes out signed. `lazurio-app-signing` has no required reviewer, and Publication stays at the gate `lazurio-app-stable`.
 - **`stable`:** only a stable build signs. Stable builds run from a nightly's tag. Give `lazurio-app-signing` a required reviewer, so that no build reaches the identities before someone approves it.
@@ -32,7 +32,7 @@ The Mac's identity lives in the GitHub Environment **`lazurio-app-signing`** of 
 | `AZURE_SIGNING_PROFILE`   | variable | the certificate profile (Public Trust)                                                |
 | `AZURE_SIGNING_PUBLISHER` | variable | the publisher exactly as in the certificate's subject; updates are checked against it |
 
-- **A Mac signs only with its complete set**: all five Apple secrets and `APPLE_TEAM_ID`. With a partial set, as while someone enters them one by one, the build stays as before. The step Signing identities names what is missing in a warning, and no run fails on it. A stable Windows build is stricter: without its complete set it stops the run.
+- **A Mac signs only with its complete set**: all five Apple secrets and `APPLE_TEAM_ID`. A partial set produces a warning. A missing or incomplete Apple identity blocks stable before packaging. A stable Windows build is stricter: without its complete set it stops the run.
 - **Before a Mac build signs, the step Developer ID certificate opens the certificate with OpenSSL 3.** It stops the run with the reason:
   - when `CSC_KEY_PASSWORD` does not open the certificate in `CSC_LINK`;
   - when the password opens it only without spaces or line ends;
@@ -47,7 +47,7 @@ The Mac's identity lives in the GitHub Environment **`lazurio-app-signing`** of 
 - **The stable Windows build** signs in to Azure with GitHub's OIDC token (`azure/login`) and holds no client secret.
 - **The Signature step proves a signed build:**
   - on a Mac, that the authority is a Developer ID Application of the team `APPLE_TEAM_ID`, then `codesign --verify --deep --strict`, the Apple Events entitlement, `spctl --assess` and `xcrun stapler validate`. A build that kept its ad hoc signature fails the run;
-  - on a Mac also the app inside the disk image a person downloads. The disk image itself is not signed. The step mounts it read-only, gives its app the same checks, and fails the run unless its `CDHash` equals the unpacked app's (#182);
+  - on a Mac also the app inside the disk image a person downloads. Stable also requires a signed, timestamped and separately notarized disk image for each architecture. The build verifies its Developer ID team, stapled ticket and Gatekeeper assessment before mounting it, then checks the executable architecture. The updater continues to use the signed app in the ZIP and its blockmap. Stable omits DMG update metadata because stapling changes the image. Nightly retains its existing behavior. The step mounts it read-only, gives its app the same checks, and fails the run unless its `CDHash` equals the unpacked app's (#182);
   - on Windows, the steps of Windows: Artifact Signing below check every `.exe` and the installed copy.
 
 ## What the Apple account holder does
@@ -69,21 +69,23 @@ The account holder supplies these, in order:
 
 ## Windows: Artifact Signing
 
-Windows signs **only a stable build, in the job `build-windows-stable`**. A nightly for Windows always builds unsigned in `lazurio-app-unsigned`, so no automatic run reaches the identity, and the Mac keeps its own path above. The six `AZURE_*` variables never go into `lazurio-app-signing` (LZD-0017, task-2026-12-13-171).
+Windows signs **only a stable build, in the job `build-windows-stable`**. A nightly for Windows always builds unsigned in `lazurio-app-unsigned`, so no automatic run reaches the identity, and the Mac keeps its own path above. The six `AZURE_*` variables never go into `lazurio-app-signing`.
 
-**Two Environments, which a workflow run must not create by itself:**
+For a non-draft pull request matching the desktop update trial, a separate Windows runner prepares these same four packages and checks their contents again before importing the original module. The probe checks the export of `Invoke-TrustedSigning` without calling it. It has no signing identity, shared package cache or artifact upload. The trial runner separately exercises a synthetic module, a newer decoy and rejection cases before its temporary certificate test.
 
-| Environment                   | Rules                                                                                                                                                         | Holds                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `lazurio-app-windows-signing` | exactly one deployment rule, the tag of the nightly being released, and no branch; the stable approver as its only required reviewer; no administrator bypass | the six `AZURE_*` variables and `LAZURIO_APP_WINDOWS_SEAL_RECIPIENT`, the certificate the signed files are sealed for |
-| `lazurio-app-windows-verify`  | a deployment policy                                                                                                                                           | `LAZURIO_APP_WINDOWS_SEAL_KEY`, the key that opens them                                                               |
+**Protect both Windows Environments before adding any key or signing configuration.** For each one, select custom deployment rules, allow only the exact tag of the latest verified nightly, and disable administrator bypass. Allow no branches, wildcards or other tags. Before each stable release for Windows, the administrator updates both rules to the same verified tag with the coordinator's go-ahead. These rules restrict the ref across workflows. Protect the tag against replacement and review the workflows at that commit.
 
-`lazurio-app-stable` holds the same `LAZURIO_APP_WINDOWS_SEAL_KEY`, so that the release job opens the files only once the approver let it run. Before each stable release for Windows, the Environment's administrator sets its tag rule to the new nightly's tag, with the coordinator's go-ahead.
+| Environment                   | Approval                      | Holds                                                                                                               |
+| ----------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `lazurio-app-windows-signing` | the stable approver alone     | the six `AZURE_*` variables and `LAZURIO_APP_WINDOWS_SEAL_RECIPIENT`, the certificate used to seal the signed files |
+| `lazurio-app-windows-verify`  | no additional manual approval | only `LAZURIO_APP_WINDOWS_SEAL_KEY`, the key that opens the files                                                   |
+
+Before storing the decryption key in either `lazurio-app-windows-verify` or `lazurio-app-stable`, protect both copies. Verify the tag restriction above for verification and the deployment policy, sole stable approver and disabled administrator bypass for publication. Neither Environment receives the Windows signing identity. The release job opens the files only after the stable approver authorizes publication.
 
 **What a stable run does:**
 
-1. **The guard** (`scripts/check-release-environment.ts`) stops the run unless the run's ref is a nightly's tag, `lazurio-app-windows-signing` opens to that tag alone with the rules above, and `lazurio-app-windows-verify` exists with a policy. Only then may the approver let `build-windows-stable` reach the identity.
-2. **Pinned signing tooling** (`scripts/prepare-trusted-signing.ts`, `scripts/sign-windows-trusted.ts`, `apps/desktop/electron-builder.windows-signing.yml`): `electron-builder`'s built-in `azureSignOptions` runs `Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force` on every build and relies on module auto-loading. Instead, `build-windows-stable` verifies exact SHA-256 digests before extraction and before signing, routes signing through `win.signtoolOptions.sign`, and runs `Invoke-TrustedSigning` with `$PSModuleAutoloadingPreference = 'None'` and `Import-Module -LiteralPath ... -RequiredVersion 0.5.8`. All four packages satisfy ADR 0001 point 5 (more than seven days old) and declare zero transitive NuGet dependencies:
+1. **The plan and guard** require the exact `refs/tags/<latest-nightly-tag>` and the matching full commit SHA. A different tag at the same commit fails. The guard reads each Windows Environment's deployment rules independently. Both the reported total and the returned list must show exactly one rule of type `tag` matching the run. Missing or unreadable protection data stops the run before the signing job. The signing and publication approvals remain separate.
+2. **Pinned signing tooling** (`scripts/prepare-trusted-signing.ts`, `scripts/sign-windows-trusted.ts`, `apps/desktop/electron-builder.windows-signing.yml`): `electron-builder`'s built-in `azureSignOptions` runs `Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force` on every build and relies on module auto-loading. Instead, `build-windows-stable` verifies exact SHA-256 digests before extraction and before signing, routes signing through `win.signtoolOptions.sign`, and runs `Invoke-TrustedSigning` with `$PSModuleAutoloadingPreference = 'None'` and `Import-Module -Name <absolute path to TrustedSigning.psd1> -RequiredVersion 0.5.8`. The loader checks the loaded module’s GUID, version, root path and exported function. All four packages satisfy ADR 0001 point 5 (more than seven days old) and declare zero transitive NuGet dependencies:
 
    | Package                            | Version              | Published (UTC) | Source                                                                                                                                           | SHA-256                                                            |
    | ---------------------------------- | -------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
@@ -93,9 +95,9 @@ Windows signs **only a stable build, in the job `build-windows-stable`**. A nigh
    | `sign`                             | `0.9.1-beta.24469.1` | `2024-09-30`    | `https://api.nuget.org/v3-flatcontainer/sign/0.9.1-beta.24469.1/sign.0.9.1-beta.24469.1.nupkg`                                                   | `08547275544d32ecc1fadac466b93da6b71075a98e9a72c21124f8b8c2340019` |
 
 3. **`build-windows-stable`** stops at once without the complete set of names. It prepares the pinned tooling before `azure/login`, builds, signs the app, the helpers, the engine, `elevate.exe`, the uninstaller and the installer through the pinned hook, and writes `publisherName` into `resources/app-update.yml`.
-4. **Before anything leaves**, `scripts/check-windows-signatures.ts` checks every `.exe` of the installer and of `win-unpacked`: a valid signature, the publisher, a timestamp. It also checks that `app-update.yml` names exactly that publisher for this repository's feed over HTTPS.
+4. **Before anything leaves**, `scripts/check-windows-signatures.ts` checks every `.exe` of the installer and of `win-unpacked`: a valid signature, the publisher, a timestamp. It also checks that `app-update.yml` names exactly that publisher for this repository's feed over HTTPS. Only after these checks does the signing step emit a job output with two SHA-256 digests. The first covers the configured publisher. The second binds that digest to the installer’s SHA-256 and actual signer subject. The verify job trusts this output from its dependency in the same workflow run.
 5. **The job then seals the release's Windows files** with CMS for the recipient certificate. It uploads only the sealed file, for one day. It neither attests nor uploads a readable file.
-6. **`verify-windows-stable`** runs on a clean runner without the identity. It opens the sealed file and checks each file's SHA-256 against the signed build's list. It installs the app for the user, checks the installed copy (uninstaller included), and runs `apps/desktop/trial/signed-acceptance.ps1` (verifying exact candidate version from `app.asar`, installed EXE/ASAR SHA-256, preserved user data and DPAPI key, and signature-specific refusal of unsigned and foreign-signed updates). Only then does it attest exactly those files. It uploads nothing.
+6. **`verify-windows-stable`** runs on a clean runner without the identity. It opens the sealed file and checks each file's SHA-256 against the signed build's list. Before installation it checks the installer’s signature, timestamp and binding to the signing job. Missing or inconsistent evidence stops the job. It then installs the app for the user and checks that the single publisher in the installed update configuration matches the signing job’s digest. It verifies all installed signatures against that publisher (uninstaller included) and runs `apps/desktop/trial/signed-acceptance.ps1` (verifying exact candidate version from `app.asar`, installed EXE/ASAR SHA-256, preserved user data and DPAPI key, and signature-specific refusal of unsigned and foreign-signed updates). Only then does it attest exactly those files. It uploads nothing.
 7. **The release job** opens the Windows files only after the approver let it run. It checks their SHA-256 and the verify job's provenance, then publishes them with the Mac's.
 
 If any step fails, nothing is published or attested, and the sealed file expires. A new attempt is a new run with new approvals.

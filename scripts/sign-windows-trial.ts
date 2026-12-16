@@ -26,7 +26,7 @@ const EPHEMERAL_SIGN_SCRIPT = [
   "$file = $env:LAZURIO_TRIAL_SIGN_FILE",
   "if ([string]::IsNullOrWhiteSpace($thumbprint) -or [string]::IsNullOrWhiteSpace($file)) { throw 'Missing trial signing parameters.' }",
   '$cert = Get-Item -LiteralPath "Cert:\\CurrentUser\\My\\$thumbprint"',
-  'if ($cert.Subject -cne $expectedSubject) { throw "Refusing to sign with unexpected certificate subject: $($cert.Subject)" }',
+  'if ($cert.Subject -cne $expectedSubject) { throw "Refusing to sign with unexpected certificate subject" }',
   "$result = Set-AuthenticodeSignature -LiteralPath $file -Certificate $cert -HashAlgorithm SHA256",
   "if ($result.Status -ne 'Valid') { throw \"Trial signature was not Valid ($($result.Status)): $file\" }",
 ].join("\n");
@@ -37,8 +37,8 @@ const signTrialFile = Effect.fn("signTrialFile")(function* (file: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
     ChildProcess.make(pwsh, ["-NoProfile", "-NonInteractive", "-Command", EPHEMERAL_SIGN_SCRIPT], {
-      stdout: "inherit",
-      stderr: "inherit",
+      stdout: "ignore",
+      stderr: "ignore",
       extendEnv: true,
       env: {
         LAZURIO_TRIAL_CERT_THUMBPRINT: thumbprint,

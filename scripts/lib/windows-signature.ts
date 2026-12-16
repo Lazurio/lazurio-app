@@ -1,8 +1,11 @@
 // Whether every file a Windows build must sign is validly signed and timestamped by the expected
 // publisher, and whether the installed app keeps that publisher for its updates (#8). The
 // publisher is compared as electron-updater 6.8.9 compares an update's signer.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - SHA-256 commitments for the two Windows jobs.
+import * as NodeCrypto from "node:crypto";
 import { parseDn } from "builder-util-runtime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { YAMLException, load } from "js-yaml";
 
@@ -23,6 +26,52 @@ export const publisherMatches = (expected: string, subject: string): boolean => 
   if (wanted.size > 0)
     return [...wanted.keys()].every((key) => wanted.get(key) === signer.get(key));
   return expected === signer.get("CN");
+};
+
+interface Installer {
+  readonly sha256: string;
+  readonly subject: string;
+}
+
+const digest = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+// Only the signing job supplies this output, after the unpacked check. Its first digest
+// commits to the configured publisher (CN or DN). The second binds that digest to the
+// exact installer bytes and signer so the verify job can check it before running the EXE.
+const commitment = (publisherHash: string, installer: Installer) =>
+  publisherHash +
+  ":" +
+  digest(JSON.stringify([publisherHash, installer.sha256, installer.subject]));
+
+const validInstaller = ({ sha256, subject }: Installer) =>
+  /^[a-f0-9]{64}$/u.test(sha256) && subject.trim() !== "";
+
+export const bindPublisher = (publisher: string, installer: Installer): string | undefined =>
+  validInstaller(installer) &&
+  publisher.trim() !== "" &&
+  publisherMatches(publisher.trim(), installer.subject)
+    ? commitment(digest(publisher.trim()), installer)
+    : undefined;
+
+export const matchesInstaller = (binding: string | undefined, installer: Installer): boolean =>
+  binding !== undefined &&
+  /^[a-f0-9]{64}:[a-f0-9]{64}$/u.test(binding) &&
+  validInstaller(installer) &&
+  binding === commitment(binding.slice(0, 64), installer);
+
+const publisherConfig = Schema.decodeUnknownOption(
+  Schema.Struct({ publisherName: Schema.Tuple([Schema.String]) }),
+);
+
+export const verifiedPublisher = (
+  binding: string | undefined,
+  installer: Installer,
+  config: unknown,
+): string | undefined => {
+  const decoded = publisherConfig(config);
+  if (Option.isNone(decoded) || !matchesInstaller(binding, installer)) return undefined;
+  const [name] = decoded.value.publisherName;
+  return bindPublisher(name, installer) === binding ? name : undefined;
 };
 
 // The installer and what it installs. electron-builder 26.16.1 deletes its signed uninstaller

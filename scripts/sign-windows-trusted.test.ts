@@ -22,6 +22,34 @@ const makeManifest = (version: string): string =>
   ].join("\n");
 
 describe("sign-windows-trusted", () => {
+  it.effect("rejects a relative path or a different manifest before opening any module", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      for (const manifest of [
+        "TrustedSigning.psd1",
+        path.resolve("Other.psd1"),
+        path.resolve("[other]", "TrustedSigning.psd1"),
+      ]) {
+        const provider = ConfigProvider.fromEnv({
+          env: {
+            LAZURIO_APP_TRUSTED_SIGNING_MANIFEST: manifest,
+            LAZURIO_APP_TRUSTED_SIGNING_DEPS_DIR: path.resolve("deps"),
+            AZURE_SIGNING_ENDPOINT: "https://example.invalid",
+            AZURE_SIGNING_ACCOUNT: "acct",
+            AZURE_SIGNING_PROFILE: "prof",
+          },
+        });
+        const error = yield* Effect.flip(
+          signWithPinnedTrustedSigning("app.exe").pipe(
+            Effect.provideService(ConfigProvider.ConfigProvider, provider),
+          ),
+        );
+        assert.strictEqual(error._tag, "InvalidPinnedModule");
+        assert.include(error.message, "absolute path to TrustedSigning.psd1");
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "fails closed before spawning pwsh when manifest version is 0.5.9 instead of 0.5.8",
     () =>

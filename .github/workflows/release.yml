@@ -159,8 +159,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pnpm build:helpers --release --app-version "$VERSION"
       - run: pnpm --filter @lazurio/app-desktop build
-      # Signs only with a complete set of a system's names; a partial set, as while someone enters
-      # them one by one, builds as before and says what is missing, so no run fails on it. Windows
+      # Signing requires complete inputs. Stable Mac builds stop if any are missing. Windows
       # in this matrix is always unsigned (lazurio-app-unsigned); stable Windows signs in
       # build-windows-stable below.
       - name: Signing identities
@@ -186,7 +185,7 @@ jobs:
             else
               echo "$system=false" >> "$GITHUB_OUTPUT"
               if [[ ${#present[@]} -gt 0 ]]; then
-                echo "::warning::$system builds unsigned: the Environment lacks ${missing[*]}"
+                echo "::warning::$system signing unavailable. The Environment lacks ${missing[*]}"
               fi
             fi
           }
@@ -246,13 +245,14 @@ jobs:
           SEALED="$sealed_pass" "$openssl" pkcs12 -export -legacy -in "$pem" -passout env:SEALED \
             -out "$RUNNER_TEMP/developer-id.p12"
           chmod 600 "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/developer-id.pass"
-      # Signed and notarized on a Mac only with the Environment's Developer ID and notary key, ad hoc
-      # otherwise; Windows here is always unsigned (stable Windows signs in build-windows-stable).
+      # Stable Mac builds require a signed and notarized app and image. Only nightly can use
+      # an ad hoc Mac signature. Windows here is always unsigned (stable Windows signs in build-windows-stable).
       - name: Package
         shell: bash
         working-directory: apps/desktop
         env:
           SIGN_MAC: ${{ steps.identities.outputs.mac }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
           APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
@@ -261,8 +261,18 @@ jobs:
         run: |
           set -euo pipefail
           sign=()
+          image=""
+          if [[ "${{ runner.os }}" == macOS && "$CHANNEL" == stable ]]; then
+            [[ "$SIGN_MAC" == true ]] || { echo "Stable requires the Mac signing identity"; exit 1; }
+            case "${{ matrix.name }}" in
+              mac-arm64) image="release/Lazurio-App-$VERSION-arm64.dmg" ;;
+              mac-x64) image="release/Lazurio-App-$VERSION-x64.dmg" ;;
+              *) exit 1 ;;
+            esac
+          fi
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             if [[ "$SIGN_MAC" == "true" ]]; then
+              trap 'rm -f "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/developer-id.pass"' EXIT
               # The notary key exists as a file only on this runner, for this step.
               export APPLE_API_KEY="$RUNNER_TEMP/notary-key.p8"
               printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
@@ -276,6 +286,11 @@ jobs:
               export CSC_IDENTITY_AUTO_DISCOVERY=true
               # Squirrel.Mac installs only a signed update, so only a signed build updates itself.
               sign=(-c.mac.notarize=true -c.extraMetadata.macSelfUpdate=true)
+              if [[ -n "$image" ]]; then
+                # Stapling changes the image after the builder finishes. Only the ZIP supplies
+                # update metadata. Both targets are still built from the notarized app.
+                sign+=(-c.dmg.sign=true -c.dmg.writeUpdateInfo=false)
+              fi
               echo "Mac: Developer ID with hardened runtime, notarized, self-updating"
             else
               unset CSC_LINK CSC_KEY_PASSWORD
@@ -287,7 +302,25 @@ jobs:
           if [[ "$CHANNEL" == "nightly" ]]; then feed_channel=nightly; fi
           pnpm exec electron-builder ${{ matrix.targets }} --publish never \
             -c.extraMetadata.version="$VERSION" -c.publish.channel="$feed_channel" "${sign[@]}"
+          if [[ -n "$image" ]]; then
+            [[ -f "$image" && ! -L "$image" && ! -e "$image.blockmap" ]]
+            zip="${image%.dmg}-mac.zip"
+            [[ -s "$zip" && -s "$zip.blockmap" ]]
+            manifest=$(cat release/latest-mac.yml)
+            [[ "$manifest" != *.dmg* && "$manifest" == *"${zip##*/}"* ]]
+            codesign --verify --strict "$image"
+            details=$(codesign --display --verbose=4 "$image" 2>&1)
+            [[ -n "$APPLE_TEAM_ID" ]]
+            grep -q '^Authority=Developer ID Application: ' <<<"$details"
+            grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details"
+            grep -q '^Timestamp=.' <<<"$details"
+            xcrun notarytool submit "$image" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER" --wait --timeout 20m --output-format json |
+              jq -es 'length == 1 and .[0].status == "Accepted"' >/dev/null
+            xcrun stapler staple "$image"
+          fi
           rm -f "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/developer-id.pass"
+          trap - EXIT
       - run: pnpm --filter @lazurio/app-desktop check:fuses
       # The packaged helpers say Hello as the release's version (#22).
       - name: Helper versions
@@ -322,7 +355,15 @@ jobs:
             local app="$1" details
             # A build that skipped the Developer ID would pass codesign with its ad hoc signature:
             # the run fails unless Lazurio's team signed it.
-            details=$(codesign --display --verbose=2 "$app" 2>&1)
+            if [[ "$CHANNEL" == stable ]]; then
+              local bundle
+              details=$(codesign --display --verbose=4 "$app" 2>&1)
+              grep -q '^Timestamp=.' <<<"$details"
+              bundle=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
+              [[ "$bundle" == io.lazurio.app ]]
+            else
+              details=$(codesign --display --verbose=2 "$app" 2>&1)
+            fi
             grep -q "^Authority=Developer ID Application: " <<<"$details" ||
               { echo "not signed with a Developer ID Application certificate: $app"; return 1; }
             grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details" ||
@@ -336,15 +377,34 @@ jobs:
             xcrun stapler validate "$app"
           }
           cdhash() { codesign --display --verbose=4 "$1" 2>&1 | grep "^CDHash="; }
+          verify_image() {
+            local image=$1 details
+            codesign --verify --strict "$image"
+            details=$(codesign --display --verbose=4 "$image" 2>&1)
+            [[ -n "$APPLE_TEAM_ID" ]]
+            grep -q '^Authority=Developer ID Application: ' <<<"$details"
+            grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details"
+            grep -q '^Timestamp=.' <<<"$details"
+            xcrun stapler validate "$image"
+            spctl --assess --type open --context context:primary-signature "$image"
+          }
           if [[ "$SIGNED_MAC" == "true" ]]; then
             check_app "$app"
-            # The disk image itself is not signed; the app in it is what a person runs. Mounted
-            # read-only and without Finder, it gets the same checks, and its code must be the one
-            # checked above.
+            if [[ "$CHANNEL" == stable ]]; then
+              verify_image "$dmg"
+            fi
+            # The signed code inside the read-only image must match the unpacked app.
             mount="$(mktemp -d)"
             hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
             trap 'hdiutil detach "$mount" -force >/dev/null 2>&1 || true' EXIT
             check_app "$mount/Lazurio App.app"
+            if [[ "$CHANNEL" == stable ]]; then
+              actual=$(lipo -archs "$mount/Lazurio App.app/Contents/MacOS/Lazurio App")
+              case "${{ matrix.name }}:$actual" in
+                mac-arm64:arm64|mac-x64:x86_64) ;;
+                *) echo "Unexpected architecture"; exit 1 ;;
+              esac
+            fi
             checked="$(cdhash "$app")" || { echo "codesign shows no CDHash for $app"; exit 1; }
             shipped="$(cdhash "$mount/Lazurio App.app")" ||
               { echo "codesign shows no CDHash for the app in $dmg"; exit 1; }
@@ -394,6 +454,10 @@ jobs:
             mac-arm64 | mac-x64)
               arch="${{ matrix.name }}"
               cp "Lazurio-App-$VERSION-${arch#mac-}.dmg" "../release-files/Lazurio-App-${arch#mac-}.dmg"
+              if [[ "$CHANNEL" == stable ]]; then
+                cmp "Lazurio-App-$VERSION-${arch#mac-}.dmg" "../release-files/Lazurio-App-${arch#mac-}.dmg"
+                cmp "Lazurio-App-$VERSION-${arch#mac-}.dmg" "../release-files/Lazurio-App-$VERSION-${arch#mac-}.dmg"
+              fi
               ;;
           esac
           ls -la ../release-files
@@ -422,6 +486,7 @@ jobs:
       id-token: write
     outputs:
       manifest: ${{ steps.seal.outputs.manifest }}
+      publisher: ${{ steps.signatures.outputs.publisher }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -513,6 +578,7 @@ jobs:
       # for this repository's feed over HTTPS (scripts/check-windows-signatures.ts). The installed
       # uninstaller is checked by the verify job.
       - name: Signatures before anything leaves
+        id: signatures
         shell: pwsh
         working-directory: apps/desktop
         env:
@@ -521,9 +587,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $release = (Resolve-Path release).Path
           $files = @(Get-Item -LiteralPath "$release\Lazurio-App-Setup-$env:VERSION.exe") +
-            @(Get-ChildItem -LiteralPath "$release\win-unpacked" -Recurse -File -Filter *.exe)
+            @(Get-ChildItem -LiteralPath "$release\win-unpacked" -Recurse -Force -File -Filter *.exe -ErrorAction Stop)
           $files | ForEach-Object {
-            $s = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            $s = Get-AuthenticodeSignature -LiteralPath $_.FullName -ErrorAction Stop
+            if ($null -eq $s) { throw 'No signature result for an executable.' }
             [pscustomobject]@{
               Path = $_.FullName
               Status = [int]$s.Status
@@ -533,6 +600,7 @@ jobs:
           } | ConvertTo-Json -AsArray | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\signatures.json"
           $env:WINDOWS_SIGNATURES = "$env:RUNNER_TEMP\signatures.json"
           $env:WINDOWS_STAGE = 'unpacked'
+          $env:WINDOWS_INSTALLER_SHA256 = (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $env:WINDOWS_RELEASE_DIR = $release
           $env:WINDOWS_INSTALL_DIR = "$release\win-unpacked"
           $env:RELEASE_VERSION = $env:VERSION
@@ -591,6 +659,7 @@ jobs:
       attestations: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      WINDOWS_PUBLISHER_BINDING: ${{ needs.build-windows-stable.outputs.publisher }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -629,22 +698,31 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $installer = "windows-files\Lazurio-App-Setup-$env:VERSION.exe"
+          # Check this runner's Authenticode result and the signing job's binding before executing any candidate.
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or -not $signature.TimeStamperCertificate) {
+            throw 'The installer needs a valid, timestamped signature.'
+          }
+          $env:WINDOWS_STAGE = 'installer'
+          $env:WINDOWS_INSTALLER_SHA256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:WINDOWS_INSTALLER_SUBJECT = $signature.SignerCertificate.Subject
+          node scripts/check-windows-signatures.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "the installer ended with $($process.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\lazurio-app"
           if (-not (Test-Path -LiteralPath "$app\Lazurio App.exe")) { throw "nothing installed in $app" }
       - name: Signatures of the installed copy
         shell: pwsh
-        env:
-          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
         run: |
           $ErrorActionPreference = 'Stop'
           $release = (Resolve-Path windows-files).Path
           $app = "$env:LOCALAPPDATA\Programs\lazurio-app"
           $files = @(Get-Item -LiteralPath "$release\Lazurio-App-Setup-$env:VERSION.exe") +
-            @(Get-ChildItem -LiteralPath $app -Recurse -File -Filter *.exe)
+            @(Get-ChildItem -LiteralPath $app -Recurse -Force -File -Filter *.exe -ErrorAction Stop)
           $files | ForEach-Object {
-            $s = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            $s = Get-AuthenticodeSignature -LiteralPath $_.FullName -ErrorAction Stop
+            if ($null -eq $s) { throw 'No signature result for an executable.' }
             [pscustomobject]@{
               Path = $_.FullName
               Status = [int]$s.Status
@@ -654,6 +732,7 @@ jobs:
           } | ConvertTo-Json -AsArray | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\signatures.json"
           $env:WINDOWS_SIGNATURES = "$env:RUNNER_TEMP\signatures.json"
           $env:WINDOWS_STAGE = 'installed'
+          $env:WINDOWS_INSTALLER_SHA256 = (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $env:WINDOWS_RELEASE_DIR = $release
           $env:WINDOWS_INSTALL_DIR = $app
           $env:RELEASE_VERSION = $env:VERSION

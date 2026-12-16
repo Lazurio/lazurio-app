@@ -102,6 +102,7 @@ const program = Effect.gen(function* () {
         })
       : yield* planStable({
           releases,
+          runRef: ref,
           runSha: sha,
           // A file it cannot read counts as missing: the stable is refused.
           hasNotes: (version) =>

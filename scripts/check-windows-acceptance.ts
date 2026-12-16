@@ -34,6 +34,16 @@ class AcceptanceCheckFailed extends Schema.TaggedError<AcceptanceCheckFailed>()(
 const sha256Of = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
+const installedPublisher = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const exePath = yield* Config.String("ACCEPTANCE_EXE");
+  const configPath = path.join(path.dirname(exePath), "resources", "app-update.yml");
+  return yield* readSinglePublisher(yield* fs.readFileString(configPath));
+});
+
+const publisherDigest = (name: string) => sha256Of(new TextEncoder().encode(name));
+
 const program = Effect.gen(function* () {
   const mode = yield* Config.Literals(
     ["asar-version", "publisher", "identity", "keystore", "marker", "updates-channel", "refusal"],
@@ -51,10 +61,7 @@ const program = Effect.gen(function* () {
   }
 
   if (mode === "publisher") {
-    const exePath = yield* Config.String("ACCEPTANCE_EXE");
-    const configPath = path.join(path.dirname(exePath), "resources", "app-update.yml");
-    const publisher = yield* readSinglePublisher(yield* fs.readFileString(configPath));
-    yield* Console.log(publisher);
+    yield* Console.log(publisherDigest(yield* installedPublisher));
     return;
   }
 
@@ -115,7 +122,11 @@ const program = Effect.gen(function* () {
 
   const kind = yield* Config.Literals(["unsigned", "foreign"], "ACCEPTANCE_REFUSAL_KIND");
   const expectedVersion = yield* Config.String("ACCEPTANCE_EXPECTED_VERSION");
-  const expectedPublisher = yield* Config.String("ACCEPTANCE_EXPECTED_PUBLISHER");
+  const expectedPublisher = yield* installedPublisher;
+  const expectedHash = yield* Config.String("ACCEPTANCE_EXPECTED_PUBLISHER_SHA256");
+  if (publisherDigest(expectedPublisher) !== expectedHash) {
+    return yield* new AcceptanceCheckFailed({ problems: ["installed publisher changed"] });
+  }
   const stdoutFile = yield* Config.String("ACCEPTANCE_STDOUT");
   const stderrFile = yield* Config.String("ACCEPTANCE_STDERR");
   const stdoutText = (yield* fs.exists(stdoutFile)) ? yield* fs.readFileString(stdoutFile) : "";
@@ -124,7 +135,9 @@ const program = Effect.gen(function* () {
     kind,
     expectedVersion,
     expectedPublisher,
-    logText: `${stdoutText}\n${stderrText}`,
+    expectedPid: yield* Config.String("ACCEPTANCE_EXPECTED_PID"),
+    logText: stderrText,
+    stdoutText,
   });
   if (problems.length > 0) return yield* new AcceptanceCheckFailed({ problems: [...problems] });
 });
