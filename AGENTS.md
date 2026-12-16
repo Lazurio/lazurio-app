@@ -29,7 +29,7 @@ Read [docs/adr/0001](docs/adr/0001-technological-foundation.md) before changing 
 
 ## Commands
 
-Node 26.12.1, pnpm 12.14.0, Go 1.27.4 and Rust 1.99.1 (`helpers/device/rust-toolchain.toml`).
+Node 26.12.1, pnpm 12.14.0, Go 1.27.5 and Rust 1.99.1 (`helpers/device/rust-toolchain.toml`).
 
 - `pnpm install --frozen-lockfile`
 - `pnpm check` runs:
