@@ -4,7 +4,7 @@
 // electron-builder's built-in WindowsSignAzureManager runs
 // `Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force` on every build and relies on
 // module auto-loading from PSModulePath. Routing stable Windows signing through
-// `signtoolOptions.sign` (scripts/sign-windows-trusted.ts) bypasses WindowsSignAzureManager
+// `signtoolOptions.sign` (apps/desktop/scripts/sign-windows-trusted.ts) bypasses WindowsSignAzureManager
 // completely: each archive is verified by SHA-256 before extraction, the module's manifest and
 // files are re-verified before signing, PowerShell runs with `$PSModuleAutoloadingPreference = 'None'`
 // and `Import-Module -Name ... -RequiredVersion 0.5.8`, and the pre-populated verified NuGet
@@ -451,7 +451,7 @@ export const verifyInstalledDependencies = Effect.fn(
   if (problems.length > 0) return yield* new InvalidPinnedModule({ problems });
 });
 
-// Constant PowerShell script executed by `scripts/sign-windows-trusted.ts` (zero interpolation:
+// Constant PowerShell script executed by `apps/desktop/scripts/sign-windows-trusted.ts` (zero interpolation:
 // every input arrives through `$env:LAZURIO_SIGN_*`). Disables implicit module auto-loading so
 // neither a different TrustedSigning version on PSModulePath nor PackageManagement/Install-Package
 // can ever load behind our back.

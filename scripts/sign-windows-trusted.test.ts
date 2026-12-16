@@ -9,7 +9,7 @@ import {
   TRUSTED_SIGNING_GUID,
   TRUSTED_SIGNING_ROOT_MODULE,
 } from "./lib/windows-trusted-signing.ts";
-import { signWithPinnedTrustedSigning } from "./sign-windows-trusted.ts";
+import { signWithPinnedTrustedSigning } from "../apps/desktop/scripts/sign-windows-trusted.ts";
 
 const makeManifest = (version: string): string =>
   [

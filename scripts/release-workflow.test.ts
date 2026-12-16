@@ -589,6 +589,19 @@ describe("release.yml", () => {
         assert.lengthOf(uploads, 1);
         assert.strictEqual(uploads[0]?.with?.["name"], "lazurio-app-windows-trial");
         const names = (win?.steps ?? []).map((step) => step.name ?? step.uses ?? "");
+        const install = (win?.steps ?? []).findIndex(
+          (step) => step.run?.trim() === "pnpm install --frozen-lockfile",
+        );
+        assert.isAtLeast(install, 0);
+        const probe = (win?.steps ?? [])[install + 1];
+        assert.strictEqual(probe?.name, "Verify trial signing hook");
+        assert.strictEqual(probe?.env?.["TRIAL_MODE"], "hook");
+        assert.include(probe?.run ?? "", "scripts/check-trial-hook.ts");
+        assert.include(probe?.run ?? "", "Get-AuthenticodeSignature -LiteralPath $sample");
+        assert.include(
+          probe?.run ?? "",
+          "$signature.SignerCertificate.Thumbprint -cne $thumbprint",
+        );
         const uploadIndex = names.findIndex((name) => name.startsWith("actions/upload-artifact@"));
         const loaderIndex = names.indexOf("Verify pinned TrustedSigning loader isolation");
         const dryRunIndex = names.indexOf(

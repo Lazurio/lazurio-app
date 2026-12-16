@@ -6,4 +6,4 @@ win:
   signtoolOptions:
     signingHashAlgorithms:
       - sha256
-    sign: ../../scripts/sign-windows-trusted.ts
+    sign: ./scripts/sign-windows-trusted.ts

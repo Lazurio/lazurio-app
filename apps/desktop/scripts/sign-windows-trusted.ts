@@ -13,7 +13,7 @@ import {
   PINNED_TRUSTED_SIGNING_SCRIPT,
   verifyInstalledDependencies,
   verifySigningManifest,
-} from "./lib/windows-trusted-signing.ts";
+} from "../../../scripts/lib/windows-trusted-signing.ts";
 
 export class PinnedSigningFailed extends Schema.TaggedError<PinnedSigningFailed>()(
   "PinnedSigningFailed",

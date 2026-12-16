@@ -344,7 +344,7 @@ describe("windows-trusted-signing", () => {
         const prodSigntool = prodWin?.["signtoolOptions"] as
           | Readonly<Record<string, unknown>>
           | undefined;
-        assert.strictEqual(prodSigntool?.["sign"], "../../scripts/sign-windows-trusted.ts");
+        assert.strictEqual(prodSigntool?.["sign"], "./scripts/sign-windows-trusted.ts");
         assert.deepStrictEqual(prodSigntool?.["signingHashAlgorithms"], ["sha256"]);
 
         const trial = yield* readYamlConfig("apps/desktop/trial/electron-builder.trial-signed.yml");
@@ -353,7 +353,7 @@ describe("windows-trusted-signing", () => {
         const trialSigntool = trialWin?.["signtoolOptions"] as
           | Readonly<Record<string, unknown>>
           | undefined;
-        assert.strictEqual(trialSigntool?.["sign"], "../../scripts/sign-windows-trial.ts");
+        assert.strictEqual(trialSigntool?.["sign"], "./scripts/sign-windows-trial.ts");
         assert.deepStrictEqual(trialSigntool?.["signingHashAlgorithms"], ["sha256"]);
       }),
   );

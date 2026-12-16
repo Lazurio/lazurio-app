@@ -74,7 +74,7 @@ jobs:
         run: &signed-trial |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
-              $env:TRIAL_MODE -cnotin @('probe', 'acceptance')) {
+              $env:TRIAL_MODE -cnotin @('probe', 'hook', 'acceptance')) {
             throw 'This trial requires a disposable GitHub-hosted runner and an explicit mode.'
           }
           function Write-TrialPhase([string]$Phase) {
@@ -102,7 +102,8 @@ jobs:
             foreach ($arg in '-NoProfile', '-NonInteractive', '-Command', $command) { $info.ArgumentList.Add($arg) }
             $child = [Diagnostics.Process]::Start($info)
             try {
-              if (-not $child.WaitForExit(600000)) {
+              $limitMs = if ($env:TRIAL_MODE -ceq 'hook') { 60000 } else { 600000 }
+              if (-not $child.WaitForExit($limitMs)) {
                 if (-not $child.HasExited) { $child.Kill($true) }
                 if (-not $child.WaitForExit(5000)) { throw 'Trial process did not stop.' }
                 throw "Timed out during $Phase."
@@ -111,6 +112,17 @@ jobs:
             } catch {
               # Never print arbitrary log text, paths, command lines or credentials, even on failure.
               if (Test-Path -LiteralPath $log) {
+                if ($Phase -in @('checking trial hook', 'packaging signed candidate')) {
+                  if (Select-String -LiteralPath $log -SimpleMatch 'resolves outside the workspace root' -Quiet) {
+                    Write-TrialPhase 'hook rejected by workspace boundary'
+                  } elseif (Select-String -LiteralPath $log -Pattern 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find (module|package)|ERR_UNKNOWN_FILE_EXTENSION|ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX' -Quiet) {
+                    Write-TrialPhase 'module loading failed'
+                  } elseif (Select-String -LiteralPath $log -SimpleMatch 'ephemeral trial signing exited' -Quiet) {
+                    Write-TrialPhase 'hook reached child but signing failed'
+                  } else {
+                    Write-TrialPhase 'unclassified failure'
+                  }
+                }
                 foreach ($line in (Get-Content -LiteralPath $log -Tail 16)) {
                   switch -Regex ($line) {
                     'ERR_PNPM_' { Write-Host 'tail: pnpm error'; break }
@@ -186,6 +198,26 @@ jobs:
 
             if ($env:TRIAL_MODE -ceq 'probe') { return } # finally still removes and verifies the probe.
 
+            # Run the hook with the same pwsh application as the parent, never a shell alias.
+            $env:LAZURIO_APP_PWSH = (Get-Process -Id $PID).Path
+            if ((Split-Path -Leaf $env:LAZURIO_APP_PWSH) -ine 'pwsh.exe') { throw 'Expected PowerShell Core.' }
+            if ($env:TRIAL_MODE -ceq 'hook') {
+              $sample = Join-Path $trialRoot 'probe.ps1'
+              try {
+                Set-Content -LiteralPath $sample -Value '# Inert trial probe' -Encoding ascii
+              } catch { throw 'Trial sample creation failed.' }
+              $env:LAZURIO_TRIAL_SAMPLE = $sample
+              $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $thumbprint
+              Invoke-TrialPnpm 'checking trial hook' @('exec', 'node', 'scripts/check-trial-hook.ts')
+              try {
+                $signature = Get-AuthenticodeSignature -LiteralPath $sample -ErrorAction Stop
+                if ($signature.Status -ne 'Valid' -or
+                    $signature.SignerCertificate.Thumbprint -cne $thumbprint) { throw 'Invalid probe.' }
+              } catch { throw 'Trial hook signature verification failed.' }
+              Write-TrialPhase 'trial hook verified'
+              return
+            }
+
             # The nightly shares the candidate's core version to exercise exact version matching.
             $nightlyVersion = '0.0.2-nightly.20261213.1'
             Invoke-TrialPnpm 'building nightly helpers' @('-w', 'build:helpers', '--release', '--app-version', $nightlyVersion)
@@ -214,6 +246,7 @@ jobs:
               -Unsigned (Join-Path $nightlyOut "Lazurio-App-Setup-$nightlyVersion.exe") `
               -ForeignSigned (Join-Path $PSHOME 'pwsh.exe')
           } finally {
+            $env:LAZURIO_TRIAL_SAMPLE = $null
             $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $null
             Write-TrialPhase 'cleaning up certificate and files'
             $failures = [System.Collections.Generic.List[string]]::new()
@@ -269,6 +302,13 @@ jobs:
       - run: rustup toolchain install
         working-directory: helpers/device
       - run: pnpm install --frozen-lockfile
+      - name: Verify trial signing hook
+        timeout-minutes: 3
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          TRIAL_MODE: hook
+        run: *signed-trial
       - run: pnpm --filter @lazurio/app-desktop ensure:electron
       - run: pnpm --filter @lazurio/app-desktop build
       # Each trial build carries its own version in its helpers too (#22), checked through their Hello.
