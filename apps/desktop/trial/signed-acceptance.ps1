@@ -21,7 +21,8 @@ param(
   [Parameter(Mandatory)] [string]$ForeignSigned,
   [string]$OfferedVersion = '0.1.99',
   [int]$Port = 47123,
-  [int]$TimeoutMinutes = 6
+  [int]$TimeoutMinutes = 6,
+  [switch]$BoundedTrial
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
@@ -36,10 +37,33 @@ $script:expectedExeSha256 = ''
 $script:expectedAsarSha256 = ''
 $script:expectedPublisherHash = ''
 
+function Write-TrialPhase([string]$Phase) {
+  if ($BoundedTrial) { Write-Host "$([DateTime]::UtcNow.ToString('o')) trial: $Phase" }
+}
+
+# Only the disposable dry run opts in. Keep the release invocation's wait semantics.
+function Wait-TrialProcess([Diagnostics.Process]$Child, [int]$Seconds, [string]$Phase) {
+  if (-not $Child.WaitForExit($Seconds * 1000)) {
+    if (-not $Child.HasExited) { $Child.Kill($true) }
+    if (-not $Child.WaitForExit(5000)) { throw "Could not stop trial process during $Phase." }
+    throw "Timed out during $Phase."
+  }
+}
+
 function Wait-Until([scriptblock]$Condition, [string]$What) {
+  Write-TrialPhase "Waiting for: $What"
   $script:lastCheck = ''
   $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
   while (-not (& $Condition)) {
+    # App and loopback feed must stay alive across several event checks. Give them
+    # a lifetime across those waits, in addition to the per-condition deadline.
+    if ($BoundedTrial) {
+      foreach ($child in $script:started) {
+        if (-not $child.HasExited -and ((Get-Date) - $child.StartTime).TotalMinutes -ge 12) {
+          throw 'Trial app or feed exceeded its lifetime.'
+        }
+      }
+    }
     if ((Get-Date) -gt $deadline) {
       throw "Timed out waiting until $What.$script:lastCheck"
     }
@@ -54,8 +78,26 @@ function Invoke-Checker([hashtable]$EnvVars, [switch]$AllowFailure) {
     [System.Environment]::SetEnvironmentVariable($key, [string]$EnvVars[$key], 'Process')
   }
   try {
-    $output = & node $checker 2>$null
-    $code = $LASTEXITCODE
+    if ($BoundedTrial) {
+      $info = [Diagnostics.ProcessStartInfo]::new((Get-Command node.exe -CommandType Application | Select-Object -First 1).Source)
+      $info.ArgumentList.Add($checker)
+      $info.WorkingDirectory = $PWD.Path
+      $info.UseShellExecute = $false
+      $info.RedirectStandardOutput = $true
+      $info.RedirectStandardError = $true
+      $child = [Diagnostics.Process]::Start($info)
+      try {
+        $stdout = $child.StandardOutput.ReadToEndAsync()
+        $stderr = $child.StandardError.ReadToEndAsync()
+        Wait-TrialProcess $child 60 'checker'
+        if (-not $stdout.Wait(5000) -or -not $stderr.Wait(5000)) { throw 'Checker streams did not close.' }
+        $output = $stdout.Result
+        $code = $child.ExitCode
+      } finally { $child.Dispose() }
+    } else {
+      $output = & node $checker 2>$null
+      $code = $LASTEXITCODE
+    }
     $script:lastCheck = " Checker $($EnvVars.ACCEPTANCE_MODE) returned exit code $code."
     if ($code -ne 0) {
       if (-not $AllowFailure) { throw "Acceptance check failed.$script:lastCheck" }
@@ -189,8 +231,10 @@ function Assert-EmptyUpdaterCache([string]$CaseName) {
 }
 
 function Install-App([string]$Installer) {
-  $install = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru `
+  Write-TrialPhase 'Installing trial build'
+  $install = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait:(-not $BoundedTrial) -PassThru `
     -RedirectStandardOutput (Join-Path $runTemp 'install.log') -RedirectStandardError (Join-Path $runTemp 'install.err')
+  if ($BoundedTrial) { Wait-TrialProcess $install 180 'installation' }
   if ($install.ExitCode -ne 0) { throw "Installation failed with exit code $($install.ExitCode)." }
   $entry = Get-Entry
   if ($null -eq $entry) { throw 'Installation left no uninstall entry.' }
@@ -207,8 +251,10 @@ function Quit-InstalledApp([string]$Exe) {
   $probeErr = Join-Path $runTemp 'quit-probe.err'
   Wait-Until {
     Remove-Item -LiteralPath $probeOut, $probeErr -Force -ErrorAction SilentlyContinue
-    Start-Process -FilePath $Exe -ArgumentList '--quit' -Wait `
+    Write-TrialPhase 'Requesting shutdown for lock probe'
+    $probe = Start-Process -FilePath $Exe -ArgumentList '--quit' -PassThru -Wait:(-not $BoundedTrial) `
       -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+    if ($BoundedTrial) { Wait-TrialProcess $probe 45 'quit' }
     $files = @($probeOut, $probeErr) | Where-Object { Test-Path -LiteralPath $_ }
     $files.Count -gt 0 -and (Select-String -LiteralPath $files -Pattern '--quit, and the app does not run' -SimpleMatch -Quiet)
   } 'the installed app has released its single-instance lock'
@@ -221,8 +267,17 @@ function Uninstall-App {
     if ($exe -and (Test-Path -LiteralPath $exe)) {
       Quit-InstalledApp $exe
     }
-    & cmd.exe /d /c $entry.QuietUninstallString *> $null
-    if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit code $LASTEXITCODE." }
+    if ($BoundedTrial) {
+      Write-TrialPhase 'Running uninstall command'
+      $command = '/d /s /c "' + $entry.QuietUninstallString + '"'
+      $uninstall = Start-Process -FilePath $env:ComSpec -ArgumentList $command -PassThru `
+        -RedirectStandardOutput (Join-Path $runTemp 'uninstall.log') -RedirectStandardError (Join-Path $runTemp 'uninstall.err')
+      Wait-TrialProcess $uninstall 180 'uninstall'
+      if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed with exit code $($uninstall.ExitCode)." }
+    } else {
+      & cmd.exe /d /c $entry.QuietUninstallString *> $null
+      if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit code $LASTEXITCODE." }
+    }
     Wait-Until { $null -eq (Get-Entry) } 'the uninstall entry is gone'
   }
   # A test starts from a clean runner each time: no data folder and no updater cache are left.
@@ -242,6 +297,7 @@ function Start-Feed([string]$Root, [string]$Name) {
   $feedLog = Join-Path $runTemp "feed-$Name.log"
   $feedErr = Join-Path $runTemp "feed-$Name.err"
   Remove-Item -LiteralPath $feedLog, $feedErr -Force -ErrorAction SilentlyContinue
+  Write-TrialPhase 'Starting loopback feed'
   $process = Start-Process -FilePath (Get-Process -Id $PID).Path -PassThru -NoNewWindow `
     -RedirectStandardOutput $feedLog -RedirectStandardError $feedErr `
     -ArgumentList @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'serve-feed.ps1'), '-Root', $Root, '-Port', $Port)
@@ -256,6 +312,7 @@ function Start-App([string]$Exe, [string]$Name) {
   $out = Join-Path $runTemp "$Name.log"
   $err = Join-Path $runTemp "$Name.err"
   Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
+  Write-TrialPhase 'Starting application'
   $process = Start-Process -FilePath $Exe -PassThru `
     -RedirectStandardOutput $out -RedirectStandardError $err
   $script:started.Add($process)
@@ -268,8 +325,10 @@ function Stop-Started {
 }
 
 function Quit-App([string]$Exe, [System.Diagnostics.Process]$App) {
-  Start-Process -FilePath $Exe -ArgumentList '--quit' -Wait `
+  Write-TrialPhase 'Requesting shutdown'
+  $quit = Start-Process -FilePath $Exe -ArgumentList '--quit' -PassThru -Wait:(-not $BoundedTrial) `
     -RedirectStandardOutput (Join-Path $runTemp 'quit.log') -RedirectStandardError (Join-Path $runTemp 'quit.err')
+  if ($BoundedTrial) { Wait-TrialProcess $quit 45 'quit' }
   Wait-Until { $App.HasExited } 'the app has quit'
 }
 
@@ -414,16 +473,22 @@ function Test-Refusal([string]$Offered, [string]$Name) {
 }
 
 try {
+  Write-TrialPhase 'Clean candidate'
   Capture-CandidateReference
+  Write-TrialPhase 'Stable upgrade'
   Test-UpdateToCandidate $Stable 'stable' $false
   $index = 0
   foreach ($nightly in $Nightlies) {
+    Write-TrialPhase 'Nightly upgrade'
     Test-UpdateToCandidate $nightly "nightly-$index" $true
     $index += 1
   }
+  Write-TrialPhase 'Unsigned refusal'
   Test-Refusal $Unsigned 'unsigned'
+  Write-TrialPhase 'Foreign signature refusal'
   Test-Refusal $ForeignSigned 'foreign'
 } finally {
+  Write-TrialPhase 'Final uninstall'
   try { Stop-Started } finally {
     try { Uninstall-App } finally {
       Remove-Item -LiteralPath $runTemp -Recurse -Force -ErrorAction Stop
