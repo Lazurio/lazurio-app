@@ -13,7 +13,14 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { planNightly, planStable, runsByItself, type ReleasePlan } from "./lib/release-plan.ts";
+import {
+  buildMatrix,
+  encodeBuildMatrix,
+  planNightly,
+  planStable,
+  runsByItself,
+  type ReleasePlan,
+} from "./lib/release-plan.ts";
 
 const Releases = Schema.Array(
   Schema.Struct({
@@ -95,6 +102,7 @@ const program = Effect.gen(function* () {
         })
       : yield* planStable({
           releases,
+          runRef: ref,
           runSha: sha,
           // A file it cannot read counts as missing: the stable is refused.
           hasNotes: (version) =>
@@ -110,6 +118,7 @@ const program = Effect.gen(function* () {
             ),
         });
 
+  const matrix = plan.release ? yield* encodeBuildMatrix(buildMatrix(plan.channel)) : "";
   const lines = plan.release
     ? [
         "release=true",
@@ -118,6 +127,7 @@ const program = Effect.gen(function* () {
         `tag=v${plan.version}`,
         `ref=${plan.ref}`,
         `prerelease=${plan.channel === "nightly"}`,
+        `build_matrix=${matrix}`,
       ]
     : ["release=false"];
   yield* Effect.logInfo(

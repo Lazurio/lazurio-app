@@ -2,7 +2,14 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { latestNightly, planNightly, planStable, runsByItself } from "./release-plan.ts";
+import {
+  buildMatrix,
+  encodeBuildMatrix,
+  latestNightly,
+  planNightly,
+  planStable,
+  runsByItself,
+} from "./release-plan.ts";
 
 const NOW = Date.parse("2026-11-16T03:08:00Z");
 // Release dates as GitHub gives them, a number of hours before NOW.
@@ -86,44 +93,69 @@ describe("planStable", () => {
     { tag: "v0.1.0-nightly.20261116.41", publishedAt: hoursAgo(2) },
     { tag: "v0.0.9", publishedAt: hoursAgo(100) },
   ];
-  const commitOf = (tag: string) => Effect.succeed(`commit of ${tag}`);
-  const runSha = "commit of v0.1.0-nightly.20261116.41";
-  const hasNotes = () => Effect.succeed(true);
+  const tag = "v0.1.0-nightly.20261116.41";
+  const runSha = "a".repeat(40);
+  const stable = {
+    releases,
+    runRef: `refs/tags/${tag}`,
+    runSha,
+    commitOf: () => Effect.succeed(runSha),
+    hasNotes: () => Effect.succeed(true),
+  };
 
-  it.effect("promotes the latest nightly's commit under its version", () =>
+  it.effect("promotes the latest nightly only on its exact tag and commit", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* planStable({ releases, commitOf, runSha, hasNotes }), {
+      const commitOf = (selected: string) => {
+        assert.strictEqual(selected, tag);
+        return Effect.succeed(runSha);
+      };
+      assert.deepStrictEqual(yield* planStable({ ...stable, commitOf }), {
         release: true,
         channel: "stable",
         version: "0.1.0",
-        ref: "commit of v0.1.0-nightly.20261116.41",
+        ref: runSha,
       });
     }),
   );
 
-  // main ahead of the nightly: a run from main would test and attest another commit.
-  it.effect("refuses to run anywhere but on the latest nightly's commit", () =>
+  it.effect("refuses a different nightly on the same commit, a branch or a missing tag ref", () =>
     Effect.gen(function* () {
-      const fromMain = planStable({
-        releases,
-        commitOf,
-        runSha: "commit of main, ahead",
-        hasNotes,
-      });
-      assert.isTrue(Exit.isFailure(yield* fromMain.pipe(Effect.exit)));
+      for (const runRef of [
+        "refs/tags/v0.1.0-nightly.20261115.30",
+        `refs/heads/${tag}`,
+        "refs/heads/main",
+        tag,
+        "",
+      ]) {
+        const result = yield* planStable({ ...stable, runRef }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(result), runRef);
+      }
+    }),
+  );
+
+  it.effect("refuses a different or incomplete commit even with the right tag", () =>
+    Effect.gen(function* () {
+      for (const sha of ["b".repeat(40), ""]) {
+        const result = yield* planStable({ ...stable, runSha: sha }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(result));
+      }
+      for (const sha of ["", "a".repeat(7)]) {
+        const result = yield* planStable({
+          ...stable,
+          runSha: sha,
+          commitOf: () => Effect.succeed(sha),
+        }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(result));
+      }
     }),
   );
 
   it.effect("refuses without a nightly, or when that version is already stable", () =>
     Effect.gen(function* () {
-      const none = yield* planStable({ releases: [], commitOf, runSha, hasNotes }).pipe(
-        Effect.exit,
-      );
+      const none = yield* planStable({ ...stable, releases: [] }).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(none));
       const done = [...releases, { tag: "v0.1.0", publishedAt: hoursAgo(1) }];
-      const again = yield* planStable({ releases: done, commitOf, runSha, hasNotes }).pipe(
-        Effect.exit,
-      );
+      const again = yield* planStable({ ...stable, releases: done }).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(again));
     }),
   );
@@ -136,9 +168,7 @@ describe("planStable", () => {
         asked.push(version);
         return Effect.succeed(false);
       };
-      const exit = yield* planStable({ releases, commitOf, runSha, hasNotes: without }).pipe(
-        Effect.exit,
-      );
+      const exit = yield* planStable({ ...stable, hasNotes: without }).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
       assert.deepStrictEqual(asked, ["0.1.0"]);
     }),
@@ -162,5 +192,33 @@ describe("runsByItself", () => {
     assert.isTrue(runsByItself("workflow_run"));
     assert.isFalse(runsByItself("workflow_dispatch"));
     assert.isFalse(runsByItself("push"));
+  });
+});
+
+describe("buildMatrix", () => {
+  it("builds Windows in the matrix only for a nightly; a stable Windows build signs on its own", () => {
+    assert.deepStrictEqual(
+      buildMatrix("nightly").map((entry) => entry.name),
+      ["win-x64", "mac-arm64", "mac-x64"],
+    );
+    assert.deepStrictEqual(
+      buildMatrix("stable").map((entry) => entry.name),
+      ["mac-arm64", "mac-x64"],
+    );
+  });
+
+  it.effect("writes the matrix as one line of JSON for $GITHUB_OUTPUT", () =>
+    Effect.gen(function* () {
+      const line = yield* encodeBuildMatrix(buildMatrix("nightly"));
+      assert.notInclude(line, "\n");
+      assert.include(line, '"name":"win-x64"');
+    }),
+  );
+
+  it("keeps each Mac build on its runner and targets as before", () => {
+    assert.deepStrictEqual(buildMatrix("stable"), [
+      { name: "mac-arm64", os: "macos-15", targets: "--mac dmg zip --arm64" },
+      { name: "mac-x64", os: "macos-15-intel", targets: "--mac dmg zip --x64" },
+    ]);
   });
 });

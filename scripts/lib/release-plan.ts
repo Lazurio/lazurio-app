@@ -96,6 +96,7 @@ export const planNightly = Effect.fn("ReleasePlan.planNightly")(function* <E>(in
 export const planStable = Effect.fn("ReleasePlan.planStable")(function* <E>(input: {
   readonly releases: ReadonlyArray<PublishedRelease>;
   readonly commitOf: (tag: string) => Effect.Effect<string, E>;
+  readonly runRef: string;
   // The run's own commit. Stable runs on the latest nightly's tag, so that the update test, the
   // builds and their provenance all name the commit the release ships.
   readonly runSha: string;
@@ -113,7 +114,12 @@ export const planStable = Effect.fn("ReleasePlan.planStable")(function* <E>(inpu
     return yield* refuse(`v${version} is already released`);
   }
   const ref = yield* input.commitOf(latest.tag);
-  if (ref !== input.runSha) {
+  // Multiple nightly tags can point to the same commit. Only the selected release may run.
+  if (
+    input.runRef !== `refs/tags/${latest.tag}` ||
+    !/^[0-9a-f]{40}$/u.test(ref) ||
+    ref !== input.runSha
+  ) {
     return yield* refuse(
       `stable runs on the latest nightly's tag: gh workflow run release.yml --ref ${latest.tag} -f channel=stable`,
     );
@@ -125,3 +131,23 @@ export const planStable = Effect.fn("ReleasePlan.planStable")(function* <E>(inpu
   }
   return { release: true, channel: "stable", version, ref } as const;
 });
+
+// The build job's matrix: the Mac always, Windows only for a nightly, unsigned. A stable build for
+// Windows signs in a job of its own behind the guard, build-windows-stable (docs/signing.md).
+const BuildEntry = Schema.Struct({
+  name: Schema.String,
+  os: Schema.String,
+  targets: Schema.String,
+});
+// The matrix as JSON for $GITHUB_OUTPUT, read back by fromJSON in release.yml.
+export const encodeBuildMatrix = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(BuildEntry)),
+);
+
+export const buildMatrix = (channel: "nightly" | "stable") => [
+  ...(channel === "nightly"
+    ? [{ name: "win-x64", os: "windows-2025", targets: "--win nsis --x64" }]
+    : []),
+  { name: "mac-arm64", os: "macos-15", targets: "--mac dmg zip --arm64" },
+  { name: "mac-x64", os: "macos-15-intel", targets: "--mac dmg zip --x64" },
+];

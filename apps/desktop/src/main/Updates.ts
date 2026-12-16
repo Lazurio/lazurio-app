@@ -1,3 +1,4 @@
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -171,6 +172,11 @@ const decodeNotInstalled = Schema.decodeUnknownOption(Schema.fromJsonString(NotI
 
 // electron-updater's UpdateInfo, of which the updater reads only the version.
 const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }));
+
+// NsisUpdater rejects downloadUpdate with this code after reporting its signature check.
+const isSignatureRefusal = Schema.is(
+  Schema.Struct({ code: Schema.Literal("ERR_UPDATER_INVALID_SIGNATURE"), message: Schema.String }),
+);
 
 const describe = (value: unknown): string =>
   value instanceof Error ? value.message : "electron-updater reported an error";
@@ -346,6 +352,21 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       }
       return setState({ phase: "downloading", version: version.value.version }).pipe(
         Effect.andThen(updater.downloadUpdate),
+        // Only the rejection of this offer counts. The independent error event can arrive
+        // earlier or belong to a different operation. Never print the cause or an arbitrary code.
+        Effect.tapError((error) =>
+          Effect.suspend(() =>
+            error.operation === "download" &&
+            isSignatureRefusal(error.cause) &&
+            error.cause.message.startsWith(
+              `New version ${version.value.version} is not signed by the application owner: `,
+            )
+              ? Console.error(
+                  `[${process.pid}] downloadUpdate rejected: ERR_UPDATER_INVALID_SIGNATURE`,
+                )
+              : Effect.void,
+          ).pipe(Effect.ignoreCause),
+        ),
         Effect.catch((error) => setState({ phase: "failed", problem: error.message })),
       );
     });

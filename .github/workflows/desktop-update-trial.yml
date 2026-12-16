@@ -29,7 +29,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Import the real module on a fresh runner, separate from the trial certificate and installers.
+  trusted-signing-import:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: pnpm --filter '@lazurio/app-scripts...' install --frozen-lockfile --ignore-scripts
+      - name: Prepare pinned TrustedSigning
+        env:
+          LAZURIO_APP_TRUSTED_SIGNING_DIR: ${{ runner.temp }}\trusted-signing-pinned
+          LAZURIO_APP_TRUSTED_SIGNING_DEPS_DIR: ${{ runner.temp }}\probe\TrustedSigning
+        run: node scripts/prepare-trusted-signing.ts
+      - name: Verify the original module and its exported function
+        env:
+          LOCALAPPDATA: ${{ runner.temp }}\probe
+        run: node scripts/verify-trusted-signing-loader.ts --prepared
+
   windows:
+    timeout-minutes: 65
     # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2025
@@ -38,6 +63,233 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Run the same certificate lifecycle before dependency setup. The later step
+      # uses this exact script in acceptance mode, never the probe's key or files.
+      - name: Probe ephemeral certificate creation, trust and cleanup
+        timeout-minutes: 1
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          TRIAL_MODE: probe
+        run: &signed-trial |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:TRIAL_MODE -cnotin @('probe', 'hook', 'acceptance')) {
+            throw 'This trial requires a disposable GitHub-hosted runner and an explicit mode.'
+          }
+          function Write-TrialPhase([string]$Phase) {
+            Write-Host "$([DateTime]::UtcNow.ToString('o')) trial: $Phase"
+          }
+
+          function Invoke-TrialPnpm([string]$Phase, [string[]]$Arguments) {
+            Write-TrialPhase $Phase
+            $log = Join-Path $trialRoot "$Phase.log"
+            # A separate pwsh preserves the pnpm shim's argument handling. Neither arguments nor
+            # tool output are interpolated into a command or streamed to the Actions log.
+            $info = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+            $info.UseShellExecute = $false
+            $info.WorkingDirectory = $PWD.Path
+            $info.Environment['TRIAL_ARGS'] = ConvertTo-Json -Compress -InputObject $Arguments
+            $info.Environment['TRIAL_LOG'] = $log
+            $command = @'
+          $ErrorActionPreference = 'Stop'
+          try {
+            $tokens = @(ConvertFrom-Json -InputObject $env:TRIAL_ARGS)
+            & pnpm @tokens *> $env:TRIAL_LOG
+            exit $LASTEXITCODE
+          } catch { exit 1 }
+          '@
+            foreach ($arg in '-NoProfile', '-NonInteractive', '-Command', $command) { $info.ArgumentList.Add($arg) }
+            $child = [Diagnostics.Process]::Start($info)
+            try {
+              $limitMs = if ($env:TRIAL_MODE -ceq 'hook') { 60000 } else { 600000 }
+              if (-not $child.WaitForExit($limitMs)) {
+                if (-not $child.HasExited) { $child.Kill($true) }
+                if (-not $child.WaitForExit(5000)) { throw 'Trial process did not stop.' }
+                throw "Timed out during $Phase."
+              }
+              if ($child.ExitCode -ne 0) { throw "$Phase failed (exit code $($child.ExitCode))." }
+            } catch {
+              # Never print arbitrary log text, paths, command lines or credentials, even on failure.
+              if (Test-Path -LiteralPath $log) {
+                if ($Phase -in @('checking trial hook', 'packaging signed candidate')) {
+                  if (Select-String -LiteralPath $log -SimpleMatch 'resolves outside the workspace root' -Quiet) {
+                    Write-TrialPhase 'hook rejected by workspace boundary'
+                  } elseif (Select-String -LiteralPath $log -Pattern 'ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find (module|package)|ERR_UNKNOWN_FILE_EXTENSION|ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX' -Quiet) {
+                    Write-TrialPhase 'module loading failed'
+                  } elseif (Select-String -LiteralPath $log -SimpleMatch 'ephemeral trial signing exited' -Quiet) {
+                    Write-TrialPhase 'hook reached child but signing failed'
+                  } else {
+                    Write-TrialPhase 'unclassified failure'
+                  }
+                }
+                foreach ($line in (Get-Content -LiteralPath $log -Tail 16)) {
+                  switch -Regex ($line) {
+                    'ERR_PNPM_' { Write-Host 'tail: pnpm error'; break }
+                    'error\[E[0-9]+\]' { Write-Host 'tail: Rust compiler error'; break }
+                    'Compiling ' { Write-Host 'tail: compiling helper'; break }
+                    'packaging\s+platform=' { Write-Host 'tail: packaging'; break }
+                    'signing\s+file=' { Write-Host 'tail: signing'; break }
+                    'building\s+target=' { Write-Host 'tail: installer'; break }
+                    'building block map' { Write-Host 'tail: block map'; break }
+                    'error|failed' { Write-Host 'tail: tool failure'; break }
+                    default { Write-Host 'tail: redacted' }
+                  }
+                }
+              }
+              throw
+            } finally { $child.Dispose() }
+          }
+
+          # Only the public certificate is trusted on this disposable runner. The private key
+          # stays in the current user's store. Both probe and acceptance use a fresh key.
+          $rootStore = 'Cert:\LocalMachine\Root'
+          $subject = 'CN=Lazurio CI Trial Ephemeral Signer'
+          $keyName = "lazurio-trial-$([guid]::NewGuid())"
+          $provider = [System.Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
+          $myStore = 'Cert:\CurrentUser\My'
+          $trialRoot = Join-Path $env:RUNNER_TEMP $keyName
+          $nightlyOut = Join-Path $trialRoot 'nightly'
+          $candidateOut = Join-Path $trialRoot 'candidate'
+          $certPath = Join-Path $trialRoot 'ephemeral.cer'
+          $thumbprint = $null
+          $rootPath = $null
+          $cert = $null
+          $creating = $false
+          if ([System.Security.Cryptography.CngKey]::Exists($keyName, $provider) -or
+              (Get-ChildItem -LiteralPath $myStore -ErrorAction Stop | Where-Object { $_.FriendlyName -ceq $keyName })) {
+            throw 'Trial key name already in use.'
+          }
+          New-Item -ItemType Directory -Path $trialRoot -ErrorAction Stop | Out-Null
+          try {
+            New-Item -ItemType Directory -Path $nightlyOut, $candidateOut | Out-Null
+            try {
+              Write-TrialPhase 'creating certificate'
+              $creating = $true
+              $cert = New-SelfSignedCertificate `
+                -Type CodeSigningCert `
+                -Subject $subject `
+                -FriendlyName $keyName `
+                -Provider $provider.Provider -Container $keyName `
+                -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 `
+                -CertStoreLocation $myStore -NotAfter (Get-Date).AddHours(2) -ErrorAction Stop
+              $thumbprint = $cert.Thumbprint
+              if (-not $thumbprint -or -not [System.Security.Cryptography.CngKey]::Exists($keyName, $provider)) {
+                throw 'Missing trial key or certificate.'
+              }
+              Write-TrialPhase 'exporting certificate'
+              Export-Certificate -Cert $cert -FilePath $certPath -ErrorAction Stop | Out-Null
+              $target = Join-Path $rootStore $thumbprint
+              if (Test-Path -LiteralPath $target -ErrorAction Stop) { throw 'Root entry already present.' }
+              # Set before import so a partial import is covered, never a pre-existing entry.
+              $rootPath = $target
+              Write-TrialPhase 'importing certificate'
+              Import-Certificate -FilePath $certPath -CertStoreLocation $rootStore -ErrorAction Stop | Out-Null
+              $trusted = Get-Item -LiteralPath $rootPath -ErrorAction Stop
+              try {
+                if ($trusted.Thumbprint -cne $thumbprint -or
+                    $trusted.GetRawCertDataString() -cne $cert.GetRawCertDataString()) {
+                  throw 'Trial root does not match the generated certificate.'
+                }
+              } finally { $trusted.Dispose() }
+            } catch {
+              throw 'Could not prepare the isolated trial certificate.'
+            }
+
+            if ($env:TRIAL_MODE -ceq 'probe') { return } # finally still removes and verifies the probe.
+
+            # Run the hook with the same pwsh application as the parent, never a shell alias.
+            $env:LAZURIO_APP_PWSH = (Get-Process -Id $PID).Path
+            if ((Split-Path -Leaf $env:LAZURIO_APP_PWSH) -ine 'pwsh.exe') { throw 'Expected PowerShell Core.' }
+            if ($env:TRIAL_MODE -ceq 'hook') {
+              $sample = Join-Path $trialRoot 'probe.ps1'
+              try {
+                Set-Content -LiteralPath $sample -Value '# Inert trial probe' -Encoding ascii
+              } catch { throw 'Trial sample creation failed.' }
+              $env:LAZURIO_TRIAL_SAMPLE = $sample
+              $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $thumbprint
+              Invoke-TrialPnpm 'checking trial hook' @('exec', 'node', 'scripts/check-trial-hook.ts')
+              try {
+                $signature = Get-AuthenticodeSignature -LiteralPath $sample -ErrorAction Stop
+                if ($signature.Status -ne 'Valid' -or
+                    $signature.SignerCertificate.Thumbprint -cne $thumbprint) { throw 'Invalid probe.' }
+              } catch { throw 'Trial hook signature verification failed.' }
+              Write-TrialPhase 'trial hook verified'
+              return
+            }
+
+            # The nightly shares the candidate's core version to exercise exact version matching.
+            $nightlyVersion = '0.0.2-nightly.20261213.1'
+            Invoke-TrialPnpm 'building nightly helpers' @('-w', 'build:helpers', '--release', '--app-version', $nightlyVersion)
+            Invoke-TrialPnpm 'packaging nightly' @(
+              'exec', 'electron-builder', '--config', 'trial/electron-builder.trial.yml',
+              '--win', 'nsis', '--x64', '--publish', 'never', "-c.extraMetadata.version=$nightlyVersion",
+              "-c.directories.output=$nightlyOut", '-c.nsis.differentialPackage=false'
+            )
+
+            Invoke-TrialPnpm 'building candidate helpers' @('-w', 'build:helpers', '--release', '--app-version', '0.0.2')
+            $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $thumbprint
+            Invoke-TrialPnpm 'packaging signed candidate' @(
+              'exec', 'electron-builder', '--config', 'trial/electron-builder.trial-signed.yml',
+              '--win', 'nsis', '--x64', '--publish', 'never', '-c.extraMetadata.version=0.0.2',
+              "-c.directories.output=$candidateOut", '-c.nsis.differentialPackage=false',
+              "-c.win.signtoolOptions.publisherName=$subject"
+            )
+            $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $null
+
+            & trial/signed-acceptance.ps1 -BoundedTrial `
+              -Candidate (Join-Path $candidateOut 'Lazurio-App-Setup-0.0.2.exe') `
+              -CandidateFeed $candidateOut `
+              -CandidateVersion '0.0.2' `
+              -Stable (Resolve-Path 'trial/out/0.0.1/Lazurio-App-Setup-0.0.1.exe').Path `
+              -Nightlies @((Join-Path $nightlyOut "Lazurio-App-Setup-$nightlyVersion.exe")) `
+              -Unsigned (Join-Path $nightlyOut "Lazurio-App-Setup-$nightlyVersion.exe") `
+              -ForeignSigned (Join-Path $PSHOME 'pwsh.exe')
+          } finally {
+            $env:LAZURIO_TRIAL_SAMPLE = $null
+            $env:LAZURIO_TRIAL_CERT_THUMBPRINT = $null
+            Write-TrialPhase 'cleaning up certificate and files'
+            $failures = [System.Collections.Generic.List[string]]::new()
+            try {
+              if ($rootPath -and (Test-Path -LiteralPath $rootPath -ErrorAction Stop)) {
+                Write-TrialPhase 'removing temporary root'
+                Remove-Item -LiteralPath $rootPath -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $rootPath -ErrorAction Stop) { throw 'Root entry remains.' }
+              }
+            } catch { $failures.Add('Root copy') }
+            try {
+              if ($cert) { $cert.Dispose() }
+              # Creation may have persisted the certificate before returning its thumbprint.
+              if ($creating -and -not $thumbprint) {
+                $owned = @(Get-ChildItem -LiteralPath $myStore -ErrorAction Stop |
+                  Where-Object { $_.FriendlyName -ceq $keyName -and $_.Subject -ceq $subject })
+                if ($owned.Count -gt 1) { throw 'Ambiguous trial certificate.' }
+                if ($owned.Count -eq 1) { $thumbprint = $owned[0].Thumbprint }
+              }
+              if ($thumbprint) {
+                $myPath = "$myStore\$thumbprint"
+                if (Test-Path -LiteralPath $myPath -ErrorAction Stop) {
+                  Remove-Item -LiteralPath $myPath -DeleteKey -Force -ErrorAction Stop
+                }
+                if (Test-Path -LiteralPath $myPath -ErrorAction Stop) { throw 'My entry remains.' }
+              }
+            } catch { $failures.Add('My certificate') }
+            try {
+              # A failed creation can leave a named key without a certificate.
+              if ($creating -and [System.Security.Cryptography.CngKey]::Exists($keyName, $provider)) {
+                $orphan = [System.Security.Cryptography.CngKey]::Open($keyName, $provider)
+                try { $orphan.Delete() } finally { $orphan.Dispose() }
+              }
+              if ([System.Security.Cryptography.CngKey]::Exists($keyName, $provider)) { throw 'Trial key remains.' }
+            } catch { $failures.Add('private key') }
+            try {
+              Write-TrialPhase 'removing temporary files'
+              Remove-Item -LiteralPath $trialRoot -Recurse -Force -ErrorAction Stop
+              if (Test-Path -LiteralPath $trialRoot -ErrorAction Stop) { throw 'Trial files remain.' }
+            } catch { $failures.Add('trial files') }
+            if ($failures.Count -gt 0) { throw "Trial cleanup failed for $($failures -join ', ')." }
+            Write-TrialPhase 'cleanup verified'
+          }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -50,6 +302,13 @@ jobs:
       - run: rustup toolchain install
         working-directory: helpers/device
       - run: pnpm install --frozen-lockfile
+      - name: Verify trial signing hook
+        timeout-minutes: 3
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          TRIAL_MODE: hook
+        run: *signed-trial
       - run: pnpm --filter @lazurio/app-desktop ensure:electron
       - run: pnpm --filter @lazurio/app-desktop build
       # Each trial build carries its own version in its helpers too (#22), checked through their Hello.
@@ -94,6 +353,27 @@ jobs:
             -InstallerN (Get-Item out/0.0.1/Lazurio-App-Setup-0.0.1.exe).FullName `
             -Feed (Resolve-Path out/0.0.2).Path `
             -ExpectedVersion 0.0.2
+      # Proves on Windows pwsh that the pinned TrustedSigning loader imports only the explicit
+      # manifest version even when a newer decoy module sits first on PSModulePath, rejects a
+      # mismatched version manifest, and rejects a corrupted archive before extraction.
+      - name: Verify pinned TrustedSigning loader isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/verify-trusted-signing-loader.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Synthetic dry run of apps/desktop/trial/signed-acceptance.ps1 on this disposable runner,
+      # using an ephemeral runner-only self-signed certificate with a dedicated test subject.
+      # Nothing here uses secrets, OIDC, Azure or protected Environments, and nothing is uploaded,
+      # cached or attested; the temporary certificate and signed trial builds are removed in finally.
+      - name: Dry run of signed acceptance (ephemeral test certificate)
+        timeout-minutes: 40
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          TRIAL_MODE: acceptance
+          GH_TOKEN: ${{ github.token }}
+        run: *signed-trial
 
   linux:
     # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
