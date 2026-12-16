@@ -118,7 +118,8 @@ jobs:
             os: windows-2025
             targets: --win nsis --x64
           - name: mac-arm64
-            os: macos-15
+            # GitHub's larger arm64 runner, paid per minute (Matěj, 2026-12-09).
+            os: macos-15-xlarge
             targets: --mac dmg zip --arm64
           - name: mac-x64
             os: macos-15-intel

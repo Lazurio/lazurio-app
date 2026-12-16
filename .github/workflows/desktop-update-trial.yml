@@ -151,7 +151,8 @@ jobs:
   macos:
     # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: macos-15
+    # GitHub's larger arm64 runner, paid per minute (Matěj, 2026-12-09).
+    runs-on: macos-15-xlarge
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:

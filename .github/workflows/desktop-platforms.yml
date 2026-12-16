@@ -29,11 +29,18 @@ jobs:
   desktop:
     # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # The check keeps its name; the Mac runs on GitHub's larger arm64 runner, paid per minute, as
+    # the standard macos-15 runners lacked capacity (Matěj, 2026-12-09).
+    name: desktop (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
+        include:
+          - os: macos-15
+            runner: macos-15-xlarge
+          - os: windows-2025
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
     env:
       # Unsigned until the signing identities exist; electron-builder must not pick a random one.
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
