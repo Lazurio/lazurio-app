@@ -756,9 +756,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $earlier | Out-Null
           function Get-Installer([string]$Tag) {
             $dir = Join-Path $earlier $Tag
-            gh release download $Tag --pattern 'Lazurio-App-Setup-*.exe' --dir $dir
+            if ($Tag -cnotmatch '^v\d+\.\d+\.\d+(-nightly\.\d{8}\.\d+)?\z') { throw 'Unexpected source tag.' }
+            $installer = "Lazurio-App-Setup-$($Tag.Substring(1)).exe"
+            gh release download $Tag --pattern $installer --dir $dir
             if ($LASTEXITCODE -ne 0) { throw "No Windows installer in $Tag." }
-            $file = Get-ChildItem -LiteralPath $dir -Filter 'Lazurio-App-Setup-*.exe' | Select-Object -First 1
+            $file = Get-Item -LiteralPath (Join-Path $dir $installer) -ErrorAction Stop
             gh attestation verify $file.FullName --repo $env:GH_REPO `
               --signer-workflow "$env:GH_REPO/.github/workflows/release.yml" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "The installer of $Tag has no provenance from this repository." }

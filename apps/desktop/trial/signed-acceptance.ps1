@@ -29,6 +29,7 @@ $checker = Join-Path $repoRoot 'scripts\check-windows-acceptance.ts'
 $runTemp = Join-Path ([System.IO.Path]::GetTempPath()) "lazurio-signed-acceptance-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $runTemp | Out-Null
 $data = Join-Path $env:APPDATA 'Lazurio App'
+$cache = Join-Path $env:LOCALAPPDATA 'lazurio-app-updater'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $script:started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 $script:expectedExeSha256 = ''
@@ -71,8 +72,12 @@ function Invoke-Checker([hashtable]$EnvVars, [switch]$AllowFailure) {
   }
 }
 
-function Read-AsarVersion([string]$Exe) {
-  (Invoke-Checker @{ ACCEPTANCE_MODE = 'asar-version'; ACCEPTANCE_EXE = $Exe }).Output
+function Read-AsarVersion([string]$Exe, [string]$Installer) {
+  (Invoke-Checker @{
+    ACCEPTANCE_MODE = 'asar-version'
+    ACCEPTANCE_EXE = $Exe
+    ACCEPTANCE_INSTALLER_NAME = [System.IO.Path]::GetFileName($Installer)
+  }).Output
 }
 
 function Read-InstalledPublisherHash([string]$Exe) {
@@ -165,6 +170,24 @@ function Get-Entry {
     Where-Object { $_.DisplayName -like 'Lazurio App*' } | Select-Object -First 1
 }
 
+function Clear-TrialPath([string]$Path) {
+  if (Test-Path -LiteralPath $Path -ErrorAction Stop) {
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+  }
+  if (Test-Path -LiteralPath $Path -ErrorAction Stop) { throw 'Trial cleanup left data behind.' }
+}
+
+function Assert-EmptyUpdaterCache([string]$CaseName) {
+  # A refusal can leave an empty pending directory. Never erase evidence before its restart.
+  if (Test-Path -LiteralPath $cache -ErrorAction Stop) {
+    if (-not (Test-Path -LiteralPath $cache -PathType Container -ErrorAction Stop) -or
+        (Get-ChildItem -LiteralPath $cache -Recurse -Force -File -ErrorAction Stop)) {
+      throw 'Updater cache still contains data.'
+    }
+  }
+  Write-Host "$CaseName updater cache is empty."
+}
+
 function Install-App([string]$Installer) {
   $install = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru `
     -RedirectStandardOutput (Join-Path $runTemp 'install.log') -RedirectStandardError (Join-Path $runTemp 'install.err')
@@ -173,6 +196,8 @@ function Install-App([string]$Installer) {
   if ($null -eq $entry) { throw 'Installation left no uninstall entry.' }
   $exe = ($entry.DisplayIcon -replace ',\d+$', '').Trim('"')
   if (-not (Test-Path -LiteralPath $exe)) { throw 'Installed executable missing.' }
+  # NSIS copies its own installer into the cache. Clear it after installation, once per case.
+  Clear-TrialPath $cache
   $exe
 }
 
@@ -201,8 +226,8 @@ function Uninstall-App {
     Wait-Until { $null -eq (Get-Entry) } 'the uninstall entry is gone'
   }
   # A test starts from a clean runner each time: no data folder and no updater cache are left.
-  Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'lazurio-app-updater') -Recurse -Force -ErrorAction SilentlyContinue
+  Clear-TrialPath $data
+  Clear-TrialPath $cache
 }
 
 # The test copy reads its updates from the loopback instead of GitHub. publisherName, if the copy
@@ -266,6 +291,7 @@ function Capture-CandidateReference {
   $script:expectedAsarSha256 = (Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant()
   $script:expectedPublisherHash = Read-InstalledPublisherHash $exe
   Assert-CandidateIdentity $exe
+  Assert-EmptyUpdaterCache 'candidate-clean'
   $app = Start-App $exe 'candidate-clean'
   try {
     Wait-Until { Test-KeystoreCheck $CandidateVersion 'created' } `
@@ -282,12 +308,12 @@ function Capture-CandidateReference {
 function Test-UpdateToCandidate([string]$From, [string]$Name, [bool]$ChooseStable) {
   Uninstall-App
   $exe = Install-App $From
-  $before = Read-AsarVersion $exe
+  $before = Read-AsarVersion $exe $From
   $beforeExeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($before -ceq $CandidateVersion -or $beforeExeSha256 -ceq $script:expectedExeSha256) {
     throw "$Name already matches the candidate before updating."
   }
-  Write-Host "$Name installed."
+  Write-Host "$Name installed with the exact source version."
   New-Item -ItemType Directory -Force -Path $data | Out-Null
   $marker = Join-Path $data 'signed-acceptance-marker.txt'
   $expectedMarker = "kept-$Name-$before"
@@ -299,6 +325,7 @@ function Test-UpdateToCandidate([string]$From, [string]$Name, [bool]$ChooseStabl
   Set-LoopbackFeed $exe
   $null = Start-Feed $CandidateFeed $Name
   try {
+    Assert-EmptyUpdaterCache $Name
     $app = Start-App $exe "$Name-n"
     Wait-Until { Test-KeystoreCheck $before 'created' } "$Name sealed its DPAPI check key"
     Wait-Until { Find-In "$Name-n" 'update ready' } "$Name has the candidate ready"
@@ -350,6 +377,7 @@ function Test-Refusal([string]$Offered, [string]$Name) {
     "path: $file", "sha512: $sha512", "releaseDate: '2026-12-13T00:00:00.000Z'")
   $null = Start-Feed $root $Name
   try {
+    Assert-EmptyUpdaterCache $Name
     $app = Start-App $exe "$Name-n"
     Wait-Until { Test-KeystoreCheck $CandidateVersion 'created' } `
       "candidate sealed its DPAPI check key before $Name refusal"
@@ -364,6 +392,7 @@ function Test-Refusal([string]$Offered, [string]$Name) {
     # Restart after refusal: prove by events (re-created keystore-check.json + second refusal check)
     # that the candidate starts as itself, runs no installer, refuses again, and keeps its data.
     Remove-Item -LiteralPath (Join-Path $data 'keystore-check.json') -Force -ErrorAction SilentlyContinue
+    Assert-EmptyUpdaterCache "$Name-start"
     $restart = Start-App $exe "$Name-start"
     Wait-Until {
       (Test-KeystoreCheck $CandidateVersion 'opened') -and (Test-RefusalLogs $Name "$Name-start" $exe $restart.Id)

@@ -18,6 +18,7 @@ import {
   markerContentProblems,
   readAsarPackageVersion,
   readSinglePublisher,
+  readSourceVersion,
   refusalLogProblems,
   updateSettingsChannelProblems,
 } from "./lib/windows-acceptance.ts";
@@ -55,7 +56,8 @@ const program = Effect.gen(function* () {
   if (mode === "asar-version") {
     const exePath = yield* Config.String("ACCEPTANCE_EXE");
     const asarPath = path.join(path.dirname(exePath), "resources", "app.asar");
-    const version = yield* readAsarPackageVersion(yield* fs.readFile(asarPath));
+    const installerName = yield* Config.String("ACCEPTANCE_INSTALLER_NAME");
+    const version = yield* readSourceVersion(yield* fs.readFile(asarPath), installerName);
     yield* Console.log(version);
     return;
   }

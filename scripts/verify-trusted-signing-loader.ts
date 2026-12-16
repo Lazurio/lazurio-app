@@ -89,8 +89,14 @@ const checkImport = Effect.fn("verifyTrustedSigningLoader.checkImport")(function
   });
   const expected = `VERIFIED:${version}:${root}`;
   if (result.exitCode !== 0 || result.stdout.toLowerCase() !== expected.toLowerCase()) {
+    const metadata =
+      result.stdout === ""
+        ? "absent"
+        : result.stdout.startsWith(`VERIFIED:${version}:`)
+          ? "unexpected path or extra output"
+          : "unexpected format or version";
     return yield* new LoaderCheckFailed({
-      reason: `pinned module load failed or returned unexpected metadata (exit code ${result.exitCode})`,
+      reason: `pinned module verification failed (exit code ${result.exitCode}, metadata ${metadata})`,
     });
   }
   yield* Effect.logInfo(
@@ -111,7 +117,9 @@ const program = Effect.scoped(
       return yield* checkImport(pwsh, verified, {});
     }
     const existingModulePath = yield* Config.String("PSModulePath").pipe(Config.withDefault(""));
-    const tmp = yield* fs.makeTempDirectoryScoped();
+    // Windows TEMP may use an 8.3 alias. Give both the fixture and PowerShell the same
+    // canonical directory before comparing the complete module path.
+    const tmp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
 
     // 1. Place a decoy TrustedSigning 0.5.9 first on PSModulePath.
     const decoyModulesRoot = path.join(tmp, "decoy-psmodules");

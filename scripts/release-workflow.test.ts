@@ -175,6 +175,99 @@ describe("release.yml", () => {
     }),
   );
 
+  it.effect("canonicalizes the synthetic loader directory before creating both module paths", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const loader = yield* fs.readFileString(
+        path.join(import.meta.dirname, "verify-trusted-signing-loader.ts"),
+      );
+      const temp = loader.indexOf(
+        "const tmp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())",
+      );
+      assert.isAbove(temp, loader.indexOf("return yield* checkImport(pwsh, verified, {})"));
+      assert.isAbove(loader.indexOf("const decoyModulesRoot = path.join(tmp"), temp);
+      assert.isAbove(loader.indexOf("const pinnedDir = path.join("), temp);
+      assert.include(loader, "result.stdout.toLowerCase() !== expected.toLowerCase()");
+      assert.include(loader, "VERIFIED:${version}:${root}");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("selects the exact installer named by the tag and checks the installed source", () =>
+    Effect.gen(function* () {
+      const verify = (yield* readWorkflow).jobs["verify-windows-stable"];
+      const run =
+        verify?.steps?.find((step) => step.name === "Isolated acceptance of the candidate")?.run ??
+        "";
+      assert.include(run, '$installer = "Lazurio-App-Setup-$($Tag.Substring(1)).exe"');
+      assert.include(run, "gh release download $Tag --pattern $installer --dir $dir");
+      assert.include(run, "Get-Item -LiteralPath (Join-Path $dir $installer)");
+      assert.notInclude(run, "Lazurio-App-Setup-*.exe");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const script = yield* fs.readFileString(
+        path.resolve(import.meta.dirname, "../apps/desktop/trial/signed-acceptance.ps1"),
+      );
+      assert.include(
+        script,
+        "ACCEPTANCE_INSTALLER_NAME = [System.IO.Path]::GetFileName($Installer)",
+      );
+      assert.include(script, "$before = Read-AsarVersion $exe $From");
+      assert.include(script, "Test-UpdateToCandidate $Stable");
+      assert.include(script, "Test-UpdateToCandidate $nightly");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "clears and checks the cache after NSIS installs each case, preserving a pending update on restart",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const script = yield* fs.readFileString(
+          path.resolve(import.meta.dirname, "../apps/desktop/trial/signed-acceptance.ps1"),
+        );
+        const cleanup = script.slice(
+          script.indexOf("function Clear-TrialPath"),
+          script.indexOf("function Install-App"),
+        );
+        assert.include(cleanup, "Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop");
+        assert.match(
+          cleanup,
+          /Remove-Item[^]*Test-Path -LiteralPath \$Path -ErrorAction Stop\) \{ throw/u,
+        );
+        const uninstall = script.slice(
+          script.indexOf("function Uninstall-App"),
+          script.indexOf("function Set-LoopbackFeed"),
+        );
+        assert.include(uninstall, "Clear-TrialPath $data");
+        assert.include(uninstall, "Clear-TrialPath $cache");
+        assert.notInclude(uninstall, "SilentlyContinue");
+        const install = script.slice(
+          script.indexOf("function Install-App"),
+          script.indexOf("function Quit-InstalledApp"),
+        );
+        assert.isAbove(install.indexOf("Clear-TrialPath $cache"), install.indexOf("Start-Process"));
+        assert.include(cleanup, "updater cache is empty");
+        assert.include(
+          cleanup,
+          "Get-ChildItem -LiteralPath $cache -Recurse -Force -File -ErrorAction Stop",
+        );
+        assert.include(script, "Assert-EmptyUpdaterCache 'candidate-clean'");
+        const update = script.slice(
+          script.indexOf("function Test-UpdateToCandidate"),
+          script.indexOf("function Test-Refusal("),
+        );
+        assert.notInclude(update, "Clear-TrialPath $cache");
+        assert.match(update, /Assert-EmptyUpdaterCache \$Name\s+\$app = Start-App/u);
+        const refusal = script.slice(script.indexOf("function Test-Refusal("));
+        assert.match(
+          refusal,
+          /Install-App \$Candidate[^]*Assert-EmptyUpdaterCache \$Name\s+\$app = Start-App[^]*Assert-EmptyUpdaterCache "\$Name-start"\s+\$restart = Start-App/u,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("imports the original pinned module only on a separate unsigned PR runner", () =>
     Effect.gen(function* () {
       const trial = yield* readWorkflowFile("desktop-update-trial.yml");

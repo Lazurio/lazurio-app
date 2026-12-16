@@ -8,6 +8,7 @@ import {
   markerContentProblems,
   readAsarPackageVersion,
   readSinglePublisher,
+  readSourceVersion,
   refusalLogProblems,
   updateSettingsChannelProblems,
 } from "./windows-acceptance.ts";
@@ -74,6 +75,32 @@ describe("windows-acceptance", () => {
       }),
     );
   });
+
+  it.effect("binds every installed source ASAR to its exact versioned installer", () =>
+    Effect.gen(function* () {
+      const check = (installed: string, expected: string) =>
+        readSourceVersion(
+          buildAsar(JSON.stringify({ version: installed })),
+          `Lazurio-App-Setup-${expected}.exe`,
+        );
+      const stable = "0.1.14";
+      const first = "0.1.15-nightly.20261211.207";
+      const latest = "0.1.15-nightly.20261216.211";
+      const trial = "0.0.2-nightly.20261213.1";
+      assert.strictEqual(yield* check(stable, stable), stable);
+      assert.strictEqual(yield* check(first, first), first);
+      assert.strictEqual(yield* check(latest, latest), latest);
+      assert.strictEqual(yield* check("0.0.1", "0.0.1"), "0.0.1");
+      assert.strictEqual(yield* check(trial, trial), trial);
+      yield* Effect.flip(check("0.1.13", stable));
+      yield* Effect.flip(check(first, latest));
+      yield* Effect.flip(check(latest, first));
+      yield* Effect.flip(check("0.1.15", first));
+      yield* Effect.flip(check("0.0.2", trial));
+      yield* Effect.flip(check("0.0.1 ", "0.0.1"));
+      yield* Effect.flip(check("0.0.1-nightly.20261213.1", "0.0.1"));
+    }),
+  );
 
   describe("candidateIdentityProblems", () => {
     it("accepts exact candidate version and matching EXE and ASAR SHA-256 digests", () => {

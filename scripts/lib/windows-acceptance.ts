@@ -99,6 +99,18 @@ export const readAsarPackageVersion = Effect.fn("windowsAcceptance.readAsarPacka
   },
 );
 
+// Compare before printing the version: trimming console output could hide an ASAR mismatch.
+export const readSourceVersion = Effect.fn("windowsAcceptance.readSourceVersion")(function* (
+  bytes: Uint8Array,
+  installerName: string,
+) {
+  const version = yield* readAsarPackageVersion(bytes);
+  if (installerName !== `Lazurio-App-Setup-${version}.exe`) {
+    return yield* new InvalidAsar({ reason: "source version does not match the installer name" });
+  }
+  return version;
+});
+
 export interface CandidateIdentityCheck {
   readonly expectedVersion: string;
   readonly expectedExeSha256: string;
