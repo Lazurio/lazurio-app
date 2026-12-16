@@ -87,10 +87,26 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
-        with:
-          manifest-path: helpers/device/Cargo.toml
-          command: check
+      # Same musl release and arguments as EmbarkStudios/cargo-deny-action v2.1.1.
+      - name: Check Rust dependencies with cargo-deny 0.20.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(rustup show active-toolchain)
+          export RUSTUP_TOOLCHAIN="${toolchain%% *}"
+          cd "$GITHUB_WORKSPACE"
+          test -s helpers/device/deny.toml
+          tmp=$(mktemp -d "$RUNNER_TEMP/cargo-deny.XXXXXXXX")
+          pkg=cargo-deny-0.20.2-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$pkg.tar.gz" \
+            --output "$tmp/deny.tar.gz"
+          echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $tmp/deny.tar.gz" | sha256sum --check --strict
+          tar -xOzf "$tmp/deny.tar.gz" "$pkg/cargo-deny" > "$tmp/cargo-deny"
+          echo "b329e25933d01c36dd7c47d84ea5716694f9b7caf53a5003d45674703a8ed54a  $tmp/cargo-deny" | sha256sum --check --strict
+          chmod 700 "$tmp/cargo-deny"
+          export CARGO_TERM_COLOR=always CARGO_HOME="$tmp/cargo"
+          "$tmp/cargo-deny" --log-level warn --manifest-path helpers/device/Cargo.toml --all-features check
 
   desktop-linux:
     runs-on: ubuntu-24.04
