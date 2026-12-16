@@ -287,6 +287,39 @@ describe("StartInstall.whenReady", () => {
     ),
   );
 
+  it.effect(
+    "leaves the installer its note before the install, and none when it did not start",
+    () =>
+      Effect.gen(function* () {
+        const content = new Uint8Array([76, 0, 13, 0, 10, 0]);
+        for (const installFails of [false, true]) {
+          yield* inTemp((paths) =>
+            Effect.gen(function* () {
+              const fileSystem = yield* FileSystem.FileSystem;
+              const notePath = `${paths.installingPath}.note`;
+              const updater = fakeUpdater({
+                check: [available],
+                download: [downloaded],
+                installFails,
+              });
+              const step = yield* whenReady({
+                ...paths,
+                version: "0.1.14",
+                running: "0.1.13",
+                hidden: false,
+                installerNote: { path: notePath, content },
+              }).pipe(Effect.provideService(ElectronUpdater, updater.service));
+              assert.strictEqual(step.kind, installFails ? "start" : "install");
+              assert.strictEqual(yield* fileSystem.exists(notePath), !installFails);
+              if (!installFails) {
+                assert.deepStrictEqual(yield* fileSystem.readFile(notePath), content);
+              }
+            }),
+          );
+        }
+      }),
+  );
+
   it.effect("opens as usual offline, and when the installer does not start", () =>
     Effect.gen(function* () {
       yield* inTemp((paths) =>

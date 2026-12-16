@@ -58,6 +58,7 @@ import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as QuietInstall from "./QuietInstall.ts";
 import * as StartInstall from "./StartInstall.ts";
+import * as UpdatingWindow from "./UpdatingWindow.ts";
 import * as LocalScheme from "./LocalScheme.ts";
 import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
@@ -825,6 +826,17 @@ const program = Effect.gen(function* () {
   yield* Effect.promise(() => Electron.app.whenReady());
   // electron-updater reads its feed through Electron's network, so the install waits for the ready
   // app. Without a checked update, or when its installer did not start, the app opens as usual.
+  // A start the person sees shows the window "updating" before it asks, and leaves the installer
+  // the same two sentences for its own window (UpdatingWindow.ts); a hidden start shows neither.
+  const updatingWords = messages[localeOf(Electron.app.getLocale())].updates;
+  const updating =
+    startStep.kind === "ask" && !Lifecycle.startsHidden(process.argv)
+      ? UpdatingWindow.open({
+          title: updatingWords.updatingTitle,
+          text: updatingWords.updatingText,
+        })
+      : undefined;
+  if (updating !== undefined) yield* Effect.logInfo("updates: the window updating shows");
   const installStep =
     startStep.kind === "ask"
       ? yield* StartInstall.whenReady({
@@ -834,6 +846,20 @@ const program = Effect.gen(function* () {
           settingsPath: updateSettingsPath,
           running: Electron.app.getVersion(),
           hidden: Lifecycle.startsHidden(process.argv),
+          ...(updating === undefined
+            ? {}
+            : {
+                installerNote: {
+                  path: path.join(
+                    Electron.app.getPath("userData"),
+                    UpdatingWindow.INSTALLER_NOTE_FILE,
+                  ),
+                  content: UpdatingWindow.installerNote(
+                    updatingWords.updatingTitle,
+                    updatingWords.updatingText,
+                  ),
+                },
+              }),
         }).pipe(Effect.provide(ElectronUpdater.layer))
       : undefined;
   if (startStep.kind === "ask" && installStep !== undefined) {
@@ -841,9 +867,12 @@ const program = Effect.gen(function* () {
       yield* Effect.logInfo("updates: the ready update installs before the app opens", {
         version: startStep.version,
       });
+      // The window stays until the installer's own shows (UpdatingWindow.HANDOVER_MS).
+      if (updating !== undefined) yield* Effect.sleep(UpdatingWindow.HANDOVER_MS);
       Electron.app.exit(0);
       return;
     }
+    if (updating !== undefined && !updating.isDestroyed()) updating.destroy();
     yield* Effect.logInfo("updates: the app opens without installing at the start", {
       version: startStep.version,
       reason: installStep.reason,
