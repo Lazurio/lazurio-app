@@ -4,9 +4,10 @@ import {
   asksForMicrophone,
   CLIPBOARD_AFTER_INPUT_MS,
   mayWriteClipboard,
+  microphoneOrigin,
 } from "./PagePermissions.ts";
 
-describe("the one permission a page gets", () => {
+describe("writing to the clipboard", () => {
   it("lets a page write only within five seconds of a person's click or key in it", () => {
     const write = (sinceInput: number | undefined) =>
       mayWriteClipboard("clipboard-sanitized-write", {
@@ -97,5 +98,45 @@ describe("asksForMicrophone", () => {
     assert.isFalse(asksForMicrophone("media", {}));
     assert.isFalse(asksForMicrophone("media", { mediaTypes: "audio" }));
     assert.isFalse(asksForMicrophone("notifications", { mediaTypes: ["audio"] }));
+  });
+});
+
+describe("microphone input", () => {
+  it("binds an audio-only request to the current HTTPS application and main frame", () => {
+    const address = "https://t3code.env.example.lazurio.io/thread";
+    const request = {
+      requestingUrl: address,
+      securityOrigin: new URL(address).origin,
+      isMainFrame: true,
+      mediaTypes: ["audio"],
+    };
+    assert.strictEqual(microphoneOrigin(address, request), request.securityOrigin);
+    for (const changed of [
+      { isMainFrame: false },
+      { mediaTypes: ["audio", "video"] },
+      { mediaTypes: [] },
+      { mediaTypes: ["video"] },
+      { securityOrigin: "https://other.example" },
+      { requestingUrl: "https://notes.env.example.lazurio.io/" },
+    ]) {
+      assert.isUndefined(microphoneOrigin(address, { ...request, ...changed }));
+    }
+    for (const url of [
+      "https://auth.lazurio.ai/",
+      "https://dashboard.lazurio.ai/",
+      "https://env.example.lazurio.io/",
+      "https://t3code.env.example.lazurio.io/oauth2/callback",
+      "https://t3code.env.example.lazurio.io:8080/",
+      "https://t3code.env.example.lazurio.io.example.org/",
+      "http://t3code.env.example.lazurio.io/",
+    ]) {
+      assert.isUndefined(
+        microphoneOrigin(url, {
+          ...request,
+          requestingUrl: url,
+          securityOrigin: new URL(url).origin,
+        }),
+      );
+    }
   });
 });
