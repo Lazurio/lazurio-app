@@ -5,6 +5,8 @@ import * as NodePath from "node:path";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Compare the bytes saved by Chromium.
 import * as NodeFS from "node:fs";
 import { afterAll, assert, beforeAll, it } from "@effect/vitest";
+import * as HostProcess from "@lazurio/app-shared/HostProcess";
+import * as Effect from "effect/Effect";
 import { _electron, type ElectronApplication } from "playwright-core";
 import { selfSigned } from "./certificate.ts";
 import { localPage } from "./local-page.ts";
@@ -181,7 +183,7 @@ it("gates saving and copying separately on the current Environment, denying unkn
   }
 });
 
-it("offers the selected image on the keyboard and saves its bytes without granting the page a read", async () => {
+const verifyKeyboard = async (system: NodeJS.Platform) => {
   policy = "allow";
   const page = await localPage(app, host);
   await page.reload();
@@ -226,6 +228,7 @@ it("offers the selected image on the keyboard and saves its bytes without granti
                 );
                 return resolve(copy ? "unexpected copy" : "no image actions");
               }
+              if (!save.enabled) return resolve("save disabled");
               view.session.once("will-download", download);
               Reflect.apply(save.click, save, []);
             });
@@ -236,14 +239,18 @@ it("offers the selected image on the keyboard and saves its bytes without granti
     );
   };
   const outcome = () => app.evaluate(() => Reflect.get(globalThis, "imageMenu") as Promise<string>);
+  // Chromium disables Shift+F10 on macOS. AppKit maps the keyboard shortcut
+  // outside text inputs to the Context Menu key. Playwright sends keys directly
+  // to Chromium, so send that key on macOS and exercise both paths on Linux.
   await prepare(true);
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+F10");
+  assert.isTrue(await page.evaluate(() => document.activeElement === document.images[0]));
+  await page.keyboard.press(system === "darwin" ? "ContextMenu" : "Shift+F10");
   assert.strictEqual(await outcome(), "cancelled");
   assert.deepStrictEqual(NodeFS.readdirSync(downloads), []);
   assert.isTrue(await page.evaluate(() => document.activeElement === document.images[0]));
   await prepare();
-  await page.keyboard.press("Shift+F10");
+  await page.keyboard.press(system === "win32" ? "Shift+F10" : "ContextMenu");
   assert.strictEqual(await outcome(), "completed");
   const names = NodeFS.readdirSync(downloads);
   assert.lengthOf(names, 1);
@@ -266,4 +273,10 @@ it("offers the selected image on the keyboard and saves its bytes without granti
   await prepare();
   await page.frameLocator("iframe").locator("img").click({ button: "right" });
   assert.strictEqual(await outcome(), "no image actions");
-});
+};
+
+it.effect(
+  "offers the selected image on the keyboard and saves its bytes without granting the page a read",
+  () =>
+    Effect.flatMap(HostProcess.Platform, (system) => Effect.promise(() => verifyKeyboard(system))),
+);
