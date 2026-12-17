@@ -321,7 +321,10 @@ jobs:
           trial="$RUNNER_TEMP/seal trial"
           mkdir "$trial"
           trap 'rm -rf "$trial"' EXIT
-          pnpm --dir scripts exec js-yaml ../.github/workflows/release.yml > "$trial/workflow.json"
+          (
+            cd scripts
+            node -p "JSON.stringify(require('js-yaml').load(require('node:fs').readFileSync(0, 'utf8')))"
+          ) < .github/workflows/release.yml > "$trial/workflow.json"
           step() {
             jq -er --arg job "$1" --arg name "$2" '
               [.jobs[$job].steps[] | select(.name == $name) | .run]
