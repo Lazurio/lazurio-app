@@ -216,9 +216,14 @@ export interface TabsText {
   };
   // The strip without a page (no tab): its place says so, and the label stays.
   readonly noPage: string;
-  // A tab whose page asked for the microphone, which the app refused: its icon, and the bubble's
-  // title and sentence after a click on it.
   readonly microphone: {
+    readonly ask: string;
+    readonly deny: string;
+    readonly allow: string;
+    readonly remember: string;
+    readonly allowed: string;
+    readonly system: string;
+    readonly forget: string;
     readonly icon: string;
     readonly title: string;
     readonly text: string;
@@ -984,7 +989,16 @@ const cs: Text = {
     },
     noPage: "Žádná otevřená stránka",
     microphone: {
-      icon: "Mikrofon nepovolen",
+      icon: "Oprávnění mikrofonu",
+      ask: "Povolit této aplikaci přístup k mikrofonu?",
+      deny: "Nepovolit",
+      allow: "Povolit",
+      remember: "Zapamatovat do odhlášení",
+      allowed:
+        "Přístup k mikrofonu je povolený. Odebráním přístupu se znovu načtou stránky, které mikrofon použily.",
+      system:
+        "Systém přístup k mikrofonu nepovolil. V nastavení soukromí zkontrolujte přístup aplikací k mikrofonu.",
+      forget: "Zrušit volbu",
       title: "Mikrofon",
       text: "Lazurio App této stránce nepovolila mikrofon.",
     },
@@ -1549,7 +1563,16 @@ const en: Text = {
     },
     noPage: "No page open",
     microphone: {
-      icon: "Microphone denied",
+      icon: "Microphone permission",
+      ask: "Allow this application to use the microphone?",
+      deny: "Don’t allow",
+      allow: "Allow",
+      remember: "Remember until sign-out",
+      allowed:
+        "Microphone access is allowed. Removing access reloads pages that used the microphone.",
+      system:
+        "The system blocked the microphone. Check microphone access for apps in your privacy settings.",
+      forget: "Reset permission",
       title: "Microphone",
       text: "Lazurio App denied microphone access to this page.",
     },

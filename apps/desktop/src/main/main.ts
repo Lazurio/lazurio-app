@@ -40,6 +40,7 @@ import { networkHelpOf } from "../ui/networkSentences.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
+import { openChoices } from "./Microphone.ts";
 import * as AuthClient from "./AuthClient.ts";
 import * as BrowserOpen from "./BrowserOpen.ts";
 import { DeviceActivity } from "./DeviceActivity.ts";
@@ -1408,6 +1409,7 @@ const program = Effect.gen(function* () {
             needsSignIn = false;
             networksProblem = null;
           }
+          if (Option.isSome(windowControls)) windowControls.value.accountChanged();
           broadcastStatus();
         }),
       ).pipe(
@@ -1456,7 +1458,10 @@ const program = Effect.gen(function* () {
       overviewEntered: Stream.fromQueue(overviewEntered),
       onRead: (outcome) =>
         Effect.sync(() => {
-          if (outcome.kind !== "not-read") needsSignIn = outcome.kind === "needs-sign-in";
+          if (outcome.kind !== "not-read") {
+            needsSignIn = outcome.kind === "needs-sign-in";
+            if (Option.isSome(windowControls)) windowControls.value.accountChanged();
+          }
           networksProblem = outcome.kind === "not-read" ? outcome.problem : null;
           if (outcome.kind === "read") {
             networksByControlServer = outcome.byControlServer;
@@ -1830,6 +1835,17 @@ const program = Effect.gen(function* () {
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({
+      microphone: yield* openChoices(
+        fileSystem,
+        path.join(Electron.app.getPath("userData"), "microphone.sealed"),
+        keystore,
+        () =>
+          hooks.fixtures && Option.isNone(hooks.authIssuer)
+            ? "test-profile"
+            : account === "signedIn" && !needsSignIn
+              ? Option.getOrUndefined(Effect.runSyncWith(services)(auth.sessionId))
+              : undefined,
+      ),
       preloadPath: path.join(appPath, "dist-electron", "preload.cjs"),
       status,
       remoteUrl: yield* remoteUrlOf(hooks.remoteUrl),

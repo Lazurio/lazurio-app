@@ -34,8 +34,14 @@ check() {
 
 check "$app" com.apple.security.cs.allow-jit true
 check "$app" com.apple.security.automation.apple-events true
+check "$app" com.apple.security.device.audio-input true
+if [[ -z "$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist")" ]]; then
+  echo "Missing microphone usage description in the signed app" >&2
+  failed=1
+fi
 for helper in "$app"/Contents/Resources/helpers/*; do
   check "$helper" com.apple.security.automation.apple-events true
+  check "$helper" com.apple.security.device.audio-input false
   echo "signed: $(basename "$helper")"
 done
 exit "$failed"

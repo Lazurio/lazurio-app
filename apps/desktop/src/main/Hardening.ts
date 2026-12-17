@@ -17,9 +17,14 @@ import {
   windowOpenOf,
 } from "./Navigation.ts";
 import { popUp } from "./ContextMenu.ts";
-import { asksForMicrophone, mayWriteClipboard } from "./PagePermissions.ts";
+import {
+  asksForMicrophone,
+  mayWriteClipboard,
+  microphoneOrigin,
+  microphoneSite,
+} from "./PagePermissions.ts";
 
-// Pages hold no power (decision 0248): every permission is refused but the clipboard's one write
+// Pages hold no power (decision 0248): the remote tab mediates microphone requests and clipboard writes
 // (PagePermissions.ts), a page opens no window of its own, only a tab, every frame stays on what its
 // view is for (with GitHub's sign-in of ADR 0002), and an address outside Lazurio goes to the
 // system's browser.
@@ -141,30 +146,63 @@ const sinceInput = (contents: Electron.WebContents): number | undefined => {
   return last === undefined ? undefined : performance.now() - last;
 };
 
-// A remote session also tells whose page asked for the microphone (PagePermissions.ts): the request
-// is refused all the same.
+// Only the remote session can ask the tab's owner. Local and isolated sessions never can.
 export const hardenSession = (
   session: Electron.Session,
-  microphoneRefused?: (contents: Electron.WebContents) => void,
+  microphone?: {
+    readonly request: (
+      contents: Electron.WebContents,
+      origin: string | undefined,
+      done: (ok: boolean) => void,
+    ) => void;
+    readonly allowed: (contents: Electron.WebContents, origin: string) => boolean;
+  },
 ): Effect.Effect<void> =>
   Effect.sync(() => {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const address = "requestingUrl" in details ? details.requestingUrl : undefined;
       const isMainFrame = "isMainFrame" in details && details.isMainFrame;
+      if (microphone !== undefined && asksForMicrophone(permission, details)) {
+        const elapsed = sinceInput(contents);
+        const origin =
+          elapsed !== undefined &&
+          elapsed >= 0 &&
+          elapsed <= 5000 &&
+          !isSigningIn(contents) &&
+          views.get(contents)?.shown.kind === "Lazurio"
+            ? microphoneOrigin(contents.getURL(), details)
+            : undefined;
+        if (origin !== undefined) lastInput.delete(contents);
+        return microphone.request(contents, origin, callback);
+      }
       callback(
         mayWriteClipboard(permission, { address, isMainFrame, sinceInput: sinceInput(contents) }),
       );
-      if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
-        microphoneRefused(contents);
-      }
     });
-    session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
-      mayWriteClipboard(permission, {
+    session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+      if (
+        permission === "media" &&
+        microphone !== undefined &&
+        contents !== null &&
+        details.mediaType === "audio" &&
+        details.isMainFrame &&
+        !details.embeddingOrigin &&
+        !isSigningIn(contents)
+      ) {
+        const origin = microphoneSite(contents.getURL());
+        return (
+          origin !== undefined &&
+          microphoneSite(details.requestingUrl ?? requestingOrigin) === origin &&
+          URL.parse(requestingOrigin)?.origin === origin &&
+          microphone.allowed(contents, origin)
+        );
+      }
+      return mayWriteClipboard(permission, {
         address: details.requestingUrl ?? requestingOrigin,
         isMainFrame: details.isMainFrame,
         sinceInput: contents === null ? undefined : sinceInput(contents),
-      }),
-    );
+      });
+    });
     session.setDevicePermissionHandler(() => false);
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
   });

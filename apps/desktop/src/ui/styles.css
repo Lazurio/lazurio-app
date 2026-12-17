@@ -1192,7 +1192,7 @@ button.tabs__note-text:focus-visible {
   cursor: pointer;
 }
 
-/* A tab whose page was refused the microphone (TabStrip.tsx): its icon opens the bubble. */
+/* A tab with a microphone decision (TabStrip.tsx): its icon opens the bubble. */
 .tabs__mic {
   display: grid;
   flex: none;
@@ -1205,6 +1205,10 @@ button.tabs__note-text:focus-visible {
   background: transparent;
   color: var(--problem);
   cursor: pointer;
+}
+
+.tabs__mic[data-permission="allowed"] {
+  color: var(--ok);
 }
 
 .tabs__mic:focus-visible {
@@ -1468,6 +1472,21 @@ body:has(.tabs) {
   margin: 0;
   color: var(--muted);
   line-height: 1.4;
+}
+
+.tabs__bubble-action {
+  justify-self: start;
+  padding: 6px 10px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
+
+.tabs__bubble-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .tabs__bubble-items {

@@ -10,6 +10,9 @@ import * as Scope from "effect/Scope";
 import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Electron from "electron";
 
+import { localeOf, messages } from "../ui/messages.ts";
+import { decide, type Choices } from "./Microphone.ts";
+import { microphoneSite } from "./PagePermissions.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import {
   STATUS_CHANNEL,
@@ -78,6 +81,7 @@ export const REMOTE_PARTITION = "persist:lazurio-remote";
 const WINDOW_BACKGROUND = "#111318";
 
 export interface MainWindowOptions {
+  readonly microphone: Choices;
   readonly preloadPath: string;
   // Reads the app's current status whenever a local window asks.
   readonly status: () => AppStatus;
@@ -128,6 +132,7 @@ export interface MainWindowOptions {
 
 export interface MainWindowControls {
   // Lays the views out again, after the status column or the strip's label showed or hid.
+  readonly accountChanged: () => void;
   readonly relayout: () => void;
   readonly reloadPage: () => void;
   // Back and Forward in the page's history, and where it can go (the View menu).
@@ -666,6 +671,7 @@ const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Forward", {}),
   Schema.TaggedStruct("Reload", {}),
   Schema.TaggedStruct("ShowDownload", {}),
+  Schema.TaggedStruct("ForgetMicrophone", { id: Schema.Number, documentId: Schema.Number }),
   Schema.TaggedStruct("Bubble", { height: Schema.Number }),
 ]);
 // The most the strip's bubble may take over the page.
@@ -685,9 +691,8 @@ interface Tab {
   // Whether a page of Lazurio opened the tab, and whether it has shown a page since (Downloads.ts).
   readonly fromPage: boolean;
   shown: boolean;
-  // Whether its page asked for the microphone, which the app refused (PagePermissions.ts), until
-  // the tab shows another page.
-  microphone: boolean;
+  microphone: "denied" | "allowed" | "system" | undefined;
+  documentId: number;
 }
 
 export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowOptions) {
@@ -696,7 +701,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   const runSync = Effect.runSyncWith(context);
   const runFork = Effect.runForkWith(context);
   const windowScope = yield* Scope.Scope;
-  const mac = (yield* HostProcess.Platform) === "darwin";
+  const platform = yield* HostProcess.Platform;
+  const mac = platform === "darwin";
   const window = yield* Effect.acquireRelease(
     Effect.sync(
       () =>
@@ -760,6 +766,19 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
+  const choices = options.microphone;
+  let owner = choices.current();
+  const microphoneStatus = (tab: Tab | undefined, contents: Electron.WebContents) => {
+    const origin = microphoneSite(contents.getURL());
+    const saved = origin === undefined ? undefined : choices.get(origin);
+    const status =
+      tab?.microphone ??
+      (saved === undefined ? undefined : saved ? ("allowed" as const) : ("denied" as const));
+    return status === undefined
+      ? {}
+      : { microphone: status, canForget: saved !== undefined || status === "allowed" };
+  };
+  let pending: AbortController | undefined;
   const tabsView = (): TabsView => {
     const shown = pageOf(front());
     return {
@@ -772,7 +791,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             id,
             title: tabTitleOf(contents.getURL()),
             loading: contents.isLoading(),
-            ...(tab?.microphone === true ? { microphone: true as const } : {}),
+            documentId: tab?.documentId ?? 0,
+            ...microphoneStatus(tab, contents),
           },
         ];
       }),
@@ -848,6 +868,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   // The front tab changed, or its page: the window shows it, the menu follows its history, Agent
   // Desktop learns its page (its offer to add the Environment) and the strip redraws.
   const frontChanged = () => {
+    pending?.abort();
     showFront();
     const shown = front();
     const contents = pageOf(shown);
@@ -958,13 +979,19 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       outcome: { outcome: "none" },
       fromPage,
       shown: false,
-      microphone: false,
+      microphone: undefined,
+      documentId: 0,
     };
     tabs.set(id, tab);
     const isFront = () => list?.active === id;
+    contents.on("did-start-navigation", (event) => {
+      if (!event.isMainFrame || event.isSameDocument) return;
+      tab.documentId++;
+      if (isFront()) pending?.abort();
+    });
     contents.on("did-navigate", (_event, _address, responseCode) => {
       if (responseCode > 0) tab.shown = true;
-      tab.microphone = false;
+      tab.microphone = undefined;
       if (isFront()) frontChanged();
       else publish();
     });
@@ -1078,12 +1105,93 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
-    yield* hardenSession(remote.webContents.session, (contents) => {
-      const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
-      if (tab === undefined || tab.microphone) return;
-      tab.microphone = true;
-      runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
-      publish();
+    const labels = messages[localeOf(Electron.app.getLocale())].tabs;
+    const words = labels.microphone;
+    const systemStatus = () =>
+      mac || platform === "win32"
+        ? Electron.systemPreferences.getMediaAccessStatus("microphone")
+        : "granted";
+    yield* hardenSession(remote.webContents.session, {
+      allowed: (contents, origin) =>
+        pageOf(front()) === contents &&
+        front()?.microphone === "allowed" &&
+        systemStatus() === "granted" &&
+        owner !== undefined &&
+        owner === choices.current() &&
+        microphoneSite(contents.getURL()) === origin,
+      request: (contents, origin, done) => {
+        const tab = front();
+        if (tab === undefined || pageOf(tab) !== contents || pending !== undefined)
+          return done(false);
+        if (
+          origin === undefined ||
+          !contents.isFocused() ||
+          !tab.view.getVisible() ||
+          contents.isLoadingMainFrame() ||
+          owner !== choices.current()
+        ) {
+          if (tab.microphone === undefined) tab.microphone = "denied";
+          runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
+          publish();
+          return done(false);
+        }
+        const controller = new AbortController();
+        pending = controller;
+        const documentId = tab.documentId;
+        const valid = () =>
+          !controller.signal.aborted &&
+          owner !== undefined &&
+          owner === choices.current() &&
+          window.isVisible() &&
+          front() === tab &&
+          tab.documentId === documentId &&
+          pageOf(tab) === contents &&
+          tab.view.getVisible() &&
+          !isSigningIn(contents) &&
+          microphoneSite(contents.getURL()) === origin;
+        const ask = async () => {
+          const title = tabTitleOf(origin);
+          const name = title.app === "module" ? title.module : labels.apps[title.app];
+          const answer = await Electron.dialog.showMessageBox(window, {
+            type: "question",
+            title: APP_NAME,
+            message: words.ask,
+            detail: [name, title.place].filter(Boolean).join(" · ") + "\n" + origin,
+            buttons: [words.deny, words.allow],
+            defaultId: 0,
+            cancelId: 0,
+            checkboxLabel: words.remember,
+            checkboxChecked: false,
+            signal: controller.signal,
+          });
+          return { allow: answer.response === 1, remember: answer.checkboxChecked };
+        };
+        const system = async () => {
+          const status = systemStatus();
+          if (mac && status === "not-determined")
+            return Electron.systemPreferences.askForMediaAccess("microphone");
+          return status === "granted";
+        };
+        runFork(
+          decide({ choices, origin, valid, ask, system }).pipe(
+            Effect.matchCause({ onFailure: () => "denied" as const, onSuccess: (value) => value }),
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                pending = undefined;
+                if (!valid()) return done(false);
+                if (result === "denied" && choices.get(origin) === false) {
+                  done(false);
+                  return revoke(origin);
+                }
+                // Refusing another request must not hide an earlier stream's revocation control.
+                if (tab.microphone !== "allowed") tab.microphone = result;
+                publish();
+                done(result === "allowed");
+              }),
+            ),
+          ),
+        );
+      },
     });
     // The app's own page in a tab's place while its page cannot show. It has the bridge, so it can
     // open the status column.
@@ -1184,6 +1292,14 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           return goForward();
         case "Reload":
           return reloadPage();
+        case "ForgetMicrophone": {
+          const tab = tabs.get(command.id);
+          if (tab?.documentId !== command.documentId) return;
+          const origin = microphoneSite(pageOf(tab)?.getURL() ?? "");
+          if (origin === undefined) return;
+          runFork(choices.set(origin, undefined));
+          return revoke(origin);
+        }
         case "ShowDownload":
           if (downloadShown?.note?.phase !== "saved") return;
           return (options.revealFile ?? Electron.shell.showItemInFolder)(downloadShown.savePath);
@@ -1204,7 +1320,29 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const history = pageOf(front())?.navigationHistory;
     if (history?.canGoForward() === true) history.goForward();
   }
+  function revoke(origin?: string) {
+    pending?.abort();
+    for (const tab of tabs.values()) {
+      const page = pageOf(tab);
+      if (
+        page === undefined ||
+        (origin !== undefined && URL.parse(page.getURL())?.origin !== origin)
+      )
+        continue;
+      const active = tab.microphone === "allowed";
+      tab.microphone = undefined;
+      if (active) page.reload();
+    }
+    publish();
+  }
+  window.on("hide", () => pending?.abort());
   options.controls({
+    accountChanged: () => {
+      const session = choices.current();
+      if (owner === session) return;
+      owner = session;
+      revoke();
+    },
     relayout: layout,
     reloadPage,
     goBack,
