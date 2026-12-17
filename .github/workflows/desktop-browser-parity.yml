@@ -1,0 +1,64 @@
+# What a web page of Lazurio gets in the app's window, feature by feature, on macOS and Windows: a
+# measurement for the plan to make the app behave as a browser (Matěj, 5. 12.), not a check. Runs
+# the probe e2e/browser-parity.e2e.test.ts and keeps its tables as an artifact.
+name: Desktop browser parity
+
+on:
+  pull_request:
+    paths:
+      - apps/desktop/e2e/browser-parity.e2e.test.ts
+      - .github/workflows/desktop-browser-parity.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-browser-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      LAZURIO_APP_E2E_OS_SANDBOX: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - run: rustup toolchain install
+        working-directory: helpers/device
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lazurio/app-desktop ensure:electron
+      - run: pnpm build:helpers
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: pnpm --filter @lazurio/app-desktop build
+      - name: Measure
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          LAZURIO_APP_E2E_PARITY_REPORT: ${{ github.workspace }}/parity/${{ runner.os }}.md
+        run: |
+          mkdir -p "${{ github.workspace }}/parity"
+          pnpm exec vp test run --config ../../vite.config.ts --dir e2e --no-file-parallelism browser-parity
+          cat "$LAZURIO_APP_E2E_PARITY_REPORT" >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: browser-parity-${{ runner.os }}
+          path: parity
+          retention-days: 14
+          if-no-files-found: warn
