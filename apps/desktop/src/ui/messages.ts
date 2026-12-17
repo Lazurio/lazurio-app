@@ -133,6 +133,9 @@ export interface Text {
   readonly browser: { readonly failed: string; readonly copy: string; readonly close: string };
   // The menu of a right-click on a page (ContextMenu.ts).
   readonly contextMenu: {
+    readonly saveImage: string;
+    readonly copyImageUrl: string;
+    readonly imageFailed: string;
     readonly cut: string;
     readonly copy: string;
     readonly paste: string;
@@ -962,6 +965,10 @@ const cs: Text = {
     close: "Zavřít",
   },
   contextMenu: {
+    saveImage: "Uložit obrázek jako…",
+    copyImageUrl: "Kopírovat adresu obrázku",
+    imageFailed:
+      "Obrázek nelze uložit. Zkontrolujte připojení. Podporujeme veřejné obrázky PNG, JPEG, GIF a WebP do 16 MB bez přesměrování.",
     cut: "Vyjmout",
     copy: "Kopírovat",
     paste: "Vložit",
@@ -1527,6 +1534,10 @@ const en: Text = {
     close: "Close",
   },
   contextMenu: {
+    saveImage: "Save image as…",
+    copyImageUrl: "Copy image address",
+    imageFailed:
+      "Could not save this image. Check your connection. Public PNG, JPEG, GIF and WebP images up to 16 MB are supported without redirects.",
     cut: "Cut",
     copy: "Copy",
     paste: "Paste",

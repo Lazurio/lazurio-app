@@ -1,10 +1,11 @@
 import * as Electron from "electron";
 
+import { externalImage, saveImage } from "./SaveImage.ts";
 import type { Text } from "../ui/messages.ts";
 import { destinationOf } from "./Navigation.ts";
 
 // The menu a right-click opens on a page of Lazurio: what a browser offers for editing and links,
-// and nothing that gives a page more power (no Inspect, Save as, Print, Back or Reload). Electron
+// and nothing that gives a page more power (no Inspect, Print, Back or Reload). Electron
 // shows no menu of its own, so without it a right-click did nothing.
 
 export type ContextMenuItem =
@@ -61,12 +62,13 @@ export const contextMenuItems = (place: ContextMenuPlace): ReadonlyArray<Context
 // Opens the menu for a right-click on `contents`, when it has any item.
 export const popUp = (
   contents: Electron.WebContents,
-  place: ContextMenuPlace,
+  place: Electron.ContextMenuParams,
   text: Text["contextMenu"],
   openExternally: (address: string) => void,
+  maySave: () => boolean,
 ): void => {
   const items = contextMenuItems(place);
-  if (items.length === 0) return;
+
   const template = items.map((item): Electron.MenuItemConstructorOptions => {
     switch (item.kind) {
       case "separator":
@@ -88,5 +90,30 @@ export const popUp = (
         return { label: text.openInBrowser, click: () => openExternally(item.address) };
     }
   });
-  Electron.Menu.buildFromTemplate(template).popup();
+  const current = () =>
+    !contents.isDestroyed() &&
+    place.frame === contents.mainFrame &&
+    contents.getURL() === place.pageURL &&
+    maySave();
+  if (
+    place.mediaType === "image" &&
+    place.hasImageContents &&
+    current() &&
+    externalImage(place.pageURL, place.srcURL)
+  ) {
+    const address = place.srcURL;
+    template.unshift(
+      {
+        label: text.saveImage,
+        click: () => saveImage(contents, address, current, text.imageFailed),
+      },
+      {
+        label: text.copyImageUrl,
+        click: () => {
+          if (current()) Electron.clipboard.writeText(address);
+        },
+      },
+    );
+  }
+  if (template.length > 0) Electron.Menu.buildFromTemplate(template).popup();
 };

@@ -276,6 +276,7 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
       place,
       messages[localeOf(Electron.app.getLocale())].contextMenu,
       observer.openExternally,
+      () => contents.isFocused() && !isSigningIn(contents),
     );
   });
 };

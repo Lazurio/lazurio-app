@@ -1,3 +1,4 @@
+import { externalImage, rasterType } from "./SaveImage.ts";
 import { assert, describe, it } from "@effect/vitest";
 
 import { contextMenuItems, type ContextMenuPlace } from "./ContextMenu.ts";
@@ -85,5 +86,40 @@ describe("the menu of a right-click on a page", () => {
         kind,
       );
     }
+  });
+});
+
+describe("saving a displayed external image", () => {
+  const page = "https://t3code.env.example.lazurio.io/thread";
+  const image = "https://images.example.test/photo.png";
+  it("only offers HTTPS images without credentials from the Chat main page", () => {
+    assert.isTrue(externalImage(page, image));
+    for (const address of [
+      "file:///file.png",
+      "data:image/png;base64,AA==",
+      "http://images.example.test/a",
+      "https://user:pass@images.example.test/a",
+      "https://images.example.test:8888/a",
+      page,
+    ]) {
+      assert.isFalse(externalImage(page, address));
+    }
+    for (const owner of [
+      "https://example.test/",
+      "https://auth.lazurio.ai/",
+      "https://t3code.env.example.lazurio.io/oauth2/callback",
+      "https://t3code.env.example.lazurio.io.example.test/",
+      "https://notes.env.example.lazurio.io/",
+    ]) {
+      assert.isFalse(externalImage(owner, image));
+    }
+  });
+  it("requires a matching raster signature and MIME type", () => {
+    const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.isTrue(rasterType(bytes, "image/png"));
+    assert.isFalse(rasterType(bytes, "text/html"));
+    assert.isFalse(rasterType(bytes, "image/jpeg"));
+    assert.isFalse(rasterType(new TextEncoder().encode("<html>sign in</html>"), "image/png"));
+    assert.isFalse(rasterType(new TextEncoder().encode("<svg />"), "image/svg+xml"));
   });
 });
