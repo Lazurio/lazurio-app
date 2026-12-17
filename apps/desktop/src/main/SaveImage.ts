@@ -1,5 +1,7 @@
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Electron from "electron";
+import { targetFromLaunchpadOrigin } from "./NativeChatCatalog.ts";
 import { destinationOf } from "./Navigation.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 
@@ -17,6 +19,51 @@ export const externalImage = (page: string, address: string): boolean => {
     destinationOf(address)._tag === "SystemBrowser"
   );
 };
+
+const denied = { download: false, copyAddress: false };
+const decodeActions = Schema.decodeUnknownSync(
+  Schema.Struct({
+    schema: Schema.Literal("lazurio.chat-image-actions.v1"),
+    chatOrigin: Schema.String,
+    download: Schema.Boolean,
+    copyAddress: Schema.Boolean,
+  }),
+);
+
+// Read the Environment's decision directly through its authenticated entry. The shell's
+// display kind does not distinguish a Sensitive Environment. Never ask the image host or Chat.
+export const imageActions = (session: Electron.Session, page: string) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const owner = URL.parse(page);
+      if (!owner || tabTitleOf(page).app !== "chat") return denied;
+      const target = targetFromLaunchpadOrigin(
+        "https://" + owner.hostname.replace(/^t3code\./u, "launchpad."),
+      );
+      if (target?.chatOrigin !== owner.origin) return denied;
+      const response = await session.fetch(
+        target.launchpadOrigin + "/api/desktop/chat-image-actions",
+        {
+          cache: "no-store",
+          credentials: "include",
+          redirect: "error",
+          signal,
+        },
+      );
+      if (
+        response.status !== 200 ||
+        response.redirected ||
+        response.headers.get("content-type")?.split(";")[0] !== "application/json"
+      )
+        return denied;
+      const actions = decodeActions(await response.json());
+      return actions.chatOrigin === owner.origin ? actions : denied;
+    },
+    catch: () => "unavailable" as const,
+  }).pipe(
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => denied),
+  );
 
 // Bound the encoded download and reject web pages, active documents and mislabeled responses.
 // Never use the server's Content-Disposition or extension for the file name.

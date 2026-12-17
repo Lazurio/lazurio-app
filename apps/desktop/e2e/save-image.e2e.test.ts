@@ -11,6 +11,16 @@ import { localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const host = "t3code.env.example.lazurio.io";
+const platform = "launchpad.env.example.lazurio.io";
+let policy:
+  | "allow"
+  | "deny"
+  | "absent"
+  | "foreign"
+  | "malformed"
+  | "redirect"
+  | "copyOnly"
+  | "saveOnly" = "deny";
 const other = "images.example.test";
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -23,8 +33,35 @@ let server: NodeHttps.Server;
 let userData: string;
 let downloads: string;
 beforeAll(async () => {
-  const hosts = [host, other];
+  const hosts = [host, other, platform];
   server = NodeHttps.createServer(selfSigned(hosts), (request, response) => {
+    if (request.headers.host === platform) {
+      if (
+        request.method !== "GET" ||
+        request.url !== "/api/desktop/chat-image-actions" ||
+        policy === "absent"
+      ) {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
+      if (policy === "redirect") {
+        response.writeHead(302, { location: "/unexpected" });
+        response.end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(
+        JSON.stringify({
+          schema: "lazurio.chat-image-actions.v1",
+          chatOrigin:
+            policy === "foreign" ? "https://t3code.other.example.lazurio.io" : "https://" + host,
+          download: policy === "malformed" ? "false" : policy !== "deny" && policy !== "copyOnly",
+          copyAddress: policy !== "deny" && policy !== "saveOnly",
+        }),
+      );
+      return;
+    }
     if (request.url === "/unexpected") redirected = true;
     if (request.url === "/image.png") {
       if (answer === "redirect") {
@@ -46,8 +83,13 @@ beforeAll(async () => {
       return;
     }
     response.writeHead(200, { "content-type": "text/html" });
+    const image = `<img tabindex="0" style="width:100px;height:100px" src="https://${other}/image.png">`;
+    // A linked image in a subframe still opens the ordinary link menu. Inspect
+    // that actual menu to prove neither native image action was added.
     response.end(
-      `<!doctype html><img tabindex="0" style="width:100px;height:100px" src="https://${other}/image.png">`,
+      request.url === "/frame"
+        ? `<!doctype html><a href="/link">${image}</a>`
+        : `<!doctype html>${image}`,
     );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -79,8 +121,70 @@ afterAll(async () => {
   removeUserData(userData);
 });
 
-it("offers the selected image on the keyboard and saves its bytes without granting the page a read", async () => {
+it("gates saving and copying separately on the current Environment, denying unknown policy", async () => {
   const page = await localPage(app, host);
+  await page.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+  for (const [mode, save, copy] of [
+    ["deny", false, false],
+    ["absent", false, false],
+    ["foreign", false, false],
+    ["malformed", false, false],
+    ["redirect", false, false],
+    ["saveOnly", true, false],
+    ["copyOnly", false, true],
+    ["allow", true, true],
+  ] as const) {
+    policy = mode;
+    await app.evaluate(({ webContents, Menu, clipboard }, name) => {
+      const view = webContents.getAllWebContents().find((w) => w.getURL().includes(name));
+      if (!view) throw new Error("no page");
+      view.focus();
+      Reflect.set(
+        globalThis,
+        "actions",
+        new Promise<boolean[]>((resolve) => {
+          Reflect.set(Menu.prototype, "popup", function (this: Electron.Menu) {
+            const save = this.items.find((item) =>
+              ["Save image as…", "Uložit obrázek jako…"].includes(item.label),
+            );
+            const copy = this.items.find((item) =>
+              ["Copy image address", "Kopírovat adresu obrázku"].includes(item.label),
+            );
+            if (!save || !copy) throw new Error("missing image actions");
+            resolve([save.enabled, copy.enabled]);
+            if (copy.enabled && copy.click) {
+              Reflect.set(
+                globalThis,
+                "copyResult",
+                new Promise<string>((done) => {
+                  Reflect.set(clipboard, "writeText", done);
+                  Reflect.apply(copy.click, copy, []);
+                }),
+              );
+            }
+          });
+        }),
+      );
+    }, host);
+    await page.locator("img").click({ button: "right" });
+    assert.deepStrictEqual(
+      await app.evaluate(() => Reflect.get(globalThis, "actions") as Promise<boolean[]>),
+      [save, copy],
+      mode,
+    );
+    if (copy)
+      assert.strictEqual(
+        await app.evaluate(() => Reflect.get(globalThis, "copyResult") as Promise<string>),
+        "https://" + other + "/image.png",
+      );
+    assert.deepStrictEqual(NodeFS.readdirSync(downloads), []);
+  }
+});
+
+it("offers the selected image on the keyboard and saves its bytes without granting the page a read", async () => {
+  policy = "allow";
+  const page = await localPage(app, host);
+  await page.reload();
   await page.locator("img").evaluate((image: HTMLImageElement) => image.decode());
   assert.include(await page.evaluate(() => navigator.userAgent), "LazurioImageSave/1");
   const canRead = () =>
@@ -99,10 +203,6 @@ it("offers the selected image on the keyboard and saves its bytes without granti
         if (!view) throw new Error("no page");
         view.focus();
         // Keep the real Menu and its actions. Substitute only the OS picker.
-        let items: Electron.MenuItem[] = [];
-        Reflect.set(Menu.prototype, "popup", function (this: Electron.Menu) {
-          items = this.items;
-        });
         Reflect.set(
           globalThis,
           "imageMenu",
@@ -116,11 +216,16 @@ it("offers the selected image on the keyboard and saves its bytes without granti
               resolve("warning");
               return Promise.resolve({ response: 0 });
             });
-            view.once("context-menu", () => {
-              const save = items.find(
+            Reflect.set(Menu.prototype, "popup", function (this: Electron.Menu) {
+              const save = this.items.find(
                 (item) => item.label === "Save image as…" || item.label === "Uložit obrázek jako…",
               );
-              if (!save?.click) return resolve("no menu");
+              if (!save?.click) {
+                const copy = this.items.some((item) =>
+                  ["Copy image address", "Kopírovat adresu obrázku"].includes(item.label),
+                );
+                return resolve(copy ? "unexpected copy" : "no image actions");
+              }
               view.session.once("will-download", download);
               Reflect.apply(save.click, save, []);
             });
@@ -160,5 +265,5 @@ it("offers the selected image on the keyboard and saves its bytes without granti
   }, host);
   await prepare();
   await page.frameLocator("iframe").locator("img").click({ button: "right" });
-  assert.strictEqual(await outcome(), "no menu");
+  assert.strictEqual(await outcome(), "no image actions");
 });

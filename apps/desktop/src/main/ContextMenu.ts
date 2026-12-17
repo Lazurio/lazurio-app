@@ -1,6 +1,7 @@
+import * as Effect from "effect/Effect";
 import * as Electron from "electron";
 
-import { externalImage, saveImage } from "./SaveImage.ts";
+import { externalImage, imageActions, saveImage } from "./SaveImage.ts";
 import type { Text } from "../ui/messages.ts";
 import { destinationOf } from "./Navigation.ts";
 
@@ -90,9 +91,10 @@ export const popUp = (
         return { label: text.openInBrowser, click: () => openExternally(item.address) };
     }
   });
+  const frame = place.frame;
   const current = () =>
     !contents.isDestroyed() &&
-    place.frame === contents.mainFrame &&
+    frame === contents.mainFrame &&
     contents.getURL() === place.pageURL &&
     maySave();
   if (
@@ -102,18 +104,45 @@ export const popUp = (
     externalImage(place.pageURL, place.srcURL)
   ) {
     const address = place.srcURL;
-    template.unshift(
-      {
-        label: text.saveImage,
-        click: () => saveImage(contents, address, current, text.imageFailed),
-      },
-      {
-        label: text.copyImageUrl,
-        click: () => {
-          if (current()) Electron.clipboard.writeText(address);
+    const check = (act: (allowed: { download: boolean; copyAddress: boolean }) => void) => {
+      if (!current()) return;
+      Effect.runFork(
+        imageActions(contents.session, place.pageURL).pipe(
+          Effect.tap((allowed) =>
+            Effect.sync(() => {
+              if (current()) act(allowed);
+            }),
+          ),
+        ),
+      );
+    };
+    check((allowed) => {
+      // Recheck on selection too. A menu can outlive admission to its Environment.
+      template.unshift(
+        {
+          label: text.saveImage,
+          enabled: allowed.download,
+          click: () => {
+            if (allowed.download)
+              check((now) => {
+                if (now.download) saveImage(contents, address, current, text.imageFailed);
+              });
+          },
         },
-      },
-    );
+        {
+          label: text.copyImageUrl,
+          enabled: allowed.copyAddress,
+          click: () => {
+            if (allowed.copyAddress)
+              check((now) => {
+                if (now.copyAddress) Electron.clipboard.writeText(address);
+              });
+          },
+        },
+      );
+      Electron.Menu.buildFromTemplate(template).popup();
+    });
+    return;
   }
   if (template.length > 0) Electron.Menu.buildFromTemplate(template).popup();
 };
