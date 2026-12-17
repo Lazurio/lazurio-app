@@ -476,43 +476,54 @@ const respondOnce = (response: NodeHttp.ServerResponse, locale: Locale) => {
     });
 };
 
-// A listener on 127.0.0.1 at a port the system picks, for as long as the scope lives. It takes
-// the first GET of the return path and answers every other request with 404. Closing it answers a
-// return still waiting, then drops every connection.
-const loopback = Effect.fn("AuthClient.loopback")(function* (returnPath: string, locale: Locale) {
-  const returned = yield* Deferred.make<LoopbackReturn>();
-  let pending: Option.Option<LoopbackReturn> = Option.none();
+// Both the app's own sign-in and Integrations use scoped RFC 8252 listeners.
+// Only the two loopback addresses can be bound. The two protocols keep their
+// own response handling and never share a pending return.
+export const listenForOAuthReturn = Effect.fn("AuthClient.listenForOAuthReturn")(function* (
+  host: "127.0.0.1" | "::1",
+  port: number,
+  handle: NodeHttp.RequestListener,
+) {
   const server = yield* Effect.acquireRelease(
     Effect.callback<NodeHttp.Server, SignInError>((resume) => {
-      const server = NodeHttp.createServer((request, response) => {
-        const url = new URL(request.url ?? "/", "http://127.0.0.1");
-        if (request.method !== "GET" || url.pathname !== returnPath || Option.isSome(pending)) {
-          response.writeHead(404, { "cache-control": "no-store" });
-          response.end();
-          return;
-        }
-        const taken: LoopbackReturn = { url, respond: respondOnce(response, locale) };
-        pending = Option.some(taken);
-        Deferred.doneUnsafe(returned, Effect.succeed(taken));
-      });
+      const server = NodeHttp.createServer(handle);
       server.once("error", () => resume(Effect.fail(new SignInError({ reason: "loopback" }))));
-      server.listen({ host: "127.0.0.1", port: 0, exclusive: true }, () =>
-        resume(Effect.succeed(server)),
-      );
+      server.listen({ host, port, exclusive: true }, () => resume(Effect.succeed(server)));
     }),
     (server) =>
-      Effect.gen(function* () {
-        if (Option.isSome(pending)) yield* pending.value.respond("failed");
-        yield* Effect.callback<void>((resume) => {
-          server.close(() => resume(Effect.void));
-          server.closeAllConnections();
-        });
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void));
+        server.closeAllConnections();
       }),
   );
   const address = server.address();
   if (address === null || typeof address === "string") {
     return yield* new SignInError({ reason: "loopback" });
   }
+  return address.port;
+});
+
+// A listener on 127.0.0.1 at a port the system picks, for as long as the scope lives. It takes
+// the first GET of the return path and answers every other request with 404. Closing it answers a
+// return still waiting, then drops every connection.
+const loopback = Effect.fn("AuthClient.loopback")(function* (returnPath: string, locale: Locale) {
+  const returned = yield* Deferred.make<LoopbackReturn>();
+  let pending: Option.Option<LoopbackReturn> = Option.none();
+  const port = yield* listenForOAuthReturn("127.0.0.1", 0, (request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (request.method !== "GET" || url.pathname !== returnPath || Option.isSome(pending)) {
+      response.writeHead(404, { "cache-control": "no-store" });
+      response.end();
+      return;
+    }
+    const taken: LoopbackReturn = { url, respond: respondOnce(response, locale) };
+    pending = Option.some(taken);
+    Deferred.doneUnsafe(returned, Effect.succeed(taken));
+  });
+  // Finalizers run in reverse order. Answer a pending browser before closing its socket.
+  yield* Effect.addFinalizer(() =>
+    Option.isSome(pending) ? pending.value.respond("failed") : Effect.void,
+  );
   // The return address a person brought from a browser on another computer, whose own loopback it
   // reached instead: taken as if it came here, once, and only on the return path.
   const take = (url: URL): boolean => {
@@ -522,7 +533,7 @@ const loopback = Effect.fn("AuthClient.loopback")(function* (returnPath: string,
     Deferred.doneUnsafe(returned, Effect.succeed(taken));
     return true;
   };
-  return { port: address.port, returned: Deferred.await(returned), take };
+  return { port, returned: Deferred.await(returned), take };
 });
 
 export const layer = (options: AuthClientOptions) =>
