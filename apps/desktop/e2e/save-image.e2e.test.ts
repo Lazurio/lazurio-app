@@ -92,41 +92,52 @@ it("offers the selected image on the keyboard and saves its bytes without granti
       ),
     );
   assert.isFalse(await canRead());
-  const prepare = async () => {
-    await app.evaluate(({ webContents, Menu, dialog }, name) => {
-      const view = webContents.getAllWebContents().find((w) => w.getURL().includes(name));
-      if (!view) throw new Error("no page");
-      view.focus();
-      let items: Electron.MenuItemConstructorOptions[] = [];
-      Reflect.set(Menu, "buildFromTemplate", (template: Electron.MenuItemConstructorOptions[]) => {
-        items = template;
-        return { popup: () => {} };
-      });
-      Reflect.set(
-        globalThis,
-        "imageMenu",
-        new Promise<string>((resolve) => {
-          Reflect.set(dialog, "showMessageBox", () => {
-            resolve("warning");
-            return Promise.resolve({ response: 0 });
-          });
-          view.once("context-menu", () => {
-            const save = items.find(
-              (item) => item.label === "Save image as…" || item.label === "Uložit obrázek jako…",
-            );
-            if (!save?.click) return resolve("no menu");
-            view.session.once("will-download", (_event, item) =>
-              item.once("done", (_e, result) => resolve(result)),
-            );
-            Reflect.apply(save.click, save, []);
-          });
-        }),
-      );
-    }, host);
+  const prepare = async (cancel = false) => {
+    await app.evaluate(
+      ({ webContents, Menu, dialog }, { name, cancel }) => {
+        const view = webContents.getAllWebContents().find((w) => w.getURL().includes(name));
+        if (!view) throw new Error("no page");
+        view.focus();
+        // Keep the real Menu and its actions. Substitute only the OS picker.
+        let items: Electron.MenuItem[] = [];
+        Reflect.set(Menu.prototype, "popup", function (this: Electron.Menu) {
+          items = this.items;
+        });
+        Reflect.set(
+          globalThis,
+          "imageMenu",
+          new Promise<string>((resolve) => {
+            const download = (_event: Electron.Event, item: Electron.DownloadItem) => {
+              item.once("done", (_e, result) => resolve(result));
+              if (cancel) item.cancel();
+            };
+            Reflect.set(dialog, "showMessageBox", () => {
+              view.session.off("will-download", download);
+              resolve("warning");
+              return Promise.resolve({ response: 0 });
+            });
+            view.once("context-menu", () => {
+              const save = items.find(
+                (item) => item.label === "Save image as…" || item.label === "Uložit obrázek jako…",
+              );
+              if (!save?.click) return resolve("no menu");
+              view.session.once("will-download", download);
+              Reflect.apply(save.click, save, []);
+            });
+          }),
+        );
+      },
+      { name: host, cancel },
+    );
   };
   const outcome = () => app.evaluate(() => Reflect.get(globalThis, "imageMenu") as Promise<string>);
-  await prepare();
+  await prepare(true);
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+F10");
+  assert.strictEqual(await outcome(), "cancelled");
+  assert.deepStrictEqual(NodeFS.readdirSync(downloads), []);
+  assert.isTrue(await page.evaluate(() => document.activeElement === document.images[0]));
+  await prepare();
   await page.keyboard.press("Shift+F10");
   assert.strictEqual(await outcome(), "completed");
   const names = NodeFS.readdirSync(downloads);
