@@ -359,6 +359,27 @@ describe("release.yml", () => {
       }),
   );
 
+  it.effect("keeps both Windows tar paths local and tests the actual seal and open steps", () =>
+    Effect.gen(function* () {
+      const { jobs } = yield* readWorkflow;
+      const trial = yield* readWorkflowFile("desktop-update-trial.yml");
+      const windows = trial.jobs["windows"];
+      assert.strictEqual(windows?.["runs-on"], "windows-2025");
+      const probe = windows?.steps?.find(
+        (step) => step.name === "Round-trip the sealed Windows files",
+      );
+      assert.strictEqual(probe?.if, "github.event_name == 'pull_request'");
+      for (const [job, name, mode] of [
+        ["build-windows-stable", "Seal the Windows files", "-cf"],
+        ["verify-windows-stable", "Open the sealed files", "-xf"],
+      ] as const) {
+        const run = jobs[job]?.steps?.find((step) => step.name === name)?.run ?? "";
+        assert.include(run, `tar --force-local ${mode} "$RUNNER_TEMP/windows.tar"`);
+        assert.include(probe?.run ?? "", `step ${job} '${name}'`);
+      }
+    }),
+  );
+
   it.effect("lets nothing signed leave the signing job readable or attested", () =>
     Effect.gen(function* () {
       const workflow = yield* readWorkflow;

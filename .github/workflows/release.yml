@@ -630,7 +630,7 @@ jobs:
             | capture("^(?<sha256>[0-9a-f]{64}) [ *](?<name>.+)$")) | sort_by(.name)')"
           echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
-          tar -cf "$RUNNER_TEMP/windows.tar" -C "$files" .
+          tar --force-local -cf "$RUNNER_TEMP/windows.tar" -C "$files" .
           openssl cms -encrypt -binary -aes256 -outform DER -in "$RUNNER_TEMP/windows.tar" \
             -out "$RUNNER_TEMP/sealed/windows-files.cms" "$RUNNER_TEMP/recipient.pem"
           rm -rf "$files" "$RUNNER_TEMP/windows.tar"
@@ -686,7 +686,7 @@ jobs:
             -inkey "$RUNNER_TEMP/seal-key.pem" -out "$RUNNER_TEMP/windows.tar"
           rm -f "$RUNNER_TEMP/seal-key.pem"
           mkdir -p windows-files
-          tar -xf "$RUNNER_TEMP/windows.tar" -C windows-files
+          tar --force-local -xf "$RUNNER_TEMP/windows.tar" -C windows-files
           rm -f "$RUNNER_TEMP/windows.tar"
           # Exactly the files the signed build named, byte for byte.
           actual="$(cd windows-files && sha256sum -- * | jq -Rsc 'split("\n") | map(select(. != "")

@@ -309,6 +309,47 @@ jobs:
         env:
           TRIAL_MODE: hook
         run: *signed-trial
+      - name: Round-trip the sealed Windows files
+        if: github.event_name == 'pull_request'
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          umask 077
+          # Exercise the actual release steps with a drive-qualified archive path in Git Bash.
+          [[ "$RUNNER_TEMP" == [a-zA-Z]:* ]]
+          trial="$RUNNER_TEMP/seal trial"
+          mkdir "$trial"
+          trap 'rm -rf "$trial"' EXIT
+          pnpm --dir scripts exec js-yaml ../.github/workflows/release.yml > "$trial/workflow.json"
+          step() {
+            jq -er --arg job "$1" --arg name "$2" '
+              [.jobs[$job].steps[] | select(.name == $name) | .run]
+              | if length == 1 then .[0] else error("Expected one release step") end
+            ' "$trial/workflow.json" | tr -d '\r'
+          }
+          step build-windows-stable 'Seal the Windows files' > "$trial/seal.sh"
+          step verify-windows-stable 'Open the sealed files' > "$trial/open.sh"
+          (
+            cd "$trial"
+            export RUNNER_TEMP="$trial/temp"
+            mkdir -p "$RUNNER_TEMP"
+            export VERSION=0.1.15 GITHUB_OUTPUT=outputs
+            exe="Lazurio-App-Setup-$VERSION.exe"
+            printf 'fixture\0\377\r\n' > "$exe"
+            printf 'map\0' > "$exe.blockmap"
+            printf 'version: %s\n' "$VERSION" > latest.yml
+            MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+              -subj '/CN=Temporary CMS trial' -keyout key.pem -out cert.pem 2>req.log
+            RECIPIENT="$(cat cert.pem)" bash seal.sh
+            [[ -s "$RUNNER_TEMP/sealed/windows-files.cms" && ! -e "$RUNNER_TEMP/windows.tar" ]]
+            manifest="$(sed -n 's/^manifest=//p' outputs)"
+            MANIFEST="$manifest" SEAL_KEY="$(cat key.pem)" bash open.sh
+            [[ ! -e "$RUNNER_TEMP/seal-key.pem" && ! -e "$RUNNER_TEMP/windows.tar" ]]
+            for file in "$exe" "$exe.blockmap" latest.yml; do cmp "$file" "windows-files/$file"; done
+            cmp "$exe" windows-files/Lazurio-App-Setup.exe
+            jq -e 'length == 4' <<<"$manifest" >/dev/null
+          )
       - run: pnpm --filter @lazurio/app-desktop ensure:electron
       - run: pnpm --filter @lazurio/app-desktop build
       # Each trial build carries its own version in its helpers too (#22), checked through their Hello.
