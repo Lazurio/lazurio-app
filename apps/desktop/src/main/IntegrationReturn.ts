@@ -25,7 +25,7 @@ const fields = Schema.Struct({
 });
 const isParameter = Schema.is(parameter);
 const isReturn = Schema.is(fields);
-type Returned = Redacted.Redacted<typeof fields.Type>;
+export type IntegrationAnswer = Redacted.Redacted<typeof fields.Type>;
 
 class IntegrationReturnError extends Schema.TaggedError<IntegrationReturnError>()(
   "IntegrationReturnError",
@@ -34,13 +34,18 @@ class IntegrationReturnError extends Schema.TaggedError<IntegrationReturnError>(
   },
 ) {}
 
+export const withinIntegrationLifetime = Effect.timeoutOrElse({
+  duration: lifetime,
+  orElse: () => Effect.fail(new IntegrationReturnError({ reason: "expired" })),
+});
+
 // Check the literal registered path before any URL normalization. Executor only
 // receives its own fields. Never include the request, state or code in an error.
 const matchingReturn = (
   request: NodeHttp.IncomingMessage,
   authority: string,
   expected: Redacted.Redacted<string>,
-): Returned | undefined => {
+): IntegrationAnswer | undefined => {
   const target = request.url ?? "";
   if (
     request.method !== "GET" ||
@@ -96,8 +101,8 @@ export const receiveIntegrationReturn = Effect.fn("IntegrationReturn.receive")(
       return yield* new IntegrationReturnError({ reason: "unavailable" });
     const clock = yield* Clock.Clock;
     const expires = clock.currentTimeMillisUnsafe() + lifetime;
-    const result = yield* Deferred.make<Returned>();
-    let accept: ((request: NodeHttp.IncomingMessage) => Returned | undefined) | undefined;
+    const result = yield* Deferred.make<IntegrationAnswer>();
+    let accept: ((request: NodeHttp.IncomingMessage) => IntegrationAnswer | undefined) | undefined;
     const handle: NodeHttp.RequestListener = (request, response) => {
       const answer = clock.currentTimeMillisUnsafe() < expires ? accept?.(request) : undefined;
       const headers = {
@@ -131,8 +136,5 @@ export const receiveIntegrationReturn = Effect.fn("IntegrationReturn.receive")(
     return yield* Deferred.await(result);
   },
   Effect.scoped,
-  Effect.timeoutOrElse({
-    duration: lifetime,
-    orElse: () => Effect.fail(new IntegrationReturnError({ reason: "expired" })),
-  }),
+  withinIntegrationLifetime,
 );
