@@ -1,8 +1,12 @@
 # 0001 — The technological foundation of Lazurio App (Alpha)
 
+> **Current scope (2026-12-20).** Under [0200, 0241 and 0248](../../README.md#one-installed-app-for-both-web-chats), this app remains the desktop client for the current and planned web chats. The move to v2 and the GEN5 replacement scenario below are historical. The maintenance limits and the technical decisions here still apply, including point 4 in full. Its narrow #340 exception grants no new permission by itself. The app remains closed to general browsing and carries only its own traffic.
+>
+> **Historical notice, superseded in scope as described above.**
+>
 > **2026-12-10 Freeze & Naming Update (decisions `0241` and `0248`):** This repository (`Lazurio/lazurio-app`) holds legacy **Lazurio App (Alpha)**, frozen strictly for critical `0.1.x` pilot maintenance. Active development of unified **Lazurio App** (shell, active `helpers/tailnet`, `helpers/device`, `proto/`, packaging, and release feed) moved to **[`Lazurio/lazurio-app-v2`](https://github.com/Lazurio/lazurio-app-v2)** consuming **[`Lazurio/t3code`](https://github.com/Lazurio/t3code)** (`→ Lazurio/lazurio-chat`). The historical "GEN4 / GEN5" app naming below is superseded: **`GEN5`** is reserved strictly for the future system architecture generation.
 
-- **Status:** accepted (legacy Alpha frozen on 2026-12-05/06/10; active unified app moved to `Lazurio/lazurio-app-v2`)
+- **Status:** accepted (see current scope above)
 - **Decided:** 2026-11-14 by Matěj Suchánek
 - **Related:** decisions 0240, 0241 and 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md)
 

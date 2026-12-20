@@ -4,6 +4,8 @@
 - **Proposed:** 2026-11-14, for [#2](https://github.com/Lazurio/lazurio-app/issues/2)
 - **Related:** decision 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md) ("which keep their keys in the system's keystore, never in the storage of web views"), [ADR 0001](0001-technological-foundation.md)
 
+> **Scope clarification (2026-12-20).** Point 4 covers only sealing an existing node's local state in this app. The [web chat distribution](../../README.md#one-installed-app-for-both-web-chats) an Environment serves does not select a new node or installer. Matching app IDs do not authorize or guarantee reuse of a profile, keystore entry, sealed key or node identity across apps. See [ADR 0005](0005-installers-updates-and-channels.md).
+
 ## Context
 
 tsnet keeps a node's state in `tailscaled.state` in its directory, in the clear. That state holds the node's machine key and node key. Anyone who can read the person's files can copy them and join the tailnet as that Device. Decision 0248 wants the helpers' keys in the system's keystore.
@@ -40,7 +42,7 @@ The whole state does not fit everywhere a keystore takes secrets. A Windows cred
   - no own client for the Secret Service;
   - no size limit of Windows credentials.
 - **Less to trust:** one keystore item for the whole app, whose access the signed app holds. It is not one per helper binary.
-- **The same in GEN5:** it is also Electron on the same identity `io.lazurio.app` (decision 0248), so it opens the same sealed keys, and it starts the helpers unchanged.
+- **Historical assumption (superseded).** **The same in GEN5:** it is also Electron on the same identity `io.lazurio.app` (decision 0248), so it opens the same sealed keys, and it starts the helpers unchanged.
 
 What the helper keeps on disk is useless without the app's keystore.
 

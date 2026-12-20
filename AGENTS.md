@@ -1,14 +1,15 @@
-# Lazurio App (Alpha) — Frozen Legacy Web-Wrapper
+# Lazurio App (Alpha)
 
-> **Repository Boundary — Read First (decisions 0241 and 0248, amended 2026-12-05, 2026-12-06, and 2026-12-10)**
->
-> - **This repository (`Lazurio/lazurio-app`) holds legacy `Lazurio App (Alpha)`**, the earlier Electron web-wrapper generation. Its web-wrapper tab UI is **frozen** and the full-browser direction is **deprecated**.
-> - **Allowed here:** critical pilot maintenance fixes only (sign-in/sign-out security, crashes, updater reliability, and release blockers for active `0.1.x` pilots).
-> - **Not allowed here without explicit Product Owner approval:** new web-wrapper tab-strip features, browser cover-page polish, first-run walkthrough redesigns, or new unified-app features.
-> - **Active unified `Lazurio App` development** (the T3-Code-based desktop/mobile client, shell with hard `Local environment: OFF`, and ongoing `helpers/tailnet` / `helpers/device` evolution) lives in **[`Lazurio/lazurio-app-v2`](https://github.com/Lazurio/lazurio-app-v2)** together with the thin fork **[`Lazurio/t3code`](https://github.com/Lazurio/t3code)** (`→ Lazurio/lazurio-chat`).
-> - **`GEN5`** is reserved strictly for the future system architecture generation, not for the Lazurio App repository or product name.
+## Repository scope
 
-Read [docs/adr/0001](docs/adr/0001-technological-foundation.md) before changing tools, versions or boundaries, and [docs/adr/0002](docs/adr/0002-sign-in-pages.md) before changing which pages a remote view shows.
+This repository owns the installed desktop app. The [2026-12-20 direction](README.md#one-installed-app-for-both-web-chats) keeps it as the client for both web chat distributions. Beta is a target. Do not start new development, send work to `Lazurio/lazurio-app-v2`, port helpers automatically, or plan a change of installer. `GEN5` is reserved for system architecture.
+
+- Keep product work to critical `0.1.x` pilot fixes (sign-in or sign-out security, crashes, updater reliability and required CI or release fixes). The tab UI stays frozen. New features, tab or cover-page polish and walkthrough redesigns need explicit Product Owner approval. Keep approved documentation changes separate.
+- Before changing tools, versions or boundaries, read [ADR 0001](docs/adr/0001-technological-foundation.md). Its limits remain in force, including point 4's narrow [#340](https://github.com/Lazurio/lazurio-app/issues/340) exception for Lazurio pages and module applications. The exception grants no permission by itself. Keep other requests denied. Never apply the former v2 Chromium permission model here.
+- The app itself must draw the tab strip and the frames that identify ownership and version. Keep sign-in and sensitive confirmations on the person's own trusted page. Follow [ADR 0002](docs/adr/0002-sign-in-pages.md) for sign-in navigation. External sites open in the system browser. Do not build a general browser or proxy. A bridge for another browser or panel needs a separate decision.
+- Keep Agent Desktop on [contract v3](docs/adr/0006-agent-desktop.md#contract-v3-in-the-app-2026-11-17). The pilot exception has ended. Preserve the requirements for wake recovery, visible offline, asleep and revoked states, local Stop even offline, fresh consent before replay after wake and safe local file handling.
+- Keep the app's connections separate from one-way server PeerLinks. They give agents no cross-Environment access. The Home list is to show only the person's own Personal and Team Environments and assigned Work Environments. Servicing a colleague's Environment does not put it on that list.
+- Read [ADR 0003](docs/adr/0003-node-state-sealed.md) and [ADR 0005](docs/adr/0005-installers-updates-and-channels.md) before touching node state or updates. Never infer a common feed or transferable keys from an app ID.
 
 ## Layout
 
