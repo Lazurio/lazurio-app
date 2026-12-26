@@ -80,7 +80,10 @@ For a non-draft pull request matching the desktop update trial, a separate Windo
 | `lazurio-app-windows-signing` | the signing approver alone    | the six `AZURE_*` variables and `LAZURIO_APP_WINDOWS_SEAL_RECIPIENT`, the certificate used to seal the signed files |
 | `lazurio-app-windows-verify`  | no additional manual approval | only `LAZURIO_APP_WINDOWS_SEAL_KEY`, the key that opens the files                                                   |
 
-Before storing the decryption key in either `lazurio-app-windows-verify` or `lazurio-app-stable`, protect both copies. Restrict both Environments to the same single tag. For publication, require independent approval through the GitHub Environment reviewers as described in ADR 0005, prevent self-review and disable administrator bypass. Keep the single signing reviewer pinned by `RELEASE_WINDOWS_SIGNING_APPROVER_ID` independently of the publication reviewers. Neither Environment receives the Windows signing identity. The release job opens the files only after the stable approver authorizes publication.
+Before storing the decryption key in either `lazurio-app-windows-verify` or `lazurio-app-stable`, protect both copies. Restrict both Environments to the same single tag. Prevent self-review and disable administrator bypass for publication. Neither Environment receives the Windows signing identity. The release job opens the files only after the stable approver authorizes publication.
+
+- **Current workflow.** Both signing and stable publication require the single user identified by `RELEASE_STABLE_APPROVER_ID`. Approve each step separately.
+- **Proposed workflow ([#356](https://github.com/Lazurio/lazurio-app/pull/356)).** Only after verifying the new workflow and preflight on the selected nightly tag and checking the live Environment settings, use `RELEASE_WINDOWS_SIGNING_APPROVER_ID` for the single signing reviewer. Publication uses the stable Environment reviewers described in [ADR 0005](adr/0005-installers-updates-and-channels.md).
 
 **What a stable run does:**
 
