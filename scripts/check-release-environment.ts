@@ -16,6 +16,10 @@ import {
   windowsSigningProblems,
 } from "./lib/windows-signing-environment.ts";
 
+const decodeAccounts = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ id: Schema.Number, type: Schema.String })),
+);
+
 const Environments = Schema.Struct({
   environments: Schema.Array(
     Schema.Struct({
@@ -69,14 +73,16 @@ const program = Effect.gen(function* () {
   const get = (path: string) =>
     client
       .execute(
-        HttpClientRequest.get(`https://api.github.com/repos/${repository}${path}`).pipe(
+        HttpClientRequest.get(`https://api.github.com${path}`).pipe(
           HttpClientRequest.acceptJson,
           HttpClientRequest.bearerToken(Redacted.value(token)),
           HttpClientRequest.setHeader("x-github-api-version", "2022-11-28"),
         ),
       )
       .pipe(Effect.flatMap((response) => response.json));
-  const listed = yield* get("/environments?per_page=100").pipe(Effect.flatMap(decodeEnvironments));
+  const listed = yield* get(`/repos/${repository}/environments?per_page=100`).pipe(
+    Effect.flatMap(decodeEnvironments),
+  );
   const readProtection = Effect.fn("readProtection")(function* (
     name: typeof WINDOWS_SIGNING | typeof WINDOWS_VERIFY | `lazurio-app-${typeof channel}`,
   ) {
@@ -84,9 +90,9 @@ const program = Effect.gen(function* () {
     const policy = item?.deployment_branch_policy;
     const rules =
       channel === "stable" && policy?.custom_branch_policies
-        ? yield* get(`/environments/${name}/deployment-branch-policies?per_page=100`).pipe(
-            Effect.flatMap(decodeDeploymentRules),
-          )
+        ? yield* get(
+            `/repos/${repository}/environments/${name}/deployment-branch-policies?per_page=100`,
+          ).pipe(Effect.flatMap(decodeDeploymentRules))
         : undefined;
     const required = item?.protection_rules.filter((rule) => rule.type === "required_reviewers");
     return {
@@ -109,8 +115,28 @@ const program = Effect.gen(function* () {
   });
   const ref = channel === "stable" ? yield* Config.String("GITHUB_REF") : "";
   const gate = yield* readProtection(`lazurio-app-${channel}`);
+  // The team attests human identity only. Both reads must succeed in the same organization.
+  const readAccounts = Effect.fn("readAccounts")(function* (path: string) {
+    const accounts: Array<{ id: number; type: string }> = [];
+    for (let page = 1; ; page++) {
+      const entries = yield* get(`${path}&per_page=100&page=${page}`).pipe(
+        Effect.flatMap(decodeAccounts),
+      );
+      accounts.push(...entries);
+      if (entries.length < 100) return accounts;
+    }
+  });
+  const org = repository.split("/")[0];
+  const ownership =
+    channel === "stable"
+      ? {
+          owners: yield* readAccounts(`/orgs/${org}/members?role=admin`),
+          humans: yield* readAccounts(`/orgs/${org}/teams/verified-humans/members?role=all`),
+        }
+      : undefined;
   const problem = environmentProblem(channel, {
     ...gate,
+    ownership,
     deploymentPolicy: gate.policy !== null,
     ref,
     stableTag:
