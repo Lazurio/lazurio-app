@@ -16,10 +16,6 @@ import {
   windowsSigningProblems,
 } from "./lib/windows-signing-environment.ts";
 
-const decodeAccounts = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ id: Schema.Number, type: Schema.String })),
-);
-
 const Environments = Schema.Struct({
   environments: Schema.Array(
     Schema.Struct({
@@ -115,20 +111,8 @@ const program = Effect.gen(function* () {
   });
   const ref = channel === "stable" ? yield* Config.String("GITHUB_REF") : "";
   const gate = yield* readProtection(`lazurio-app-${channel}`);
-  const readOwners = Effect.fn("readOwners")(function* () {
-    const org = repository.split("/")[0];
-    const accounts: Array<{ id: number; type: string }> = [];
-    for (let page = 1; ; page++) {
-      const entries = yield* get(`/orgs/${org}/members?role=admin&per_page=100&page=${page}`).pipe(
-        Effect.flatMap(decodeAccounts),
-      );
-      accounts.push(...entries);
-      if (entries.length < 100) return accounts;
-    }
-  });
   const problem = environmentProblem(channel, {
     ...gate,
-    owners: channel === "stable" ? yield* readOwners() : undefined,
     deploymentPolicy: gate.policy !== null,
     ref,
     stableTag:

@@ -8,27 +8,7 @@ interface EnvironmentReviewer {
   readonly id: number;
 }
 
-const uniqueUsers = (accounts: ReadonlyArray<EnvironmentReviewer>) => {
-  const ids = new Set<number>();
-  for (const { id, type } of accounts) {
-    if (!Number.isSafeInteger(id) || id <= 0 || ids.has(id)) return undefined;
-    ids.add(id);
-    if (type !== "User") return undefined;
-  }
-  return ids;
-};
-
-// Configuration only. An account's role does not prove a human release decision.
-const matchesOwners = (facts: EnvironmentFacts) => {
-  if (!facts.owners) return false;
-  const owners = uniqueUsers(facts.owners);
-  const reviewers = uniqueUsers(facts.reviewers);
-  if (!owners || !reviewers || reviewers.size === 0) return false;
-  return reviewers.size === owners.size && [...owners].every((id) => reviewers.has(id));
-};
-
 export interface EnvironmentFacts {
-  readonly owners: ReadonlyArray<EnvironmentReviewer> | undefined;
   readonly exists: boolean;
   readonly reviewers: ReadonlyArray<EnvironmentReviewer>;
   readonly preventSelfReview: boolean | undefined;
@@ -47,8 +27,15 @@ export const environmentProblem = (
   if (!facts.exists) return `the Environment ${name} does not exist`;
   if (!facts.deploymentPolicy) return `the Environment ${name} allows deployments from any ref`;
   if (channel === "stable") {
-    if (!matchesOwners(facts)) {
-      return `the Environment ${name} must match the current GitHub Organization Owners`;
+    // GitHub resolves the required reviewers and team membership at approval time.
+    if (
+      facts.reviewers.length === 0 ||
+      facts.reviewers.some(
+        ({ type, id }) =>
+          (type !== "User" && type !== "Team") || !Number.isSafeInteger(id) || id <= 0,
+      )
+    ) {
+      return `the Environment ${name} must require a GitHub user or team to review deployments`;
     }
     if (facts.preventSelfReview !== true) {
       return `the Environment ${name} must prevent self-review`;

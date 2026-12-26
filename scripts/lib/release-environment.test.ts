@@ -2,12 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { environmentProblem } from "./release-environment.ts";
 
-const reviewers = [11, 12, 13].map((id) => ({ type: "User", id }));
+const reviewers = [{ type: "User", id: 11 }];
 const tag = "v0.1.15-nightly.20261217.222";
 const protectedEnvironment = {
   exists: true,
   reviewers,
-  owners: reviewers,
   preventSelfReview: true,
   stableTag: tag,
   ref: "refs/tags/" + tag,
@@ -26,7 +25,7 @@ describe("environmentProblem", () => {
 
   it("lets a protected Environment publish", () => {
     assert.isUndefined(environmentProblem("stable", protectedEnvironment));
-    const nightly = { ...protectedEnvironment, owners: undefined, reviewers: [] };
+    const nightly = { ...protectedEnvironment, reviewers: [] };
     assert.isUndefined(environmentProblem("nightly", nightly));
   });
 
@@ -60,33 +59,21 @@ describe("environmentProblem", () => {
     assert.isString(environmentProblem("stable", branch));
   });
 
-  it("tracks Owner changes and rejects stale or ambiguous configuration", () => {
-    const current = [{ type: "User", id: 21 }];
-    const changed = { ...protectedEnvironment, owners: current };
-    assert.isUndefined(environmentProblem("stable", { ...changed, reviewers: current }));
-    assert.isString(environmentProblem("stable", changed));
-    for (const owners of [
-      undefined,
-      [],
-      [...current, ...current],
-      [{ type: "Bot", id: 21 }],
-      [{ type: "User", id: 0 }],
-    ]) {
-      assert.isString(environmentProblem("stable", { ...changed, reviewers: current, owners }));
+  it("accepts the reviewers configured by GitHub without an additional roster", () => {
+    const user = { type: "User", id: 21 };
+    const team = { type: "Team", id: 21 };
+    for (const entries of [[user], [team], [user, team]]) {
+      const environment = { ...protectedEnvironment, reviewers: entries };
+      assert.isUndefined(environmentProblem("stable", environment));
     }
   });
 
-  it("accepts exactly the GitHub Owners in any order", () => {
-    const reordered = { ...protectedEnvironment, reviewers: reviewers.toReversed() };
-    assert.isUndefined(environmentProblem("stable", reordered));
+  it("refuses a missing or malformed reviewer configuration", () => {
     for (const entries of [
       [],
-      reviewers.slice(0, 1),
-      reviewers.slice(0, 2),
-      [...reviewers, { type: "User", id: 1 }],
-      [...reviewers.slice(0, 2), { type: "User", id: 1 }],
-      [...reviewers.slice(0, 2), { type: "User", id: 12 }],
-      [...reviewers.slice(0, 2), { type: "Team", id: 13 }],
+      [{ type: "User", id: 0 }],
+      [{ type: "Team", id: 1.5 }],
+      [...reviewers, { type: "Unknown", id: 1 }],
     ]) {
       const environment = { ...protectedEnvironment, reviewers: entries };
       assert.isString(environmentProblem("stable", environment), JSON.stringify(entries));
