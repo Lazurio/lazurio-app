@@ -7,7 +7,7 @@ const tag = "v0.1.15-nightly.20261217.222";
 const protectedEnvironment = {
   exists: true,
   reviewers,
-  ownership: { owners: reviewers, humans: reviewers },
+  owners: reviewers,
   preventSelfReview: true,
   stableTag: tag,
   ref: "refs/tags/" + tag,
@@ -26,7 +26,7 @@ describe("environmentProblem", () => {
 
   it("lets a protected Environment publish", () => {
     assert.isUndefined(environmentProblem("stable", protectedEnvironment));
-    const nightly = { ...protectedEnvironment, reviewers: [] };
+    const nightly = { ...protectedEnvironment, owners: undefined, reviewers: [] };
     assert.isUndefined(environmentProblem("nightly", nightly));
   });
 
@@ -60,29 +60,23 @@ describe("environmentProblem", () => {
     assert.isString(environmentProblem("stable", branch));
   });
 
-  it("tracks appointments and removals without granting ownership to a service account", () => {
+  it("tracks Owner changes and rejects stale or ambiguous configuration", () => {
     const current = [{ type: "User", id: 21 }];
-    const owners = [...current, { type: "User", id: 22 }];
-    const humans = [...current, ...reviewers];
-    const changed = { ...protectedEnvironment, ownership: { owners, humans } };
+    const changed = { ...protectedEnvironment, owners: current };
     assert.isUndefined(environmentProblem("stable", { ...changed, reviewers: current }));
     assert.isString(environmentProblem("stable", changed));
-    assert.isString(environmentProblem("stable", { ...changed, reviewers: owners }));
-    for (const ownership of [
+    for (const owners of [
       undefined,
-      { owners: [], humans },
-      { owners, humans: [] },
-      { owners, humans: reviewers },
-      { owners: [...owners, ...current], humans },
-      { owners, humans: [...humans, ...current] },
-      { owners: [{ type: "Bot", id: 21 }], humans },
-      { owners, humans: [{ type: "Bot", id: 21 }] },
+      [],
+      [...current, ...current],
+      [{ type: "Bot", id: 21 }],
+      [{ type: "User", id: 0 }],
     ]) {
-      assert.isString(environmentProblem("stable", { ...changed, reviewers: current, ownership }));
+      assert.isString(environmentProblem("stable", { ...changed, reviewers: current, owners }));
     }
   });
 
-  it("accepts exactly the verified human Owners in any order", () => {
+  it("accepts exactly the GitHub Owners in any order", () => {
     const reordered = { ...protectedEnvironment, reviewers: reviewers.toReversed() };
     assert.isUndefined(environmentProblem("stable", reordered));
     for (const entries of [

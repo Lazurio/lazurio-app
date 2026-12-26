@@ -8,11 +8,6 @@ interface EnvironmentReviewer {
   readonly id: number;
 }
 
-interface Ownership {
-  readonly owners: ReadonlyArray<EnvironmentReviewer>;
-  readonly humans: ReadonlyArray<EnvironmentReviewer>;
-}
-
 const uniqueUsers = (accounts: ReadonlyArray<EnvironmentReviewer>) => {
   const ids = new Set<number>();
   for (const { id, type } of accounts) {
@@ -23,18 +18,17 @@ const uniqueUsers = (accounts: ReadonlyArray<EnvironmentReviewer>) => {
   return ids;
 };
 
+// Configuration only. An account's role does not prove a human release decision.
 const matchesOwners = (facts: EnvironmentFacts) => {
-  if (!facts.ownership) return false;
-  const owners = uniqueUsers(facts.ownership.owners);
-  const humans = uniqueUsers(facts.ownership.humans);
+  if (!facts.owners) return false;
+  const owners = uniqueUsers(facts.owners);
   const reviewers = uniqueUsers(facts.reviewers);
-  if (!owners || !humans || !reviewers || reviewers.size === 0) return false;
-  const eligible = [...owners].filter((id) => humans.has(id));
-  return eligible.length === reviewers.size && eligible.every((id) => reviewers.has(id));
+  if (!owners || !reviewers || reviewers.size === 0) return false;
+  return reviewers.size === owners.size && [...owners].every((id) => reviewers.has(id));
 };
 
 export interface EnvironmentFacts {
-  readonly ownership: Ownership | undefined;
+  readonly owners: ReadonlyArray<EnvironmentReviewer> | undefined;
   readonly exists: boolean;
   readonly reviewers: ReadonlyArray<EnvironmentReviewer>;
   readonly preventSelfReview: boolean | undefined;
@@ -54,7 +48,7 @@ export const environmentProblem = (
   if (!facts.deploymentPolicy) return `the Environment ${name} allows deployments from any ref`;
   if (channel === "stable") {
     if (!matchesOwners(facts)) {
-      return `the Environment ${name} must match the current verified human Organization Owners`;
+      return `the Environment ${name} must match the current GitHub Organization Owners`;
     }
     if (facts.preventSelfReview !== true) {
       return `the Environment ${name} must prevent self-review`;

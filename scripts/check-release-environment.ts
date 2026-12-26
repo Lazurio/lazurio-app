@@ -115,28 +115,20 @@ const program = Effect.gen(function* () {
   });
   const ref = channel === "stable" ? yield* Config.String("GITHUB_REF") : "";
   const gate = yield* readProtection(`lazurio-app-${channel}`);
-  // The team attests human identity only. Both reads must succeed in the same organization.
-  const readAccounts = Effect.fn("readAccounts")(function* (path: string) {
+  const readOwners = Effect.fn("readOwners")(function* () {
+    const org = repository.split("/")[0];
     const accounts: Array<{ id: number; type: string }> = [];
     for (let page = 1; ; page++) {
-      const entries = yield* get(`${path}&per_page=100&page=${page}`).pipe(
+      const entries = yield* get(`/orgs/${org}/members?role=admin&per_page=100&page=${page}`).pipe(
         Effect.flatMap(decodeAccounts),
       );
       accounts.push(...entries);
       if (entries.length < 100) return accounts;
     }
   });
-  const org = repository.split("/")[0];
-  const ownership =
-    channel === "stable"
-      ? {
-          owners: yield* readAccounts(`/orgs/${org}/members?role=admin`),
-          humans: yield* readAccounts(`/orgs/${org}/teams/verified-humans/members?role=all`),
-        }
-      : undefined;
   const problem = environmentProblem(channel, {
     ...gate,
-    ownership,
+    owners: channel === "stable" ? yield* readOwners() : undefined,
     deploymentPolicy: gate.policy !== null,
     ref,
     stableTag:
@@ -149,7 +141,7 @@ const program = Effect.gen(function* () {
         : undefined,
   });
   if (problem !== undefined) return yield* new UnprotectedEnvironment({ problem });
-  yield* Effect.logInfo(`the Environment lazurio-app-${channel} protects the release`);
+  yield* Effect.logInfo(`the Environment lazurio-app-${channel} passed configuration checks`);
   if (channel !== "stable") return;
 
   // Only a stable build signs Windows, and only through these two Environments (docs/signing.md).
