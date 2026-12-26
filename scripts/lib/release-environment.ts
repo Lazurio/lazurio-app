@@ -1,7 +1,8 @@
 // Whether a release Environment protects its publication (docs/adr/0005, point 3), failing closed:
 // GitHub creates an unknown Environment unprotected, accepts any one required reviewer and lets
-// administrators bypass by default. Stable needs the approver as its only reviewer and no bypass;
-// both channels need a deployment policy.
+// administrators bypass by default. Stable requires a separate reviewer and no bypass.
+// Windows signing has its own independent policy.
+const STABLE_REVIEWERS = [16311043, 75844933, 270175568];
 
 interface EnvironmentReviewer {
   readonly type: string;
@@ -11,6 +12,9 @@ interface EnvironmentReviewer {
 export interface EnvironmentFacts {
   readonly exists: boolean;
   readonly reviewers: ReadonlyArray<EnvironmentReviewer>;
+  readonly preventSelfReview: boolean | undefined;
+  readonly stableTag: string | undefined;
+  readonly ref: string;
   readonly deploymentPolicy: boolean;
   // Undefined when GitHub does not say, which counts as a bypass.
   readonly adminsCanBypass: boolean | undefined;
@@ -19,19 +23,27 @@ export interface EnvironmentFacts {
 export const environmentProblem = (
   channel: "nightly" | "stable",
   facts: EnvironmentFacts,
-  // The GitHub user id whose go-ahead a stable release needs (Matěj's, until he says otherwise).
-  stableApprover: number,
 ): string | undefined => {
   const name = `lazurio-app-${channel}`;
   if (!facts.exists) return `the Environment ${name} does not exist`;
   if (!facts.deploymentPolicy) return `the Environment ${name} allows deployments from any ref`;
   if (channel === "stable") {
-    const onlyApprover =
-      facts.reviewers.length === 1 &&
-      facts.reviewers[0]?.type === "User" &&
-      facts.reviewers[0].id === stableApprover;
-    if (!onlyApprover) {
-      return `the Environment ${name} must have exactly one required reviewer, the user ${stableApprover}`;
+    const ids = new Set(facts.reviewers.filter((r) => r.type === "User").map((r) => r.id));
+    if (
+      facts.reviewers.length !== STABLE_REVIEWERS.length ||
+      !STABLE_REVIEWERS.every((id) => ids.has(id))
+    ) {
+      return `the Environment ${name} must have exactly the three authorized individual reviewers`;
+    }
+    if (facts.preventSelfReview !== true) {
+      return `the Environment ${name} must prevent self-review`;
+    }
+    if (
+      !facts.stableTag ||
+      !/^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/u.test(facts.stableTag) ||
+      facts.ref !== `refs/tags/${facts.stableTag}`
+    ) {
+      return `the Environment ${name} must allow only this run's nightly tag`;
     }
     if (facts.adminsCanBypass !== false) {
       return `the Environment ${name} must not let administrators bypass its protection rules`;
