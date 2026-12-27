@@ -2,8 +2,9 @@
 
 ## Repository scope
 
-This repository owns the installed desktop app. The [2026-12-20 direction](README.md#one-installed-app-for-both-web-chats) keeps it as the client for both web chat distributions. Beta is a target. Do not start new development, send work to `Lazurio/lazurio-app-v2`, port helpers automatically, or plan a change of installer. `GEN5` is reserved for system architecture.
+This repository owns the installed desktop app and the phone app. The [2026-12-20 direction](README.md#one-installed-app-for-both-web-chats) keeps the desktop app as the client for both web chat distributions. Beta is a target. Do not start new development, send work to `Lazurio/lazurio-app-v2`, port helpers automatically, or plan a change of installer. `GEN5` is reserved for system architecture.
 
+- **The phone app is the one exception** (product owner, 2026-12-27). It is built only in `apps/mobile`, together with the files of `helpers/tailnet` that only its library builds, as [ADR 0010](docs/adr/0010-phone-app.md) says. Until its trial on real phones passes, build only the trial. Everything below about maintenance keeps applying to the desktop app, whose behavior and release the phone app never changes.
 - Keep product work to critical `0.1.x` pilot fixes (sign-in or sign-out security, crashes, updater reliability and required CI or release fixes). The tab UI stays frozen. New features, tab or cover-page polish and walkthrough redesigns need explicit Product Owner approval. Keep approved documentation changes separate.
 - Before changing tools, versions or boundaries, read [ADR 0001](docs/adr/0001-technological-foundation.md). Its limits remain in force, including point 4's narrow [#340](https://github.com/Lazurio/lazurio-app/issues/340) exception for Lazurio pages and module applications. The exception grants no permission by itself. Keep other requests denied. Never apply the former v2 Chromium permission model here.
 - Follow [0248](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md#0248--lazurio-app-alpha-and-unified-lazurio-app-originally-framed-as-gen4-and-gen5-amended-2026-12-05-2026-12-06-2026-12-10-and-2026-12-20) for the web Environment frame and keep the app's native tab strip, owner badge and version frame. Keep sign-in and sensitive confirmations on the person's own trusted page. Follow [ADR 0002](docs/adr/0002-sign-in-pages.md) for sign-in navigation. External sites open in the system browser. Do not build a general browser or proxy. A bridge for another browser or panel needs a separate decision.
@@ -19,6 +20,7 @@ This repository owns the installed desktop app. The [2026-12-20 direction](READM
   - `src/ui` is the local windows, in React.
   - `src/shared` is the bridge contract.
   - `e2e` holds the end-to-end tests.
+- `apps/mobile`: the phone app, Swift in `ios` and Kotlin in `android`, once their first pull requests land (docs/adr/0010).
 - `helpers/tailnet`: the tailnet helper in Go: one tsnet node per tailnet and a loopback proxy with a password per start, which sends only a tailnet's own names to its node (`proto/lazurio/app/tailnet/v1`). tsnet is pinned to a commit of tailscale's `main` with the tailnet DNS fix (`96467f7d1642`), because no release has it yet.
 - `helpers/device`: the Device helper in Rust. Its engine `Lazurio/agent-desktop` comes only from the fork release that `helpers/device/engine.lock` pins; `pnpm build:helpers` downloads and verifies it, and `node scripts/pin-engine.ts` pins a new release (docs/adr/0006, point 1).
   - The helper always starts the engine as `agent-desktop mcp --headed`: a switch that is on means full control of the computer, with the real mouse and keyboard. After the tree of the engine that began the last tool call, ended in the middle of a call, is gone, the helper releases the left mouse button inside the device lock, and a replaced channel's new engine begins no call before the old one has ended (docs/adr/0006, Full control of the computer).
@@ -53,7 +55,7 @@ Node 26.12.1, pnpm 12.14.0, Go 1.27.5 and Rust 1.99.1 (`helpers/device/rust-tool
 
 ## Rules
 
-- **TypeScript only, strict.**
+- **TypeScript only, strict.** Below `apps/mobile`, Swift and Kotlin (docs/adr/0010).
   - No `any`, no `!` and no JavaScript files.
   - Effect for effects, errors and services, in the style of the fork's `apps/desktop`: `Effect.fn`, `Schema.TaggedError`, `Context.Reference`, and Node services instead of `node:*` imports.
   - A `node:*` import needs `// @effect-diagnostics-next-line nodeBuiltinImport:off - <reason>`.

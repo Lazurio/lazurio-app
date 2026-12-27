@@ -12,7 +12,7 @@ The [2026-12-20 amendments to decisions 0200, 0241 and 0248](https://github.com/
 
 ## Other clients
 
-The planned phone app will show the same web chat over its own app-only connection, without mobile browser extensions. The choice of technology remains open. Before release, test wake, network changes and content-free notifications on physical iOS and Android devices. Notifications must use Lazurio's own service and must never use T3 Connect.
+The phone app for iPhone, iPad and Android is in preparation. It will show the same web chat over its own app-only connection, without mobile browser extensions. It is two small native apps, in Swift and Kotlin, in `apps/mobile` of this repository ([ADR 0010](docs/adr/0010-phone-app.md)). Building starts only after a trial on physical iOS and Android devices shows that the chat returns after wake and network changes. Content-free notifications come later. They must use Lazurio's own service and must never use T3 Connect.
 
 An optional system Tailscale installation needs its own approved node. Web access requires no T3 pairing. Pairing an unmodified upstream T3 Code desktop or mobile client is a separate possibility that requires real tests for each client before it can be offered. Neither network reachability nor a pairing code grants access. Lazurio Auth must authorize access. Revocation must take effect within 300 seconds, including for open connections and running work (0252).
 
