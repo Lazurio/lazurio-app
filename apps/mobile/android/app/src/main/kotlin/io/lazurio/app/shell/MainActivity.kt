@@ -1,10 +1,14 @@
 package io.lazurio.app.shell
 
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -38,34 +42,16 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private var wasOnline = false
     private var wasRunning = false
     private var shown: Screen? = null
+    private var dressedFor = Configuration()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContentView(R.layout.main)
-        findViewById<View>(R.id.window).setOnApplyWindowInsetsListener { view, insets ->
-            val edges =
-                insets.getInsets(
-                    WindowInsets.Type.systemBars() or
-                        WindowInsets.Type.displayCutout() or
-                        WindowInsets.Type.ime()
-                )
-            view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
-            WindowInsets.CONSUMED
-        }
         files = Files(this, app.tailnet) { app.session.proxy }
         start = savedInstanceState?.getString(PLACE) ?: OVERVIEW_ADDRESS
-        app.stripAction?.let { action ->
-            findViewById<ImageButton>(R.id.strip_action).apply {
-                setImageResource(action.icon)
-                contentDescription = getString(action.label)
-                setOnClickListener { startActivity(action.opens) }
-                visibility = View.VISIBLE
-            }
-        }
         if (WebProxy.supported) {
-            page = PageView(this, this).also { findViewById<FrameLayout>(R.id.page).addView(it, 0) }
+            page = PageView(this, this)
         }
+        dress()
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -78,6 +64,51 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         app.join()
         app.session.proxy?.let(::proxyChanged)
         changed()
+    }
+
+    /** Builds the app's own part of the window around the page, which stays as it is. */
+    private fun dress() {
+        enableEdgeToEdge()
+        setContentView(R.layout.main)
+        findViewById<View>(R.id.window).setOnApplyWindowInsetsListener { view, insets ->
+            val edges =
+                insets.getInsets(
+                    WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.ime()
+                )
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+            WindowInsets.CONSUMED
+        }
+        app.stripAction?.let { action ->
+            findViewById<ImageButton>(R.id.strip_action).apply {
+                setImageResource(action.icon)
+                contentDescription = getString(action.label)
+                setOnClickListener { startActivity(action.opens) }
+                visibility = View.VISIBLE
+            }
+        }
+        dressedFor = Configuration(resources.configuration)
+        val page = page ?: return
+        val focused = page.hasFocus()
+        (page.parent as? ViewGroup)?.removeView(page)
+        findViewById<FrameLayout>(R.id.page).addView(page, 0)
+        page.dress()
+        if (focused) page.requestFocus()
+    }
+
+    // The system would start the window anew and load the page again, and with it goes what the
+    // person was writing: every evening, on a phone that turns dark by itself.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.diff(dressedFor) and LOOK == 0) return
+        findViewById<View>(R.id.window).removeCallbacks(askAgain)
+        // The colors of a theme that is in use stay those it began with.
+        theme.rebase()
+        window.setBackgroundDrawableResource(R.color.surface)
+        dress()
+        shown = null
+        show()
     }
 
     override fun onStart() {
@@ -321,6 +352,16 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun download(download: Download) = files.offer(download)
 
     private companion object {
+        /** The changes after which the app's own views look different. Android 11 never names bold. */
+        @SuppressLint("InlinedApi")
+        const val LOOK =
+            ActivityInfo.CONFIG_UI_MODE or
+                ActivityInfo.CONFIG_FONT_SCALE or
+                ActivityInfo.CONFIG_FONT_WEIGHT_ADJUSTMENT or
+                ActivityInfo.CONFIG_DENSITY or
+                ActivityInfo.CONFIG_LOCALE or
+                ActivityInfo.CONFIG_LAYOUT_DIRECTION
+
         const val PLACE = "place"
         const val ASK_AGAIN_MILLIS = 15_000L
     }

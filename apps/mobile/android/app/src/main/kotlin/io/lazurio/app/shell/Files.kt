@@ -20,15 +20,9 @@ import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.tailnet.ProxyAccess
 import io.lazurio.app.tailnet.Tailnet
 import java.io.IOException
-import java.net.Authenticator
-import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.PasswordAuthentication
-import java.net.Proxy
-import java.net.URI
-import java.net.URL
 import java.util.concurrent.Executors
+import okhttp3.Request
+import okhttp3.Response
 
 /** A file a page offers, as the web view describes it. */
 class Download(
@@ -122,12 +116,9 @@ class Files(
     private fun save(download: Download, target: Uri) {
         val resolver = activity.contentResolver
         try {
-            val connection = connect(download)
-            try {
+            fetch(download).use { response ->
                 val sink = resolver.openOutputStream(target, "wt") ?: throw IOException("no file")
-                sink.use { file -> connection.inputStream.use { it.copyTo(file, BUFFER) } }
-            } finally {
-                connection.disconnect()
+                sink.use { response.body.byteStream().copyTo(it, BUFFER) }
             }
             activity.runOnUiThread { say(R.string.download_done) }
         } catch (_: IOException) {
@@ -142,55 +133,24 @@ class Files(
     }
 
     /** Asks for the file as the page would, and checks every redirect as a page's. */
-    private fun connect(download: Download): HttpURLConnection {
+    private fun fetch(download: Download): Response {
         var address = download.address
         repeat(MAX_REDIRECTS) {
             if (destinationOf(address) != Destination.Lazurio) throw IOException("a foreign address")
-            val connection = open(address)
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = TIMEOUT_MILLIS
-            connection.readTimeout = TIMEOUT_MILLIS
-            connection.setRequestProperty("User-Agent", download.userAgent)
-            CookieManager.getInstance().getCookie(address)?.let {
-                connection.setRequestProperty("Cookie", it)
-            }
-            val status = connection.responseCode
-            if (status == HttpURLConnection.HTTP_OK) return connection
-            val next = connection.getHeaderField("Location")
-            connection.disconnect()
-            if (status !in 300..399 || next == null) throw IOException("no file")
-            address =
-                try {
-                    URI(address).resolve(next).toString()
-                } catch (error: IllegalArgumentException) {
-                    throw IOException(error)
-                } catch (error: java.net.URISyntaxException) {
-                    throw IOException(error)
-                }
+            val access =
+                if (tailnet.serves(address)) proxy() ?: throw IOException("no way into the network")
+                else null
+            val request =
+                Request.Builder().url(address).header("User-Agent", download.userAgent)
+            CookieManager.getInstance().getCookie(address)?.let { request.header("Cookie", it) }
+            val response = fileClient(access).newCall(request.build()).execute()
+            if (response.code == HTTP_OK) return response
+            val next = response.header("Location")?.let(response.request.url::resolve)
+            response.close()
+            if (!response.isRedirect || next == null) throw IOException("no file")
+            address = next.toString()
         }
         throw IOException("too many redirects")
-    }
-
-    private fun open(address: String): HttpURLConnection {
-        if (!tailnet.serves(address)) return URL(address).openConnection() as HttpURLConnection
-        val access = proxy() ?: throw IOException("no way into the network")
-        Authenticator.setDefault(OnlyOurProxy(access))
-        val way = InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), access.port)
-        return URL(address).openConnection(Proxy(Proxy.Type.HTTP, way)) as HttpURLConnection
-    }
-
-    /** Gives the proxy's password to the proxy and to no server that asks for one. */
-    private class OnlyOurProxy(private val access: ProxyAccess) : Authenticator() {
-        override fun getPasswordAuthentication(): PasswordAuthentication? =
-            if (
-                requestorType == RequestorType.PROXY &&
-                    requestingPort == access.port &&
-                    requestingSite?.isLoopbackAddress == true
-            ) {
-                PasswordAuthentication(access.username, access.password.toCharArray())
-            } else {
-                null
-            }
     }
 
     private fun say(text: Int) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
@@ -203,7 +163,7 @@ class Files(
 
     private companion object {
         const val MAX_REDIRECTS = 5
-        const val TIMEOUT_MILLIS = 30_000
+        const val HTTP_OK = 200
         const val BUFFER = 64 * 1024
     }
 }

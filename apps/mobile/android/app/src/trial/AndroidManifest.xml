@@ -9,7 +9,6 @@
 
         <activity
             android:name=".trial.TrialActivity"
-            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:exported="false"
             android:label="@string/trial_title" />
     </application>

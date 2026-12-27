@@ -57,18 +57,20 @@ const (
 	loopbackHost = "phone.attacker.example" // resolves to the phone itself
 )
 
+// environmentName is the name of the Environment's node.
+const environmentName = "environment"
+
 // Network is the running test world.
 type Network struct {
-	Dir      string
-	CA       *x509.Certificate
-	Sites    *Sites
-	Control  *testcontrol.Server
-	SignIns  atomic.Int64
-	bind     netip.Addr
-	caKey    *ecdsa.PrivateKey
-	closers  []func()
-	envNode  *tsnet.Server
-	Approved atomic.Bool
+	Dir     string
+	CA      *x509.Certificate
+	Sites   *Sites
+	Control *testcontrol.Server
+	SignIns atomic.Int64
+	bind    netip.Addr
+	caKey   *ecdsa.PrivateKey
+	closers []func()
+	envNode *tsnet.Server
 }
 
 // Start brings the test world up on the address. Its ports 443 and 53 need the right to listen on
@@ -78,7 +80,6 @@ func Start(ctx context.Context, bind, dir string) (*Network, error) {
 	// bridge; tsnet's own tests turn that off the same way.
 	netns.SetEnabled(false)
 	n := &Network{Dir: dir, Sites: newSites(), bind: netip.MustParseAddr(bind)}
-	n.Approved.Store(true)
 	if err := n.start(ctx); err != nil {
 		n.Close()
 		return nil, err
@@ -120,6 +121,18 @@ func (n *Network) start(ctx context.Context) error {
 		return err
 	}
 	return n.serveEnvironment(ctx)
+}
+
+// ExpirePhone ends the phone's key, as an Admin does who takes its access away. The Environment's
+// node keeps its own.
+func (n *Network) ExpirePhone() {
+	for _, node := range n.Control.AllNodes() {
+		if !node.Hostinfo.Valid() || node.Hostinfo.Hostname() == environmentName {
+			continue
+		}
+		node.KeyExpiry = time.Now().Add(-time.Minute)
+		n.Control.UpdateNode(node)
+	}
 }
 
 // Close stops everything.
@@ -219,10 +232,6 @@ func (n *Network) serveControl(w http.ResponseWriter, r *http.Request) {
 	switch {
 	// The page a person signs in on. Opening it is enough here.
 	case strings.HasPrefix(r.URL.Path, "/auth/"):
-		if !n.Approved.Load() {
-			_, _ = fmt.Fprint(w, "waiting")
-			return
-		}
 		if n.Control.CompleteAuth(r.URL.Path) {
 			n.SignIns.Add(1)
 		}
@@ -244,7 +253,7 @@ func (n *Network) serveEnvironment(ctx context.Context) error {
 	n.envNode = &tsnet.Server{
 		Dir:        filepath.Join(n.Dir, "environment"),
 		ControlURL: "https://" + n.bind.String(),
-		Hostname:   "environment",
+		Hostname:   environmentName,
 		Store:      new(mem.Store),
 		Ephemeral:  true,
 		Logf:       logger.Discard,

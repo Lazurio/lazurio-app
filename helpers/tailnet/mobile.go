@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"tailscale.com/ipn"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 
@@ -188,6 +190,16 @@ func (n *Nodes) servers() []*tsnet.Server {
 	return servers
 }
 
+// serverOf gives the node of the tailnet, or nil when none runs.
+func (n *Nodes) serverOf(tailnet string) *tsnet.Server {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if candidate, ok := n.nodes[tailnet]; ok {
+		return candidate.server
+	}
+	return nil
+}
+
 // networkChanged makes every node look at the phone's networks again and act on what changed.
 func (n *Nodes) networkChanged() {
 	for _, server := range n.servers() {
@@ -204,6 +216,36 @@ func (n *Nodes) renewConnections() {
 		if socket, ok := server.Sys().MagicSock.GetOK(); ok {
 			socket.Rebind()
 			socket.ReSTUN("app-in-front")
+		}
+	}
+}
+
+// signInAgain asks for a new sign-in whenever a node that ran needs one: an Admin took the phone's
+// access away, or it ended by itself. tsnet asks only while it starts, so without this the node
+// would stay out of the network in silence until the app starts again. The address it gets is
+// reported by Nodes.watch, like the first one.
+func signInAgain(ctx context.Context, server *tsnet.Server, logger *slog.Logger) {
+	client, err := server.LocalClient()
+	if err != nil {
+		logger.Error("no local client for the node", "error", err)
+		return
+	}
+	watcher, err := client.WatchIPNBus(ctx, ipn.NotifyInitialState)
+	if err != nil {
+		logger.Error("cannot watch the node", "error", err)
+		return
+	}
+	defer func() { _ = watcher.Close() }()
+	for {
+		notification, err := watcher.Next()
+		if err != nil {
+			return
+		}
+		if notification.State == nil || *notification.State != ipn.NeedsLogin {
+			continue
+		}
+		if err := client.StartLoginInteractive(ctx); err != nil {
+			logger.Error("cannot ask for a new sign-in", "error", redactNetworkAddresses(err.Error()))
 		}
 	}
 }
@@ -273,8 +315,19 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logge
 		return err
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	outbox := NewOutbox(out)
-	nodes := NewNodes(func(state *tailnetv1.NodeState) {
+	var nodes *Nodes
+	var running sync.Map // The nodes that ran, so each is watched once.
+	nodes = NewNodes(func(state *tailnetv1.NodeState) {
+		if state.GetRunning() != nil {
+			if server := nodes.serverOf(state.GetTailnet()); server != nil {
+				if _, watched := running.LoadOrStore(server, true); !watched {
+					go signInAgain(ctx, server, logger)
+				}
+			}
+		}
 		if err := outbox.Send(&helperv1.HelperMessage{
 			Kind: &helperv1.HelperMessage_NodeState{NodeState: state},
 		}); err != nil {

@@ -213,16 +213,12 @@ func TestMemory(t *testing.T) {
 	}
 }
 
-// The Organization takes the phone's access away: the last byte's time stays in the record and the
-// app asks for a new sign-in. The last of the tests, because the node signs in again after it.
-func TestZAccessTakenAway(t *testing.T) {
+// The Organization takes the phone's access away: the last byte's time stays in the record, the app
+// asks for a new sign-in by itself, and after it the same app works again.
+func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	inChat(t)
-	network.Approved.Store(false)
-	network.Control.SetExpireAllNodes(true)
-	t.Cleanup(func() {
-		network.Control.SetExpireAllNodes(false)
-		network.Approved.Store(true)
-	})
+	before := network.SignIns.Load()
+	network.ExpirePhone()
 	find(t, "Sign in to your Organization")
 	phone.Picture(t.Context(), "sign-in")
 	report := result(t)
@@ -232,4 +228,9 @@ func TestZAccessTakenAway(t *testing.T) {
 	if !strings.Contains(lastLine(report, "Uzel v síti"), "čeká na přihlášení") {
 		t.Errorf("the node's state is not in the record: %s", report)
 	}
+	tap(t, "Sign in with the browser")
+	eventually(t, time.Minute, "the new sign-in's page in the browser", func() bool {
+		return network.SignIns.Load() == before+1
+	})
+	inChat(t)
 }

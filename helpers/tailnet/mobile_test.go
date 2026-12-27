@@ -11,15 +11,21 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protodelim"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/store/mem"
 	"tailscale.com/logpolicy"
 	"tailscale.com/net/netmon"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration/testcontrol"
 
 	helperv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/helper/v1"
 )
@@ -154,6 +160,54 @@ func TestLibrarySpeaksTheHelperProtocol(t *testing.T) {
 		_ = conn.Close()
 		t.Fatal("the proxy still listens after the end")
 	}
+}
+
+// An Admin takes the access away while the app runs: the node asks for a new sign-in by itself.
+func TestNodeAsksForASignInAgain(t *testing.T) {
+	builtForUse(t)
+	t.Setenv("TS_LOGS_DIR", t.TempDir())
+	netmon.RegisterInterfaceGetter(nil)
+	control := &testcontrol.Server{RequireAuth: true, Logf: t.Logf}
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.Start()
+	defer control.HTTPTestServer.Close()
+	server := &tsnet.Server{
+		Dir: t.TempDir(), Store: new(mem.Store), Hostname: "phone", Ephemeral: true,
+		ControlURL: control.HTTPTestServer.URL, Logf: t.Logf,
+	}
+	defer func() { _ = server.Close() }()
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	client, err := server.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInAsked := func(not string) string {
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if status, err := client.Status(t.Context()); err == nil && status.AuthURL != "" && status.AuthURL != not {
+				return status.AuthURL
+			}
+		}
+		t.Fatal("the node asks for no sign-in")
+		return ""
+	}
+	first := signInAsked("")
+	if !control.CompleteAuth(first) {
+		t.Fatal("the control server does not know the sign-in")
+	}
+	for signedIn := false; !signedIn; time.Sleep(50 * time.Millisecond) {
+		status, err := client.StatusWithoutPeers(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedIn = status.BackendState == ipn.Starting.String() || status.BackendState == ipn.Running.String()
+	}
+	go signInAgain(t.Context(), server, slog.New(slog.DiscardHandler))
+	node := control.AllNodes()[0]
+	node.KeyExpiry = time.Now().Add(-time.Minute)
+	control.UpdateNode(node)
+	signInAsked(first)
 }
 
 type noRoutes struct{}

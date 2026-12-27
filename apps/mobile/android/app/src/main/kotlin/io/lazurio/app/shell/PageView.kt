@@ -32,6 +32,7 @@ import io.lazurio.app.pages.WindowOpen
 import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.ProxyAccess
+import kotlin.math.roundToInt
 
 /** The one web view of the app, with the rules of what it may show. Pages get no way to the app. */
 @SuppressLint("ViewConstructor")
@@ -79,6 +80,12 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
 
     init {
         addView(web, LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+    }
+
+    /** Follows the system's look and the size of its text, which the page itself does not hear of. */
+    fun dress() {
+        web.setBackgroundColor(context.getColor(R.color.surface))
+        web.settings.textZoom = (100 * resources.configuration.fontScale).roundToInt()
     }
 
     /** Opens a page of Lazurio. Anything else does not come from here, so it opens the Overview. */

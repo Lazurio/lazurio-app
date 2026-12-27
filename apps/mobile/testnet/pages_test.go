@@ -372,6 +372,7 @@ func TestPicturesOfTheScreens(t *testing.T) {
 		{"side", "cmd window user-rotation lock 1", "cmd window user-rotation lock 0"},
 	} {
 		shell(t, look.on)
+		time.Sleep(3 * time.Second) // The window takes on its new look.
 		page := inChat(t)
 		phone.Picture(t.Context(), "chat-"+look.name)
 		leave(t, page, "location.href = 'https://"+downHost+"/'")
