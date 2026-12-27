@@ -353,7 +353,9 @@ class Trial:
         """After a return: waits for the Chat's lane, lets it run on, and measures from the moment
         the page was visible again."""
         until(lambda: self.alive(returned + 1500), wait)
-        time.sleep(12)
+        # The connection nobody recovers may still come back when TCP sends again, so it gets time.
+        until(lambda: self.alive(returned + 1500, "plain"), 150, 1)
+        time.sleep(6)
         self.fresh_report()
         visible = self.event_after("visible", returned)
         moments = [("command", returned)] + ([("visible", visible)] if visible else [])
@@ -457,11 +459,14 @@ class Trial:
         self.fresh_report()
         self.save([("down", ended), ("up", up)], stop=stop, start=start)
 
-    def proxy_other(self, number, direct=False, store="", **_):
+    def proxy_other(self, number, direct=False, store="", quiet=False, **_):
         """5b: the proxy comes back on another port. First nobody does anything, then the app takes
-        one step after another until the Chat's lane works; `direct` sets the new port at once."""
+        one step after another until the Chat's lane works; `direct` sets the new port at once.
+        With `quiet` the page makes no other request while its socket is away, so the socket itself
+        has to get past the proxy's password."""
         options = {"store": store} if store else {}
-        self.begin(f"proxy-other-port{'-direct' if direct else ''}{'-' + store if store else ''}", number, **options)
+        name = f"proxy-other-port{'-direct' if direct else ''}{'-' + store if store else ''}{'-quiet' if quiet else ''}"
+        self.begin(name, number, query="&quiet=1" if quiet else "", **options)
         if not self.connected():
             return
         time.sleep(10)

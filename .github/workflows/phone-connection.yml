@@ -29,10 +29,7 @@ jobs:
         include:
           - name: foreground
             cases: >-
-              foreground:minutes=10
-          - name: foreground-again
-            cases: >-
-              foreground:minutes=10
+              foreground:minutes=10,rounds=2
           - name: background-1
             cases: >-
               background:minutes=1,rounds=4
@@ -41,30 +38,30 @@ jobs:
               background:minutes=5,rounds=3
           - name: background-15
             cases: >-
-              background:minutes=15,rounds=1
-          - name: background-15-again
-            cases: >-
-              background:minutes=15,rounds=1
+              background:minutes=15,rounds=2
           - name: network
             cases: >-
-              network:rounds=3
-              outage:rounds=2
+              network:rounds=4
+              outage:rounds=3
           - name: network-told
             cases: >-
-              network:rounds=3,tell=1
-              outage:rounds=2,tell=1
+              network:rounds=4,tell=1
+              outage:rounds=3,tell=1
           - name: idle
             cases: >-
-              idle:minutes=5,rounds=2
+              idle:minutes=5,rounds=3
           - name: freeze
             cases: >-
-              freeze:minutes=1,rounds=3
-              freeze:minutes=5,rounds=2
+              freeze:minutes=1,rounds=4
+          - name: freeze-5
+            cases: >-
+              freeze:minutes=5,rounds=3
           - name: proxy
             cases: >-
               proxy-same:rounds=4
               proxy-other:rounds=3
               proxy-other:rounds=3,direct=1
+              proxy-other:rounds=3,quiet=1
               helper-killed:rounds=4
           - name: restart-files
             cases: >-
@@ -72,9 +69,9 @@ jobs:
               files:job=upload,handlers=0
               files:job=link,handlers=0
               files:job=blob,handlers=0
-              files:job=upload,rounds=2
-              files:job=link,rounds=2
-              files:job=blob,rounds=2
+              files:job=upload,rounds=3
+              files:job=link,rounds=3
+              files:job=blob,rounds=3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -113,6 +110,7 @@ jobs:
               proxy-same:rounds=3
               proxy-other:rounds=3
               proxy-other:rounds=3,direct=1
+              proxy-other:rounds=2,quiet=1
           - name: background
             version: 26
             cases: >-
@@ -139,6 +137,7 @@ jobs:
               proxy-same:rounds=3
               proxy-other:rounds=3
               proxy-other:rounds=3,direct=1
+              proxy-other:rounds=2,quiet=1
               background:minutes=1,rounds=2
               restart:rounds=3
               files:job=upload,rounds=2

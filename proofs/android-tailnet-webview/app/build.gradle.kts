@@ -38,4 +38,7 @@ protobuf {
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.google.protobuf:protobuf-javalite:4.31.1")
+    // The connection trial's download through the proxy: the system's own HttpURLConnection sends
+    // its password on the connection the proxy has already closed.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

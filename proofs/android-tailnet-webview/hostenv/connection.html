@@ -270,7 +270,10 @@
         lastBeat = now;
       }, 500);
 
+      const quiet = params.get("quiet") !== null;
       const report = () => {
+        // A quiet page makes no request beside its sockets until the Chat's lane is back.
+        if (quiet && chat.socket?.readyState !== WebSocket.OPEN) return;
         const body = JSON.stringify({
           run,
           page,

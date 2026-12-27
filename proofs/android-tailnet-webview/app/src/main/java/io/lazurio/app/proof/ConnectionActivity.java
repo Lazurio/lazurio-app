@@ -60,6 +60,10 @@ import java.util.concurrent.Executors;
 import lazurio.app.helper.v1.Helper.HelperMessage;
 import lazurio.app.tailnet.v1.Tailnet.NodeState;
 import lazurio.app.tailnet.v1.Tailnet.ProxyEndpoint;
+import okhttp3.Credentials;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
  * The connection trial's app: one WebView over the helper's proxy, which the trial's script drives
@@ -380,7 +384,10 @@ public final class ConnectionActivity extends Activity {
 
     /** Downloads through the helper's proxy with its password and the page's own cookies. */
     private void download(String url) throws Exception {
-        long started = System.currentTimeMillis();
+        InetSocketAddress address = InetSocketAddress.createUnresolved("127.0.0.1", proxyPort);
+        String cookies = CookieManager.getInstance().getCookie(url);
+        // First the system's own client: it repeats a CONNECT with the password on the connection
+        // on which the proxy answered 407, which Go's server has closed by then.
         java.net.Authenticator.setDefault(new java.net.Authenticator() {
             @Override
             protected java.net.PasswordAuthentication getPasswordAuthentication() {
@@ -389,12 +396,28 @@ public final class ConnectionActivity extends Activity {
                         : null;
             }
         });
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection(
-                new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("127.0.0.1", proxyPort)));
-        connection.setRequestProperty("Cookie", CookieManager.getInstance().getCookie(url));
+        try {
+            HttpURLConnection connection =
+                    (HttpURLConnection) new URL(url).openConnection(new Proxy(Proxy.Type.HTTP, address));
+            connection.setRequestProperty("Cookie", cookies);
+            note("HttpURLConnection: http " + connection.getResponseCode());
+            connection.disconnect();
+        } catch (IOException error) {
+            note("HttpURLConnection: " + error);
+        }
+        long started = System.currentTimeMillis();
+        OkHttpClient client = new OkHttpClient.Builder()
+                .proxy(new Proxy(Proxy.Type.HTTP, address))
+                .proxyAuthenticator((route, response) -> response.request().header("Proxy-Authorization") != null
+                        ? null
+                        : response.request().newBuilder().header("Proxy-Authorization",
+                                Credentials.basic(proxy.getUsername(), proxy.getPassword())).build())
+                .build();
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long size = 0;
-        try (InputStream in = connection.getInputStream();
+        try (Response response = client.newCall(new Request.Builder().url(url).header("Cookie", cookies).build())
+                .execute();
+                InputStream in = response.body().byteStream();
                 OutputStream out = new FileOutputStream(new File(getCacheDir(), "trial-link.bin"))) {
             byte[] buffer = new byte[1 << 16];
             int n;
@@ -403,9 +426,9 @@ public final class ConnectionActivity extends Activity {
                 out.write(buffer, 0, n);
                 size += n;
             }
+            note("download link done: http " + response.code() + " bytes " + size + " sha256 "
+                    + hex(digest.digest()) + " ms " + (System.currentTimeMillis() - started));
         }
-        note("download link done: http " + connection.getResponseCode() + " bytes " + size + " sha256 "
-                + hex(digest.digest()) + " ms " + (System.currentTimeMillis() - started));
     }
 
     /**
@@ -486,6 +509,11 @@ public final class ConnectionActivity extends Activity {
             @Override
             public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
                 changed("link " + properties.getInterfaceName());
+            }
+
+            @Override
+            public void onBlockedStatusChanged(Network network, boolean blocked) {
+                note("network " + (blocked ? "blocked for this app by the system" : "allowed for this app"));
             }
 
             private void changed(String what) {
