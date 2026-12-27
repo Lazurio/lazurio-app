@@ -1,0 +1,303 @@
+//go:build lazurio_mobile
+
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"slices"
+	"sync"
+	"syscall"
+	"time"
+
+	"tailscale.com/net/netmon"
+	"tailscale.com/tsnet"
+
+	helperv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/helper/v1"
+	tailnetv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/tailnet/v1"
+)
+
+// The helper as a library inside the phone app, which cannot start a child process on an iPhone
+// and needs none on Android. The library has one entry (runLibrary, exported by mobile_android.go):
+// the app hands over the two ends of the same conversation the desktop app has with the helper's
+// process, and the same serve, Nodes and Proxy work behind it. Only a build with the tag
+// lazurio_mobile holds these files, so the desktop helper does not change by a byte.
+//
+// What only a phone needs comes over a third pipe, the phone's own events: its networks, which
+// Android hides from the library, and each return of the app to the front. It is no part of the
+// helper protocol, because the desktop app has nothing to say there.
+
+// phoneEvent is one JSON object on the pipe of the phone's events.
+type phoneEvent struct {
+	// The phone's networks after a change; absent when the event is another one.
+	Networks *[]phoneInterface `json:"networks"`
+	// The interface of the network the system routes through now, or "" without a network.
+	DefaultInterface string `json:"defaultInterface"`
+	// How long the app was away, when it is back in front.
+	AwayMillis *int64 `json:"awayMillis"`
+}
+
+// phoneInterface is a network's interface as the system describes it to the app.
+type phoneInterface struct {
+	Name      string   `json:"name"`
+	Index     int      `json:"index"`
+	MTU       int      `json:"mtu"`
+	Addresses []string `json:"addresses"`
+}
+
+// awayLongEnough is how long the app has to be away before a return renews the nodes' sockets. The
+// system closes or silences the sockets of an app it froze; a glance at another app changes nothing.
+const awayLongEnough = 10 * time.Second
+
+// failureProxyLost tells the app that the proxy ended and its port cannot be taken again. The app
+// then starts a new conversation, with a new port and a new password.
+const failureProxyLost = "proxy_lost"
+
+var (
+	// setDefaultInterface tells the node's network monitor which interface the system routes
+	// through, where the monitor cannot find it out itself (mobile_android.go).
+	setDefaultInterface = func(string) {}
+	// routerOf gives the proxy its way to the nodes. The trial's measurement goes in between
+	// (mobile_trial.go).
+	routerOf = func(nodes *Nodes) Router { return nodes }
+)
+
+// phoneNetworks is the last list of networks the app gave. It is the library's, not a
+// conversation's, because the network monitor asks through one function for the whole process.
+var phoneNetworks struct {
+	mu         sync.Mutex
+	interfaces []netmon.Interface
+	register   sync.Once
+}
+
+// usePhoneNetworks keeps the networks and makes them the ones every node's monitor sees.
+func usePhoneNetworks(networks []phoneInterface, defaultInterface string) {
+	interfaces := make([]netmon.Interface, 0, len(networks))
+	for _, network := range networks {
+		interfaces = append(interfaces, network.forMonitor())
+	}
+	phoneNetworks.mu.Lock()
+	phoneNetworks.interfaces = interfaces
+	phoneNetworks.mu.Unlock()
+	setDefaultInterface(defaultInterface)
+	phoneNetworks.register.Do(func() {
+		netmon.RegisterInterfaceGetter(func() ([]netmon.Interface, error) {
+			phoneNetworks.mu.Lock()
+			defer phoneNetworks.mu.Unlock()
+			return slices.Clone(phoneNetworks.interfaces), nil
+		})
+	})
+}
+
+// forMonitor describes the interface to the network monitor. An address the monitor could not read
+// is left out rather than failing the whole list.
+func (p phoneInterface) forMonitor() netmon.Interface {
+	addresses := make([]net.Addr, 0, len(p.Addresses))
+	for _, text := range p.Addresses {
+		prefix, err := netip.ParsePrefix(text)
+		if err != nil {
+			continue
+		}
+		addresses = append(addresses, &net.IPNet{
+			IP:   prefix.Addr().AsSlice(),
+			Mask: net.CIDRMask(prefix.Bits(), prefix.Addr().BitLen()),
+		})
+	}
+	return netmon.Interface{
+		Interface: &net.Interface{
+			Index: p.Index,
+			MTU:   p.MTU,
+			Name:  p.Name,
+			Flags: net.FlagUp | net.FlagRunning | net.FlagMulticast,
+		},
+		AltAddrs: addresses,
+	}
+}
+
+// phoneProxy is the conversation's proxy, which keeps its port and its password for as long as the
+// conversation lasts, also after the system took its listening socket away.
+type phoneProxy struct {
+	mu    sync.Mutex
+	proxy *Proxy
+}
+
+// listening asks the system whether the proxy's socket still accepts connections. http.Server
+// closes the socket when accepting fails, so a proxy that gave up shows here too.
+func (p *phoneProxy) listening() bool {
+	listener, ok := p.proxy.listener.(*net.TCPListener)
+	if !ok {
+		return false
+	}
+	raw, err := listener.SyscallConn()
+	if err != nil {
+		return false
+	}
+	accepting := 0
+	if err := raw.Control(func(fd uintptr) {
+		accepting, err = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
+	}); err != nil {
+		return false
+	}
+	return err == nil && accepting != 0
+}
+
+// keepListening opens the proxy again on its own port when it no longer listens. Another port
+// would not do: the web view's open connections and its cached password belong to this one.
+func (p *phoneProxy) keepListening() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.listening() {
+		return nil
+	}
+	port := p.proxy.Port()
+	_ = p.proxy.Close()
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return fmt.Errorf("take the proxy's port again: %w", err)
+	}
+	server := &http.Server{Handler: p.proxy, ReadHeaderTimeout: 10 * time.Second}
+	p.proxy.listener, p.proxy.server = listener, server
+	go func() { _ = server.Serve(listener) }()
+	return nil
+}
+
+func (p *phoneProxy) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_ = p.proxy.Close()
+}
+
+// servers lists the running nodes.
+func (n *Nodes) servers() []*tsnet.Server {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	servers := make([]*tsnet.Server, 0, len(n.nodes))
+	for _, candidate := range n.nodes {
+		servers = append(servers, candidate.server)
+	}
+	return servers
+}
+
+// networkChanged makes every node look at the phone's networks again and act on what changed.
+func (n *Nodes) networkChanged() {
+	for _, server := range n.servers() {
+		if monitor, ok := server.Sys().NetMon.GetOK(); ok {
+			monitor.InjectEvent()
+		}
+	}
+}
+
+// renewConnections makes every node open its sockets again, check its relay and look for a direct
+// way to its peers, even though the networks look the same as before the app was away.
+func (n *Nodes) renewConnections() {
+	for _, server := range n.servers() {
+		if socket, ok := server.Sys().MagicSock.GetOK(); ok {
+			socket.Rebind()
+			socket.ReSTUN("app-in-front")
+		}
+	}
+}
+
+// followPhone applies the phone's events until their pipe ends.
+func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Outbox, logger *slog.Logger) {
+	for {
+		var event phoneEvent
+		if err := events.Decode(&event); err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
+				logger.Error("cannot read the phone's events", "error", err)
+			}
+			return
+		}
+		if event.Networks != nil {
+			usePhoneNetworks(*event.Networks, event.DefaultInterface)
+			nodes.networkChanged()
+		}
+		if event.AwayMillis == nil {
+			continue
+		}
+		if err := proxy.keepListening(); err != nil {
+			logger.Error("the proxy is lost", "error", err)
+			_ = out.Send(failure(0, failureProxyLost, "the proxy's port is taken"))
+			continue
+		}
+		if time.Duration(*event.AwayMillis)*time.Millisecond >= awayLongEnough {
+			nodes.renewConnections()
+		} else {
+			nodes.networkChanged()
+		}
+	}
+}
+
+// runLibrary has one whole conversation with the app: it starts nothing in a build without the
+// tags of harden.go, then waits for the phone's networks, because a node that starts without them
+// finds no way out, and then serves in and out exactly as main does. It never calls
+// closeInheritedFDs: the open descriptors of this process are the app's. It returns when the app
+// ends the conversation, with every node and the proxy stopped.
+func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logger) error {
+	if err := checkBuild(missingOmissions()); err != nil {
+		return err
+	}
+	events := json.NewDecoder(phone)
+	var first phoneEvent
+	if err := events.Decode(&first); err != nil {
+		return fmt.Errorf("read the phone's networks: %w", err)
+	}
+	if first.Networks == nil {
+		return errors.New("the phone's first event must be its networks")
+	}
+	usePhoneNetworks(*first.Networks, first.DefaultInterface)
+
+	outbox := NewOutbox(out)
+	nodes := NewNodes(func(state *tailnetv1.NodeState) {
+		if err := outbox.Send(&helperv1.HelperMessage{
+			Kind: &helperv1.HelperMessage_NodeState{NodeState: state},
+		}); err != nil {
+			logger.Error("cannot report a node's state", "error", err)
+		}
+	}, logger)
+	defer nodes.Close()
+	started, err := StartProxy(routerOf(nodes), logger)
+	if err != nil {
+		return err
+	}
+	proxy := &phoneProxy{proxy: started}
+	defer proxy.close()
+	endpoint := &tailnetv1.ProxyEndpoint{
+		Host:     "127.0.0.1",
+		Port:     started.Port(),
+		Username: started.username,
+		Password: started.password,
+	}
+	go followPhone(events, nodes, proxy, outbox, logger)
+	return serve(bufio.NewReader(in), outbox, version, nodes, endpoint)
+}
+
+// runLibraryOn runs a conversation over descriptors the app gave away, and closes them after it.
+// The log goes to standard error like the desktop helper's, which a phone throws away.
+func runLibraryOn(in, out, phone int) int {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	files := make([]*os.File, 0, 3)
+	for _, fd := range []int{in, out, phone} {
+		// Only a non-blocking descriptor lets Close end a read that waits on it.
+		if err := syscall.SetNonblock(fd, true); err != nil {
+			logger.Error("library stopped", "error", err)
+			return 1
+		}
+		file := os.NewFile(uintptr(fd), "app") //nolint:gosec // A descriptor is never negative here.
+		defer func() { _ = file.Close() }()
+		files = append(files, file)
+	}
+	if err := runLibrary(files[0], files[1], files[2], logger); err != nil {
+		logger.Error("library stopped", "error", err)
+		return 1
+	}
+	return 0
+}
