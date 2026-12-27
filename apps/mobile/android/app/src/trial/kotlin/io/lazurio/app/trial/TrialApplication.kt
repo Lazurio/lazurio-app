@@ -49,10 +49,12 @@ class TrialApplication : LazurioApplication() {
     }
 
     override fun join() {
+        val now = System.currentTimeMillis()
+        if (!launched) TrialLibrary.mark(now)
+        // The app learns its network here, so the entry comes after it and the mark before it.
+        super.join()
         if (!launched) {
             launched = true
-            val now = System.currentTimeMillis()
-            TrialLibrary.mark(now)
             val network = network
             writer.execute {
                 val before = record.entries()
@@ -62,7 +64,6 @@ class TrialApplication : LazurioApplication() {
                 record.add(TrialEntry(now, Kind.Launched, away + (Number.Mark to now) + state(), words(network.kind)))
             }
         }
-        super.join()
     }
 
     /** Why earlier processes of the app ended. The system's own description could name anything. */

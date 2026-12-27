@@ -74,6 +74,8 @@ func picture(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			phone.Picture(ctx, strings.ReplaceAll(t.Name(), "/", "-"))
+			// The next test starts from the first page, wherever this one got stuck.
+			_, _ = phone.Shell(ctx, "am force-stop "+appID)
 		}
 	})
 }
@@ -169,15 +171,28 @@ func signedIn(t *testing.T) {
 
 const chat = "https://" + chatHost + "/"
 
+// visits gives every page of the Chat an address of its own.
+var visits int
+
 // inChat leaves the app in front with a fresh page of the Chat of the test Environment.
 func inChat(t *testing.T) *Page {
 	t.Helper()
 	signedIn(t)
-	path := strings.ReplaceAll(t.Name(), "/", "-")
-	// Wherever an earlier test ended, one of these pages is there.
-	page := pageOf(t, "https://")
-	leave(t, page, "location.href = '"+chat+path+"'")
-	page = pageOf(t, chat+path)
+	visits++
+	path := fmt.Sprintf("%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), visits)
+	// Wherever an earlier test ended, one of these pages is there. Right after a start it may still
+	// be the page of the process before.
+	eventually(t, 40*time.Second, "a page to leave for the Chat", func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		page, err := network.Sites.Page(ctx, "https://")
+		if err != nil {
+			return false
+		}
+		_, err = network.Sites.Run(ctx, page, "setTimeout(() => { location.href = '"+chat+path+"' }, 50)")
+		return err == nil
+	})
+	page := pageOf(t, chat+path)
 	find(t, "Bob · Chat")
 	return page
 }

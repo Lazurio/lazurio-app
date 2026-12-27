@@ -40,6 +40,11 @@ class ScreenTest {
         check(Screen.Offline, unreachable, NodeStatus.Running, online = false)
         check(Screen.Connecting, unreachable, NodeStatus.Starting)
         check(Screen.WaitingForEnvironment, unreachable, NodeStatus.Running)
+        check(
+            Screen.WaitingForEnvironment,
+            unreachable.copy(reason = PageFailure.Timeout),
+            NodeStatus.Running,
+        )
         check(Screen.NetworkFailed(NodeFailure.Stopped), unreachable, stopped)
         check(
             Screen.PageFailed("t3code.example", PageFailure.Certificate),

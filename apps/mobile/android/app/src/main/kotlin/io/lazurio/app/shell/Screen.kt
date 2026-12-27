@@ -85,6 +85,8 @@ private fun inNetwork(page: PageState.Failed, node: NodeStatus): Screen =
     when {
         node is NodeStatus.Failed -> Screen.NetworkFailed(node.reason)
         node != NodeStatus.Running -> Screen.Connecting
-        page.reason == PageFailure.Unreachable -> Screen.WaitingForEnvironment
+        // The web view names it one way or the other, by whether the proxy's answer came first.
+        page.reason == PageFailure.Unreachable || page.reason == PageFailure.Timeout ->
+            Screen.WaitingForEnvironment
         else -> Screen.PageFailed(page.host, page.reason)
     }
