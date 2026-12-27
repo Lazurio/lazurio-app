@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Decided:** 2026-11-14 by Matěj Suchánek, after the first sign-in through the app's tailnet node ([#4](https://github.com/Lazurio/lazurio-app/issues/4))
 - **Amended:** 2026-11-15 by Matěj Suchánek: `lazurio.app` with its subdomains, for an Organization's production applications (point 1, decisions 0239 and 0248)
-- **Amended:** 2026-12-05 by Matěj Suchánek: the window takes the sign-in over from the app with one request (point 4); the same day, by the coordinator of Lazurio App, what a sign-out ends (point 4); 2026-12-27: only an issuer that names the hand-over is asked for it (point 4)
+- **Amended:** 2026-12-05 by the product owner: the window takes the sign-in over from the app with one request (point 4); the same day, by the coordinator of Lazurio App, what a sign-out ends (point 4); 2026-12-27: only an issuer that names the hand-over is asked for it (point 4)
 - **Related:**
   - decision 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md), which records this exception in its paragraph "Pages hold no power" ([Lazurio/LazurioPlatform#988](https://github.com/Lazurio/LazurioPlatform/pull/988)), and its addendum of 2026-11-15 on `lazurio.app` and the window ([Lazurio/LazurioPlatform#1007](https://github.com/Lazurio/LazurioPlatform/pull/1007));
   - [ADR 0001](0001-technological-foundation.md), whose point 4 this amends.
@@ -35,7 +35,7 @@ Launchpad connects Integrations that are not on its list yet through Composio's 
    - The person is already signed in to these services there.
    - Providers such as Google refuse sign-ins in embedded browsers.
    - The connection is kept at the service, not in the app's session, so the Launchpad shows it once the person returns.
-4. **The window takes the sign-in over from the app** (Matěj, 2026-12-05: „Přihlášení v okně Lazurio App: Nápovědu nepřidávat a hned postavit opravu, při které okno převezme přihlášení z prohlížeče jedním dotazem; stavět po společné zkoušce na zkušebním stroji a na Windows. Ano.“; 2026-12-27: one sign-in is the first work on the app).
+4. **The window takes the sign-in over from the app** (the product owner, 2026-12-05: „Přihlášení v okně Lazurio App: Nápovědu nepřidávat a hned postavit opravu, při které okno převezme přihlášení z prohlížeče jedním dotazem; stavět po společné zkoušce na zkušebním stroji a na Windows. Ano.“; 2026-12-27: one sign-in is the first work on the app).
    - Once the app's own client is signed in (ADR 0008, point 7), and at each start while it stays signed in, the main process sends one `POST` to Lazurio Auth's `lazurio-session-handover/session` in the window's partition (`WindowSignIn.ts`).
    - It carries a token of exactly the scope `lazurio-session-handover`, with no body, no query and no `Origin`. Auth answers `204` with its login cookies for the same session, so the window's pages sign in through it as before, without a new or stronger session.
    - **The app asks for the scope only when Lazurio Auth names it** (`scopes_supported` in its discovery). Keycloak refuses a whole sign-in that asks for a scope the client does not have (`invalid_scope`). When Auth names the scope and still refuses it, that sign-in fails and the next one in the same run goes without it. Without the scope nothing below happens, and the app and the window sign in and out separately, as in ADR 0008, point 7.
