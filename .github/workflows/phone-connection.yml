@@ -62,6 +62,7 @@ jobs:
               proxy-other:rounds=3
               proxy-other:rounds=3,direct=1
               proxy-other:rounds=3,quiet=1
+              proxy-other:rounds=4,quiet=1,wake=1
               helper-killed:rounds=4
           - name: restart-files
             cases: >-
@@ -111,6 +112,7 @@ jobs:
               proxy-other:rounds=3
               proxy-other:rounds=3,direct=1
               proxy-other:rounds=2,quiet=1
+              proxy-other:rounds=3,quiet=1,wake=1
           - name: background
             version: 26
             cases: >-
@@ -138,6 +140,7 @@ jobs:
               proxy-other:rounds=3
               proxy-other:rounds=3,direct=1
               proxy-other:rounds=2,quiet=1
+              proxy-other:rounds=3,quiet=1,wake=1
               background:minutes=1,rounds=2
               restart:rounds=3
               files:job=upload,rounds=2

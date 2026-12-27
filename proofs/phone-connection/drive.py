@@ -212,6 +212,20 @@ class Trial:
         found = self.lanes().get(lane)
         return found["lastClientAt"] if found and found["lastClientAt"] > since else None
 
+    def heard(self, since, lane):
+        """The page itself got a message on the lane after `since`. The server may hear a phone again
+        long before the phone hears the server: each side sends again on its own TCP schedule."""
+        for report in self.pages()[-1:]:
+            offset = report["clock"].get("offset") or 0
+            for one in report["lanes"]:
+                if one["name"] == lane and one["received"] and one["received"][-1] + offset > since:
+                    return True
+        return False
+
+    def ended(self, lane):
+        return any("ended" in conn for report in self.pages()[-1:] for one in report["lanes"]
+                   if one["name"] == lane for conn in one["conns"])
+
     def connected(self, seconds=120):
         if until(lambda: self.alive(self.started) and self.alive(self.started, "plain"), seconds):
             return True
@@ -352,14 +366,18 @@ class Trial:
     def settle(self, returned, wait=60, **more):
         """After a return: waits for the Chat's lane, lets it run on, and measures from the moment
         the page was visible again."""
-        until(lambda: self.alive(returned + 1500), wait)
+        # The page's own word counts: after a sleep the server may first get what was still under way
+        # on a connection the page has already given up.
+        until(lambda: self.heard(returned + 1500, "chat"), wait)
         # The connection nobody recovers may still come back when TCP sends again, so it gets time.
         until(lambda: self.alive(returned + 1500, "plain"), 150, 1)
+        heard_by_server = self.alive(returned + 1500, "plain")
+        until(lambda: self.heard(returned + 1500, "plain") or self.ended("plain"), 150, 2)
         time.sleep(6)
         self.fresh_report()
         visible = self.event_after("visible", returned)
         moments = [("command", returned)] + ([("visible", visible)] if visible else [])
-        self.save(moments, **more)
+        self.save(moments, server_heard_plain_ms=heard_by_server and heard_by_server - returned, **more)
 
     def network(self, number, tell=False, **_):
         """3: Wi-Fi, mobile data, Wi-Fi again, with the page in the foreground."""
@@ -459,13 +477,13 @@ class Trial:
         self.fresh_report()
         self.save([("down", ended), ("up", up)], stop=stop, start=start)
 
-    def proxy_other(self, number, direct=False, store="", quiet=False, **_):
+    def proxy_other(self, number, direct=False, store="", quiet=False, wake=False, **_):
         """5b: the proxy comes back on another port. First nobody does anything, then the app takes
         one step after another until the Chat's lane works; `direct` sets the new port at once.
         With `quiet` the page makes no other request while its socket is away, so the socket itself
-        has to get past the proxy's password."""
+        has to get past the proxy's password. With `wake` the app sets the port and wakes the page."""
         options = {"store": store} if store else {}
-        name = f"proxy-other-port{'-direct' if direct else ''}{'-' + store if store else ''}{'-quiet' if quiet else ''}"
+        name = f"proxy-other-port{'-direct' if direct else ''}{'-' + store if store else ''}{'-quiet' if quiet else ''}{'-wake' if wake else ''}"
         self.begin(name, number, query="&quiet=1" if quiet else "", **options)
         if not self.connected():
             return
@@ -475,11 +493,13 @@ class Trial:
         time.sleep(3)
         start = self.helper("proxy-start 0")
         moments, steps = [("down", ended)], []
-        ladder = [("set-proxy", str(start.get("port")), 45), ("prime", None, 45), ("reload", None, 25),
+        ladder = [("set-proxy", str(start.get("port")), 45), ("prime", None, 100 if quiet else 45), ("reload", None, 25),
                   ("recreate", None, 25)]
+        if wake:
+            ladder = [("set-proxy", str(start.get("port")), 0), ("wake", None, 45), ("reload", None, 25)]
         if self.phone.name == "ios":
             ladder.append(("recreate-in-new-store", None, 25))
-        if not direct:
+        if not direct and not wake:
             ladder.insert(0, (None, None, 25))
         for step, value, wait in ladder:
             at = mark(self.run, step or "nothing")

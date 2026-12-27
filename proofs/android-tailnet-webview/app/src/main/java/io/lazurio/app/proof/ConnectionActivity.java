@@ -140,6 +140,11 @@ public final class ConnectionActivity extends Activity {
                 // proxy's password.
                 web.evaluateJavascript("fetch('/health',{cache:'no-store'}).catch(()=>{});0", null);
                 break;
+            case "wake":
+                // One request for the password, then the event on which the Chat connects at once.
+                web.evaluateJavascript("fetch('/health',{cache:'no-store'}).catch(()=>{})"
+                        + ".then(()=>dispatchEvent(new Event('online')));0", null);
+                break;
             case "reload":
                 web.reload();
                 break;

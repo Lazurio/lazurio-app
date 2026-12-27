@@ -172,6 +172,10 @@ final class TrialViewController: UIViewController, WKNavigationDelegate, WKUIDel
             store.proxyConfigurations = []
         case "prime":
             web?.evaluateJavaScript("fetch('/health',{cache:'no-store'}).catch(()=>{});0")
+        case "wake":
+            // One request for the password, then the event on which the Chat connects at once.
+            web?.evaluateJavaScript(
+                "fetch('/health',{cache:'no-store'}).catch(()=>{}).then(()=>dispatchEvent(new Event('online')));0")
         case "reload":
             web?.reload()
         case "recreate":
