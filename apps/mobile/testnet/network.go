@@ -1,0 +1,399 @@
+// Package testnet plays the outside world for the phone app in an emulator: a small tailnet with a
+// test Environment in it, and the few sites of the internet the app meets. The tests drive the app
+// from this side alone, through adb and through what its pages do, so the app holds nothing for
+// them.
+//
+// Everything listens on one address of the computer that no other machine reaches: the bridge of
+// Docker, which a GitHub runner has. The emulator is told to ask this package for names.
+package testnet
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+	"tailscale.com/derp/derpserver"
+	"tailscale.com/ipn/store/mem"
+	"tailscale.com/net/netns"
+	"tailscale.com/net/stun"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+)
+
+// The names of the test world. The tailnet's are in tailnets/directory.json too, which the
+// emulator's build of the app carries in place of the real list.
+const (
+	domain       = "exampleorganization.lazurio.io"
+	controlHost  = "headscale." + domain
+	chatHost     = "t3code.bob." + domain
+	appsHost     = "launchpad.bob." + domain
+	envHost      = "bob." + domain
+	downHost     = "t3code.eve." + domain // in the network, and nobody answers there
+	overviewHost = "dashboard.lazurio.ai"
+	authHost     = "auth.lazurio.ai"
+	gitHubHost   = "github.com"
+	googleHost   = "accounts.google.com"
+	foreignHost  = "attacker.example"
+	loopbackHost = "phone.attacker.example" // resolves to the phone itself
+)
+
+// Network is the running test world.
+type Network struct {
+	Dir      string
+	CA       *x509.Certificate
+	Sites    *Sites
+	Control  *testcontrol.Server
+	SignIns  atomic.Int64
+	bind     netip.Addr
+	caKey    *ecdsa.PrivateKey
+	closers  []func()
+	envNode  *tsnet.Server
+	Approved atomic.Bool
+}
+
+// Start brings the test world up on the address. Its ports 443 and 53 need the right to listen on
+// low ports (CAP_NET_BIND_SERVICE).
+func Start(ctx context.Context, bind, dir string) (*Network, error) {
+	// On Linux a node binds its dials to the default route's interface, which never reaches the
+	// bridge; tsnet's own tests turn that off the same way.
+	netns.SetEnabled(false)
+	n := &Network{Dir: dir, Sites: newSites(), bind: netip.MustParseAddr(bind)}
+	n.Approved.Store(true)
+	if err := n.start(ctx); err != nil {
+		n.Close()
+		return nil, err
+	}
+	return n, nil
+}
+
+func (n *Network) start(ctx context.Context) error {
+	ca, caKey, err := newCA()
+	if err != nil {
+		return err
+	}
+	n.CA, n.caKey = ca, caKey
+	caFile := filepath.Join(n.Dir, "ca.pem")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw})
+	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
+		return err
+	}
+	// The Environment's node, which runs in this process, trusts the control server by it.
+	if err := os.Setenv("SSL_CERT_FILE", caFile); err != nil {
+		return err
+	}
+	if err := n.serveNames(); err != nil {
+		return err
+	}
+	relays, err := n.serveRelay()
+	if err != nil {
+		return err
+	}
+	n.Control = &testcontrol.Server{
+		DERPMap:         relays,
+		DNSConfig:       &tailcfg.DNSConfig{Proxied: true},
+		MagicDNSDomain:  domain,
+		RequireAuth:     true,
+		ExplicitBaseURL: "https://" + controlHost,
+		Logf:            logger.Discard,
+	}
+	if err := n.serveInternet(); err != nil {
+		return err
+	}
+	return n.serveEnvironment(ctx)
+}
+
+// Close stops everything.
+func (n *Network) Close() {
+	for i := len(n.closers) - 1; i >= 0; i-- {
+		n.closers[i]()
+	}
+}
+
+// serveNames answers every question for a name with this computer's address, except the name that
+// leads to the phone itself.
+func (n *Network) serveNames() error {
+	packets, err := net.ListenPacket("udp", net.JoinHostPort(n.bind.String(), "53"))
+	if err != nil {
+		return fmt.Errorf("serve names: %w", err)
+	}
+	n.closers = append(n.closers, func() { _ = packets.Close() })
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			size, from, err := packets.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			if answer, err := n.answerName(buffer[:size]); err == nil {
+				_, _ = packets.WriteTo(answer, from)
+			}
+		}
+	}()
+	return nil
+}
+
+func (n *Network) answerName(question []byte) ([]byte, error) {
+	var message dnsmessage.Message
+	if err := message.Unpack(question); err != nil {
+		return nil, err
+	}
+	if len(message.Questions) != 1 {
+		return nil, errors.New("not one question")
+	}
+	asked := message.Questions[0]
+	message.Response, message.RecursionAvailable = true, true
+	message.Answers, message.Additionals = nil, nil
+	name := strings.ToLower(strings.TrimSuffix(asked.Name.String(), "."))
+	switch {
+	// The names of the Environments exist only inside the tailnet.
+	case strings.HasSuffix(name, "."+domain) && name != controlHost:
+		message.RCode = dnsmessage.RCodeNameError
+	case asked.Type == dnsmessage.TypeA:
+		address := n.bind.As4()
+		if name == loopbackHost {
+			address = [4]byte{127, 0, 0, 1}
+		}
+		message.Answers = []dnsmessage.Resource{{
+			Header: dnsmessage.ResourceHeader{Name: asked.Name, Class: dnsmessage.ClassINET, TTL: 1},
+			Body:   &dnsmessage.AResource{A: address},
+		}}
+	}
+	return message.Pack()
+}
+
+// serveInternet serves the sites of the internet and the tailnet's control server on one port, told
+// apart by name.
+func (n *Network) serveInternet() error {
+	certificate, err := n.Leaf(
+		[]string{
+			controlHost, overviewHost, authHost, gitHubHost, googleHost, foreignHost,
+			"*." + foreignHost, "www.google.com", "connectivitycheck.gstatic.com",
+		}, []net.IP{n.bind.AsSlice()})
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(n.bind.String(), "443"))
+	if err != nil {
+		return fmt.Errorf("serve the internet: %w", err)
+	}
+	server := &http.Server{
+		ReadHeaderTimeout: 10 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The Environment's own node comes by the address, because it does not ask our names.
+			if r.Host == controlHost || r.Host == n.bind.String() {
+				n.serveControl(w, r)
+				return
+			}
+			n.Sites.ServeHTTP(w, r)
+		}),
+	}
+	n.closers = append(n.closers, func() { _ = server.Close() })
+	// The control server's protocol takes the connection over, which HTTP/2 does not allow.
+	config := &tls.Config{Certificates: []tls.Certificate{certificate}, NextProtos: []string{"http/1.1"}}
+	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
+	return nil
+}
+
+func (n *Network) serveControl(w http.ResponseWriter, r *http.Request) {
+	switch {
+	// The page a person signs in on. Opening it is enough here.
+	case strings.HasPrefix(r.URL.Path, "/auth/"):
+		if !n.Approved.Load() {
+			_, _ = fmt.Fprint(w, "waiting")
+			return
+		}
+		if n.Control.CompleteAuth(r.URL.Path) {
+			n.SignIns.Add(1)
+		}
+		_, _ = fmt.Fprint(w, "signed in")
+	case r.URL.Path == "/key", r.URL.Path == "/ts2021", strings.HasPrefix(r.URL.Path, "/machine/"):
+		n.Control.ServeHTTP(w, r)
+	default:
+		// testcontrol panics on a path it does not know, such as a browser's icon.
+		http.NotFound(w, r)
+	}
+}
+
+// serveEnvironment joins the tailnet with a node that serves the test Environment's hosts.
+func (n *Network) serveEnvironment(ctx context.Context) error {
+	certificate, err := n.Leaf([]string{chatHost, appsHost, envHost}, nil)
+	if err != nil {
+		return err
+	}
+	n.envNode = &tsnet.Server{
+		Dir:        filepath.Join(n.Dir, "environment"),
+		ControlURL: "https://" + n.bind.String(),
+		Hostname:   "environment",
+		Store:      new(mem.Store),
+		Ephemeral:  true,
+		Logf:       logger.Discard,
+		UserLogf:   logger.Discard,
+	}
+	n.closers = append(n.closers, func() { _ = n.envNode.Close() })
+	up := make(chan error, 1)
+	go func() { _, err := n.envNode.Up(ctx); up <- err }()
+	if err := n.signInEnvironment(ctx, up); err != nil {
+		return fmt.Errorf("the Environment's node: %w", err)
+	}
+	address, _ := n.envNode.TailscaleIPs()
+	records := make([]tailcfg.DNSRecord, 0, 3)
+	for _, host := range []string{chatHost, appsHost, envHost} {
+		records = append(records, tailcfg.DNSRecord{Name: host, Value: address.String()})
+	}
+	// Nobody has this address, as if the Environment were switched off.
+	records = append(records, tailcfg.DNSRecord{Name: downHost, Value: "100.99.99.99"})
+	n.Control.SetDNSConfig(&tailcfg.DNSConfig{Proxied: true, ExtraRecords: records})
+
+	listener, err := n.envNode.Listen("tcp", ":443")
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: n.Sites, ReadHeaderTimeout: 10 * time.Second}
+	n.closers = append(n.closers, func() { _ = server.Close() })
+	config := &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
+	return nil
+}
+
+func (n *Network) signInEnvironment(ctx context.Context, up <-chan error) error {
+	for {
+		select {
+		case err := <-up:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+		client, err := n.envNode.LocalClient()
+		if err != nil {
+			continue
+		}
+		if status, err := client.StatusWithoutPeers(ctx); err == nil && status.AuthURL != "" {
+			n.Control.CompleteAuth(status.AuthURL)
+		}
+	}
+}
+
+func (n *Network) serveRelay() (*tailcfg.DERPMap, error) {
+	certificate, err := n.Leaf(nil, []net.IP{n.bind.AsSlice()})
+	if err != nil {
+		return nil, err
+	}
+	relay := derpserver.New(key.NewNode(), logger.Discard)
+	n.closers = append(n.closers, func() { _ = relay.Close() })
+	listener, err := net.Listen("tcp", net.JoinHostPort(n.bind.String(), "0"))
+	if err != nil {
+		return nil, err
+	}
+	server := &http.Server{
+		Handler:           derpserver.Handler(relay),
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12,
+		},
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
+	}
+	n.closers = append(n.closers, func() { _ = server.Close() })
+	go func() { _ = server.ServeTLS(listener, "", "") }()
+	packets, err := net.ListenPacket("udp", net.JoinHostPort(n.bind.String(), "0"))
+	if err != nil {
+		return nil, err
+	}
+	n.closers = append(n.closers, func() { _ = packets.Close() })
+	go serveSTUN(packets)
+	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
+		1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+			Name:             "t1",
+			RegionID:         1,
+			HostName:         n.bind.String(),
+			IPv4:             n.bind.String(),
+			IPv6:             "none",
+			STUNPort:         packets.LocalAddr().(*net.UDPAddr).Port,
+			DERPPort:         listener.Addr().(*net.TCPAddr).Port,
+			InsecureForTests: true,
+			STUNTestIP:       n.bind.String(),
+		}}},
+	}}, nil
+}
+
+func serveSTUN(packets net.PacketConn) {
+	buffer := make([]byte, 1500)
+	for {
+		size, from, err := packets.ReadFrom(buffer)
+		if err != nil {
+			return
+		}
+		id, err := stun.ParseBindingRequest(buffer[:size])
+		if err != nil {
+			continue
+		}
+		source := from.(*net.UDPAddr).AddrPort()
+		_, _ = packets.WriteTo(
+			stun.Response(id, netip.AddrPortFrom(source.Addr().Unmap(), source.Port())), from)
+	}
+}
+
+func newCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: "Lazurio App test network"},
+		NotBefore:             time.Now().Add(-24 * time.Hour),
+		NotAfter:              time.Now().Add(7 * 24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &private.PublicKey, private)
+	if err != nil {
+		return nil, nil, err
+	}
+	certificate, err := x509.ParseCertificate(der)
+	return certificate, private, err
+}
+
+// Leaf makes a server's certificate of the test authority.
+func (n *Network) Leaf(names []string, addresses []net.IP) (tls.Certificate, error) {
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "test"},
+		DNSNames:     names,
+		IPAddresses:  addresses,
+		NotBefore:    time.Now().Add(-24 * time.Hour),
+		NotAfter:     time.Now().Add(7 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, n.CA, &private.PublicKey, n.caKey)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: private}, nil
+}

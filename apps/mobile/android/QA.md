@@ -1,0 +1,301 @@
+# Trial on a real phone
+
+For the person or agent who runs the trial. You need no other context. The trial answers one question: does the web Chat in the app come back by itself, and how fast, after the phone slept, changed its network or ended the app?
+
+Report each run as one comment in the pull request, with the template in [`QA-RESULT.md`](QA-RESULT.md). Never put addresses, host names, accounts, keys or pictures of content there.
+
+## What only a person can do
+
+Ask for these ahead. Nobody types a password, a code or an account through adb, and none of it belongs in the record.
+
+| Step                                                          | Who                                       |
+| ------------------------------------------------------------- | ----------------------------------------- |
+| Allow USB debugging and confirm this computer                 | the phone's holder                        |
+| Unlock the phone, when it has a PIN                           | the phone's holder                        |
+| Sign in: the network in the browser, then Lazurio in the app  | the person whose Lazurio account it is    |
+| Approve the phone in the Organization's network               | an Admin of the Organization              |
+| Take the phone's access away, and give it back                | an Admin of the Organization              |
+| Pull the cable out for the night, and put it back             | someone at the phone                      |
+| Choose a file, and say in the Chat that the test writes there | someone who may write to that Environment |
+
+## Before you begin
+
+The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Android SDK's build-tools, `gh` and Python 3. `sign-trial.sh` says what is missing.
+
+1. List the phones. There must be **exactly one line, and it must be the phone meant for this trial**. If anything else is connected, an emulator included, stop and disconnect it.
+
+   ```sh
+   adb devices -l
+   ```
+
+2. Keep its serial number in this terminal, so that no command can reach another phone. Compare the model with what you were told.
+
+   ```sh
+   export ANDROID_SERIAL=<serial number from the list>
+   ```
+
+   <!-- emulator: phone -->
+
+   ```sh
+   adb shell getprop ro.product.model
+   adb shell getprop ro.build.version.release
+   adb shell getprop ro.build.version.sdk
+   ```
+
+   The last number must be 30 or more.
+
+3. Write down how the phone was set up, to put it back afterwards.
+
+   <!-- emulator: before -->
+
+   ```sh
+   adb shell settings get global airplane_mode_on
+   adb shell settings get global wifi_on
+   adb shell settings get global mobile_data
+   adb shell settings get system screen_off_timeout
+   adb shell dumpsys battery | grep level
+   adb shell pm list packages io.lazurio.app.trial
+   ```
+
+   The last command prints nothing, unless an earlier build of this trial is there.
+
+## Install
+
+1. Take the run and its SHA-256 from the pull request, and download the unsigned app of that run.
+
+   ```sh
+   gh run download <run id> --repo Lazurio/lazurio-app --name lazurio-app-trial-unsigned --dir trial
+   ```
+
+2. Sign it with this computer's key. The first run makes the key in `~/.lazurio-app-trial`. **Keep that folder**: only the same key lets the next build update the app without a new sign-in.
+
+   ```sh
+   apps/mobile/android/sign-trial.sh trial
+   ```
+
+   The unsigned SHA-256 it prints must be the one in the pull request. Write down both.
+
+3. Install it. The same command updates an earlier build.
+
+   ```sh
+   adb install -r trial/lazurio-app-trial-<run>.apk
+   ```
+
+4. Open the app and let the person sign in and the Admin approve the phone. While the phone waits for the approval, the app says "Prostředí zatím neodpovídá" and opens the Environment by itself afterwards.
+
+   <!-- emulator: open -->
+
+   ```sh
+   adb shell am start -W -n io.lazurio.app.trial/io.lazurio.app.shell.MainActivity
+   ```
+
+5. Open the Chat of the Environment and leave it open for every test below.
+
+## The tests
+
+After each test look at three things: the Chat shows new messages without a reload, nobody had to sign in again, and "Výsledek zkoušky" has a new line for the test. That screen opens by the icon with three bars, at the top right. This prints its text:
+
+<!-- emulator: result -->
+
+```sh
+apps/mobile/android/qa-result.sh
+```
+
+A return counts as measured only when the line says "první data za". The Chat asks the Environment by itself, so wait a few seconds before you read it. "Staré spojení" means that a connection from before the test went on; "nové spojení" is the first one opened after it.
+
+### 1. One minute asleep
+
+<!-- emulator: sleep-minute -->
+
+```sh
+adb shell input keyevent SLEEP
+sleep 60
+adb shell input keyevent WAKEUP
+adb shell wm dismiss-keyguard
+```
+
+A phone with a PIN stays locked after the last command: the holder unlocks it.
+
+### 2. A quarter of an hour in Doze
+
+A phone on a cable never dozes by itself, so the first commands make it believe that it runs on its battery and put it to sleep at once.
+
+<!-- emulator: sleep-doze -->
+
+```sh
+adb shell dumpsys battery unplug
+adb shell input keyevent SLEEP
+adb shell dumpsys deviceidle enable
+adb shell dumpsys deviceidle force-idle
+sleep 900
+adb shell dumpsys deviceidle get deep
+adb shell dumpsys deviceidle unforce
+adb shell dumpsys battery reset
+adb shell input keyevent WAKEUP
+adb shell wm dismiss-keyguard
+```
+
+`get deep` must print `IDLE`. If it prints anything else, the phone was not in Doze: write that down.
+
+### 3. A night
+
+The real thing, without a cable. Charge the phone above 60 % first and leave the Chat open.
+
+<!-- emulator: night-before -->
+
+```sh
+adb shell dumpsys batterystats --reset
+adb shell dumpsys battery | grep level
+adb shell input keyevent SLEEP
+```
+
+Someone pulls the cable out. In the morning, at least seven hours later, the holder unlocks the phone, waits until the Chat shows something new, and puts the cable back.
+
+<!-- emulator: night-after -->
+
+```sh
+adb shell input keyevent WAKEUP
+adb shell wm dismiss-keyguard
+adb shell dumpsys battery | grep level
+adb shell dumpsys batterystats --charged io.lazurio.app.trial | grep -m 5 -E 'Estimated power|Discharge|Uid u0a'
+```
+
+The line of the return says how long the phone really slept ("z toho spánek telefonu").
+
+### 4. Wi-Fi and mobile data
+
+The phone needs a SIM with data. Keep the app in front and the screen on.
+
+<!-- emulator: network -->
+
+```sh
+adb shell svc wifi disable
+sleep 30
+adb shell svc wifi enable
+sleep 30
+```
+
+There must be two new lines under "Změny sítě", "mobilní data" and "Wi-Fi", each with its first data.
+
+### 5. Airplane mode
+
+<!-- emulator: airplane -->
+
+```sh
+adb shell cmd connectivity airplane-mode enable
+sleep 30
+adb shell cmd connectivity airplane-mode disable
+sleep 30
+```
+
+While it is on, the strip above the page says "Bez připojení" and the page stays. If the phone refuses the command, switch the mode by hand and write that down.
+
+### 6. The system ends the app
+
+`am kill` ends the process the way the system does when it needs memory, and only while the app is in the background.
+
+<!-- emulator: kill -->
+
+```sh
+adb shell input keyevent HOME
+sleep 15
+adb shell am kill io.lazurio.app.trial
+adb shell 'pidof io.lazurio.app.trial || echo ended'
+adb shell am start -W -n io.lazurio.app.trial/io.lazurio.app.shell.MainActivity
+```
+
+The fourth command must print `ended`. If it prints a number, the system still held the app: wait a minute in the background and try again. The app must come back to the same page of the Chat. The new line is under "Spuštění App".
+
+### 7. Force stop
+
+This is what "Vynutit ukončení" in the phone's settings does, and it is a test of its own: after it the system also forgets where the app was, so the app starts on the Overview. The sign-in must stay.
+
+<!-- emulator: force-stop -->
+
+```sh
+adb shell am force-stop io.lazurio.app.trial
+adb shell am start -W -n io.lazurio.app.trial/io.lazurio.app.shell.MainActivity
+```
+
+### 8. A file there and back
+
+Use only the file made here, which holds nothing.
+
+<!-- emulator: file -->
+
+```sh
+head -c 10000000 /dev/urandom > lazurio-trial-file.bin
+adb push lazurio-trial-file.bin /sdcard/Download/lazurio-trial-file.bin
+```
+
+On the phone, attach the file to a message in the Chat and send it. Then open the file from the Chat, save it under the name `lazurio-trial-back.bin` in Downloads, and compare the two. The sums must be the same.
+
+```sh
+adb shell sha256sum /sdcard/Download/lazurio-trial-file.bin /sdcard/Download/lazurio-trial-back.bin
+```
+
+If the Chat hands the file over as one the page made itself, the app says "Tento soubor aplikace zatím uložit neumí". That is a known limit: write it down as the result.
+
+### 9. Access taken away
+
+Do this last, because the phone has to sign in again afterwards. Keep the Chat open and in front.
+
+1. The Admin removes the phone from the Organization's network and notes the time in UTC to the second. Compare the phone's clock with it:
+
+   <!-- emulator: clock -->
+
+   ```sh
+   adb shell date -u +%H:%M:%S
+   ```
+
+2. Wait two minutes and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times.
+
+### 10. Memory and battery
+
+Once with the Chat in front, and once after ten minutes in the background:
+
+<!-- emulator: memory -->
+
+```sh
+adb shell dumpsys meminfo io.lazurio.app.trial | grep -E 'TOTAL PSS|TOTAL RSS|TOTAL:'
+adb shell dumpsys meminfo | grep -m 3 -i sandboxed_process
+adb shell dumpsys battery | grep level
+```
+
+The first line is the app with its network part, the second the process of the page. The result's section "Paměť a baterie při odchodu a návratu" holds the app's memory and the battery for each time away.
+
+## Put the phone back
+
+Run this even after a test that failed half way.
+
+<!-- emulator: put-back -->
+
+```sh
+adb shell dumpsys deviceidle unforce
+adb shell dumpsys battery reset
+adb shell cmd connectivity airplane-mode disable
+adb shell svc wifi enable
+adb shell svc data enable
+adb shell rm -f /sdcard/Download/lazurio-trial-file.bin /sdcard/Download/lazurio-trial-back.bin
+rm -f lazurio-trial-file.bin
+```
+
+Compare airplane mode, Wi-Fi, mobile data and the screen's timeout with what you wrote down, and set back whatever differs.
+
+Leave the app installed as long as the trial goes on, because removing it also removes the sign-in. After the whole trial:
+
+```sh
+adb uninstall io.lazurio.app.trial
+```
+
+Then ask the Admin to remove the phone from the Organization's network, and the holder to switch USB debugging off.
+
+## What the emulator already checked, and what it could not
+
+The workflow runs every marked block of this guide in an emulator, with short waits, against a test network. It cannot tell:
+
+- how a real phone sleeps through a night, and how its maker's own battery saver ends apps;
+- how a mobile network behaves: its delays, its address translation, and whether the node finds a direct way there;
+- the battery used, and the memory on a phone with less of it;
+- the real sign-in, the Admin's approval and the real Chat, its files included;
+- a phone with an ARM processor: the emulator runs a build for another one, from the same source.

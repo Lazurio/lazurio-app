@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The desktop app's icon (apps/desktop/build/icon-source.svg) inside the launcher's safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="23"
+        android:translateY="24.4">
+        <path android:pathData="M44.00,34.00 L44.56,26.97 L43.89,20.18 L41.99,13.62 L38.86,7.30 L32.36,12.98 L15.49,24.86 L12.91,27.26 L11.98,29.28 L10.96,32.46 L10.33,36.86 L10.33,57.60 L11.08,62.79 L13.38,68.93 L22.72,61.68 L30.94,53.44 L38.04,44.22 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endColor="#a8b9fb"
+                    android:endX="39.43"
+                    android:endY="68.93"
+                    android:startColor="#d2ddfd"
+                    android:startX="15.46"
+                    android:startY="7.3"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M44.00,34.00 L38.04,44.22 L30.94,53.44 L22.72,61.68 L13.38,68.93 L15.43,72.28 L18.88,76.24 L31.88,85.78 L37.40,88.53 L43.50,89.48 L47.00,85.21 L49.58,80.54 L51.25,75.47 L52.00,70.00 L47.44,61.57 L44.58,52.76 L43.44,43.57 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endColor="#3a48ef"
+                    android:endX="52.0"
+                    android:endY="81.16"
+                    android:startColor="#7083f7"
+                    android:startX="13.38"
+                    android:startY="42.32"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M52.00,70.00 L62.84,65.58 L72.58,59.64 L81.22,52.18 L88.75,43.21 L85.98,37.65 L68.20,12.54 L64.69,9.17 L61.14,7.23 L56.42,6.08 L45.55,6.05 L38.86,7.30 L41.99,13.62 L43.89,20.18 L44.56,26.97 L44.00,34.00 L43.44,43.57 L44.58,52.76 L47.44,61.57 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endColor="#0b0eb4"
+                    android:endX="46.34"
+                    android:endY="66.8"
+                    android:startColor="#0d12db"
+                    android:startX="81.27"
+                    android:startY="9.25"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M52.00,70.00 L51.25,75.47 L49.58,80.54 L47.00,85.21 L43.50,89.48 L47.27,87.83 L50.72,85.77 L81.90,63.47 L88.31,60.61 L89.19,58.40 L89.69,55.48 L89.66,48.11 L88.75,43.21 L81.22,52.18 L72.58,59.64 L62.84,65.58 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endColor="#0c0c53"
+                    android:endX="78.14"
+                    android:endY="89.48"
+                    android:startColor="#0b0e91"
+                    android:startX="55.05"
+                    android:startY="43.21"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

@@ -1,0 +1,175 @@
+# The trial of the phone app on Android (apps/mobile/README.md): its build, its tests and the tests
+# in an emulator against a test tailnet. It keeps the app for a phone unsigned, so nobody gets an
+# app ready to install and no key is here. Actions are pinned to commits.
+name: Phone (Android)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/phone-android.yml
+      - apps/desktop/tailnets/**
+      - apps/mobile/**
+      - helpers/tailnet/**
+      - packages/shared/navigation/**
+      - proto/**
+      - scripts/lib/helper-build.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The commit itself and not its merge with main, so the app names a commit that exists.
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+  MOBILE_TAGS: ts_omit_c2n,ts_omit_netlog,ts_omit_peerapiserver,lazurio_mobile,lazurio_trial
+
+jobs:
+  library:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: helpers/tailnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
+      - run: go vet -tags "$MOBILE_TAGS" ./...
+      - run: go test -race -count=1 -tags "$MOBILE_TAGS" ./...
+      - name: The library refuses to run without the hardening tags
+        run: go test -count=1 -tags lazurio_mobile -run Library -v .
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: helpers/tailnet
+          args: --build-tags=${{ env.MOBILE_TAGS }}
+      - run: go vet ./...
+        working-directory: apps/mobile/testnet
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: apps/mobile/testnet
+      - name: The desktop's helper is the same to the byte with the phone's files and without them
+        run: |
+          build() {
+            for system in linux/amd64 darwin/arm64 windows/amd64; do
+              CGO_ENABLED=0 GOOS=${system%/*} GOARCH=${system#*/} go build -trimpath -buildvcs=false \
+                -tags ts_omit_c2n,ts_omit_netlog,ts_omit_peerapiserver -o "$1/${system/\//-}" .
+            done
+          }
+          build "$RUNNER_TEMP/with"
+          mkdir "$RUNNER_TEMP/mobile"
+          mv mobile*.go "$RUNNER_TEMP/mobile/"
+          build "$RUNNER_TEMP/without"
+          mv "$RUNNER_TEMP"/mobile/*.go .
+          (cd "$RUNNER_TEMP/with" && sha256sum -- *) | tee "$RUNNER_TEMP/sums"
+          (cd "$RUNNER_TEMP/without" && sha256sum -c "$RUNNER_TEMP/sums")
+
+  app:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/mobile/android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - name: Android SDK and Java
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" > /dev/null
+      - name: The Gradle wrapper is Gradle's own
+        run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
+      # Gradle checks every library and plugin against gradle/verification-metadata.xml.
+      - run: >-
+          ./gradlew --no-daemon testTrialDebugUnitTest lintTrialRelease assembleTrialDebug assembleTrialRelease
+          -PtrialBuild=${{ github.run_number }} -PtestTailnet=${{ github.workspace }}/apps/mobile/testnet/tailnets
+      - name: What is in the app for a phone
+        run: |
+          apk=app/build/outputs/apk/trial/release/app-trial-release-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -c -P 16 -v 4 "$apk" | grep -E 'lib/|Verification'
+          "$tools/aapt2" dump badging "$apk" | tee badging.txt | grep -E '^(package|sdkVersion|targetSdkVersion|native-code|uses-permission|application-label)'
+          ! grep -q application-debuggable badging.txt
+          grep -q "native-code: 'arm64-v8a'$" badging.txt
+          # Nothing of the emulator's build: not its trust in the test network, not its networks.
+          unzip -q -o "$apk" -d contents
+          ! strings contents/lib/arm64-v8a/liblazurio_tailnet.so | grep -q cacerts-added
+          cmp contents/assets/directory.json ../../desktop/tailnets/directory.json
+          align=$("$ANDROID_HOME"/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -lW contents/lib/arm64-v8a/liblazurio_tailnet.so | awk '$1 == "LOAD" {print $NF}' | sort -u)
+          [ "$align" = 0x4000 ]
+      - name: The unsigned apps and where they come from
+        run: |
+          pack() {
+            mkdir -p "$1"
+            cp "$2" "$1/lazurio-app-trial-unsigned.apk"
+            printf 'commit=%s\nrun=%s\nsha256=%s\n' "$COMMIT" "$GITHUB_RUN_NUMBER" \
+              "$(sha256sum "$2" | cut -d ' ' -f 1)" > "$1/trial-build.txt"
+          }
+          pack out/phone app/build/outputs/apk/trial/release/app-trial-release-unsigned.apk
+          pack out/emulator app/build/outputs/apk/trial/debug/app-trial-debug-unsigned.apk
+          { echo '### The app for a phone, unsigned'; echo '```'; cat out/phone/trial-build.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: lazurio-app-trial-unsigned
+          path: apps/mobile/android/out/phone
+          if-no-files-found: error
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: emulator-app-unsigned
+          path: apps/mobile/android/out/emulator
+          retention-days: 1
+          if-no-files-found: error
+
+  emulator:
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: pages
+            run: -test.run '^(TestSignInOfTheNode|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestWebSignIn|TestNoOtherAppGetsTheProxyPassword)$'
+          - part: connection
+            run: -test.run '^(TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+          # Every other test, so a new one runs without being named here.
+          - part: rest
+            run: -test.skip '^(TestSignInOfTheNode|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestWebSignIn|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/mobile/testnet/go.mod
+          cache-dependency-path: apps/mobile/testnet/go.sum
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: emulator-app-unsigned
+          path: unsigned
+      # The same script the app for a phone is signed with, here with a key that ends with the runner.
+      - run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64" LAZURIO_TRIAL_KEYS="$RUNNER_TEMP/keys"
+          apps/mobile/android/sign-trial.sh unsigned signed
+          mv signed/*.apk signed/app.apk
+      - run: apps/mobile/testnet/emulator.sh signed/app.apk logs ${{ matrix.run }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: failure()
+        with:
+          name: logs-${{ matrix.part }}
+          path: logs
+          retention-days: 7

@@ -15,3 +15,5 @@ helpers/tailnet/bin/
 helpers/tailnet/resource_windows_amd64.syso
 .DS_Store
 apps/desktop/trial/out/
+apps/mobile/android/build/
+apps/mobile/android/app/build/

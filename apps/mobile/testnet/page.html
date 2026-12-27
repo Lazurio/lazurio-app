@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+  />
+  <meta name="color-scheme" content="light dark" />
+  <!-- The app must never show this title: a page could call itself anything. -->
+  <title>A title of the page's own</title>
+  <style>
+    body {
+      margin: 0;
+      font: 16px/1.5 system-ui;
+    }
+    button {
+      width: 100%;
+      height: 100vh;
+      font: inherit;
+    }
+  </style>
+  <!-- One tap anywhere does what the test put into window.tapped. -->
+  <button onclick="window.tapped?.()">Test page</button>
+  <script>
+    // The page keeps one connection open, as the Chat does, asks something every second and opens
+    // the connection again when no answer comes. Over the same connection a test runs its code.
+    const id = crypto.randomUUID();
+    let socket;
+    let heard = 0;
+    const connect = () => {
+      const mine = new WebSocket(`wss://${location.host}/live`);
+      socket = mine;
+      heard = Date.now();
+      mine.onopen = () =>
+        mine.send(JSON.stringify({ id, address: location.href, top: window === window.top }));
+      mine.onmessage = async ({ data }) => {
+        heard = Date.now();
+        const { run, code } = JSON.parse(data);
+        if (run === undefined) return;
+        let answer;
+        try {
+          answer = { run, value: String(await (0, eval)(`(async () => { ${code} })()`)) };
+        } catch (error) {
+          answer = { run, error: String(error) };
+        }
+        mine.send(JSON.stringify(answer));
+      };
+    };
+    connect();
+    setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) socket.send("{}");
+      if (socket.readyState === WebSocket.CLOSED || Date.now() - heard > 4000) {
+        socket.close();
+        connect();
+      }
+    }, 1000);
+  </script>
+</html>
