@@ -4,7 +4,8 @@
 // them to Auth, a restart loses the one without Max-Age and the next start's hand-over brings it
 // back, and a sign-out takes Auth's cookies out of the window. Before that, the same against an Auth
 // that does not know the hand-over yet: it refuses a sign-in that asks for its scope, as Keycloak
-// does, and the app signs in and out as before. Every launch has the same data folder.
+// does, and the app signs in and out as before. Every launch has the same data folder. A page of the
+// window that meets Auth's sign-in is in window-sign-in-redirect.e2e.test.ts.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The mark of a failed sign-out, on disk.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
@@ -42,8 +43,6 @@ const handovers: Array<{
   readonly transferEncoding: string | undefined;
   readonly search: string;
 }> = [];
-// Each visit of the Overview's sign-in at Auth: whether it carried the session's cookie.
-const overviewVisits: Array<boolean> = [];
 // Each refresh token the app revoked.
 const revoked: Array<string> = [];
 // How Auth answers the next hand-overs: 204 with the session's cookies, or 401.
@@ -119,22 +118,8 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
           ...(handoverOffered ? [HANDOVER_SCOPE] : []),
         ],
       });
-    // A page's sign-in (prompt=none, or the Overview's client): Keycloak signs in only with its
-    // login cookie, and shows its sign-in page to a window without it.
+    // A page's silent sign-in (prompt=none): Keycloak signs in only with its login cookie.
     case "GET /protocol/openid-connect/auth": {
-      if (url.searchParams.get("client_id") === "overview") {
-        const back = new URL(url.searchParams.get("redirect_uri") ?? "");
-        overviewVisits.push((request.headers.cookie ?? "").includes("KEYCLOAK_IDENTITY="));
-        if (!(request.headers.cookie ?? "").includes("KEYCLOAK_IDENTITY=")) {
-          response.writeHead(200, { "content-type": "text/html" });
-          response.end("<!doctype html><title>Sign in</title><p>sign-in page</p>");
-          return;
-        }
-        back.searchParams.set("code", "overview");
-        response.writeHead(302, { location: back.toString() });
-        response.end();
-        return;
-      }
       if (url.searchParams.get("prompt") === "none") {
         const back = new URL(url.searchParams.get("redirect_uri") ?? "");
         const signedIn = (request.headers.cookie ?? "").includes("KEYCLOAK_IDENTITY=");
@@ -447,39 +432,6 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_IDENTITY", "KEYCLOAK_SESSION"]);
     assert.include(await echoInWindow(), `KEYCLOAK_IDENTITY=identity-${handovers.length}`);
     assert.isTrue(handovers.every((each) => each.origin === undefined));
-  });
-
-  it("hands the sign-in over once when a page of the window meets Auth's sign-in without it", async () => {
-    // The window lost the session's cookie, as after the person cleared it.
-    await app.evaluate(
-      ({ session }, url) =>
-        session.fromPartition("persist:lazurio-remote").cookies.remove(url, "KEYCLOAK_IDENTITY"),
-      `${issuer}/`,
-    );
-    // The window's page visits Auth's sign-in; the guard then refuses the redirect to the stand-in,
-    // which is no page of Lazurio, so the test reads what reached Auth.
-    const visit = () =>
-      app
-        .evaluate(
-          async ({ BaseWindow }, address) => {
-            const view = BaseWindow.getAllWindows()
-              .flatMap((window) => window.contentView.children.slice(1))
-              .find((child): child is Electron.WebContentsView => "webContents" in child);
-            if (view === undefined) throw new Error("no remote view");
-            await view.webContents.loadURL(address);
-          },
-          `${issuer}/protocol/openid-connect/auth?client_id=overview&redirect_uri=${encodeURIComponent(`${issuer}/echo`)}`,
-        )
-        .catch(() => undefined);
-    const before = handovers.length;
-    // The visit waited for one hand-over and reached Auth with the session's cookie.
-    await visit();
-    assert.deepStrictEqual(overviewVisits, [true]);
-    assert.strictEqual(handovers.length, before + 1);
-    // With the cookie, a visit hands nothing over.
-    await visit();
-    assert.deepStrictEqual(overviewVisits, [true, true]);
-    assert.strictEqual(handovers.length, before + 1);
   });
 
   it("takes Auth's cookies out of the window at a sign-out, and a restart brings none back", async () => {

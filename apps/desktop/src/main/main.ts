@@ -979,6 +979,7 @@ const program = Effect.gen(function* () {
         windowSignInRefused = outcome === "refused";
         broadcastStatus();
       }),
+    handedLater: Effect.suspend(() => leaveAuthSignIn),
   });
   // A sign-out whose clearing a quit cut off, before anything of the window loads.
   yield* windowSignIn.takeOut;
@@ -1485,11 +1486,26 @@ const program = Effect.gen(function* () {
   const windowRequestServices = yield* Effect.context<never>();
   windowPartition.webRequest.onBeforeRequest({ urls: [`${authOrigin}/*`] }, (details, callback) => {
     Effect.runForkWith(windowRequestServices)(
-      windowSignIn.beforeRequest(details).pipe(Effect.ensuring(Effect.sync(() => callback({})))),
+      windowSignIn.beforeRequest(details).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() =>
+            // Anew: to its own address, now with the cookies the hand-over set.
+            callback(Exit.isSuccess(exit) && exit.value ? { redirectURL: details.url } : {}),
+          ),
+        ),
+      ),
     );
   });
-  // After a sign-in the window takes it too, and a page that waits at Lazurio Auth's sign-in goes
-  // to the window's first page; the end of the app's session takes it out of the window.
+  const firstPage = Effect.suspend(() =>
+    Option.isSome(windowControls) ? Effect.promise(windowControls.value.firstPage) : Effect.void,
+  );
+  // A page that waits at Lazurio Auth's sign-in goes to the window's first page.
+  const leaveAuthSignIn = Effect.suspend(() =>
+    frontPage !== undefined && URL.parse(frontPage)?.origin === authOrigin
+      ? firstPage
+      : Effect.void,
+  );
+  // After a sign-in the window takes it too; the end of the app's session takes it out of the window.
   yield* auth.changes.pipe(
     Stream.drop(1),
     Stream.runForEach((state) =>
@@ -1497,15 +1513,9 @@ const program = Effect.gen(function* () {
         windowSignInRefused = false;
         if (state === "signedOut") return yield* windowSignIn.takeOut;
         const outcome = yield* windowSignIn.handOver;
-        const controls = windowControls;
-        if (
-          outcome === "handed" &&
-          frontPage !== undefined &&
-          URL.parse(frontPage)?.origin === authOrigin &&
-          Option.isSome(controls)
-        ) {
-          yield* Effect.promise(() => controls.value.firstPage());
-        }
+        if (outcome !== "handed") return;
+        // Another account's: the page may still show the account before.
+        yield* Option.isSome(yield* auth.otherAccount) ? firstPage : leaveAuthSignIn;
       }),
     ),
     Effect.forkScoped,

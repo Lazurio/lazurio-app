@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -51,7 +52,11 @@ export interface WindowRequest {
 export interface WindowSignInOptions {
   readonly auth: Pick<
     AuthClientShape,
-    "sessionId" | "sessionHandoverGranted" | "authorizationEndpoint" | "sessionHandover"
+    | "sessionId"
+    | "otherAccount"
+    | "sessionHandoverGranted"
+    | "authorizationEndpoint"
+    | "sessionHandover"
   >;
   readonly fetch: PartitionFetch;
   readonly partition: WindowPartition;
@@ -59,23 +64,28 @@ export interface WindowSignInOptions {
   readonly markPath: string;
   // Hears of every hand-over's outcome, one tried again later included.
   readonly settled: (outcome: Outcome) => Effect.Effect<void>;
+  // The try a minute after a 503 signed the window in, whose page met Auth's sign-in meanwhile.
+  readonly handedLater: Effect.Effect<void>;
 }
 
 export interface WindowSignIn {
-  // One hand-over, and after a 503 one more a minute later in the background; never a third.
+  // One hand-over, and after a 503 one more a minute later in the background, unless the window was
+  // signed in meanwhile; never a third.
   // Never fails: the window's pages then sign in as before.
   readonly handOver: Effect.Effect<Outcome>;
   // Takes the sign-in of a session that ended out of the window. Does nothing to a window the app
   // never signed in, or whose session still runs.
   readonly takeOut: Effect.Effect<void>;
   // A request of the window to Lazurio Auth, before it goes: a page's visit of Auth's sign-in in a
-  // window without its cookie waits for one hand-over. Returns within HANDOVER_WITHIN.
-  readonly beforeRequest: (request: WindowRequest) => Effect.Effect<void>;
+  // window without its cookie waits for one hand-over. Returns within HANDOVER_WITHIN, and whether
+  // the request has to start anew: Chromium read the cookies of a redirected request before, and
+  // a page reaches Auth's sign-in by a redirect.
+  readonly beforeRequest: (request: WindowRequest) => Effect.Effect<boolean>;
 }
 
 // Whether a request is the window's own visit of Lazurio Auth's authorization endpoint, where Auth
 // shows its sign-in to a window without the session's cookie. Such a visit waits for one hand-over
-// and then goes on with its cookie, once per visit, so nothing repeats (the coordinator of Lazurio
+// and then starts anew with its cookie, once per visit, so nothing repeats (the coordinator of Lazurio
 // App, 5. 12.); the page is never refused.
 export const isSignInVisit = (request: WindowRequest, authorizationEndpoint: string): boolean => {
   if (!isPageLoad(request)) return false;
@@ -100,6 +110,9 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
   const lock = yield* Semaphore.make(1);
   // The session whose hand-over Auth refused: a page's visit does not ask again for it.
   let refusedFor: string | undefined;
+  // How many hand-overs signed the window in, and the last one that did not: whose, and its end.
+  let handed = 0;
+  let failed: { readonly sessionId: string | undefined; readonly at: number } | undefined;
 
   // The mark; one that cannot be read counts as a sign-out still to clear.
   const readMark = fileSystem.exists(markPath).pipe(
@@ -169,8 +182,8 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
       catch: () => "unreachable" as const,
     });
 
-  // Callers hold the lock.
-  const handOverOnce = Effect.gen(function* () {
+  // Callers hold the lock, here and in handOverOnce.
+  const attempt = Effect.gen(function* () {
     const current = Option.getOrUndefined(yield* auth.sessionId);
     if (current === undefined) return "not-handed" as const;
     let mark = yield* readMark;
@@ -180,7 +193,16 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
       mark = Option.none();
     }
     // A new sign-in without a sign-out: the window stays the person's, now with this session.
-    if (Option.isSome(mark) && mark.value !== current) yield* writeMark(current);
+    // Another account's gets an empty window: its pages have cookies of their own, which would
+    // keep them signed in as the account before.
+    if (Option.isSome(mark) && mark.value !== current) {
+      if (Option.isNone(yield* auth.otherAccount)) {
+        yield* writeMark(current);
+      } else {
+        if (!(yield* takeOut)) return "not-handed" as const;
+        mark = Option.none();
+      }
+    }
     if (!(yield* auth.sessionHandoverGranted)) return "not-handed" as const;
     const started = yield* Effect.gen(function* () {
       // The refresh runs on when the time is up: cut off, it could lose a rotated refresh token.
@@ -208,33 +230,65 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
     }
     return answer === 503 ? ("unavailable" as const) : ("not-handed" as const);
   });
+  const handOverOnce = attempt.pipe(
+    Effect.tap((outcome: Outcome) =>
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        const sessionId = Option.getOrUndefined(yield* auth.sessionId);
+        if (outcome === "handed") handed += 1;
+        failed = outcome === "handed" ? undefined : { sessionId, at };
+      }),
+    ),
+  );
 
   const handOver = Effect.gen(function* () {
     const first: Outcome = yield* lock.withPermits(1)(handOverOnce);
     yield* options.settled(first);
     if (first === "unavailable") {
-      yield* Effect.sleep(AGAIN_AFTER_UNAVAILABLE).pipe(
-        Effect.andThen(lock.withPermits(1)(handOverOnce)),
-        Effect.flatMap(options.settled),
-        Effect.forkIn(scope),
-      );
+      const before = handed;
+      yield* Effect.gen(function* () {
+        yield* Effect.sleep(AGAIN_AFTER_UNAVAILABLE);
+        const second = yield* lock.withPermits(1)(
+          Effect.suspend(() =>
+            handed === before ? Effect.asSome(handOverOnce) : Effect.succeedNone,
+          ),
+        );
+        if (Option.isNone(second)) return;
+        yield* options.settled(second.value);
+        if (second.value === "handed") yield* options.handedLater;
+      }).pipe(Effect.forkIn(scope));
     }
     return first;
   }).pipe(Effect.withSpan("WindowSignIn.handOver"));
 
-  const visited = Effect.fn("WindowSignIn.visited")(function* (request: WindowRequest) {
-    if (!(yield* auth.sessionHandoverGranted)) return;
+  // `before`: how many hand-overs had signed the window in when the visit came. One that ends while
+  // the visit waits comes too late for its cookies.
+  const visited = Effect.fn("WindowSignIn.visited")(function* (
+    request: WindowRequest,
+    before: number,
+  ) {
+    if (!(yield* auth.sessionHandoverGranted)) return false;
     const endpoint = yield* auth.authorizationEndpoint;
-    if (Option.isNone(endpoint) || !isSignInVisit(request, endpoint.value)) return;
+    if (Option.isNone(endpoint) || !isSignInVisit(request, endpoint.value)) return false;
+    const signedIn = Effect.tryPromise({
+      try: () => partition.signedIn(),
+      catch: () => "not read" as const,
+    }).pipe(Effect.orElseSucceed(() => false));
     const outcome = yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        if (refusedFor !== undefined && refusedFor === Option.getOrUndefined(yield* auth.sessionId))
+        const current = Option.getOrUndefined(yield* auth.sessionId);
+        if (refusedFor !== undefined && refusedFor === current) return Option.none<Outcome>();
+        if (yield* signedIn) return Option.none<Outcome>();
+        // The hand-over just before this visit, as the start's before the first page, was the
+        // visit's own: the page never waits for a second one.
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          failed !== undefined &&
+          failed.sessionId === current &&
+          now - failed.at < Duration.toMillis(HANDOVER_WITHIN)
+        ) {
           return Option.none<Outcome>();
-        const signedIn = yield* Effect.tryPromise({
-          try: () => partition.signedIn(),
-          catch: () => "not read" as const,
-        }).pipe(Effect.orElseSucceed(() => false));
-        if (signedIn) return Option.none<Outcome>();
+        }
         yield* Effect.logInfo(
           "auth: the window visits Lazurio Auth's sign-in, so it takes the app's",
         );
@@ -242,6 +296,8 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
       }),
     );
     if (Option.isSome(outcome)) yield* options.settled(outcome.value);
+    // Only with the cookie in the window, so the new request goes on and nothing repeats.
+    return handed !== before && (yield* signedIn);
   });
 
   return {
@@ -251,12 +307,12 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
       .pipe(Effect.asVoid, Effect.withSpan("WindowSignIn.takeOut")),
     beforeRequest: (request) =>
       isPageLoad(request)
-        ? visited(request).pipe(
-            Effect.forkIn(scope),
+        ? Effect.suspend(() => visited(request, handed)).pipe(
+            Effect.forkIn(scope, { startImmediately: true }),
             Effect.flatMap(Fiber.join),
             Effect.timeoutOption(HANDOVER_WITHIN),
-            Effect.asVoid,
+            Effect.map(Option.getOrElse(() => false)),
           )
-        : Effect.void,
+        : Effect.succeed(false),
   } satisfies WindowSignIn;
 });

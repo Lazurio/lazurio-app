@@ -39,6 +39,8 @@ interface Harness {
   // The app's session at Lazurio Auth, and whether its sign-in was granted the hand-over.
   readonly app: {
     sessionId: string | undefined;
+    // The session is of another account than the one before (AuthClient.otherAccount).
+    otherAccount: boolean;
     granted: boolean;
     handover: Effect.Effect<Option.Option<SessionHandover>, AuthUnreachableError>;
   };
@@ -54,6 +56,8 @@ interface Harness {
     readonly steps: Array<string>;
   };
   readonly settled: Array<Outcome>;
+  // How often a later try, not the start's or a visit's, signed the window in.
+  readonly later: { times: number };
   // Resolves once so many outcomes were heard.
   readonly settledTimes: (times: number) => Effect.Effect<void>;
   readonly marked: Effect.Effect<boolean>;
@@ -73,6 +77,7 @@ const withWindow = <A, E>(
     const markPath = path.join(yield* fileSystem.makeTempDirectoryScoped(), WINDOW_SESSION_FILE);
     const app: Harness["app"] = {
       sessionId: "session-1",
+      otherAccount: false,
       granted: true,
       handover: Effect.succeedSome(HANDOVER),
     };
@@ -92,6 +97,7 @@ const withWindow = <A, E>(
     const requests: Harness["requests"] = [];
     const server: Harness["server"] = { answer: answering(204) };
     const settled: Array<Outcome> = [];
+    const later: Harness["later"] = { times: 0 };
     const waiting: Array<() => void> = [];
     const settledTimes = (times: number) =>
       Effect.callback<void>((resume) => {
@@ -104,6 +110,7 @@ const withWindow = <A, E>(
     const window = yield* make({
       auth: {
         sessionId: Effect.sync(() => Option.fromUndefinedOr(app.sessionId)),
+        otherAccount: Effect.sync(() => (app.otherAccount ? Option.some("") : Option.none())),
         sessionHandoverGranted: Effect.sync(() => app.sessionId !== undefined && app.granted),
         authorizationEndpoint: Effect.succeedSome(ENDPOINT),
         sessionHandover: Effect.suspend(() => app.handover),
@@ -124,9 +131,22 @@ const withWindow = <A, E>(
           settled.push(outcome);
           for (const check of waiting) check();
         }),
+      handedLater: Effect.sync(() => {
+        later.times += 1;
+      }),
     });
     const marked = fileSystem.exists(markPath).pipe(Effect.orDie);
-    return yield* body({ window, app, requests, server, partition, settled, settledTimes, marked });
+    return yield* body({
+      window,
+      app,
+      requests,
+      server,
+      partition,
+      settled,
+      later,
+      settledTimes,
+      marked,
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("WindowSignIn.handOver", () => {
@@ -221,6 +241,37 @@ describe("WindowSignIn.handOver", () => {
     ),
   );
 
+  it.effect("says when the try a minute after a 503 signed the window in", () =>
+    withWindow(({ window, server, later, settled, settledTimes }) =>
+      Effect.gen(function* () {
+        server.answer = answering(503);
+        yield* window.handOver;
+        server.answer = answering(204);
+        yield* TestClock.adjust(AGAIN_AFTER_UNAVAILABLE);
+        yield* settledTimes(2);
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(settled, ["unavailable", "handed"]);
+        assert.strictEqual(later.times, 1);
+      }),
+    ),
+  );
+
+  it.effect("leaves the try after a 503 out once the window was signed in meanwhile", () =>
+    withWindow(({ window, server, requests, later }) =>
+      Effect.gen(function* () {
+        server.answer = answering(503);
+        yield* window.handOver;
+        server.answer = answering(204);
+        assert.strictEqual(yield* window.handOver, "handed");
+        yield* TestClock.adjust(AGAIN_AFTER_UNAVAILABLE);
+        // Hand-overs run one at a time, so this one comes after a try the minute would have begun.
+        yield* window.handOver;
+        assert.lengthOf(requests, 3);
+        assert.strictEqual(later.times, 0);
+      }),
+    ),
+  );
+
   it.effect("sends nothing without the grant, a session or a token, and never fails the app", () =>
     withWindow(({ window, app, requests, marked }) =>
       Effect.gen(function* () {
@@ -294,6 +345,36 @@ describe("WindowSignIn.takeOut", () => {
         assert.deepStrictEqual(partition.steps, []);
         app.sessionId = undefined;
         yield* window.takeOut;
+        assert.deepStrictEqual(partition.steps, ["cookies"]);
+      }),
+    ),
+  );
+
+  it.effect("empties the window for another account's sign-in without a sign-out", () =>
+    withWindow(({ window, app, requests, partition, marked }) =>
+      Effect.gen(function* () {
+        yield* window.handOver;
+        app.sessionId = "session-2";
+        app.otherAccount = true;
+        assert.strictEqual(yield* window.handOver, "handed");
+        assert.deepStrictEqual(partition.steps, ["cookies"]);
+        assert.lengthOf(requests, 2);
+        assert.isTrue(yield* marked);
+        // Its next hand-over, as after a restart, keeps the window.
+        assert.strictEqual(yield* window.handOver, "handed");
+        assert.deepStrictEqual(partition.steps, ["cookies"]);
+      }),
+    ),
+  );
+
+  it.effect("empties the window for another account whose sign-in has no hand-over", () =>
+    withWindow(({ window, app, partition }) =>
+      Effect.gen(function* () {
+        yield* window.handOver;
+        app.sessionId = "session-2";
+        app.otherAccount = true;
+        app.granted = false;
+        assert.strictEqual(yield* window.handOver, "not-handed");
         assert.deepStrictEqual(partition.steps, ["cookies"]);
       }),
     ),
@@ -376,6 +457,66 @@ describe("WindowSignIn.beforeRequest", () => {
         partition.signedIn = true;
         yield* window.beforeRequest(VISIT);
         assert.lengthOf(requests, 1);
+      }),
+    ),
+  );
+
+  it.effect("starts a visit anew after a hand-over, since its cookies were read before", () =>
+    withWindow(({ window, server, partition }) =>
+      Effect.gen(function* () {
+        const signing: PartitionFetch = () => {
+          partition.signedIn = true;
+          return Promise.resolve(new Response(null, { status: 204 }));
+        };
+        server.answer = signing;
+        assert.isTrue(yield* window.beforeRequest(VISIT));
+        // The new request finds the cookie and goes on, so nothing repeats.
+        assert.isFalse(yield* window.beforeRequest(VISIT));
+        // A cookie the window did not keep starts nothing anew.
+        partition.signedIn = false;
+        server.answer = answering(204);
+        assert.isFalse(yield* window.beforeRequest(VISIT));
+      }),
+    ),
+  );
+
+  it.effect("starts a visit anew that waited for the app's own hand-over", () =>
+    withWindow(({ window, server, partition, requests }) =>
+      Effect.gen(function* () {
+        const sent = yield* Deferred.make<void>();
+        const answer = Promise.withResolvers<Response>();
+        server.answer = () => {
+          Deferred.doneUnsafe(sent, Effect.void);
+          return answer.promise;
+        };
+        const handing = yield* Effect.forkChild(window.handOver);
+        yield* Deferred.await(sent);
+        const visiting = yield* Effect.forkChild(window.beforeRequest(VISIT), {
+          startImmediately: true,
+        });
+        partition.signedIn = true;
+        answer.resolve(new Response(null, { status: 204 }));
+        yield* Fiber.join(handing);
+        assert.isTrue(yield* Fiber.join(visiting));
+        assert.lengthOf(requests, 1);
+      }),
+    ),
+  );
+
+  it.effect("does not wait again right after a hand-over that did not sign the window in", () =>
+    withWindow(({ window, server, requests }) =>
+      Effect.gen(function* () {
+        for (const status of [404, 503]) {
+          requests.length = 0;
+          server.answer = answering(status);
+          yield* window.handOver;
+          assert.isFalse(yield* window.beforeRequest(VISIT));
+          assert.lengthOf(requests, 1);
+          // A later visit asks again.
+          yield* TestClock.adjust(HANDOVER_WITHIN);
+          yield* window.beforeRequest(VISIT);
+          assert.lengthOf(requests, 2);
+        }
       }),
     ),
   );
