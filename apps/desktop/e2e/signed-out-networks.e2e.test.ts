@@ -473,6 +473,27 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     await app.close();
   });
 
+  it("ends such a sign-out whose session does not open, and not before that session is gone", async () => {
+    const mark = NodePath.join(userData, "networks-to-remove");
+    const session = NodePath.join(userData, "auth", "session.sealed");
+    leaveNetworks();
+    NodeFS.writeFileSync(mark, "sign-out");
+    // A session that can be neither opened nor removed: a later start would open it again.
+    NodeFS.mkdirSync(NodePath.join(session, "stays"), { recursive: true });
+    await launch(withNode());
+    await app.close();
+    assert.isFalse(networksLeft());
+    assert.strictEqual(NodeFS.readFileSync(mark, "utf8"), "sign-out");
+    // One that only does not open, as while the keystore is locked.
+    NodeFS.rmSync(session, { recursive: true });
+    NodeFS.writeFileSync(session, "sealed");
+    await launch(withNode());
+    await app.close();
+    assert.isFalse(NodeFS.existsSync(session));
+    assert.isFalse(NodeFS.existsSync(mark));
+    assert.deepStrictEqual(nodesStarted(), []);
+  });
+
   it("starts the same node, with the same key, once the same account signs in again", async () => {
     await launch();
     await signInThroughBrowser();

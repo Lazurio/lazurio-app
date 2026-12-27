@@ -12,7 +12,7 @@ import {
   forget,
   markSignOut,
   type NetworkPaths,
-  signOutCutOff,
+  readMark,
 } from "./SignedOutNetworks.ts";
 
 const inTemp = <A, E>(
@@ -56,13 +56,14 @@ const refuse = (method: string) => (path: string) =>
       pathOrDescriptor: path,
     }),
   );
-// A disk that removes nothing or not this path, that writes nothing, or cannot check a path.
+// A disk that removes nothing or not this path, that writes or reads nothing, or cannot check a path.
 const failing = <A, E, R>(
   body: Effect.Effect<A, E, R>,
   fails: {
     readonly remove?: boolean | string;
     readonly write?: boolean;
     readonly check?: string;
+    readonly read?: boolean;
   },
 ) =>
   Effect.flatMap(FileSystem.FileSystem, (fileSystem) =>
@@ -77,11 +78,16 @@ const failing = <A, E, R>(
               : fileSystem.remove(path, options),
           exists: (path) =>
             fails.check === path ? refuse("access")(path) : fileSystem.exists(path),
+          ...(fails.read === true ? { readFileString: refuse("readFileString") } : {}),
           ...(fails.write === true ? { writeFileString: refuse("writeFileString") } : {}),
         }),
       ),
     ),
   );
+
+// A start, whose signed-out session is gone from the disk unless told otherwise.
+const finishAt = (paths: NetworkPaths, sessionGone = true) =>
+  Effect.flatMap(readMark(paths), (removal) => finish(paths, removal, sessionGone));
 
 describe("SignedOutNetworks.clear", () => {
   it.effect("removes the person's network list and every network's state and key", () =>
@@ -123,7 +129,7 @@ describe("SignedOutNetworks.forget and finish", () => {
         assert.isTrue(yield* forget(paths, true));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: true });
         yield* leaveNetworks(paths);
-        assert.isTrue(yield* finish(paths));
+        assert.isTrue(yield* finishAt(paths));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
       }),
     ),
@@ -134,7 +140,7 @@ describe("SignedOutNetworks.forget and finish", () => {
       Effect.gen(function* () {
         yield* leaveNetworks(paths);
         assert.isTrue(yield* markSignOut(paths));
-        assert.isTrue(yield* finish(paths));
+        assert.isTrue(yield* finishAt(paths));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
       }),
     ),
@@ -144,7 +150,7 @@ describe("SignedOutNetworks.forget and finish", () => {
     inTemp((paths) =>
       Effect.gen(function* () {
         yield* leaveNetworks(paths);
-        assert.isTrue(yield* finish(paths));
+        assert.isTrue(yield* finishAt(paths));
         assert.deepStrictEqual(yield* left(paths), { networks: true, mark: false });
       }),
     ),
@@ -156,9 +162,9 @@ describe("SignedOutNetworks.forget and finish", () => {
         yield* leaveNetworks(paths);
         // Marked, though the disk removes nothing: the next start may still finish it.
         assert.isTrue(yield* failing(forget(paths, false), { remove: true }));
-        assert.isFalse(yield* failing(finish(paths), { remove: true }));
+        assert.isFalse(yield* failing(finishAt(paths), { remove: true }));
         assert.deepStrictEqual(yield* left(paths), { networks: true, mark: true });
-        assert.isTrue(yield* finish(paths));
+        assert.isTrue(yield* finishAt(paths));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
       }),
     ),
@@ -186,18 +192,33 @@ describe("SignedOutNetworks.forget and finish", () => {
         yield* fileSystem.remove(paths.directory);
         yield* markSignOut(paths);
         const broken = { check: paths.stateRoot, remove: paths.stateRoot };
-        assert.isFalse(yield* failing(finish(paths), broken));
+        assert.isFalse(yield* failing(finishAt(paths), broken));
         assert.deepStrictEqual(yield* left(paths), { networks: true, mark: true });
       }),
     ),
   );
 
-  it.effect("removes nothing and starts nothing while the mark cannot be checked", () =>
+  it.effect("removes nothing and starts nothing while the mark cannot be read", () =>
     inTemp((paths) =>
       Effect.gen(function* () {
         yield* leaveNetworks(paths);
-        assert.isFalse(yield* failing(finish(paths), { check: paths.mark }));
-        assert.deepStrictEqual(yield* left(paths), { networks: true, mark: false });
+        yield* markSignOut(paths);
+        assert.isFalse(yield* failing(finishAt(paths), { read: true }));
+        assert.deepStrictEqual(yield* left(paths), { networks: true, mark: true });
+      }),
+    ),
+  );
+
+  it.effect("keeps the mark while a sign-out's session stays on the disk", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        yield* leaveNetworks(paths);
+        yield* markSignOut(paths);
+        assert.isFalse(yield* finishAt(paths, false));
+        assert.deepStrictEqual(yield* left(paths), { networks: false, mark: true });
+        assert.strictEqual(yield* readMark(paths), "sign-out");
+        assert.isTrue(yield* finishAt(paths));
+        assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
       }),
     ),
   );
@@ -207,7 +228,7 @@ describe("SignedOutNetworks.forget and finish", () => {
       Effect.gen(function* () {
         yield* leaveNetworks(paths);
         yield* markSignOut(paths);
-        assert.isFalse(yield* failing(finish(paths), { remove: paths.mark }));
+        assert.isFalse(yield* failing(finishAt(paths), { remove: paths.mark }));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: true });
       }),
     ),
@@ -216,11 +237,11 @@ describe("SignedOutNetworks.forget and finish", () => {
   it.effect("tells a sign-out that was cut off from any other removal", () =>
     inTemp((paths) =>
       Effect.gen(function* () {
-        assert.isFalse(yield* signOutCutOff(paths));
+        assert.strictEqual(yield* readMark(paths), "none");
         yield* markSignOut(paths);
-        assert.isTrue(yield* signOutCutOff(paths));
+        assert.strictEqual(yield* readMark(paths), "sign-out");
         yield* forget(paths, true);
-        assert.isFalse(yield* signOutCutOff(paths));
+        assert.strictEqual(yield* readMark(paths), "networks");
       }),
     ),
   );

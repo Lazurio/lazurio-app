@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 
 // The networks' list and node states belong to an account. A signed-out app starts no network, so
 // no node signs in through a browser's single sign-on. A session that ended by itself keeps both:
@@ -61,14 +60,19 @@ const writeMark = Effect.fn("SignedOutNetworks.writeMark")(function* (
 // Marks the networks for the person's sign-out, which ends the session too; whether it is on disk.
 export const markSignOut = (paths: NetworkPaths) => writeMark(paths, SIGN_OUT);
 
-// Whether a quit cut the person's sign-out off, maybe before the session ended.
-export const signOutCutOff = Effect.fn("SignedOutNetworks.signOutCutOff")(function* (
-  paths: NetworkPaths,
-) {
+// What the mark says at a start; one that cannot be read is no missing one.
+export type Removal = "none" | "networks" | "sign-out" | "unreadable";
+export const readMark = Effect.fn("SignedOutNetworks.readMark")(function* (paths: NetworkPaths) {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.readFileString(paths.mark).pipe(
-    Effect.map((text) => text === SIGN_OUT),
-    Effect.orElseSucceed(() => false),
+    Effect.map((text): Removal => (text === SIGN_OUT ? "sign-out" : "networks")),
+    Effect.catch((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed<Removal>("none")
+        : Effect.logError("auth: the mark of the networks' removal could not be read").pipe(
+            Effect.as<Removal>("unreadable"),
+          ),
+    ),
   );
 });
 
@@ -102,15 +106,16 @@ export const forget = Effect.fn("SignedOutNetworks.forget")(function* (
   return false;
 });
 
-// At a start, before any network: finishes a marked removal. Whether the networks may start: not
-// while the mark cannot be checked, which removes nothing, nor while the networks or it stay.
-export const finish = Effect.fn("SignedOutNetworks.finish")(function* (paths: NetworkPaths) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const marked = yield* fileSystem.exists(paths.mark).pipe(Effect.option);
-  if (Option.isNone(marked)) {
-    yield* Effect.logError("auth: the mark of the networks' removal could not be checked");
-    return false;
-  }
-  if (!marked.value) return true;
-  return (yield* clear(paths)) && (yield* unmark(paths));
+// At a start, before any network: finishes what the mark says. Whether the networks may start: not
+// after a mark that could not be read, which removes nothing, nor while the networks or the mark
+// stay. The mark stays while a sign-out's sealed session does, so the next start ends it.
+export const finish = Effect.fn("SignedOutNetworks.finish")(function* (
+  paths: NetworkPaths,
+  removal: Removal,
+  sessionGone: boolean,
+) {
+  if (removal === "none") return true;
+  if (removal === "unreadable") return false;
+  const cleared = yield* clear(paths);
+  return cleared && sessionGone && (yield* unmark(paths));
 });
