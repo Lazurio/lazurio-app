@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -396,6 +397,10 @@ func (t *trial) serveAPI(address string) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"now": nowMillis(), "signIns": t.signIns.Load(), "fileSha256": t.fileSHA, "run": t.run(values[0]),
 		})
+	})
+	mux.HandleFunc("GET /stacks", func(w http.ResponseWriter, _ *http.Request) {
+		stacks := make([]byte, 4<<20)
+		_, _ = w.Write(stacks[:runtime.Stack(stacks, true)])
 	})
 	log.Fatal(http.ListenAndServe(address, mux)) //nolint:gosec // A loopback test API.
 }

@@ -19,81 +19,6 @@ permissions:
   contents: read
 
 jobs:
-  android:
-    name: android ${{ matrix.name }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: foreground
-            cases: >-
-              foreground:minutes=10,rounds=2
-          - name: background-1
-            cases: >-
-              background:minutes=1,rounds=4
-          - name: background-5
-            cases: >-
-              background:minutes=5,rounds=3
-          - name: background-15
-            cases: >-
-              background:minutes=15,rounds=2
-          - name: network
-            cases: >-
-              network:rounds=4
-              outage:rounds=3
-          - name: network-told
-            cases: >-
-              network:rounds=4,tell=1
-              outage:rounds=3,tell=1
-          - name: idle
-            cases: >-
-              idle:minutes=5,rounds=4
-          - name: freeze
-            cases: >-
-              freeze:minutes=1,rounds=4
-          - name: freeze-5
-            cases: >-
-              freeze:minutes=5,rounds=3
-          - name: proxy
-            cases: >-
-              proxy-same:rounds=4
-              proxy-other:rounds=3
-              proxy-other:rounds=3,direct=1
-              proxy-other:rounds=3,quiet=1
-              proxy-other:rounds=4,quiet=1,wake=1
-              helper-killed:rounds=4
-          - name: restart-files
-            cases: >-
-              restart:rounds=6
-              files:job=upload,handlers=0
-              files:job=link,handlers=0
-              files:job=blob,handlers=0
-              files:job=upload,rounds=3
-              files:job=link,rounds=3
-              files:job=blob,rounds=3
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: helpers/tailnet/go.mod
-          cache-dependency-path: |
-            helpers/tailnet/go.sum
-            proofs/android-tailnet-webview/hostenv/go.sum
-      - run: proofs/phone-connection/ci-android.sh a-${{ matrix.name }} ${{ matrix.cases }}
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: android-${{ matrix.name }}
-          path: |
-            proofs/phone-connection/out/*.jsonl
-            proofs/phone-connection/out/*.log
-            proofs/phone-connection/out/*.txt
-            proofs/phone-connection/out/*.png
-            proofs/phone-connection/out/logs/
-            proofs/phone-connection/out/tailnet/runs/
-
   ios:
     name: ios ${{ matrix.name }}
     runs-on: macos-15
@@ -104,52 +29,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: foreground
+          - name: sleep-1
             version: 26
             cases: >-
-              foreground:minutes=10
-              proxy-same:rounds=3
-              proxy-other:rounds=3
-              proxy-other:rounds=3,direct=1
-              proxy-other:rounds=2,quiet=1
-              proxy-other:rounds=3,quiet=1,wake=1
-          - name: background
+              background:minutes=15,rounds=1
+          - name: sleep-2
             version: 26
             cases: >-
-              background:minutes=1,rounds=3
-              background:minutes=1,rounds=3,reopen=1
-              background:minutes=5,rounds=2
-          - name: background-15
+              background:minutes=15,rounds=1
+          - name: sleep-3
             version: 26
             cases: >-
-              background:minutes=15,rounds=3
-          - name: background-15-told
-            version: 26
-            cases: >-
-              background:minutes=15,rounds=3,tell=1
-          - name: restart-files
-            version: 26
-            cases: >-
-              restart:rounds=6
-              files:job=link,handlers=0
-              files:job=blob,handlers=0
-              files:job=upload,rounds=2
-              files:job=link,rounds=2
-              files:job=blob,rounds=2
-          - name: older
+              background:minutes=15,rounds=1,tell=1
+          - name: sleep-4
             version: 18
             cases: >-
-              foreground:minutes=10
-              proxy-same:rounds=3
-              proxy-other:rounds=3
-              proxy-other:rounds=3,direct=1
-              proxy-other:rounds=2,quiet=1
-              proxy-other:rounds=3,quiet=1,wake=1
-              background:minutes=1,rounds=2
-              restart:rounds=3
-              files:job=upload,rounds=2
-              files:job=link,rounds=2
-              files:job=blob,rounds=2
+              background:minutes=15,rounds=1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

@@ -20,7 +20,7 @@ print(max(found)[1])' "$version")"
 xcrun simctl list devices | grep "$udid"
 xcrun simctl boot "$udid" &
 (cd "$repo/proofs/android-tailnet-webview/hostenv" && go build -o "$out/build/hostenv" .)
-nohup "$out/build/hostenv" -bind 127.0.0.1 -confirm-sign-in -api 127.0.0.1:18090 -out "$out/tailnet" \
+HOSTENV_DEBUG=1 nohup "$out/build/hostenv" -bind 127.0.0.1 -confirm-sign-in -api 127.0.0.1:18090 -out "$out/tailnet" \
   > "$out/hostenv.log" 2>&1 &
 for _ in $(seq 1 90); do grep -aq 'ready:' "$out/hostenv.log" && break; sleep 1; done
 grep -a 'ready:' "$out/hostenv.log"

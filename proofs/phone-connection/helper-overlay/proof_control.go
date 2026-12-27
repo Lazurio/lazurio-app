@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -169,6 +170,10 @@ func (p *proofProxy) control(line string) string {
 		started := time.Now()
 		answer["proxy"], err = p.probe(words[1])
 		answer["ms"] = time.Since(started).Milliseconds()
+	case len(words) == 1 && words[0] == "stacks":
+		// What every goroutine of the node waits for, to find why a woken node does not work.
+		stacks := make([]byte, 4<<20)
+		answer["stacks"] = string(stacks[:runtime.Stack(stacks, true)])
 	case len(words) == 1 && words[0] == "status":
 		answer["proxy"] = p.server != nil
 		answer["port"] = p.port

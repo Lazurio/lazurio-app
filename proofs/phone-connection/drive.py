@@ -381,8 +381,10 @@ class Trial:
         the page was visible again."""
         # The page's own word counts: after a sleep the server may first get what was still under way
         # on a connection the page has already given up.
-        if not until(lambda: self.heard(returned + 1500, "chat"), wait):
-            more["repair"] = self.repair(returned)
+        if not until(lambda: self.heard(returned + 1500, "chat"), 20):
+            self.stacks("late")
+            if not until(lambda: self.heard(returned + 1500, "chat"), wait - 20):
+                more["repair"] = self.repair(returned)
         # The connection nobody recovers may still come back when TCP sends again, so it gets time.
         until(lambda: self.alive(returned + 1500, "plain"), 150, 1)
         heard_by_server = self.alive(returned + 1500, "plain")
@@ -393,17 +395,26 @@ class Trial:
         moments = [("command", returned)] + ([("visible", visible)] if visible else [])
         self.save(moments, server_heard_plain_ms=heard_by_server and heard_by_server - returned, **more)
 
+    def stacks(self, name):
+        """What both nodes' goroutines wait for."""
+        files = {"phone": self.helper("stacks").get("stacks", "")}
+        with urllib.request.urlopen(f"{API}/stacks", timeout=10) as answer:
+            files["server"] = answer.read().decode()
+        for side, text in files.items():
+            (self.out / "logs" / f"{self.run}.{name}.{side}.stacks.txt").write_text(text)
+
     def repair(self, returned):
         """The Chat's lane did not come back by itself: what works, and which step brings it back?
         The steps go from the node to the page and end with a new start of the app."""
         say("the page did not come back")
+        self.stacks("stuck")
         self.phone.command("look")
         found = {"status": self.helper("status"), "probe": self.helper(f"probe {HOST.split('//')[1]}:443")}
         time.sleep(5)
         found["page"] = re.findall(r"page says: (.*)", self.phone.log())[-1:]
         self.phone.picture(self.out / f"{self.run}.png")
         found["steps"] = []
-        for step in ("wake", "helper network-changed", "helper rebind", "reload", "restart"):
+        for step in ("wake", "helper network-changed", "helper rebind", "restart", "reload"):
             at = mark(self.run, step.replace(" ", "-"))
             if step == "restart":
                 self.phone.start(f"{HOST}/connection?run={self.run}", {}, fresh=False)
