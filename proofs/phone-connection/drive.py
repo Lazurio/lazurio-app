@@ -400,6 +400,7 @@ class Trial:
         files = {"phone": self.helper("stacks").get("stacks", "")}
         with urllib.request.urlopen(f"{API}/stacks", timeout=10) as answer:
             files["server"] = answer.read().decode()
+        (self.out / "logs").mkdir(exist_ok=True)
         for side, text in files.items():
             (self.out / "logs" / f"{self.run}.{name}.{side}.stacks.txt").write_text(text)
 
