@@ -29,6 +29,9 @@ export type PageProblem =
   | { readonly kind: "sign-in-required" }
   // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
   | { readonly kind: "sign-in-callback-refused" }
+  // The sign-in of a session that ended could not be taken out of the window, so it opens no page
+  // (WindowSignIn.Hold); Retry and the way back try to take it out again.
+  | { readonly kind: "sign-in-left" }
   | { readonly kind: "crashed"; readonly host?: string };
 
 // What kind of Lazurio page a host belongs to, for the cover's heading (never a look-alike).
@@ -67,7 +70,11 @@ export const problemQuery = (problem: PageProblem): string => {
   const query = new URLSearchParams({ problem: problem.kind });
   if (problem.kind === "crashed") {
     if (problem.host !== undefined && problem.host !== "") query.set("host", problem.host);
-  } else if (problem.kind !== "sign-in-required" && problem.kind !== "sign-in-callback-refused") {
+  } else if (
+    problem.kind !== "sign-in-required" &&
+    problem.kind !== "sign-in-callback-refused" &&
+    problem.kind !== "sign-in-left"
+  ) {
     query.set("host", problem.host);
   }
   if (problem.kind === "failed" || problem.kind === "waiting" || problem.kind === "network") {
@@ -116,6 +123,7 @@ export const problemOf = (search: string): PageProblem | undefined => {
       return { kind, host, canReturn: query.get("back") === "1" };
     case "sign-in-required":
     case "sign-in-callback-refused":
+    case "sign-in-left":
       return { kind };
     case "crashed":
       return host === "" ? { kind } : { kind, host };

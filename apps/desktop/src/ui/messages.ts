@@ -176,6 +176,9 @@ interface PageText {
   // An Environment's oauth2-proxy callback returned HTTP 403.
   readonly signInCallbackRefusedTitle: string;
   readonly signInCallbackRefusedLead: string;
+  // The ended session's sign-in could not be taken out of the window.
+  readonly signInLeftTitle: string;
+  readonly signInLeftLead: string;
   readonly crashedTitles: Readonly<Record<PageKind, string>>;
   // A load failed while the Organization's network is not set up (#81).
   readonly networkTitle: string;
@@ -735,6 +738,8 @@ const cs: Text = {
     signInRequiredContinue: "Pokračovat na přihlášení",
     signInCallbackRefusedTitle: "Přihlášení se nedokončilo",
     signInCallbackRefusedLead: "Přihlášení do Prostředí se nepodařilo dokončit. Zkuste to znovu.",
+    signInLeftTitle: "Okno se nepodařilo odhlásit",
+    signInLeftLead: `V okně zůstalo předchozí přihlášení, proto se v něm žádná stránka neotevře. Zkuste to znovu. Když to nepomůže, ukončete ${APP_NAME} a znovu spusťte.`,
     crashedTitles: {
       environment: "Stránka Prostředí přestala fungovat",
       application: "Aplikace přestala fungovat",
@@ -1318,6 +1323,8 @@ const en: Text = {
     signInRequiredContinue: "Continue to sign-in",
     signInCallbackRefusedTitle: "Sign-in did not finish",
     signInCallbackRefusedLead: "Signing in to the Environment did not finish. Please try again.",
+    signInLeftTitle: "The window could not be signed out",
+    signInLeftLead: `The previous sign-in is still in the window, so it opens no page. Please try again. If that does not help, quit ${APP_NAME} and start it again.`,
     crashedTitles: {
       environment: "The Environment's page stopped working",
       application: "The Application stopped working",

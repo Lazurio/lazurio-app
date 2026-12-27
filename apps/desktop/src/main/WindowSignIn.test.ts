@@ -14,6 +14,7 @@ import { AuthUnreachableError, type SessionHandover } from "./AuthClient.ts";
 import {
   AGAIN_AFTER_UNAVAILABLE,
   HANDOVER_WITHIN,
+  type Hold,
   isSignInVisit,
   make,
   type Outcome,
@@ -56,6 +57,8 @@ interface Harness {
     readonly steps: Array<string>;
   };
   readonly settled: Array<Outcome>;
+  // Each change of the window's hold.
+  readonly holds: Array<Hold>;
   // How often a later try, not the start's or a visit's, signed the window in.
   readonly later: { times: number };
   // Resolves once so many outcomes were heard.
@@ -97,6 +100,7 @@ const withWindow = <A, E>(
     const requests: Harness["requests"] = [];
     const server: Harness["server"] = { answer: answering(204) };
     const settled: Array<Outcome> = [];
+    const holds: Array<Hold> = [];
     const later: Harness["later"] = { times: 0 };
     const waiting: Array<() => void> = [];
     const settledTimes = (times: number) =>
@@ -126,6 +130,7 @@ const withWindow = <A, E>(
         clearAll: () => clear("all", partition.afterAll),
       },
       markPath,
+      hold: (state) => Effect.sync(() => void holds.push(state)),
       settled: (outcome) =>
         Effect.sync(() => {
           settled.push(outcome);
@@ -143,6 +148,7 @@ const withWindow = <A, E>(
       server,
       partition,
       settled,
+      holds,
       later,
       settledTimes,
       marked,
@@ -415,6 +421,49 @@ describe("WindowSignIn.takeOut", () => {
         assert.strictEqual(yield* window.handOver, "handed");
         assert.strictEqual(partition.cookies, 0);
         assert.lengthOf(requests, 2);
+      }),
+    ),
+  );
+
+  it.effect(
+    "holds the window while it clears, and until the ended session's cookies are gone",
+    () =>
+      withWindow(({ window, app, partition, holds }) =>
+        Effect.gen(function* () {
+          yield* window.takeOut;
+          yield* window.handOver;
+          yield* window.takeOut;
+          assert.deepStrictEqual(holds, []);
+          // The sign-out, a try again and another account's sign-in: each fails, and none frees it.
+          app.sessionId = undefined;
+          partition.afterCookies = "fails";
+          partition.afterAll = 1;
+          yield* window.takeOut;
+          assert.deepStrictEqual(holds, ["clearing", "stayed"]);
+          yield* window.takeOut;
+          app.sessionId = "session-2";
+          app.otherAccount = true;
+          yield* window.handOver;
+          assert.strictEqual(holds.at(-1), "stayed");
+          assert.notInclude(holds, "free");
+          partition.afterAll = 0;
+          yield* window.handOver;
+          assert.deepStrictEqual(holds.slice(-2), ["clearing", "free"]);
+        }),
+      ),
+  );
+
+  it.effect("holds the window when another account's sign-in cannot empty it", () =>
+    withWindow(({ window, app, partition, requests, holds }) =>
+      Effect.gen(function* () {
+        yield* window.handOver;
+        app.sessionId = "session-2";
+        app.otherAccount = true;
+        partition.afterCookies = "fails";
+        partition.afterAll = "fails";
+        assert.strictEqual(yield* window.handOver, "not-handed");
+        assert.deepStrictEqual(holds, ["clearing", "stayed"]);
+        assert.lengthOf(requests, 1);
       }),
     ),
   );

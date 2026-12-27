@@ -254,6 +254,8 @@ const wordsOf = (
         lead: page.signInCallbackRefusedLead,
         code: page.code.replace("{code}", "403"),
       };
+    case "sign-in-left":
+      return { title: page.signInLeftTitle, lead: page.signInLeftLead };
     case "network":
       return {
         title: page.networkTitle,

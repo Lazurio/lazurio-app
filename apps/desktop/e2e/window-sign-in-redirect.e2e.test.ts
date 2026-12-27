@@ -2,7 +2,8 @@
 // Environments do. Chromium reads the cookies of a redirected request before the app's hand-over
 // (WindowSignIn.beforeRequest) has set them, so the visit has to start anew. The joint test with a
 // real Keycloak found it; a page loaded at Auth's address directly does not show it. Then another
-// account signs in without a sign-out, and nothing of the first one stays in the window.
+// account signs in without a sign-out, and nothing of the first one stays in the window. Last, the
+// window's storage cannot be cleared: the window opens nothing until it can.
 // A local HTTPS server plays the Overview and Auth, both below names the guard knows as Lazurio's
 // and that exist nowhere else.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Auth for the person's browser, over plain HTTP.
@@ -16,6 +17,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
+import { coverIs } from "./cover.ts";
 import { localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
@@ -29,6 +31,7 @@ let server: NodeHttps.Server;
 // Auth as the person's browser reaches it: the names above exist only inside the app.
 let browserAuth: NodeHttp.Server;
 let browserAuthOrigin: string;
+let rules: Array<string>;
 let userData: string;
 let app: ElectronApplication;
 const output: Array<string> = [];
@@ -38,6 +41,8 @@ let nonce = "";
 let handovers = 0;
 // Each visit of the Overview's sign-in at Auth: whose cookie it carried.
 const visits: Array<string> = [];
+// Each request the Overview got: whose cookie it carried.
+const overviews: Array<string> = [];
 
 const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const token = (claims: Record<string, unknown>) =>
@@ -83,6 +88,7 @@ const serve = async (request: NodeHttp.IncomingMessage, response: NodeHttp.Serve
   switch (`${request.method} ${site}${url.pathname}`) {
     case "GET overview/": {
       const signedIn = cookie("overview");
+      overviews.push(signedIn ?? "nobody");
       return signedIn === undefined
         ? redirect(`${ISSUER}/protocol/openid-connect/auth?client_id=overview`)
         : page(`overview of ${signedIn}`);
@@ -196,31 +202,11 @@ const signIn = async (who: string) => {
   await signedIn;
 };
 
-beforeAll(async () => {
-  const names = [new URL(OVERVIEW).hostname, new URL(AUTH).hostname];
-  const answer: NodeHttp.RequestListener = (request, response) => {
-    serve(request, response).catch(() => {
-      response.writeHead(500);
-      response.end();
-    });
-  };
-  server = NodeHttps.createServer(selfSigned(names), answer);
-  browserAuth = NodeHttp.createServer(answer);
-  for (const each of [server, browserAuth]) {
-    await new Promise<void>((resolve) => each.listen(0, "127.0.0.1", resolve));
-  }
-  const address = server.address();
-  const browserAddress = browserAuth.address();
-  if (address === null || typeof address === "string") throw new Error("no port");
-  if (browserAddress === null || typeof browserAddress === "string") throw new Error("no port");
-  browserAuthOrigin = `http://127.0.0.1:${browserAddress.port}`;
-  const rules = [
-    ...names.map((name) => `MAP ${name} 127.0.0.1:${address.port}`),
-    "MAP * ~NOTFOUND",
-  ];
-  userData = temporaryUserData();
+// `before`: arguments that come before the app's own.
+const start = async (...before: ReadonlyArray<string>) => {
   app = await _electron.launch({
     args: [
+      ...before,
       `--host-resolver-rules=${rules.join(", ")}`,
       "--ignore-certificate-errors",
       NodePath.resolve(import.meta.dirname, ".."),
@@ -242,6 +228,29 @@ beforeAll(async () => {
     globalThis.fetch = (input, init) =>
       net.fetch(input instanceof URL ? input.toString() : input, init);
   });
+};
+
+beforeAll(async () => {
+  const names = [new URL(OVERVIEW).hostname, new URL(AUTH).hostname];
+  const answer: NodeHttp.RequestListener = (request, response) => {
+    serve(request, response).catch(() => {
+      response.writeHead(500);
+      response.end();
+    });
+  };
+  server = NodeHttps.createServer(selfSigned(names), answer);
+  browserAuth = NodeHttp.createServer(answer);
+  for (const each of [server, browserAuth]) {
+    await new Promise<void>((resolve) => each.listen(0, "127.0.0.1", resolve));
+  }
+  const address = server.address();
+  const browserAddress = browserAuth.address();
+  if (address === null || typeof address === "string") throw new Error("no port");
+  if (browserAddress === null || typeof browserAddress === "string") throw new Error("no port");
+  browserAuthOrigin = `http://127.0.0.1:${browserAddress.port}`;
+  rules = [...names.map((name) => `MAP ${name} 127.0.0.1:${address.port}`), "MAP * ~NOTFOUND"];
+  userData = temporaryUserData();
+  await start();
 });
 
 afterAll(async () => {
@@ -289,5 +298,54 @@ describe("Lazurio App handing its sign-in to a page that Lazurio Auth's sign-in 
   it("leaves nothing of the first account to another one that signs in without a sign-out", async () => {
     await signIn("ben");
     await windowSays("overview of ben");
+  });
+
+  // The page is gone, the app's own says why, and nothing of the window reaches a site.
+  const windowIsShut = async () => {
+    const shown = await coverIs(app, { visible: true, problem: "sign-in-left" });
+    assert.isFalse(shown.remoteVisible);
+    await loadInWindow(`${OVERVIEW}/`).catch(() => undefined);
+    await loadInWindow(`${ISSUER}/protocol/openid-connect/auth?client_id=overview`).catch(
+      () => undefined,
+    );
+    await coverIs(app, { visible: true, problem: "sign-in-left" });
+    assert.deepStrictEqual(overviews, []);
+    assert.deepStrictEqual(visits, []);
+    assert.strictEqual(handovers, 0);
+  };
+
+  it("shuts the window after a sign-out whose clearing fails, also for the next account", async () => {
+    await app.evaluate(({ session }) => {
+      session.fromPartition("persist:lazurio-remote").clearStorageData = () =>
+        Promise.reject(new Error("the test's storage stays"));
+    });
+    overviews.length = 0;
+    visits.length = 0;
+    handovers = 0;
+    const strip = await localPage(app, "view=tabs");
+    await strip.evaluate(() => window.lazurio.signOut());
+    await windowIsShut();
+    await signIn("cyril");
+    await windowIsShut();
+  });
+
+  it("keeps the window shut after a restart, and opens it once the clearing works", async () => {
+    await app.close();
+    await start("--require", NodePath.join(import.meta.dirname, "stuck-storage.ts"));
+    await windowIsShut();
+    const retry = async () => {
+      const cover = await localPage(app, "problem=sign-in-left");
+      await cover.locator('[data-action="page-retry"]').click();
+    };
+    // A try that fails leaves it shut.
+    await retry();
+    await windowIsShut();
+    await app.evaluate(({ session }) => {
+      Reflect.deleteProperty(session.fromPartition("persist:lazurio-remote"), "clearStorageData");
+    });
+    await retry();
+    await windowSays("overview of cyril");
+    assert.notInclude(overviews, "ben");
+    assert.notInclude(visits, "ben");
   });
 });

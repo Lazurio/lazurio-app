@@ -43,6 +43,10 @@ interface WindowPartition {
   readonly clearAll: () => Promise<void>;
 }
 
+// What a clearing of the window came to: it runs, the ended session's cookies stayed, or the window
+// holds nothing of an ended session. Until "free" the window loads nothing and shows no page.
+export type Hold = "clearing" | "stayed" | "free";
+
 export interface WindowRequest {
   readonly url: string;
   readonly method: string;
@@ -62,6 +66,8 @@ export interface WindowSignInOptions {
   readonly partition: WindowPartition;
   // Where the mark lives (WINDOW_SESSION_FILE).
   readonly markPath: string;
+  // Hears of each change of the window's hold; the window starts free.
+  readonly hold: (state: Hold) => Effect.Effect<void>;
   // Hears of every hand-over's outcome, one tried again later included.
   readonly settled: (outcome: Outcome) => Effect.Effect<void>;
   // The try a minute after a 503 signed the window in, whose page met Auth's sign-in meanwhile.
@@ -74,7 +80,8 @@ export interface WindowSignIn {
   // Never fails: the window's pages then sign in as before.
   readonly handOver: Effect.Effect<Outcome>;
   // Takes the sign-in of a session that ended out of the window. Does nothing to a window the app
-  // never signed in, or whose session still runs.
+  // never signed in, or whose session still runs. When the cookies stay, so does the hold, until a
+  // later clearing works: this one again, or the one before the next hand-over.
   readonly takeOut: Effect.Effect<void>;
   // A request of the window to Lazurio Auth, before it goes: a page's visit of Auth's sign-in in a
   // window without its cookie waits for one hand-over. Returns within HANDOVER_WITHIN, and whether
@@ -113,6 +120,13 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
   // How many hand-overs signed the window in, and the last one that did not: whose, and its end.
   let handed = 0;
   let failed: { readonly sessionId: string | undefined; readonly at: number } | undefined;
+  let held: Hold = "free";
+  const hold = (state: Hold) =>
+    Effect.suspend(() => {
+      if (held === state) return Effect.void;
+      held = state;
+      return options.hold(state);
+    });
 
   // The mark; one that cannot be read counts as a sign-out still to clear.
   const readMark = fileSystem.exists(markPath).pipe(
@@ -135,15 +149,16 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
       catch: () => "failed" as const,
     }).pipe(Effect.option);
 
-  // Every cookie goes (Auth's, the Overview's, the Environments' gateways', the modules'): the
-  // session lives on for the browser, and an old cookie would sign the window in again. When one
-  // stays, the whole storage goes; when that fails too, the mark stays for the next attempt.
-  // Whether the window holds nothing of an ended session. Callers hold the lock.
-  const takeOut = Effect.gen(function* () {
+  // Every cookie goes (Auth's, the pages'): the session lives on for the browser, and an old cookie
+  // would sign the window in again. When one stays, the whole storage goes; when that stays too, the
+  // mark does for the next attempt. Whether the window holds nothing of an ended session. Callers
+  // hold the lock.
+  const clear = Effect.gen(function* () {
     const mark = yield* readMark;
     if (Option.isNone(mark)) return true;
     const current = yield* auth.sessionId;
     if (Option.isSome(current) && current.value === mark.value) return true;
+    yield* hold("clearing");
     yield* writeMark(SIGN_OUT_PENDING);
     const cookies = yield* leftAfter(partition.clearCookies);
     if (Option.getOrUndefined(cookies) === 0) {
@@ -160,9 +175,10 @@ export const make = Effect.fn("WindowSignIn.make")(function* (options: WindowSig
       yield* Effect.logInfo("auth: the window's sign-in taken out with its whole storage");
       return true;
     }
-    yield* Effect.logError("auth: the window's storage stayed; the next start clears it first");
+    yield* Effect.logError("auth: the window's storage stayed, so the window opens no page");
     return false;
   });
+  const takeOut = clear.pipe(Effect.tap((emptied) => hold(emptied ? "free" : "stayed")));
 
   // The POST's status: no body, no query and no Origin, as the main process sends none.
   const post = (url: string, token: Redacted.Redacted<string>) =>
