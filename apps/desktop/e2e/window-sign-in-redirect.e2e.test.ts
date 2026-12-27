@@ -13,7 +13,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
@@ -262,6 +262,16 @@ afterAll(async () => {
   }
 });
 
+// The step a test is at, so a wait that did not end says which one it was. The app's lines carry no
+// token.
+let step = "not named";
+afterEach((context) => {
+  if (context.task.result?.state !== "fail") return;
+  process.stderr.write(
+    `failed at: ${step}; overviews ${overviews.join()}; visits ${visits.join()}; handovers ${handovers}\n${output.join("").slice(-3000)}\n`,
+  );
+});
+
 describe("Lazurio App handing its sign-in to a page that Lazurio Auth's sign-in was sent to", () => {
   it("signs the redirected page in with one hand-over", async () => {
     await windowSays("sign-in page");
@@ -300,14 +310,36 @@ describe("Lazurio App handing its sign-in to a page that Lazurio Auth's sign-in 
     await windowSays("overview of ben");
   });
 
+  // The window's page is empty, with no way back to the one before.
+  const pageIsGone = () =>
+    app.evaluate(async ({ BaseWindow }) => {
+      const view = BaseWindow.getAllWindows()
+        .flatMap((window) => window.contentView.children.slice(1))
+        .find((child): child is Electron.WebContentsView => "webContents" in child);
+      if (view === undefined) throw new Error("no remote view");
+      const contents = view.webContents;
+      const gone = () =>
+        !contents.isLoading() &&
+        contents.getURL() === "about:blank" &&
+        !contents.navigationHistory.canGoBack();
+      while (!gone()) {
+        await new Promise<void>((resolve) => {
+          contents.once("did-stop-loading", () => setImmediate(resolve));
+        });
+      }
+    });
+
   // The page is gone, the app's own says why, and nothing of the window reaches a site.
-  const windowIsShut = async () => {
+  const windowIsShut = async (when: string) => {
+    step = `${when}: the cover`;
     const shown = await coverIs(app, { visible: true, problem: "sign-in-left" });
     assert.isFalse(shown.remoteVisible);
+    step = `${when}: a page asked for`;
     await loadInWindow(`${OVERVIEW}/`).catch(() => undefined);
     await loadInWindow(`${ISSUER}/protocol/openid-connect/auth?client_id=overview`).catch(
       () => undefined,
     );
+    step = `${when}: the cover after it`;
     await coverIs(app, { visible: true, problem: "sign-in-left" });
     assert.deepStrictEqual(overviews, []);
     assert.deepStrictEqual(visits, []);
@@ -322,27 +354,45 @@ describe("Lazurio App handing its sign-in to a page that Lazurio Auth's sign-in 
     overviews.length = 0;
     visits.length = 0;
     handovers = 0;
+    // The page refuses to leave, as one with unsaved work does. It counts after a person's act.
+    await app.evaluate(async ({ BaseWindow }) => {
+      const view = BaseWindow.getAllWindows()
+        .flatMap((window) => window.contentView.children.slice(1))
+        .find((child): child is Electron.WebContentsView => "webContents" in child);
+      await view?.webContents.executeJavaScript(
+        "addEventListener('beforeunload', (event) => event.preventDefault())",
+        true,
+      );
+    });
     const strip = await localPage(app, "view=tabs");
+    step = "the sign-out";
     await strip.evaluate(() => window.lazurio.signOut());
-    await windowIsShut();
+    step = "the page gone";
+    await pageIsGone();
+    await windowIsShut("signed out");
+    step = "the next account's sign-in";
     await signIn("cyril");
-    await windowIsShut();
+    await windowIsShut("another account");
   });
 
   it("keeps the window shut after a restart, and opens it once the clearing works", async () => {
+    step = "the quit";
     await app.close();
+    step = "the restart";
     await start("--require", NodePath.join(import.meta.dirname, "stuck-storage.ts"));
-    await windowIsShut();
+    await windowIsShut("restarted");
     const retry = async () => {
       const cover = await localPage(app, "problem=sign-in-left");
       await cover.locator('[data-action="page-retry"]').click();
     };
     // A try that fails leaves it shut.
+    step = "a try that fails";
     await retry();
-    await windowIsShut();
+    await windowIsShut("tried again");
     await app.evaluate(({ session }) => {
       Reflect.deleteProperty(session.fromPartition("persist:lazurio-remote"), "clearStorageData");
     });
+    step = "a try that works";
     await retry();
     await windowSays("overview of cyril");
     assert.notInclude(overviews, "ben");

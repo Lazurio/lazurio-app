@@ -505,10 +505,17 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     activeNavigation.address = event.url;
     activeNavigation.host = nextHost;
   });
+  // A held window's page cannot refuse to leave (beforeunload).
+  contents.on("will-prevent-unload", (event) => {
+    if (options.held()) event.preventDefault();
+  });
   contents.on("did-navigate", (_event, address, responseCode) => {
-    // A page that needed no request, from a service worker or the history.
+    // The empty page of `hold`, or one from a service worker or the history. Back must not return
+    // to the ended session's pages.
     if (options.held()) {
       finishNavigation("held");
+      contents.navigationHistory.clear();
+      options.historyCleared();
       showHeld();
       return;
     }
@@ -715,12 +722,11 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       finishNavigation("download");
       restoreSlowCover();
     },
-    // The renderer goes at once: a page asked to leave could refuse (beforeunload), and until then
-    // it would still show and use the ended session.
+    // An empty page needs no request, so it takes the page's place and ends what it still does.
     hold: () => {
       if (contents.isDestroyed()) return;
       showHeld();
-      contents.forcefullyCrashRenderer();
+      void contents.loadURL("about:blank").catch(() => undefined);
     },
     released: () => {
       if (heldCovered) void first();
