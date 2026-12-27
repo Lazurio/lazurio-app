@@ -56,7 +56,8 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
         fun download(download: Download)
     }
 
-    private var guard = NavigationGuard()
+    // Read by the web view's own threads too.
+    @Volatile private var guard = NavigationGuard()
     private var web: WebView = newWebView()
 
     /** The window a page asked for, until its first address is known. */

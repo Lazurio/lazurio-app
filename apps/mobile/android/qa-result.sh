@@ -6,7 +6,7 @@ set -euo pipefail
 # Prints the text of the first thing on the screen whose text or description begins with $1, or the
 # middle of it when $2 is "where".
 look() {
-  adb exec-out uiautomator dump /dev/tty 2> /dev/null | python3 -c '
+  adb exec-out uiautomator dump /dev/tty 2> /dev/null | PYTHONUTF8=1 python3 -c '
 import re, sys, xml.etree.ElementTree as tree
 wanted, what = sys.argv[1:]
 found = re.search(r"<\?xml.*</hierarchy>", sys.stdin.read(), re.S)
