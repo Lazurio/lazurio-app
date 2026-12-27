@@ -775,8 +775,10 @@ export const layer = (options: AuthClientOptions) =>
         return Option.some<Session>(restored);
       });
 
-      // Whether no sealed session is left on disk.
+      // Whether no sealed session is left on disk. One that cannot be removed is emptied, so that no
+      // later start opens it again.
       const removeSession = fileSystem.remove(options.sessionPath, { force: true }).pipe(
+        Effect.catch(() => fileSystem.writeFileString(options.sessionPath, "")),
         Effect.as(true),
         Effect.catch(() =>
           Effect.logWarning("auth: the sealed session could not be removed").pipe(Effect.as(false)),

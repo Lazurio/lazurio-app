@@ -586,7 +586,7 @@ interface Harness {
   readonly client: (
     overrides?: Partial<AuthClientOptions>,
     // The session's file cannot be removed, as on a read-only or failing disk.
-    removeFails?: boolean,
+    removeFails?: boolean | "and-emptying",
     // The list of tokens to revoke cannot be written.
     revocationsWriteFails?: boolean,
   ) => Effect.Effect<AuthClientShape, InvalidIssuerError>;
@@ -622,6 +622,13 @@ const withHarness = <A, E>(
             )
           : fileSystem.remove(path, options),
     });
+    const failingRemoveAndWrite = FileSystem.FileSystem.of({
+      ...failingRemove,
+      writeFileString: (path, text, options) =>
+        path === sessionPath
+          ? failingRemove.remove(path)
+          : fileSystem.writeFileString(path, text, options),
+    });
     const failingRevocations = FileSystem.FileSystem.of({
       ...fileSystem,
       writeFile: (path, data, options) =>
@@ -638,7 +645,7 @@ const withHarness = <A, E>(
     });
     const client = (
       overrides: Partial<AuthClientOptions> = {},
-      removeFails = false,
+      removeFails: boolean | "and-emptying" = false,
       revocationsWriteFails = false,
     ) =>
       Effect.service(AuthClient).pipe(
@@ -655,7 +662,13 @@ const withHarness = <A, E>(
         ),
         Effect.provideService(
           FileSystem.FileSystem,
-          removeFails ? failingRemove : revocationsWriteFails ? failingRevocations : fileSystem,
+          removeFails === "and-emptying"
+            ? failingRemoveAndWrite
+            : removeFails
+              ? failingRemove
+              : revocationsWriteFails
+                ? failingRevocations
+                : fileSystem,
         ),
         Effect.provide(context),
         Effect.provide(Logger.layer([capture])),
@@ -1523,7 +1536,7 @@ describe("AuthClient session", () => {
   it.effect("says that a sign-out does not last when the session's file stays", () =>
     withHarness(({ fake, opened, sessionPath, client }) =>
       Effect.gen(function* () {
-        const auth = yield* client({}, true);
+        const auth = yield* client({}, "and-emptying");
         yield* signInThroughBrowser(auth, opened);
         const error = yield* Effect.flip(auth.signOut);
         assert.isTrue(isSignOutError(error));
@@ -1535,6 +1548,22 @@ describe("AuthClient session", () => {
         const later = yield* client();
         assert.isTrue(isSignedOut(yield* Effect.flip(later.handOver(ENVIRONMENT_ORIGIN))));
         assert.strictEqual(yield* later.state, "signedOut");
+      }),
+    ),
+  );
+
+  it.effect("opens no ended session again when its file can only be emptied", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, true);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.refresh = "reject";
+        assert.isTrue(isSignedOut(yield* Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN))));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+        fake.settings.refresh = "ok";
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
       }),
     ),
   );
