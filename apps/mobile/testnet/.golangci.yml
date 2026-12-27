@@ -8,15 +8,14 @@ linters:
     - misspell
     - revive
     - unconvert
-  exclusions:
-    generated: strict
-    paths:
-      - gen
+  settings:
+    gosec:
+      excludes:
+        # These tests drive adb and read files of this repository; that is all they do.
+        - G204
+        - G304
 
 formatters:
   enable:
     - gofmt
     - goimports
-  exclusions:
-    paths:
-      - gen

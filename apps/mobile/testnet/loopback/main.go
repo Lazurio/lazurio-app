@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 )
 
 func main() {
@@ -32,9 +33,10 @@ func main() {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Lazurio App"`)
 		w.WriteHeader(http.StatusUnauthorized)
 	})
-	go func() { log.Fatal(http.ListenAndServe(":18080", ask)) }()
+	plain := &http.Server{Addr: ":18080", Handler: ask, ReadHeaderTimeout: 10 * time.Second}
+	go func() { log.Fatal(plain.ListenAndServe()) }()
 	server := &http.Server{
-		Addr: ":18443", Handler: ask,
+		Addr: ":18443", Handler: ask, ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig: &tls.Config{NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12},
 	}
 	log.Fatal(server.ListenAndServeTLS(*certificate, *key))

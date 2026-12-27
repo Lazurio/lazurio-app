@@ -25,10 +25,10 @@ The release build is unsigned. The workflow **Phone (Android)** keeps it as the 
 
 The tests in the emulator run only in the workflow (`testnet/emulator.sh`).
 
-The checksums of the libraries and plugins were written on Linux; a Mac needs a few more, for its own `protoc` and `aapt2`. After a change of a library or a plugin, write them again and read the difference:
+The checksums of the libraries and plugins were written on Linux; a Mac needs a few more, for its own `protoc` and `aapt2`. After a change of a library or a plugin, write them again with an empty cache, because Gradle leaves out what an old one already holds, and read the difference:
 
 ```sh
-./gradlew --write-verification-metadata sha256 testTrialDebugUnitTest lintTrialRelease assembleTrialDebug assembleTrialRelease
+GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 testTrialDebugUnitTest lintTrialRelease assembleTrialDebug assembleTrialRelease
 ```
 
 ### Where Android's web view leaves a gap

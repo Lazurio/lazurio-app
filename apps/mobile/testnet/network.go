@@ -200,7 +200,8 @@ func (n *Network) serveInternet() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The Environment's own node comes by the address, because it does not ask our names.
-			if r.Host == controlHost || r.Host == n.bind.String() {
+			host := strings.TrimSuffix(r.Host, ":443")
+			if host == controlHost || host == n.bind.String() {
 				n.serveControl(w, r)
 				return
 			}

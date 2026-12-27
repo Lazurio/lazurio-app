@@ -5,12 +5,15 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"slices"
+	"syscall"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protodelim"
@@ -215,4 +218,42 @@ func TestAppLearnsThatTheProxysPortIsTaken(t *testing.T) {
 	if message.GetRequestId() != 0 || message.GetFailure().GetCode() != failureProxyLost {
 		t.Fatalf("message = %v", message)
 	}
+}
+
+// The entry the phone calls: over real pipes, with every descriptor closed after an orderly end.
+func TestLibraryTakesDescriptorsAndClosesThem(t *testing.T) {
+	builtForUse(t)
+	pipes := make([][2]int, 3)
+	for i := range pipes {
+		if err := syscall.Pipe(pipes[i][:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, out, phone := pipes[0], pipes[1], pipes[2]
+	ended := make(chan int, 1)
+	go func() { ended <- runLibraryOn(in[0], out[1], phone[0]) }()
+	if _, err := syscall.Write(phone[1], []byte(oneNetwork)); err != nil {
+		t.Fatal(err)
+	}
+	answers := os.NewFile(uintptr(out[0]), "answers") //nolint:gosec // A descriptor of this test.
+	defer func() { _ = answers.Close() }()
+	reader := bufio.NewReader(answers)
+	hello := new(helperv1.HelperMessage)
+	if err := protodelim.UnmarshalFrom(reader, hello); err != nil || hello.GetHello() == nil {
+		t.Fatalf("hello = %v, %v", hello, err)
+	}
+	// The end of the requests is the app's way to end the conversation.
+	if err := syscall.Close(in[1]); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-ended; code != 0 {
+		t.Fatalf("the library ended with %d", code)
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatalf("the answers did not end: %v", err)
+	}
+	if _, err := syscall.Write(phone[1], []byte("\n")); !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("the pipe of the phone's events is still open: %v", err)
+	}
+	_ = syscall.Close(phone[1])
 }

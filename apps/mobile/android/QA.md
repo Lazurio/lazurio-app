@@ -248,7 +248,7 @@ Do this last, because the phone has to sign in again afterwards. Keep the Chat o
    adb shell date -u +%H:%M:%S
    ```
 
-2. Wait two minutes and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times.
+2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times.
 
 ### 10. Memory and battery
 
