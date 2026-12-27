@@ -70,6 +70,7 @@ import * as NativeChatSession from "./NativeChatSession.ts";
 import * as NativeChatTransport from "./NativeChatTransport.ts";
 import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
+import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
 import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
@@ -87,6 +88,7 @@ import * as Tray from "./Tray.ts";
 import * as Updates from "./Updates.ts";
 import * as UpdatesIpc from "./UpdatesIpc.ts";
 import * as WindowIpc from "./WindowIpc.ts";
+import * as WindowSignIn from "./WindowSignIn.ts";
 import * as WindowsSession from "./WindowsSession.ts";
 import * as MacLoginItem from "./MacLoginItem.ts";
 
@@ -948,6 +950,84 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // The window's sign-in, taken over from the app's, in the partition of its pages.
+  const windowPartition = Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
+  const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
+  // Set when Lazurio Auth refused to hand the app's sign-in to the window (401), until a hand-over
+  // succeeds or the account changes: the strip's label offers the sign-in.
+  let windowSignInRefused = false;
+  let windowHold: WindowSignIn.Hold = "free";
+  const windowRequestServices = yield* Effect.context<never>();
+  // The only listener of this event in the window's partition: Electron keeps one. Before the
+  // window's page meets Lazurio Auth's sign-in, one hand-over (WindowSignIn); every other request
+  // goes without a detour through this process. While the window may hold an ended session's
+  // cookies, none goes at all.
+  const listenToWindow = () => {
+    if (windowHold !== "free") {
+      windowPartition.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (_details, callback) =>
+        callback({ cancel: true }),
+      );
+      return;
+    }
+    windowPartition.webRequest.onBeforeRequest(
+      { urls: [`${authOrigin}/*`] },
+      (details, callback) => {
+        Effect.runForkWith(windowRequestServices)(
+          windowSignIn.beforeRequest(details).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() =>
+                // Anew: to its own address, now with the cookies the hand-over set.
+                callback(
+                  // The clearing it waited for may have left the ended session's cookies.
+                  windowHold !== "free"
+                    ? { cancel: true }
+                    : Exit.isSuccess(exit) && exit.value
+                      ? { redirectURL: details.url }
+                      : {},
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  };
+  const windowSignIn: WindowSignIn.WindowSignIn = yield* WindowSignIn.make({
+    auth,
+    fetch: (url, init) => windowPartition.fetch(url, init),
+    partition: {
+      signedIn: () =>
+        windowPartition.cookies
+          .get({ domain: new URL(authOrigin).hostname, name: "KEYCLOAK_IDENTITY" })
+          .then((cookies) => cookies.length > 0),
+      // Written to disk at once, so a crash brings no cookie back.
+      clearCookies: () =>
+        windowPartition
+          .clearStorageData({ storages: ["cookies"] })
+          .then(() => windowPartition.cookies.flushStore()),
+      cookiesLeft: () => windowPartition.cookies.get({}).then((cookies) => cookies.length),
+      clearAll: () => windowPartition.clearStorageData(),
+    },
+    markPath: path.join(Electron.app.getPath("userData"), WindowSignIn.WINDOW_SESSION_FILE),
+    hold: (state) =>
+      Effect.sync(() => {
+        windowHold = state;
+        listenToWindow();
+        if (Option.isNone(windowControls)) return;
+        if (state === "stayed") windowControls.value.hold();
+        if (state === "free") windowControls.value.released();
+      }),
+    settled: (outcome) =>
+      Effect.sync(() => {
+        if (outcome !== "refused" && outcome !== "handed") return;
+        windowSignInRefused = outcome === "refused";
+        broadcastStatus();
+      }),
+    handedLater: Effect.suspend(() => leaveAuthSignIn),
+  });
+  listenToWindow();
+  // A sign-out whose clearing a quit cut off, before anything of the window loads.
+  yield* windowSignIn.takeOut;
   // A sign-out that Lazurio Auth did not answer, even before a quit, is revoked from the start on.
   yield* auth.revokeLeftOver.pipe(
     Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
@@ -1334,6 +1414,7 @@ const program = Effect.gen(function* () {
     ...(otherAccount === undefined ? {} : { otherAccount }),
     ...(signOutUnrevoked === undefined ? {} : { signOutUnrevoked }),
     tailnetSource: joining.source,
+    ...(windowSignInRefused ? { windowSignInRefused } : {}),
     account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
     networksByControlServer,
@@ -1445,6 +1526,30 @@ const program = Effect.gen(function* () {
   // directory to read the person's networks again (NetworkDirectory.entersOverview).
   const overviewEntered = yield* Queue.sliding<void>(1);
   let frontPage: string | undefined;
+  const firstPage = Effect.suspend(() =>
+    Option.isSome(windowControls) ? Effect.promise(windowControls.value.firstPage) : Effect.void,
+  );
+  // A page that waits at Lazurio Auth's sign-in goes to the window's first page.
+  const leaveAuthSignIn = Effect.suspend(() =>
+    frontPage !== undefined && URL.parse(frontPage)?.origin === authOrigin
+      ? firstPage
+      : Effect.void,
+  );
+  // After a sign-in the window takes it too; the end of the app's session takes it out of the window.
+  yield* auth.changes.pipe(
+    Stream.drop(1),
+    Stream.runForEach((state) =>
+      Effect.gen(function* () {
+        windowSignInRefused = false;
+        if (state === "signedOut") return yield* windowSignIn.takeOut;
+        const outcome = yield* windowSignIn.handOver;
+        if (outcome !== "handed") return;
+        // Another account's: the page may still show the account before.
+        yield* Option.isSome(yield* auth.otherAccount) ? firstPage : leaveAuthSignIn;
+      }),
+    ),
+    Effect.forkScoped,
+  );
   // The person's networks after each sign-in and at the start of a signed-in app, then again a few
   // times while the Overview stores a new member's membership, unless IT's policy or the person's
   // setting names them. A new list starts the app again, fixed for its run.
@@ -1831,6 +1936,8 @@ const program = Effect.gen(function* () {
     path.join(Electron.app.getPath("userData"), "tray.json"),
     hooks.notice(text.tray.hiddenNotice),
   );
+  // A signed-in app hands its sign-in to the window before its first page loads.
+  yield* windowSignIn.handOver;
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({
@@ -1894,6 +2001,17 @@ const program = Effect.gen(function* () {
         broadcastStatus();
       },
       networkMissing: () => joining.networkMissing || networksWaitForSignIn,
+      held: () => windowHold !== "free",
+      // Taken out, the window takes the sign-in of whoever is signed in now, as after a sign-in.
+      release: () =>
+        Effect.runPromiseWith(windowRequestServices)(
+          windowSignIn.takeOut.pipe(
+            Effect.andThen(
+              Effect.suspend(() => (windowHold === "free" ? windowSignIn.handOver : Effect.void)),
+            ),
+            Effect.asVoid,
+          ),
+        ),
       servingTailnet: (address) => Tailnet.servingTailnet(joining.tailnets, address),
       servedByTailnet: (address) => {
         const url = URL.parse(address);

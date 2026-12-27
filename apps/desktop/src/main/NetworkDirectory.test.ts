@@ -108,6 +108,9 @@ const fakeAuth = (
       signOutUnrevoked: Effect.succeed(false),
       signOutRetries: Effect.succeed(false),
       handOver: () => Effect.die("no hand-over here"),
+      sessionHandover: Effect.succeedNone,
+      authorizationEndpoint: Effect.succeedNone,
+      sessionHandoverGranted: Effect.succeed(false),
       accountName: Effect.succeedNone,
       networks: Effect.suspend(() => {
         reads += 1;

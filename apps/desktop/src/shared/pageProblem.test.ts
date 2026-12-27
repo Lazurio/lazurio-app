@@ -32,6 +32,7 @@ describe("pageProblem", () => {
       { kind: "sign-in-external", host: "sso.corp.example", canReturn: false },
       { kind: "sign-in-required" },
       { kind: "sign-in-callback-refused" },
+      { kind: "sign-in-left" },
       { kind: "crashed" },
       { kind: "crashed", host: "deals.example-org.lazurio.app" },
     ];

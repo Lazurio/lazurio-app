@@ -54,6 +54,9 @@ const fakeAuth = (initial: AuthState) =>
     const signOutAnswers: Array<"ok" | "not-removed"> = [];
     let issued = 0;
     const shape: AuthClientShape = {
+      sessionHandover: Effect.succeedNone,
+      authorizationEndpoint: Effect.succeedNone,
+      sessionHandoverGranted: Effect.succeed(false),
       state: SubscriptionRef.get(state),
       sessionId: SubscriptionRef.get(state).pipe(
         Effect.map((now) => (now === "signedIn" ? Option.some("test-session") : Option.none())),

@@ -40,6 +40,11 @@ export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
 // The optional scope whose access token Lazurio Auth issues for native Chat pairing with an
 // Environment's Launchpad. Requested only when nativeChatEnabled is true; kept in main process.
 export const NATIVE_CHAT_PAIRING_SCOPE = "lazurio-native-chat-pairing";
+// The optional scope whose access token Lazurio Auth takes to sign the app's window in to the same
+// session (Auth, docs/session-handover.md). A refresh never adds it, so a sign-in asks, and only an
+// issuer that names it in its discovery: Keycloak refuses the whole sign-in for a scope it does not
+// know (`invalid_scope`).
+export const SESSION_HANDOVER_SCOPE = "lazurio-session-handover";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
 const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
@@ -227,7 +232,8 @@ export interface AuthClientOptions {
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
   // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
-  // lazurio-network-directory (plus lazurio-native-chat-pairing only when nativeChatEnabled is true).
+  // lazurio-network-directory (plus lazurio-native-chat-pairing only when nativeChatEnabled is true)
+  // and lazurio-session-handover, which goes out only to an issuer that names it.
   readonly scopes?: ReadonlyArray<string>;
   // Off by default: when true, sign-in also requests lazurio-native-chat-pairing and
   // nativeChatPairingToken may refresh single-scope pairing tokens.
@@ -286,6 +292,22 @@ export interface AuthClientShape {
     Redacted.Redacted<string>,
     NativeChatPairingAuthError | SignedOutError | AuthUnreachableError
   >;
+  // Whether the sign-in was granted the window's hand-over; not one from before Auth offered it.
+  readonly sessionHandoverGranted: Effect.Effect<boolean>;
+  // Lazurio Auth's authorization endpoint from its discovery, where a page of the window would meet
+  // Auth's sign-in (WindowSignIn.isSignInVisit); none while Auth cannot be reached.
+  readonly authorizationEndpoint: Effect.Effect<Option.Option<string>>;
+  // The window's sign-in from the app's: Lazurio Auth's address and a token of exactly its scope,
+  // for one POST in the window's partition (WindowSignIn.ts). None without the grant.
+  readonly sessionHandover: Effect.Effect<
+    Option.Option<SessionHandover>,
+    SignedOutError | AuthUnreachableError
+  >;
+}
+
+export interface SessionHandover {
+  readonly url: string;
+  readonly token: Redacted.Redacted<string>;
 }
 
 export class AuthClient extends Context.Service<AuthClient, AuthClientShape>()(
@@ -297,6 +319,7 @@ const Discovery = Schema.Struct({
   authorization_endpoint: Schema.String,
   token_endpoint: Schema.String,
   revocation_endpoint: Schema.optional(Schema.String),
+  scopes_supported: Schema.optional(Schema.Array(Schema.String)),
 });
 const decodeDiscovery = Schema.decodeUnknownOption(Discovery);
 
@@ -449,6 +472,8 @@ interface Endpoints {
   readonly authorization: string;
   readonly token: string;
   readonly revocation: string | undefined;
+  // Whether Lazurio Auth names the window's hand-over among its scopes.
+  readonly sessionHandover: boolean;
 }
 
 interface Session {
@@ -545,10 +570,16 @@ export const layer = (options: AuthClientOptions) =>
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const nativeChatEnabled = options.nativeChatEnabled === true;
-      const defaultScopes = nativeChatEnabled
-        ? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE, NATIVE_CHAT_PAIRING_SCOPE]
-        : [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const defaultScopes = [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        ...(nativeChatEnabled ? [NATIVE_CHAT_PAIRING_SCOPE] : []),
+        SESSION_HANDOVER_SCOPE,
+      ];
       const requestedScopes = options.scopes ?? defaultScopes;
+      // Lazurio Auth names the hand-over's scope but refused it to this client, as between creating
+      // the scope and adding it to the client: this run then signs in without it.
+      let sessionHandoverRefused = false;
       const revocationWithin = Duration.fromInputUnsafe(
         options.revocationWithin ?? REVOCATION_WITHIN,
       );
@@ -606,6 +637,7 @@ export const layer = (options: AuthClientOptions) =>
           authorization: document.value.authorization_endpoint,
           token: document.value.token_endpoint,
           revocation: document.value.revocation_endpoint,
+          sessionHandover: (document.value.scopes_supported ?? []).includes(SESSION_HANDOVER_SCOPE),
         };
         endpoints = Option.some(found);
         return found;
@@ -1010,12 +1042,16 @@ export const layer = (options: AuthClientOptions) =>
         const listener = yield* loopback(returnPath, options.locale);
         const redirectUri = `http://127.0.0.1:${listener.port}${returnPath}`;
 
+        const scopes = requestedScopes.filter(
+          (scope) =>
+            scope !== SESSION_HANDOVER_SCOPE || (found.sessionHandover && !sessionHandoverRefused),
+        );
         const authorize = new URL(found.authorization);
         for (const [name, value] of Object.entries({
           response_type: "code",
           client_id: CLIENT_ID,
           redirect_uri: redirectUri,
-          scope: ["openid", ...requestedScopes].join(" "),
+          scope: ["openid", ...scopes].join(" "),
           state: expectedState,
           nonce,
           code_challenge: yield* s256(verifier),
@@ -1044,6 +1080,12 @@ export const layer = (options: AuthClientOptions) =>
         if (query.has("iss") && query.get("iss") !== issuer) {
           return yield* new SignInError({ reason: "invalid-callback" });
         }
+        if (query.get("error") === "invalid_scope" && scopes.includes(SESSION_HANDOVER_SCOPE)) {
+          sessionHandoverRefused = true;
+          yield* Effect.logWarning(
+            "auth: Lazurio Auth refused the window's hand-over, so the next sign-in goes without it",
+          );
+        }
         if (query.has("error")) return yield* new SignInError({ reason: "denied" });
         const code = query.get("code");
         if (code === null || code === "") {
@@ -1060,7 +1102,7 @@ export const layer = (options: AuthClientOptions) =>
         // The sign-in's own access token is not kept: each call asks for a token of its scope.
         const signedIn: Session = {
           refreshToken: Redacted.make(refreshToken),
-          scope: tokens.scope ?? ["openid", ...requestedScopes].join(" "),
+          scope: tokens.scope ?? ["openid", ...scopes].join(" "),
           sessionId: randomToken(),
           ...(name === undefined || name.trim() === "" ? {} : { name: name.trim() }),
         };
@@ -1203,6 +1245,9 @@ export const layer = (options: AuthClientOptions) =>
         ).pipe(Effect.mapError(() => new AuthUnreachableError({ operation: "hand-over" })));
         return response;
       });
+
+      const sessionHandoverGranted = () =>
+        Option.isSome(session) && scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE);
 
       return AuthClient.of({
         state: SubscriptionRef.get(state),
@@ -1359,6 +1404,20 @@ export const layer = (options: AuthClientOptions) =>
             expiresIn: Duration.seconds(answer.value.expiresIn),
           } satisfies HandOver;
         }),
+        sessionHandoverGranted: Effect.sync(sessionHandoverGranted),
+        authorizationEndpoint: discover().pipe(
+          Effect.map((found) => Option.some(found.authorization)),
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
+        sessionHandover: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!sessionHandoverGranted()) return Option.none();
+          const token = yield* scopedToken(SESSION_HANDOVER_SCOPE);
+          return Option.map(token, (value): SessionHandover => ({
+            url: `${issuer}/lazurio-session-handover/session`,
+            token: value,
+          }));
+        }).pipe(Effect.withSpan("AuthClient.sessionHandover")),
         networks: Effect.gen(function* () {
           if (Option.isNone(session)) return yield* new SignedOutError();
           if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {

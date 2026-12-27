@@ -33,6 +33,7 @@ import {
   NATIVE_CHAT_PAIRING_SCOPE,
   NativeChatPairingAuthError,
   NETWORK_DIRECTORY_SCOPE,
+  SESSION_HANDOVER_SCOPE,
   NetworkDirectoryError,
   type InvalidIssuerError,
   SignedOutError,
@@ -168,6 +169,10 @@ interface FakeAuth {
     // or one whose authorized party is another client.
     idToken: "valid" | "missing" | "expired" | "issued-later" | "other-party";
     denyAuthorization: boolean;
+    // The window's hand-over at the issuer: unknown, as before its release; named in the discovery
+    // but not added to the app's client; or offered. Keycloak 26.7.3 refuses the whole sign-in for
+    // a scope the client does not have (AuthorizationEndpointChecker.checkValidScope).
+    sessionHandover: "unknown" | "named" | "offered";
     // The fake's clock in milliseconds, the test's own clock.
     now: () => number;
     // Called when a code reaches the token endpoint; the answer waits for the gate.
@@ -234,6 +239,7 @@ const fakeAuth = Effect.acquireRelease(
         idTokenNames: {},
         idToken: "valid",
         denyAuthorization: false,
+        sessionHandover: "unknown",
         now: () => 0,
         onExchange: () => {},
         exchangeGate: undefined,
@@ -274,6 +280,7 @@ const fakeAuth = Effect.acquireRelease(
       const audiences = [
         DEVICE_ENTRY_SCOPE,
         NETWORK_DIRECTORY_SCOPE,
+        SESSION_HANDOVER_SCOPE,
         NATIVE_CHAT_PAIRING_SCOPE,
       ].filter((audience) => parts.includes(audience) || (extraAudience && audience === extra));
       const accessToken = unsignedJwt({
@@ -314,6 +321,13 @@ const fakeAuth = Effect.acquireRelease(
           authorization_endpoint: `${fake.issuer}/protocol/auth`,
           token_endpoint: `${fake.issuer}/protocol/token`,
           revocation_endpoint: `${fake.issuer}/protocol/revoke`,
+          scopes_supported: [
+            "openid",
+            DEVICE_ENTRY_SCOPE,
+            NETWORK_DIRECTORY_SCOPE,
+            NATIVE_CHAT_PAIRING_SCOPE,
+            ...(fake.settings.sessionHandover === "unknown" ? [] : [SESSION_HANDOVER_SCOPE]),
+          ],
         });
       }
       if (request.method === "GET" && path === "/protocol/auth") {
@@ -332,6 +346,11 @@ const fakeAuth = Effect.acquireRelease(
         const back = new URL(redirectUri);
         if (fake.settings.denyAuthorization) {
           back.searchParams.set("error", "access_denied");
+        } else if (
+          fake.settings.sessionHandover !== "offered" &&
+          authorization.scope.split(" ").includes(SESSION_HANDOVER_SCOPE)
+        ) {
+          back.searchParams.set("error", "invalid_scope");
         } else {
           const code = next("code");
           fake.secrets.push(code);
@@ -1824,6 +1843,80 @@ describe("AuthClient.signIn when the system's browser does not open", () => {
         yield* Fiber.join(signingIn);
         assert.strictEqual(yield* auth.state, "signedIn");
         assert.deepStrictEqual(fake.grants, ["authorization_code"]);
+      }),
+    ),
+  );
+});
+
+describe("AuthClient.sessionHandover", () => {
+  it.effect("asks for the hand-over's scope and gives a token of exactly it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        fake.settings.sessionHandover = "offered";
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(
+          fake.authorizations.at(-1)?.scope,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
+        );
+        assert.isTrue(yield* auth.sessionHandoverGranted);
+        const handover = Option.getOrThrow(yield* auth.sessionHandover);
+        assert.strictEqual(handover.url, `${fake.issuer}/lazurio-session-handover/session`);
+        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
+        assert.deepStrictEqual(fake.accessTokens.get(Redacted.value(handover.token)), {
+          scope: SESSION_HANDOVER_SCOPE,
+          audiences: [SESSION_HANDOVER_SCOPE],
+        });
+      }),
+    ),
+  );
+
+  it.effect("signs in as before at an issuer that does not know the hand-over", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        assert.deepStrictEqual(
+          fake.authorizations.map(({ scope }) => scope),
+          [`openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`],
+        );
+        assert.isFalse(yield* auth.sessionHandoverGranted);
+        // Nothing to hand over, and Lazurio Auth is not asked.
+        assert.isTrue(Option.isNone(yield* auth.sessionHandover));
+        assert.deepStrictEqual(fake.refreshScopes, []);
+      }),
+    ),
+  );
+
+  it.effect("signs in without the scope once the issuer names it and refuses it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        fake.settings.sessionHandover = "named";
+        const auth = yield* client();
+        const refused = yield* Effect.forkChild(Effect.flip(auth.signIn));
+        yield* browse(yield* Queue.take(opened));
+        assert.strictEqual((yield* Fiber.join(refused)).message, "sign-in: denied");
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        assert.strictEqual(
+          fake.authorizations.at(-1)?.scope,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+        );
+      }),
+    ),
+  );
+
+  it.effect("leaves a sign-in from before the issuer knew the hand-over as it is", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        yield* signInThroughBrowser(yield* client(), opened);
+        fake.settings.sessionHandover = "offered";
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedIn");
+        assert.isFalse(yield* later.sessionHandoverGranted);
+        assert.isTrue(Option.isNone(yield* later.sessionHandover));
+        assert.deepStrictEqual(fake.refreshScopes, []);
       }),
     ),
   );

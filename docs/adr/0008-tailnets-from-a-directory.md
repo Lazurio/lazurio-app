@@ -66,7 +66,7 @@ What exists:
    - **One browser session:** both sign-ins share the person's session at the issuer in the browser. The app's window, with the Dashboard and the Environments, keeps its own.
    - **Twice in all:** the person signs in once in the browser and once in the window.
    - **No change to ADR 0002:** the window does not catch the redirect of the app's own client.
-   - **Later:** one sign-in for both waits for a function of Lazurio Auth that hands a sign-in from the browser over to the window's session (plan LZD-0017, task 647).
+   - **Later:** one sign-in for both waits for a function of Lazurio Auth that hands a sign-in from the browser over to the window's session (plan LZD-0017, task 647). The app's side is [ADR 0002](0002-sign-in-pages.md), point 4; until Lazurio Auth offers the function, the two sign-ins stay.
 
 ## Consequences
 
