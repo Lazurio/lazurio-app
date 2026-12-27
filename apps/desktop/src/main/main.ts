@@ -912,6 +912,28 @@ const program = Effect.gen(function* () {
     allowWithoutKeystore: !Electron.app.isPackaged,
   });
   const stateRoot = path.join(Electron.app.getPath("userData"), "tailnets");
+  // Networks belong to an account (SignedOutNetworks): a packaged app that starts signed out starts
+  // none, so no node signs in through the browser's single sign-on. Development keeps its own
+  // tailnets for its tests.
+  const accountHoldsNetworks =
+    Electron.app.isPackaged ||
+    (yield* Config.Boolean("LAZURIO_APP_E2E_NETWORK_MISSING").pipe(Config.withDefault(false)));
+  const authFolder = path.join(Electron.app.getPath("userData"), "auth");
+  const networkPaths: SignedOutNetworks.NetworkPaths = {
+    directory: yield* savedDirectoryPath(),
+    stateRoot,
+    mark: path.join(Electron.app.getPath("userData"), "networks-to-remove"),
+    owner: path.join(authFolder, AuthClient.LAST_ACCOUNT_FILE),
+    session: path.join(authFolder, "session.sealed"),
+  };
+  // Whether this run started the networks, and whether it has since removed them for good.
+  let networksRun = false;
+  let networksForgotten = false;
+  const forgetNetworks = Effect.suspend(() => {
+    if (!accountHoldsNetworks) return Effect.succeed(true);
+    networksForgotten = true;
+    return SignedOutNetworks.forget(networkPaths, networksRun);
+  }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
   // The app's own sign-in with Lazurio Auth, one for the person's networks and Agent Desktop.
   // The address of the account's sign-in under way; a change reaches the windows' status.
   // Agent Desktop's window follows it too, for the address under a switch that waits.
@@ -932,7 +954,7 @@ const program = Effect.gen(function* () {
           onSome: (millis) => ({ revocationWithin: Duration.millis(millis) }),
         }),
         keystore,
-        sessionPath: path.join(Electron.app.getPath("userData"), "auth", "session.sealed"),
+        sessionPath: networkPaths.session,
         allowWithoutKeystore: !Electron.app.isPackaged,
         // The address of a sign-in under way, which the network bar may copy (SignInIpc).
         openBrowser: (address: string) => {
@@ -947,9 +969,19 @@ const program = Effect.gen(function* () {
           }),
         locale: localeOf(Electron.app.getLocale()),
         nativeChatEnabled,
+        forgetNetworks,
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // A sign-out that a quit cut off: its session ends now, before the window or a network could use
+  // it, also one that does not open at this start, as with a locked keystore.
+  const removal = accountHoldsNetworks ? yield* SignedOutNetworks.readMark(networkPaths) : "none";
+  if (removal === "sign-out") {
+    yield* Effect.logInfo("auth: a quit cut the sign-out off, so it ends now");
+    yield* auth.signOut.pipe(
+      Effect.catch((error) => Effect.logError("auth: the sign-out did not end whole", error)),
+    );
+  }
   // The window's sign-in, taken over from the app's, in the partition of its pages.
   const windowPartition = Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
   const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
@@ -1033,21 +1065,17 @@ const program = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
     Effect.forkScoped,
   );
-  // Networks belong to the signed-in account (SignedOutNetworks): a packaged app that starts
-  // signed out removes their list and states and starts no network, so no node signs in through
-  // the browser's single sign-on. Development keeps its own tailnets for its tests.
-  const accountHoldsNetworks =
-    Electron.app.isPackaged ||
-    (yield* Config.Boolean("LAZURIO_APP_E2E_NETWORK_MISSING").pipe(Config.withDefault(false)));
-  const networkPaths = { directory: yield* savedDirectoryPath(), stateRoot };
+  // A removal that a quit cut off comes before any network; while it cannot be finished, none
+  // starts. A session that ended by itself left the networks, which wait for its account.
+  const networksMayStart = yield* SignedOutNetworks.finish(networkPaths, removal);
   const networksWaitForSignIn = accountHoldsNetworks && (yield* auth.state) === "signedOut";
-  if (networksWaitForSignIn) yield* SignedOutNetworks.clear(networkPaths);
+  networksRun = networksMayStart && !networksWaitForSignIn;
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
   const tailnetHelper = helpers.find((helper) => helper.status.name === "lazurio-tailnet");
   const tailnets: Tailnet.Tailnets =
-    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection) && !networksWaitForSignIn
+    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection) && networksRun
       ? yield* Tailnet.run({
           connection: tailnetHelper.connection.value,
           tailnets: joining.tailnets,
@@ -1151,13 +1179,9 @@ const program = Effect.gen(function* () {
   });
   let signOutUnrevoked = yield* unrevokedNow;
   const restartWithoutNetworks = Effect.suspend(() =>
-    quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
+    quitting || restartRequested || !networksRun || !accountHoldsNetworks
       ? Effect.void
-      : // The removal first, whether or not the change of the account's state got to it.
-        SignedOutNetworks.clear(networkPaths).pipe(
-          Effect.andThen(
-            Effect.logInfo("auth: signed out, so the app starts again without networks"),
-          ),
+      : Effect.logInfo("auth: the app starts again without the ended session's networks").pipe(
           Effect.andThen(
             Effect.suspend(() =>
               hooks.restartApp(
@@ -1167,12 +1191,18 @@ const program = Effect.gen(function* () {
               ),
             ),
           ),
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
         ),
   );
   const signOutApp = Effect.suspend(() => {
     signingOut = true;
-    return restartGate.hold.pipe(Effect.andThen(switches.signOut));
+    // Marked first: a quit at any moment of the sign-out leaves the removal to the next start.
+    return restartGate.hold.pipe(
+      Effect.andThen(
+        accountHoldsNetworks ? SignedOutNetworks.markSignOut(networkPaths) : Effect.void,
+      ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.andThen(switches.signOut),
+    );
   }).pipe(
     Effect.ensuring(
       Effect.suspend(() => {
@@ -1186,6 +1216,8 @@ const program = Effect.gen(function* () {
               broadcastStatus();
             }),
           ),
+          // The removal first, whether or not the change of the account's state got to it.
+          Effect.andThen(forgetNetworks),
           Effect.andThen(restartWithoutNetworks),
           Effect.andThen(restartGate.release),
         );
@@ -1493,30 +1525,29 @@ const program = Effect.gen(function* () {
           broadcastStatus();
         }),
       ).pipe(
-        // A sign-out: the networks' list and states go. When the networks run, the app starts
-        // again so the nodes stop: after the person's sign-out ended (signOutApp), or at once for
-        // a session that ended by itself, as when Lazurio Auth refuses its refresh.
+        // The person's sign-out: the networks' list and states go, and the app starts again once it
+        // ended (signOutApp). A session that ended by itself, as when Lazurio Auth refuses its
+        // refresh, keeps both and only starts the app again, so the nodes stop. So does another
+        // account's sign-in over a running session, which removed them (AuthClient.noteAccount).
         Effect.andThen(
           state === "signedOut" && accountHoldsNetworks
-            ? SignedOutNetworks.clear(networkPaths).pipe(
-                Effect.andThen(
-                  Effect.suspend(() => (signingOut ? Effect.void : restartWithoutNetworks)),
-                ),
-              )
+            ? Effect.suspend(() => (signingOut ? forgetNetworks : restartWithoutNetworks))
             : // A sign-in of an app that started without networks: those of IT's policy or the
               // person's setting start with the next start; the directory's restart on its own.
-              state === "signedIn" &&
-                networksWaitForSignIn &&
-                joining.source !== "lazurio-auth" &&
-                joining.source !== "built-in"
-              ? Effect.suspend(() =>
-                  quitting || restartRequested
-                    ? Effect.void
-                    : Effect.logInfo(
-                        "auth: signed in, so the app starts again with its networks",
-                      ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
-                )
-              : Effect.void,
+              state === "signedIn" && networksForgotten && networksRun
+              ? restartWithoutNetworks
+              : state === "signedIn" &&
+                  networksWaitForSignIn &&
+                  joining.source !== "lazurio-auth" &&
+                  joining.source !== "built-in"
+                ? Effect.suspend(() =>
+                    quitting || restartRequested
+                      ? Effect.void
+                      : Effect.logInfo(
+                          "auth: signed in, so the app starts again with its networks",
+                        ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
+                  )
+                : Effect.void,
         ),
       ),
     ),
@@ -1557,7 +1588,8 @@ const program = Effect.gen(function* () {
     yield* NetworkDirectory.follow({
       auth,
       savedPath: yield* savedDirectoryPath(),
-      inUse: joining.directoryText,
+      // Networks that wait for the sign-in are not in use: the same list starts them too.
+      inUse: networksRun ? joining.directoryText : Option.none(),
       computer: NodeOS.hostname(),
       overviewEntered: Stream.fromQueue(overviewEntered),
       onRead: (outcome) =>
@@ -1577,7 +1609,9 @@ const program = Effect.gen(function* () {
       changed: NetworkDirectory.restartWhenIdle(
         () => agentWorksNow(),
         Effect.suspend(() =>
-          quitting || restartRequested
+          // Signed in and still without networks: the removal before them failed (finish), and a
+          // restart would only meet it again.
+          quitting || restartRequested || (!networksMayStart && !networksWaitForSignIn)
             ? Effect.void
             : Effect.logInfo("network directory changed, so the app starts again").pipe(
                 Effect.andThen(hooks.notice(text.networksChanged)),
