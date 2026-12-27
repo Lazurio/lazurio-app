@@ -10,6 +10,10 @@ name="$1"
 shift
 mkdir -p "$out/build"
 sdk="$ANDROID_HOME"
+export PATH="$sdk/platform-tools:$PATH"
+# avdmanager and the emulator look for a virtual phone in different folders unless told one.
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 tools="$sdk/cmdline-tools/latest/bin"
 image="system-images;android-36;google_apis;x86_64"
 gradle_version=8.14.3

@@ -18,10 +18,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: phone-connection-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   android:
     name: android ${{ matrix.name }}
@@ -63,7 +59,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: smoke, version: 26, cases: "foreground:minutes=1 background:minutes=0.5 proxy-same proxy-other files:job=upload files:job=link files:job=blob" }
+          - {
+              name: smoke,
+              version: 26,
+              cases: "foreground:minutes=1 background:minutes=0.5 proxy-same proxy-other files:job=upload files:job=link files:job=blob",
+            }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
