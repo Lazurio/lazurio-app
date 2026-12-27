@@ -93,15 +93,22 @@ func (p Phone) screen(ctx context.Context) (screenNode, error) {
 	return root, err
 }
 
-// Find waits until something on the screen holds the text, as its text or its description.
+// Find waits until something on the screen holds the text, as its text or its description. What says
+// exactly the text comes first: the picker's preview button names the file in its description, and a
+// tap on it does not choose the file.
 func (p Phone) Find(ctx context.Context, text string) (*screenNode, error) {
 	last := errors.New("never looked")
 	for {
 		root, err := p.screen(ctx)
 		if err == nil {
 			found := root.find(func(n screenNode) bool {
-				return strings.Contains(n.Text, text) || strings.Contains(n.Description, text)
+				return n.Text == text || n.Description == text
 			})
+			if found == nil {
+				found = root.find(func(n screenNode) bool {
+					return strings.Contains(n.Text, text) || strings.Contains(n.Description, text)
+				})
+			}
 			if found != nil {
 				return found, nil
 			}

@@ -103,6 +103,8 @@ apps/mobile/android/qa-result.sh
 
 A return counts as measured only when the line says "první data za". The Chat asks the Environment by itself, so wait a few seconds before you read it. "Staré spojení" means that a connection from before the test went on; "nové spojení" is the first one opened after it.
 
+Take the numbers from the line of each test, not from the summary at the top ("První data po návratu"). The summary counts every return, also the ones from the browser during the first sign-in, which wait for the person. "Pryč" starts when the window is gone from the screen.
+
 ### 1. One minute asleep
 
 <!-- emulator: sleep-minute -->

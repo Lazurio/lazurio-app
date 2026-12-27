@@ -66,7 +66,8 @@ func TestReturnAfterTheSystemFrozeTheApp(t *testing.T) {
 	shell(t, "am unfreeze --sticky "+appID)
 	front(t)
 	answers(t, page)
-	if line := measured(t, "Návraty do App"); !regexp.MustCompile(`pryč (3\d|4\d|5\d) s|pryč 1 min`).MatchString(line) {
+	// The app is away from the moment its window is gone, and a busy emulator takes seconds to go home.
+	if line := measured(t, "Návraty do App"); !regexp.MustCompile(`pryč (2[5-9]|3\d|4\d|5\d) s|pryč 1 min`).MatchString(line) {
 		t.Errorf("the time away is wrong: %s", line)
 	}
 }
