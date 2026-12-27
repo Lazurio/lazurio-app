@@ -918,10 +918,12 @@ const program = Effect.gen(function* () {
   const accountHoldsNetworks =
     Electron.app.isPackaged ||
     (yield* Config.Boolean("LAZURIO_APP_E2E_NETWORK_MISSING").pipe(Config.withDefault(false)));
+  const authFolder = path.join(Electron.app.getPath("userData"), "auth");
   const networkPaths: SignedOutNetworks.NetworkPaths = {
     directory: yield* savedDirectoryPath(),
     stateRoot,
     mark: path.join(Electron.app.getPath("userData"), "networks-to-remove"),
+    owner: path.join(authFolder, AuthClient.LAST_ACCOUNT_FILE),
   };
   // Whether this run started the networks, and whether it has since removed them for good.
   let networksRun = false;
@@ -951,7 +953,7 @@ const program = Effect.gen(function* () {
           onSome: (millis) => ({ revocationWithin: Duration.millis(millis) }),
         }),
         keystore,
-        sessionPath: path.join(Electron.app.getPath("userData"), "auth", "session.sealed"),
+        sessionPath: path.join(authFolder, "session.sealed"),
         allowWithoutKeystore: !Electron.app.isPackaged,
         // The address of a sign-in under way, which the network bar may copy (SignInIpc).
         openBrowser: (address: string) => {
@@ -970,6 +972,18 @@ const program = Effect.gen(function* () {
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
+  // A sign-out that a quit cut off before the session ended: it ends now, before the window or a
+  // network could use it.
+  if (
+    accountHoldsNetworks &&
+    (yield* auth.state) === "signedIn" &&
+    (yield* SignedOutNetworks.signOutCutOff(networkPaths))
+  ) {
+    yield* Effect.logInfo("auth: a quit cut the sign-out off, so it ends now");
+    yield* auth.signOut.pipe(
+      Effect.catch((error) => Effect.logError("auth: the sign-out did not end whole", error)),
+    );
+  }
   // The window's sign-in, taken over from the app's, in the partition of its pages.
   const windowPartition = Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
   const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
@@ -1185,7 +1199,9 @@ const program = Effect.gen(function* () {
     signingOut = true;
     // Marked first: a quit at any moment of the sign-out leaves the removal to the next start.
     return restartGate.hold.pipe(
-      Effect.andThen(accountHoldsNetworks ? SignedOutNetworks.mark(networkPaths) : Effect.void),
+      Effect.andThen(
+        accountHoldsNetworks ? SignedOutNetworks.markSignOut(networkPaths) : Effect.void,
+      ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.andThen(switches.signOut),
     );
@@ -1595,7 +1611,9 @@ const program = Effect.gen(function* () {
       changed: NetworkDirectory.restartWhenIdle(
         () => agentWorksNow(),
         Effect.suspend(() =>
-          quitting || restartRequested
+          // Signed in and still without networks: the removal before them failed (finish), and a
+          // restart would only meet it again.
+          quitting || restartRequested || (!networksMayStart && !networksWaitForSignIn)
             ? Effect.void
             : Effect.logInfo("network directory changed, so the app starts again").pipe(
                 Effect.andThen(hooks.notice(text.networksChanged)),

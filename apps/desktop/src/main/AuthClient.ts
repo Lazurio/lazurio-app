@@ -66,10 +66,13 @@ export class InvalidIssuerError extends Schema.TaggedError<InvalidIssuerError>()
   }
 }
 
+// The last account's note, beside the sealed session.
+export const LAST_ACCOUNT_FILE = "last-account";
+
 export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
   // in-progress: another sign-in runs; cancelled: a sign-out ended it; timed-out: the whole
-  // sign-in took too long; networks-not-removed: another account signed in and the networks of the
-  // account before could be neither removed nor marked; the others: the browser, the return or the
+  // sign-in took too long; networks-not-removed: another account signed in and what the
+  // account before left could be neither removed nor marked; the others: the browser, the return or the
   // tokens failed.
   reason: Schema.Literals([
     "in-progress",
@@ -827,7 +830,7 @@ export const layer = (options: AuthClientOptions) =>
 
       // The last account signed in on this computer, kept only as a fingerprint of its subject at
       // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
-      const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
+      const lastAccountPath = path.join(path.dirname(options.sessionPath), LAST_ACCOUNT_FILE);
       const lastAccount = fileSystem
         .readFileString(lastAccountPath)
         .pipe(
@@ -841,9 +844,9 @@ export const layer = (options: AuthClientOptions) =>
           Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
           Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
         );
-      // The networks on this computer belong to the last account. Unless the same one signs in, they
-      // go before the new account is noted, so whatever cuts this off, no account gets another's
-      // nodes. An account that cannot be compared counts as another.
+      // The networks on this computer belong to the last account. Unless the same one signs in, its
+      // note, its sealed session and they go, in this order, before the new account is noted: cut
+      // off anywhere, no account gets another's nodes. One that cannot be compared is another.
       const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
         subject: string | undefined,
       ) {
@@ -860,7 +863,14 @@ export const layer = (options: AuthClientOptions) =>
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
-        if (!unnoted || !(yield* options.forgetNetworks ?? Effect.succeed(true))) {
+        const sealed = yield* fileSystem
+          .exists(options.sessionPath)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (
+          !unnoted ||
+          (sealed && !(yield* removeSession)) ||
+          !(yield* options.forgetNetworks ?? Effect.succeed(true))
+        ) {
           yield* Effect.logError("auth: the networks of the account before could not be removed");
           return yield* new SignInError({ reason: "networks-not-removed" });
         }

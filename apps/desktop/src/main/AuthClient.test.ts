@@ -756,6 +756,33 @@ describe("AuthClient and the networks of the account before", () => {
     ),
   );
 
+  it.effect("leaves no session of the account before when a quit cuts the change off", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lastAccount = yield* noted(sessionPath);
+        const seen: Array<unknown> = [];
+        const auth: AuthClientShape = yield* client({
+          forgetNetworks: Effect.gen(function* () {
+            seen.push({
+              state: yield* auth.state,
+              session: yield* fileSystem.exists(sessionPath),
+              noted: yield* fileSystem.exists(lastAccount),
+            });
+            return true;
+          }).pipe(Effect.orDie),
+        });
+        fake.settings.idTokenNames = PERSON;
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(yield* fileSystem.exists(sessionPath));
+        // Over the running session: a start after a quit here is signed out and knows no account.
+        fake.settings.idTokenNames = OTHER;
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(seen.at(-1), { state: "signedIn", session: false, noted: false });
+      }),
+    ),
+  );
+
   it.effect("counts an account it cannot compare as another", () =>
     withHarness(({ fake, opened, client }) =>
       Effect.gen(function* () {

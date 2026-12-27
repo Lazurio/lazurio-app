@@ -6,7 +6,14 @@ import * as Path from "effect/Path";
 
 import * as PlatformError from "effect/PlatformError";
 
-import { clear, finish, forget, mark, type NetworkPaths } from "./SignedOutNetworks.ts";
+import {
+  clear,
+  finish,
+  forget,
+  markSignOut,
+  type NetworkPaths,
+  signOutCutOff,
+} from "./SignedOutNetworks.ts";
 
 const inTemp = <A, E>(
   body: (paths: NetworkPaths) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
@@ -19,6 +26,7 @@ const inTemp = <A, E>(
       directory: path.join(folder, "network-directory.json"),
       stateRoot: path.join(folder, "tailnets"),
       mark: path.join(folder, "networks-to-remove"),
+      owner: path.join(folder, "last-account"),
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -48,10 +56,14 @@ const refuse = (method: string) => (path: string) =>
       pathOrDescriptor: path,
     }),
   );
-// A disk that removes nothing, or writes nothing.
+// A disk that removes nothing or not this path, that writes nothing, or cannot check a path.
 const failing = <A, E, R>(
   body: Effect.Effect<A, E, R>,
-  fails: { readonly remove?: boolean; readonly write?: boolean },
+  fails: {
+    readonly remove?: boolean | string;
+    readonly write?: boolean;
+    readonly check?: string;
+  },
 ) =>
   Effect.flatMap(FileSystem.FileSystem, (fileSystem) =>
     body.pipe(
@@ -59,7 +71,12 @@ const failing = <A, E, R>(
         FileSystem.FileSystem,
         FileSystem.FileSystem.of({
           ...fileSystem,
-          ...(fails.remove === true ? { remove: refuse("remove") } : {}),
+          remove: (path, options) =>
+            fails.remove === true || fails.remove === path
+              ? refuse("remove")(path)
+              : fileSystem.remove(path, options),
+          exists: (path) =>
+            fails.check === path ? refuse("access")(path) : fileSystem.exists(path),
           ...(fails.write === true ? { writeFileString: refuse("writeFileString") } : {}),
         }),
       ),
@@ -116,7 +133,7 @@ describe("SignedOutNetworks.forget and finish", () => {
     inTemp((paths) =>
       Effect.gen(function* () {
         yield* leaveNetworks(paths);
-        assert.isTrue(yield* mark(paths));
+        assert.isTrue(yield* markSignOut(paths));
         assert.isTrue(yield* finish(paths));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
       }),
@@ -147,11 +164,63 @@ describe("SignedOutNetworks.forget and finish", () => {
     ),
   );
 
-  it.effect("says so when the networks can be neither removed nor marked", () =>
+  it.effect("leaves them no owner when they can be neither removed nor marked", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* leaveNetworks(paths);
+        yield* fileSystem.writeFileString(paths.owner, "somebody");
+        assert.isFalse(
+          yield* failing(forget(paths, false), { remove: paths.stateRoot, write: true }),
+        );
+        assert.isFalse(yield* fileSystem.exists(paths.owner));
+      }),
+    ),
+  );
+
+  it.effect("takes a folder it cannot check for one that is there", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* leaveNetworks(paths);
+        yield* fileSystem.remove(paths.directory);
+        yield* markSignOut(paths);
+        const broken = { check: paths.stateRoot, remove: paths.stateRoot };
+        assert.isFalse(yield* failing(finish(paths), broken));
+        assert.deepStrictEqual(yield* left(paths), { networks: true, mark: true });
+      }),
+    ),
+  );
+
+  it.effect("removes nothing and starts nothing while the mark cannot be checked", () =>
     inTemp((paths) =>
       Effect.gen(function* () {
         yield* leaveNetworks(paths);
-        assert.isFalse(yield* failing(forget(paths, false), { remove: true, write: true }));
+        assert.isFalse(yield* failing(finish(paths), { check: paths.mark }));
+        assert.deepStrictEqual(yield* left(paths), { networks: true, mark: false });
+      }),
+    ),
+  );
+
+  it.effect("starts nothing while the mark cannot go, as each start would remove it again", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        yield* leaveNetworks(paths);
+        yield* markSignOut(paths);
+        assert.isFalse(yield* failing(finish(paths), { remove: paths.mark }));
+        assert.deepStrictEqual(yield* left(paths), { networks: false, mark: true });
+      }),
+    ),
+  );
+
+  it.effect("tells a sign-out that was cut off from any other removal", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        assert.isFalse(yield* signOutCutOff(paths));
+        yield* markSignOut(paths);
+        assert.isTrue(yield* signOutCutOff(paths));
+        yield* forget(paths, true);
+        assert.isFalse(yield* signOutCutOff(paths));
       }),
     ),
   );

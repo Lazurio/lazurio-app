@@ -194,8 +194,28 @@ const restarts = () =>
     : 0;
 const restartsAtAnswer: Array<number> = [];
 
+// The nodes the fake tailnet helper started: a line each, with the digest of the node's state key.
+const startedFile = () => NodePath.join(userData, "e2e-nodes-started");
+const nodesStarted = () =>
+  NodeFS.existsSync(startedFile())
+    ? NodeFS.readFileSync(startedFile(), "utf8").split("\n").filter(Boolean)
+    : [];
+const withNode = () => ({
+  LAZURIO_APP_E2E_NODE: process.execPath,
+  LAZURIO_APP_E2E_TAILNET_HELPER: NodePath.resolve(import.meta.dirname, "fake-tailnet-helper.ts"),
+  LAZURIO_FAKE_STARTED_FILE: startedFile(),
+  LAZURIO_APP_DEV_TAILNETS: JSON.stringify([
+    {
+      tailnet: NETWORK.tailnet,
+      controlUrl: NETWORK.controlUrl,
+      hostname: "e2e-app",
+      domains: NETWORK.domains,
+    },
+  ]),
+});
+
 // Starts the app; its window may never open when the app restarts at once (`exited`).
-const start = async () => {
+const start = async (more: Record<string, string> = {}) => {
   output.length = 0;
   NodeFS.rmSync(restartsFile(), { force: true });
   app = await _electron.launch({
@@ -210,13 +230,14 @@ const start = async () => {
       LAZURIO_APP_E2E_AUTH_ISSUER: issuer,
       // Auth's held answer may outlast the app's own 5 s on a slow runner; the test waits for it.
       LAZURIO_APP_E2E_REVOCATION_WITHIN_MS: "60000",
+      ...more,
     },
   });
   child = app.process();
   child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
 };
-const launch = async () => {
-  await start();
+const launch = async (more?: Record<string, string>) => {
+  await start(more);
   await localPage(app, "view=tabs");
 };
 const exited = () =>
@@ -234,6 +255,18 @@ const printed = (line: string, from = 0): Promise<void> =>
       resolve();
     };
     child.stdout?.on("data", check);
+    check();
+  });
+
+// Resolves once the fake helper has started this many nodes in all.
+const untilStarted = (count: number) =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (nodesStarted().length < count) return;
+      NodeFS.unwatchFile(startedFile(), check);
+      resolve();
+    };
+    NodeFS.watchFile(startedFile(), { interval: 50 }, check);
     check();
   });
 
@@ -418,5 +451,56 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     await ended;
     assert.isFalse(networksLeft());
     assert.strictEqual(restarts(), 1);
+  });
+
+  it("ends at the next start a sign-out cut off before the session ended", async () => {
+    networks = undefined;
+    await launch();
+    await signInThroughBrowser();
+    await app.close();
+    leaveNetworks();
+    // What signOutApp writes before it turns Agent Desktop off and ends the session.
+    NodeFS.writeFileSync(NodePath.join(userData, "networks-to-remove"), "sign-out");
+    const revoked = revocations.length;
+    revocationAnswer.resolve();
+    await launch(withNode());
+    const strip = await localPage(app, "view=tabs");
+    await strip.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
+    assert.lengthOf(revocations, revoked + 1);
+    assert.isFalse(networksLeft());
+    assert.isFalse(NodeFS.existsSync(NodePath.join(userData, "auth", "session.sealed")));
+    assert.deepStrictEqual(nodesStarted(), []);
+    await app.close();
+  });
+
+  it("starts the same node, with the same key, once the same account signs in again", async () => {
+    await launch();
+    await signInThroughBrowser();
+    await app.close();
+    // A signed-in start makes the node's key.
+    await launch(withNode());
+    await untilStarted(1);
+    await app.close();
+    const [first] = nodesStarted();
+    // The session is over at Lazurio Auth: the app starts again, and then starts no node.
+    refuseRefresh = true;
+    await start(withNode());
+    await exited();
+    refuseRefresh = false;
+    const before = nodesStarted().length;
+    await launch(withNode());
+    const strip = await localPage(app, "view=tabs");
+    await strip.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
+    assert.lengthOf(nodesStarted(), before);
+    // The account's list restarts the app after the sign-in, and the next start runs the node.
+    networks = [NETWORK];
+    const ended = exited();
+    await signInOnly();
+    await ended;
+    networks = undefined;
+    assert.lengthOf(nodesStarted(), before);
+    await launch(withNode());
+    await untilStarted(before + 1);
+    assert.deepStrictEqual([...new Set(nodesStarted())], [first]);
   });
 });
