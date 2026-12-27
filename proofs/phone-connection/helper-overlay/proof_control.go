@@ -6,12 +6,15 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -112,6 +115,27 @@ func (p *proofProxy) stop() int {
 	return len(open)
 }
 
+func (p *proofProxy) probe(target string) (string, error) {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p.port), 3*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target}, Host: target, Header: http.Header{}}
+	credentials := base64.StdEncoding.EncodeToString([]byte(p.username + ":" + p.password))
+	request.Header.Set("Proxy-Authorization", "Basic "+credentials)
+	if err := request.Write(conn); err != nil {
+		return "", err
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), request)
+	if err != nil {
+		return "", err
+	}
+	_ = response.Body.Close()
+	return response.Status, nil
+}
+
 // control answers one command of the trial in JSON.
 func (p *proofProxy) control(line string) string {
 	p.mu.Lock()
@@ -135,6 +159,11 @@ func (p *proofProxy) control(line string) string {
 		for _, server := range p.nodes.servers() {
 			server.Sys().NetMon.Get().InjectEvent()
 		}
+	case len(words) == 2 && words[0] == "probe":
+		// One tunnel through the own proxy to a name of the tailnet: does this half of the way work?
+		started := time.Now()
+		answer["proxy"], err = p.probe(words[1])
+		answer["ms"] = time.Since(started).Milliseconds()
 	case len(words) == 1 && words[0] == "status":
 		answer["proxy"] = p.server != nil
 		answer["port"] = p.port

@@ -127,6 +127,10 @@
 
       const chat = new Lane("chat");
       let failures = 0;
+      // A return or a network change while a connection is being opened: its failure is retried
+      // after the first delay again, but not twice in a row.
+      let wokeDuringSetup = false;
+      let retryAfterWake = false;
       let current;
       let retry;
       let probe;
@@ -139,6 +143,7 @@
           note("chat waits for the network");
           return;
         }
+        wokeDuringSetup = false;
         current = chat.open((conn) => {
           stopProbe();
           current = undefined;
@@ -151,7 +156,8 @@
           }
           const firstLoss = established && failures === 0;
           failures += 1;
-          const ceiling = Math.min(300000, 1000 * 2 ** failures);
+          retryAfterWake = wokeDuringSetup && !established && !retryAfterWake && failures > 1;
+          const ceiling = Math.min(300000, 1000 * 2 ** (retryAfterWake ? 1 : failures));
           const delay = firstLoss
             ? 250 * (0.5 + Math.random() / 2)
             : ceiling / 2 + (ceiling / 2) * Math.random();
@@ -210,6 +216,8 @@
         if (!current) {
           failures = 0;
           connect();
+        } else if (current.opened === undefined) {
+          wokeDuringSetup = true;
         }
       };
       // The ping of an idle socket: after 10 seconds of silence, given up 15 seconds after the last
@@ -261,6 +269,15 @@
         check("network", 15000, 0, true);
       });
 
+      // What the app reads when the page does not come back.
+      window.trialState = () =>
+        JSON.stringify({
+          visible: document.visibilityState,
+          online: navigator.onLine,
+          sockets: lanes.map((lane) => [lane.name, lane.socket?.readyState, lane.conns.length]),
+          failures,
+          last: events.at(-1),
+        });
       setInterval(() => lanes.forEach((lane) => lane.send()), SEND_EVERY);
       let lastBeat = Date.now();
       setInterval(() => {

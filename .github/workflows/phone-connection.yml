@@ -49,7 +49,7 @@ jobs:
               outage:rounds=3,tell=1
           - name: idle
             cases: >-
-              idle:minutes=5,rounds=3
+              idle:minutes=5,rounds=4
           - name: freeze
             cases: >-
               freeze:minutes=1,rounds=4
@@ -97,7 +97,7 @@ jobs:
   ios:
     name: ios ${{ matrix.name }}
     runs-on: macos-15
-    timeout-minutes: 70
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     strategy:
@@ -122,7 +122,7 @@ jobs:
           - name: background-15
             version: 26
             cases: >-
-              background:minutes=15,rounds=2
+              background:minutes=15,rounds=3
           - name: restart-files
             version: 26
             cases: >-

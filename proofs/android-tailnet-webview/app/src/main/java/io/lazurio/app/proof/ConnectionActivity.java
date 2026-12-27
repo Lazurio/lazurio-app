@@ -143,7 +143,11 @@ public final class ConnectionActivity extends Activity {
             case "wake":
                 // One request for the password, then the event on which the Chat connects at once.
                 web.evaluateJavascript("fetch('/health',{cache:'no-store'}).catch(()=>{})"
-                        + ".then(()=>dispatchEvent(new Event('online')));0", null);
+                        + ".then(()=>document.dispatchEvent(new Event('visibilitychange')));0", null);
+                break;
+            case "look":
+                web.evaluateJavascript("window.trialState ? trialState() : 'no state'",
+                        result -> note("page says: " + result));
                 break;
             case "reload":
                 web.reload();

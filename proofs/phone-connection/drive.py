@@ -113,6 +113,10 @@ class Android:
             result[name] = [(int(b) - int(a)) // 1000 for a, b in re.findall(r"^(\d+) (\d+)$", text, re.M)]
         return result
 
+    def picture(self, file):
+        with open(file, "wb") as out:
+            subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=out, check=False)
+
     def evidence(self):
         """What the system did with the app's processes while it was away."""
         lines = [line.strip() for line in self.adb("dumpsys", "activity", "processes", self.package).splitlines()
@@ -178,6 +182,9 @@ class Ios:
         helper = re.findall(r"^(\d+) (\d+)$", file.read_text(), re.M) if file.exists() else []
         return {"app": [int(ms) // 1000 for ms in re.findall(r"stood still for (\d+) ms", self.log())],
                 "helper": [(int(b) - int(a)) // 1000 for a, b in helper]}
+
+    def picture(self, file):
+        shell("xcrun", "simctl", "io", self.udid, "screenshot", str(file))
 
     def evidence(self):
         return {"process": shell("ps", "-o", "pid,stat,time", "-p", str(self.pid)).splitlines()[-1:]}
@@ -368,7 +375,8 @@ class Trial:
         the page was visible again."""
         # The page's own word counts: after a sleep the server may first get what was still under way
         # on a connection the page has already given up.
-        until(lambda: self.heard(returned + 1500, "chat"), wait)
+        if not until(lambda: self.heard(returned + 1500, "chat"), wait):
+            more["repair"] = self.repair(returned)
         # The connection nobody recovers may still come back when TCP sends again, so it gets time.
         until(lambda: self.alive(returned + 1500, "plain"), 150, 1)
         heard_by_server = self.alive(returned + 1500, "plain")
@@ -378,6 +386,24 @@ class Trial:
         visible = self.event_after("visible", returned)
         moments = [("command", returned)] + ([("visible", visible)] if visible else [])
         self.save(moments, server_heard_plain_ms=heard_by_server and heard_by_server - returned, **more)
+
+    def repair(self, returned):
+        """The Chat's lane did not come back by itself: what works, and which step brings it back?"""
+        say("the page did not come back")
+        self.phone.command("look")
+        found = {"status": self.helper("status"), "probe": self.helper(f"probe {HOST.split('//')[1]}:443")}
+        time.sleep(5)
+        found["page"] = re.findall(r"page says: (.*)", self.phone.log())[-1:]
+        self.phone.picture(self.out / f"{self.run}.png")
+        ladder = ["wake", "reload", "recreate"] + (["recreate-in-new-store"] if self.phone.name == "ios" else [])
+        for step in ladder:
+            at = mark(self.run, step)
+            self.phone.command(step)
+            if until(lambda: self.alive(at), 25):
+                found.update(step=step, recovered_ms=self.alive(at) - at)
+                break
+        say(json.dumps(found))
+        return found
 
     def network(self, number, tell=False, **_):
         """3: Wi-Fi, mobile data, Wi-Fi again, with the page in the foreground."""

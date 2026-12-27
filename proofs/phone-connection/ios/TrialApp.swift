@@ -71,6 +71,7 @@ final class TrialViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var page: URL?
     private var lastState = ""
     private var commandsDone = 0
+    private var pageAnswered = false
     private var signInAsked = ""
     private let started = Date()
     private var downloads: [ObjectIdentifier: (file: URL, at: Date)] = [:]
@@ -174,8 +175,17 @@ final class TrialViewController: UIViewController, WKNavigationDelegate, WKUIDel
             web?.evaluateJavaScript("fetch('/health',{cache:'no-store'}).catch(()=>{});0")
         case "wake":
             // One request for the password, then the event on which the Chat connects at once.
-            web?.evaluateJavaScript(
-                "fetch('/health',{cache:'no-store'}).catch(()=>{}).then(()=>dispatchEvent(new Event('online')));0")
+            web?.evaluateJavaScript("fetch('/health',{cache:'no-store'}).catch(()=>{})"
+                + ".then(()=>document.dispatchEvent(new Event('visibilitychange')));0")
+        case "look":
+            pageAnswered = false
+            web?.evaluateJavaScript("window.trialState ? trialState() : 'no state'") { [weak self] result, error in
+                self?.pageAnswered = true
+                note("page says: \(result ?? "-") \(error?.localizedDescription ?? "")")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                if self?.pageAnswered == false { note("page says: nothing in 5 s") }
+            }
         case "reload":
             web?.reload()
         case "recreate":
