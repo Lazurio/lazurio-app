@@ -18,6 +18,7 @@ import (
 var version = "0.0.0-dev"
 
 func main() {
+	closeInheritedFDs()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := checkBuild(missingOmissions()); err != nil {
 		logger.Error("helper stopped", "error", err)

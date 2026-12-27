@@ -13,6 +13,7 @@ describe("the address of the sign-in under way", () => {
       const address = make(() => {
         changes += 1;
       });
+      assert.isFalse(address.inProgress());
       // The first attempt hands its address to the browser, then fails (a timeout, a denial).
       const failed = yield* Effect.flip(
         address.attempt(
@@ -22,6 +23,7 @@ describe("the address of the sign-in under way", () => {
         ),
       );
       assert.strictEqual(failed, "timed out");
+      assert.isFalse(address.inProgress());
       assert.isTrue(Option.isNone(address.current()));
       // An immediate retry: nothing to copy while it has not handed over its own address.
       const offered = yield* Deferred.make<void>();
@@ -37,13 +39,16 @@ describe("the address of the sign-in under way", () => {
         ),
       );
       yield* Effect.yieldNow;
+      assert.isTrue(address.inProgress());
       assert.isTrue(Option.isNone(address.current()));
       yield* Deferred.succeed(offered, undefined);
       yield* Deferred.await(handedOver);
+      assert.isTrue(address.inProgress());
       assert.deepStrictEqual(address.current(), Option.some("https://auth/second"));
       // The attempt ends: nothing to copy any more.
       yield* Deferred.succeed(proceed, undefined);
       yield* Fiber.join(retry);
+      assert.isFalse(address.inProgress());
       assert.isTrue(Option.isNone(address.current()));
       assert.isAbove(changes, 3);
     }),
@@ -63,12 +68,15 @@ describe("the address of the sign-in under way", () => {
         ),
       );
       yield* Deferred.await(handedOver);
+      assert.isTrue(address.inProgress());
       // The network page asks while the bar's attempt waits; AuthClient refuses it.
       const second = yield* Effect.flip(address.attempt(Effect.fail("in-progress" as const)));
       assert.strictEqual(second, "in-progress");
+      assert.isTrue(address.inProgress());
       assert.deepStrictEqual(address.current(), Option.some("https://auth/first"));
       yield* Deferred.succeed(proceed, undefined);
       yield* Fiber.join(first);
+      assert.isFalse(address.inProgress());
       assert.isTrue(Option.isNone(address.current()));
     }),
   );

@@ -11,14 +11,20 @@ import {
   track,
   type Frame,
   type NavigationStep,
+  type SignInRefusal,
   type Tracked,
   type ViewKind,
   windowOpenOf,
 } from "./Navigation.ts";
 import { popUp } from "./ContextMenu.ts";
-import { asksForMicrophone, mayWriteClipboard } from "./PagePermissions.ts";
+import {
+  asksForMicrophone,
+  mayWriteClipboard,
+  microphoneOrigin,
+  microphoneSite,
+} from "./PagePermissions.ts";
 
-// Pages hold no power (decision 0248): every permission is refused but the clipboard's one write
+// Pages hold no power (decision 0248): the remote tab mediates microphone requests and clipboard writes
 // (PagePermissions.ts), a page opens no window of its own, only a tab, every frame stays on what its
 // view is for (with GitHub's sign-in of ADR 0002), and an address outside Lazurio goes to the
 // system's browser.
@@ -64,7 +70,9 @@ const views = new WeakMap<Electron.WebContents, Tracked>();
 // ends the load with ERR_ABORTED, which alone does not say why.
 export interface MainFrameRefusal {
   readonly address: string;
-  readonly step: "Navigate" | "Redirect";
+  readonly step: "Navigate" | "Redirect" | "WindowOpen";
+  // Set when the view left an in-window sign-in for Google/Apple or another foreign domain.
+  readonly signInRefusal?: SignInRefusal;
 }
 const refusalListeners = new WeakMap<Electron.WebContents, (refusal: MainFrameRefusal) => void>();
 
@@ -99,15 +107,33 @@ export const onMainFrameRefused = (
 // An address's host for a log line, never its path, query or fragment.
 export const hostOf = (address: string): string => URL.parse(address)?.hostname ?? "";
 
+// Local views hosted in an isolated partition (such as Native Chat) keep full Local navigation
+// hardening but never receive AppStatus / DeviceStatus broadcasts meant for the main shell views.
+const isolatedLocalViews = new WeakSet<Electron.WebContents>();
+
 export const registerView = (contents: Electron.WebContents, kind: ViewKind): void => {
   views.set(contents, track(kind));
+};
+
+// Whether a view's main frame is currently inside an in-window sign-in (Navigation.Tracked).
+export const isSigningIn = (contents: Electron.WebContents): boolean =>
+  views.get(contents)?.shown.signingIn === true;
+
+export const registerIsolatedLocalView = (contents: Electron.WebContents): void => {
+  views.set(contents, track("Local"));
+  isolatedLocalViews.add(contents);
 };
 
 // The app's own windows that are still open, the only ones that get the bridge's messages.
 export const localViews = (): ReadonlyArray<Electron.WebContents> =>
   Electron.webContents
     .getAllWebContents()
-    .filter((contents) => !contents.isDestroyed() && views.get(contents)?.shown.kind === "Local");
+    .filter(
+      (contents) =>
+        !contents.isDestroyed() &&
+        !isolatedLocalViews.has(contents) &&
+        views.get(contents)?.shown.kind === "Local",
+    );
 
 // When each view last got a person's click or key, for the clipboard's one permission
 // (PagePermissions.mayWriteClipboard), until its main frame starts another page. A script's call,
@@ -120,30 +146,63 @@ const sinceInput = (contents: Electron.WebContents): number | undefined => {
   return last === undefined ? undefined : performance.now() - last;
 };
 
-// A remote session also tells whose page asked for the microphone (PagePermissions.ts): the request
-// is refused all the same.
+// Only the remote session can ask the tab's owner. Local and isolated sessions never can.
 export const hardenSession = (
   session: Electron.Session,
-  microphoneRefused?: (contents: Electron.WebContents) => void,
+  microphone?: {
+    readonly request: (
+      contents: Electron.WebContents,
+      origin: string | undefined,
+      done: (ok: boolean) => void,
+    ) => void;
+    readonly allowed: (contents: Electron.WebContents, origin: string) => boolean;
+  },
 ): Effect.Effect<void> =>
   Effect.sync(() => {
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const address = "requestingUrl" in details ? details.requestingUrl : undefined;
       const isMainFrame = "isMainFrame" in details && details.isMainFrame;
+      if (microphone !== undefined && asksForMicrophone(permission, details)) {
+        const elapsed = sinceInput(contents);
+        const origin =
+          elapsed !== undefined &&
+          elapsed >= 0 &&
+          elapsed <= 5000 &&
+          !isSigningIn(contents) &&
+          views.get(contents)?.shown.kind === "Lazurio"
+            ? microphoneOrigin(contents.getURL(), details)
+            : undefined;
+        if (origin !== undefined) lastInput.delete(contents);
+        return microphone.request(contents, origin, callback);
+      }
       callback(
         mayWriteClipboard(permission, { address, isMainFrame, sinceInput: sinceInput(contents) }),
       );
-      if (microphoneRefused !== undefined && asksForMicrophone(permission, details)) {
-        microphoneRefused(contents);
-      }
     });
-    session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
-      mayWriteClipboard(permission, {
+    session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+      if (
+        permission === "media" &&
+        microphone !== undefined &&
+        contents !== null &&
+        details.mediaType === "audio" &&
+        details.isMainFrame &&
+        !details.embeddingOrigin &&
+        !isSigningIn(contents)
+      ) {
+        const origin = microphoneSite(contents.getURL());
+        return (
+          origin !== undefined &&
+          microphoneSite(details.requestingUrl ?? requestingOrigin) === origin &&
+          URL.parse(requestingOrigin)?.origin === origin &&
+          microphone.allowed(contents, origin)
+        );
+      }
+      return mayWriteClipboard(permission, {
         address: details.requestingUrl ?? requestingOrigin,
         isMainFrame: details.isMainFrame,
         sinceInput: contents === null ? undefined : sinceInput(contents),
-      }),
-    );
+      });
+    });
     session.setDevicePermissionHandler(() => false);
     session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
   });
@@ -152,6 +211,22 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   contents.setWindowOpenHandler(({ url, disposition }) => {
     const open = windowOpenOf(views.get(contents)?.shown, url);
     if (open === "SystemBrowser") observer.openExternally(url);
+    if (open === "SignInProvider") {
+      observer.refused(url, "main");
+      refusalListeners.get(contents)?.({
+        address: url,
+        step: "WindowOpen",
+        signInRefusal: "provider",
+      });
+      Effect.runFork(
+        Effect.logWarning("navigation refused", {
+          host: hostOf(url),
+          frame: "main",
+          step: "WindowOpen",
+        }),
+      );
+      return { action: "deny" };
+    }
     const opener = tabOpeners.get(contents);
     if (open !== "Tab" || opener === undefined) return { action: "deny" };
     return {
@@ -164,24 +239,30 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
   });
   const frameOf = (isMainFrame: boolean): Frame => (isMainFrame ? "main" : "sub");
   // Moves the view's state on by one of Electron's reports and says whether it may proceed.
-  const advance = (event: NavigationStep): boolean => {
+  const advance = (event: NavigationStep) => {
     const tracked = views.get(contents);
-    if (tracked === undefined) return false;
+    if (tracked === undefined) return { allowed: false, signInRefusal: undefined };
     const outcome = step(tracked, event);
     views.set(contents, outcome.tracked);
     // No page of a finished sign-in stays in the view's history, for a page's history.back().
     if (outcome.signInEnded) contents.navigationHistory.clear();
-    return outcome.allowed;
+    return outcome;
   };
   const check = (
     event: Electron.Event,
     request: Extract<NavigationStep, { readonly _tag: "Navigate" | "Redirect" }>,
   ) => {
-    if (advance(request)) return;
+    const outcome = advance(request);
+    if (outcome.allowed) return;
     event.preventDefault();
     observer.refused(request.address, request.frame);
+    const { signInRefusal } = outcome;
     if (request.frame === "main") {
-      refusalListeners.get(contents)?.({ address: request.address, step: request._tag });
+      refusalListeners.get(contents)?.({
+        address: request.address,
+        step: request._tag,
+        ...(signInRefusal === undefined ? {} : { signInRefusal }),
+      });
     }
     Effect.runFork(
       Effect.logWarning("navigation refused", {
@@ -190,7 +271,13 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
         step: request._tag,
       }),
     );
-    if (request.frame === "main" && destinationOf(request.address)._tag === "SystemBrowser") {
+    // Suppress opening an external sign-in handoff URL in the system browser: its state belongs to
+    // this window's session, so continuing in the browser is a dead end.
+    if (
+      request.frame === "main" &&
+      signInRefusal === undefined &&
+      destinationOf(request.address)._tag === "SystemBrowser"
+    ) {
       observer.openExternally(request.address);
     }
   };
@@ -227,6 +314,7 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
       place,
       messages[localeOf(Electron.app.getLocale())].contextMenu,
       observer.openExternally,
+      () => contents.isFocused() && !isSigningIn(contents),
     );
   });
 };

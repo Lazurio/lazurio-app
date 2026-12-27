@@ -11,6 +11,7 @@ import {
   FIRST_PAGE_CHANNEL,
   NETWORK_HELP_CHANNEL,
   DISMISS_UPDATE_WAITS_CHANNEL,
+  UPDATE_WAITS_SHOWN_CHANNEL,
   RETRY_PAGE_CHANNEL,
   STATUS_PANEL_CHANNEL,
 } from "../shared/bridge.ts";
@@ -57,6 +58,7 @@ export interface WindowControls {
   readonly networkHelp: Effect.Effect<void>;
   // Ends the strip's label that says an update waits, for this run.
   readonly dismissUpdateWaits: Effect.Effect<void>;
+  readonly updateWaitsShown: Effect.Effect<boolean>;
 }
 
 export const serve = Effect.fn("WindowIpc.serve")(function* (controls: WindowControls) {
@@ -98,4 +100,5 @@ export const serve = Effect.fn("WindowIpc.serve")(function* (controls: WindowCon
   yield* handle(FIRST_PAGE_CHANNEL, () => controls.firstPage);
   yield* handle(NETWORK_HELP_CHANNEL, () => controls.networkHelp);
   yield* handle(DISMISS_UPDATE_WAITS_CHANNEL, () => controls.dismissUpdateWaits);
+  yield* handle(UPDATE_WAITS_SHOWN_CHANNEL, () => controls.updateWaitsShown);
 });

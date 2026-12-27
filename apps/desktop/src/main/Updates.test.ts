@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -290,6 +291,59 @@ describe("Updates", () => {
     assert.deepStrictEqual(failureState(Option.some(true), "x"), { phase: "failed", problem: "x" });
     assert.deepStrictEqual(failureState(Option.none(), "x"), { phase: "failed", problem: "x" });
   });
+
+  it.effect(
+    "reports only a signature code from the rejected download, never a later error event",
+    () =>
+      Effect.gen(function* () {
+        const currentConsole = yield* Console.Console;
+        const message =
+          "New version 0.1.99 is not signed by the application owner: private fixture";
+        const exact = "ERR_UPDATER_INVALID_SIGNATURE";
+        for (const [code, offered] of [
+          [undefined, "0.1.99"],
+          ["ERR_FAKE_NETWORK", "0.1.99"],
+          [exact + "_OTHER", "0.1.99"],
+          [exact, "0.1.98"],
+          [exact, "0.1.99"],
+        ] as const) {
+          const cause = Object.assign(new Error(message), code === undefined ? {} : { code });
+          const updater = fakeUpdater();
+          const errors: Array<unknown> = [];
+          const service = ElectronUpdater.of({
+            ...updater.service,
+            downloadUpdate: Effect.fail(new ElectronUpdaterError({ operation: "download", cause })),
+          });
+          yield* withUpdates({ updater: { ...updater, service } }, (updates) =>
+            Effect.gen(function* () {
+              yield* updates.check;
+              yield* updater.emit("update-available", { version: offered });
+              yield* waitFor(updates, "failed");
+              assert.deepStrictEqual(updates.current().state, {
+                phase: "failed",
+                problem: "electron-updater failed to download",
+              });
+              yield* updates.check;
+              yield* updater.emit("error", Object.assign(new Error(message), { code: exact }));
+              yield* waitFor(updates, "failed");
+              assert.deepStrictEqual(
+                errors,
+                code === exact && offered === "0.1.99"
+                  ? [`[${process.pid}] downloadUpdate rejected: ERR_UPDATER_INVALID_SIGNATURE`]
+                  : [],
+              );
+            }),
+          ).pipe(
+            Effect.provideService(Console.Console, {
+              ...currentConsole,
+              error: (...args: ReadonlyArray<unknown>) => {
+                errors.push(...args);
+              },
+            }),
+          );
+        }
+      }),
+  );
 
   it.effect("downloads an offered update and is ready once it is downloaded", () => {
     const updater = fakeUpdater();
@@ -986,64 +1040,71 @@ describe("Updates after a quit could not install", () => {
     },
   );
 
-  it.effect("says the update that did not install once, and forgets it once it runs", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped();
-      const notInstalledPath = path.join(directory, "update-not-installed.json");
-      yield* fileSystem.writeFileString(
-        notInstalledPath,
-        JSON.stringify({ version: "0.1.1", reason: "administrator", noticed: false }),
-      );
-      const start = (appVersion: string) =>
-        make({
-          appVersion,
-          packaged: true,
-          unsupported: Option.none(),
-          settingsPath: path.join(directory, "updates.json"),
+  it.effect(
+    "says the update that did not install until it was seen, and forgets it once it runs",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fileSystem.makeTempDirectoryScoped();
+        const notInstalledPath = path.join(directory, "update-not-installed.json");
+        yield* fileSystem.writeFileString(
           notInstalledPath,
-          stopHelpers: Effect.void,
-          restartHelpers: Effect.void,
-        }).pipe(Effect.provideService(ElectronUpdater, fakeUpdater().service), Effect.scoped);
-      const first = yield* start("0.1.0");
-      assert.deepStrictEqual(first.current().notInstalled, {
-        version: "0.1.1",
-        reason: "administrator",
-      });
-      assert.deepStrictEqual(
-        yield* first.takeNotice,
-        Option.some({
+          JSON.stringify({ version: "0.1.1", reason: "administrator", noticed: false }),
+        );
+        const start = (appVersion: string) =>
+          make({
+            appVersion,
+            packaged: true,
+            unsupported: Option.none(),
+            settingsPath: path.join(directory, "updates.json"),
+            notInstalledPath,
+            stopHelpers: Effect.void,
+            restartHelpers: Effect.void,
+          }).pipe(Effect.provideService(ElectronUpdater, fakeUpdater().service), Effect.scoped);
+        const first = yield* start("0.1.0");
+        assert.deepStrictEqual(first.current().notInstalled, {
           version: "0.1.1",
           reason: "administrator",
-        }),
-      );
-      assert.isTrue(Option.isNone(yield* first.takeNotice));
-      // The next start of the same build keeps it, without a second notice.
-      const second = yield* start("0.1.0");
-      assert.isDefined(second.current().notInstalled);
-      assert.isTrue(Option.isNone(yield* second.takeNotice));
-      // Another channel does not forget it: the old build still runs without that version.
-      yield* fileSystem.writeFileString(
-        path.join(directory, "updates.json"),
-        JSON.stringify({ channel: "nightly" }),
-      );
-      const onNightly = yield* start("0.1.0");
-      assert.isDefined(onNightly.current().notInstalled);
-      yield* fileSystem.writeFileString(
-        path.join(directory, "updates.json"),
-        JSON.stringify({ channel: "latest" }),
-      );
-      const backOnStable = yield* start("0.1.0");
-      assert.deepStrictEqual(backOnStable.current().notInstalled, {
-        version: "0.1.1",
-        reason: "administrator",
-      });
-      // A start that runs that version, or a newer nightly of it, forgets it.
-      const updated = yield* start("0.1.1");
-      assert.isUndefined(updated.current().notInstalled);
-      assert.isFalse(yield* fileSystem.exists(notInstalledPath));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        });
+        const notice = Option.some({ version: "0.1.1", reason: "administrator" });
+        assert.deepStrictEqual(first.unnoticed(), notice);
+        // A start where nobody saw it said, its label held by another or its window hidden, says it
+        // again at the next start.
+        const unseen = yield* start("0.1.0");
+        assert.deepStrictEqual(unseen.unnoticed(), notice);
+        yield* unseen.markNoticed;
+        assert.isTrue(Option.isNone(unseen.unnoticed()));
+        // The next start of the same build keeps it, without a second notice.
+        const second = yield* start("0.1.0");
+        assert.isDefined(second.current().notInstalled);
+        assert.isTrue(Option.isNone(second.unnoticed()));
+        assert.deepStrictEqual(JSON.parse(yield* fileSystem.readFileString(notInstalledPath)), {
+          version: "0.1.1",
+          reason: "administrator",
+          noticed: true,
+        });
+        // Another channel does not forget it: the old build still runs without that version.
+        yield* fileSystem.writeFileString(
+          path.join(directory, "updates.json"),
+          JSON.stringify({ channel: "nightly" }),
+        );
+        const onNightly = yield* start("0.1.0");
+        assert.isDefined(onNightly.current().notInstalled);
+        yield* fileSystem.writeFileString(
+          path.join(directory, "updates.json"),
+          JSON.stringify({ channel: "latest" }),
+        );
+        const backOnStable = yield* start("0.1.0");
+        assert.deepStrictEqual(backOnStable.current().notInstalled, {
+          version: "0.1.1",
+          reason: "administrator",
+        });
+        // A start that runs that version, or a newer nightly of it, forgets it.
+        const updated = yield* start("0.1.1");
+        assert.isUndefined(updated.current().notInstalled);
+        assert.isFalse(yield* fileSystem.exists(notInstalledPath));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 

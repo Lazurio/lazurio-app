@@ -65,7 +65,10 @@ describe("Lazurio App GEN4 without the Organization's network, on a page outside
     const strip = await localPage(app, "view=tabs");
     const label = strip.locator('[data-strip-label="network"]');
     await label.waitFor();
-    assert.match(await label.locator(".tabs__state").innerText(), /Not signed in|Nepřihlášeno/u);
+    assert.match(
+      await label.locator(".tabs__state").innerText(),
+      /Networks not connected|Sítě nepřipojené/u,
+    );
     assert.deepStrictEqual(await shown(), { window: true, column: false });
     const directory = process.env["LAZURIO_APP_E2E_SCREENSHOTS"];
     if (directory !== undefined && directory !== "") {

@@ -56,6 +56,7 @@ mac:
   # The name Finder and the Dock show (src/shared/appName.ts). The bundle keeps the product's name
   # (Lazurio App.app), and with it the Keychain item that seals the tailnets' keys.
   extendInfo:
+    NSMicrophoneUsageDescription: Lazurio uses the microphone for dictation and audio when you allow an application to use it.
     CFBundleDisplayName: Lazurio App (Alpha)
     # macOS shows it when Agent Desktop's engine first asks to control another app (Automation).
     NSAppleEventsUsageDescription: Lazurio App controls other apps for the agent while you allow it in Agent Desktop.

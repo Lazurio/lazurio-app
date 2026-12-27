@@ -69,6 +69,32 @@ releaseDate: '2026-03-07T10:36:07.540Z'
     assert.equal((serialized.match(/- url:/g) ?? []).length, 4);
   });
 
+  it("preserves each stable Mac ZIP's own size and digest without a DMG entry", () => {
+    const zip = (arch: string, size: number, sha512: string) => ({
+      url: `Lazurio-App-0.1.15-${arch}-mac.zip`,
+      size,
+      sha512,
+    });
+    const files = [zip("arm64", 101, "apple"), zip("x64", 202, "intel")];
+    const manifest = (file: (typeof files)[number]) =>
+      parsePlatformUpdateManifest(
+        "mac",
+        `version: 0.1.15
+files:
+  - url: ${file.url}
+    sha512: ${file.sha512}
+    size: ${file.size}
+releaseDate: '2026-03-07T10:32:14.587Z'
+`,
+        "latest-mac.yml",
+      );
+    const [arm, intel] = files.map(manifest);
+    assert.ok(arm && intel);
+    const merged = mergePlatformUpdateManifests("mac", arm, intel);
+    const text = serializePlatformUpdateManifest("mac", merged);
+    assert.deepStrictEqual(parsePlatformUpdateManifest("mac", text, "latest-mac.yml").files, files);
+  });
+
   it("rejects mismatched manifest versions", () => {
     const primary = parsePlatformUpdateManifest(
       "win",

@@ -5,9 +5,15 @@ import type { AppStatus, DeviceStatus } from "../shared/bridge.ts";
 
 import { AgentDesktopSection } from "./AgentDesktopWindow.tsx";
 import { localeOf, messages } from "./messages.ts";
-import { byControlServerSentence, notReadSentence, skippedSentence } from "./networkSentences.ts";
+import {
+  byControlServerSentence,
+  notReadSentence,
+  signOutUnfinishedSentence,
+  skippedSentence,
+} from "./networkSentences.ts";
 import { tailnetLabel } from "./tailnetLabel.ts";
 import { UpdatesSection } from "./UpdatesSection.tsx";
+import { followState } from "./followState.ts";
 
 export function App({ status }: { readonly status: Promise<AppStatus> }) {
   const [current, setCurrent] = useState(use(status));
@@ -38,9 +44,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
   // from the main process, and reading it once more after subscribing covers a change between.
   const [device, setDevice] = useState<DeviceStatus | null>(null);
   useEffect(() => {
-    const stop = window.lazurio.device.subscribe(setDevice);
-    void window.lazurio.device.getState().then(setDevice);
-    return stop;
+    return followState(window.lazurio.device.subscribe, window.lazurio.device.getState, setDevice);
   }, []);
   const text = messages[localeOf(navigator.language)];
   // Whether an agent holds the computer now, or may (the helper was lost unconfirmed): Agent
@@ -56,17 +60,34 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
   // The sign-in for the person's networks; the app starts again once it has them.
   const [signingIn, setSigningIn] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  const signIn = () => {
+  // A sign-in elsewhere waits for the return address the person brings from the other browser.
+  const [elsewhere, setElsewhere] = useState(false);
+  const [returnAddress, setReturnAddress] = useState("");
+  const [returnWrong, setReturnWrong] = useState(false);
+  // Elsewhere: no browser here opens, the address waits to be copied for another browser.
+  const signIn = (inAnotherBrowser = false) => {
     setSigningIn(true);
     setSignInFailed(false);
-    window.lazurio.signIn().then(
-      () => setSigningIn(false),
+    setElsewhere(inAnotherBrowser);
+    setReturnAddress("");
+    setReturnWrong(false);
+    (inAnotherBrowser ? window.lazurio.signInElsewhere() : window.lazurio.signIn()).then(
       () => {
         setSigningIn(false);
+        setElsewhere(false);
+      },
+      () => {
+        setSigningIn(false);
+        setElsewhere(false);
         setSignInFailed(true);
       },
     );
   };
+  const finishElsewhere = () => {
+    setReturnWrong(false);
+    window.lazurio.finishSignInElsewhere(returnAddress).catch(() => setReturnWrong(true));
+  };
+  const isSigningIn = signingIn || current.signingIn === true;
   const personal = current.tailnetSource === "built-in" || current.tailnetSource === "lazurio-auth";
   const offersSignIn = personal && current.account !== "signed-in";
   // Agent Desktop shows the account where its helper runs; otherwise the tailnets' section does.
@@ -77,7 +98,11 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
     window.lazurio.signOut().catch(() => setSignInFailed(true));
   };
   return (
-    <main className="shell" data-status={live ? "live" : "initial"}>
+    <main
+      className="shell"
+      data-status={live ? "live" : "initial"}
+      data-status-layout={current.statusFullWidth === true ? "full" : "column"}
+    >
       <header className="shell__header">
         <div className="shell__title">
           <h1>{APP_NAME}</h1>
@@ -87,7 +112,7 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             data-action="status-hide"
             onClick={() => void window.lazurio.setStatusPanel(false)}
           >
-            {text.status.hide}
+            {current.statusFullWidth === true ? text.status.close : text.status.hide}
           </button>
         </div>
         <p className="shell__subtitle">{text.status.title}</p>
@@ -122,18 +147,78 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             {/* As under the strip label's "?": with the built-in network joined, the sign-in brings the person's own
                 networks; a session from before the directory signed in for no network yet. */}
             <p>
-              {current.tailnets.length > 0
+              {current.tailnets.length > 0 || current.networksWaitForSignIn === true
                 ? text.networkBarSteps.ownNetworks
                 : text.networksSignInHint}
             </p>
             <button
               type="button"
+              className="shell__primary"
               data-action="networks-sign-in"
-              disabled={signingIn}
-              onClick={signIn}
+              disabled={isSigningIn}
+              onClick={() => signIn()}
             >
               {text.networksSignIn}
             </button>
+            <button
+              type="button"
+              className="shell__link"
+              data-action="networks-sign-in-elsewhere"
+              disabled={isSigningIn}
+              onClick={() => signIn(true)}
+            >
+              {text.networksSignInElsewhere}
+            </button>
+            {current.signInCopyable === true ? (
+              <button
+                type="button"
+                className="shell__link"
+                data-action="networks-copy-sign-in"
+                onClick={() => void window.lazurio.copySignIn().catch(() => setSignInFailed(true))}
+              >
+                {text.networkBarSteps.copy}
+              </button>
+            ) : null}
+            {isSigningIn && !elsewhere ? (
+              <p className="shell__signing-in" role="status" data-networks-signing-in="">
+                {text.networkBarSteps.signingIn}
+              </p>
+            ) : null}
+            {elsewhere && signingIn ? (
+              <form
+                className="shell__elsewhere"
+                data-sign-in-elsewhere=""
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  finishElsewhere();
+                }}
+              >
+                <p>{text.networksSignInElsewhereSteps}</p>
+                <label>
+                  {text.networksSignInElsewhereField}
+                  <input
+                    type="url"
+                    name="return-address"
+                    value={returnAddress}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => setReturnAddress(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  data-action="networks-finish-sign-in"
+                  disabled={returnAddress === ""}
+                >
+                  {text.networksSignInElsewhereFinish}
+                </button>
+                {returnWrong ? (
+                  <p role="alert" data-return-wrong="">
+                    {text.networksSignInElsewhereWrong}
+                  </p>
+                ) : null}
+              </form>
+            ) : null}
           </div>
         ) : null}
         {showsAccount ? (
@@ -149,7 +234,12 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             </button>
           </div>
         ) : null}
-        {signInFailed ? (
+        {current.signOutUnrevoked === undefined ? null : (
+          <p className="shell__reason shell__problem" role="alert" data-sign-out-unrevoked>
+            {signOutUnfinishedSentence(current.signOutUnrevoked, text)}
+          </p>
+        )}
+        {current.signOutUnrevoked !== undefined ? null : signInFailed ? (
           <p className="shell__reason shell__problem" role="alert">
             {text.networksSignInFailed}
           </p>
@@ -172,7 +262,9 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             {byControlServerSentence(current.networksByControlServer, text)}
           </p>
         )}
-        {current.networkMissing && current.tailnets.length === 0 ? (
+        {current.networkMissing &&
+        current.tailnets.length === 0 &&
+        current.networksWaitForSignIn !== true ? (
           <p className="shell__reason" data-network-missing="">
             {text.networkMissing}
           </p>

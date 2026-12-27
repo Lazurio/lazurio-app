@@ -30,6 +30,8 @@ import {
   DEVICE_ENTRY_SCOPE,
   HandOverError,
   layer,
+  NATIVE_CHAT_PAIRING_SCOPE,
+  NativeChatPairingAuthError,
   NETWORK_DIRECTORY_SCOPE,
   SESSION_HANDOVER_SCOPE,
   NetworkDirectoryError,
@@ -42,6 +44,7 @@ import {
   type HandOver,
 } from "./AuthClient.ts";
 import { openOrOffer } from "./BrowserOpen.ts";
+import type { NativeChatPairingAuth } from "./NativeChatSession.ts";
 import { routed, textOf, unroutable } from "./NetworkDirectory.ts";
 import type { Keystore } from "./NodeKeys.ts";
 import * as TailnetDirectory from "./TailnetDirectory.ts";
@@ -52,6 +55,7 @@ const isUnreachable = Schema.is(AuthUnreachableError);
 const isSignOutError = Schema.is(SignOutError);
 const isHandOverError = Schema.is(HandOverError);
 const isNetworkDirectoryError = Schema.is(NetworkDirectoryError);
+const isNativeChatPairingAuthError = Schema.is(NativeChatPairingAuthError);
 // A sign-in's failure as its reason, or the tag of another error.
 const signInReason = (error: { readonly _tag: string }): string =>
   isSignInError(error) ? error.reason : error._tag;
@@ -140,12 +144,12 @@ interface FakeAuth {
     accessTokenSeconds: number;
     // How a refresh treats its `scope`: narrowing to it, as the contract says; keeping openid
     // beside it, as Keycloak 26.6.2 did; adding another audience; or dropping it.
-    scopedRefresh: "exact" | "keeps-openid" | "two-audiences" | "drops-scope";
+    scopedRefresh: "exact" | "keeps-openid" | "adds-openid" | "two-audiences" | "drops-scope";
     // Refuses this many hand-overs with 401 although their token is right.
     rejectHandOvers: number;
     // The code of a refused hand-over, instead of the table's.
     handOverCode: string | undefined;
-    refresh: "ok" | "reject" | "unavailable";
+    refresh: "ok" | "reject" | "unavailable" | "invalid-scope";
     // The revocation endpoint's status: 200, or another, as when the issuer's edge does not route it.
     revokeStatus: number;
     handOverStatus: number;
@@ -156,16 +160,30 @@ interface FakeAuth {
     returnState: string | undefined;
     idTokenNonce: string | undefined;
     // The person's names the ID token carries, if any.
-    idTokenNames: { readonly name?: string; readonly preferred_username?: string };
+    idTokenNames: {
+      readonly name?: string;
+      readonly preferred_username?: string;
+      readonly sub?: string;
+    };
     // The ID token of a sign-in: a valid one, none, an expired one, one issued later than now,
     // or one whose authorized party is another client.
     idToken: "valid" | "missing" | "expired" | "issued-later" | "other-party";
     denyAuthorization: boolean;
+    // The window's hand-over at the issuer: unknown, as before its release; named in the discovery
+    // but not added to the app's client; or offered. Keycloak 26.7.3 refuses the whole sign-in for
+    // a scope the client does not have (AuthorizationEndpointChecker.checkValidScope).
+    sessionHandover: "unknown" | "named" | "offered";
     // The fake's clock in milliseconds, the test's own clock.
     now: () => number;
     // Called when a code reaches the token endpoint; the answer waits for the gate.
     onExchange: () => void;
     exchangeGate: Promise<void> | undefined;
+    // Called when a refresh has used its token; its answer waits for the gate.
+    onRefresh: () => void;
+    refreshGate: Promise<void> | undefined;
+    // Called when a revocation arrives; its answer waits for the gate.
+    onRevoke: () => void;
+    revokeGate: Promise<void> | undefined;
   };
 }
 
@@ -189,6 +207,11 @@ const fakeAuth = Effect.acquireRelease(
     const codes = new Map<string, Authorization>();
     // Each live refresh token with the scope its sign-in granted.
     const refreshTokens = new Map<string, string>();
+    // Each refresh token's sign-in, which its rotations keep. As Keycloak 26.7.3 does
+    // (TokenRevocationEndpoint.revokeClientSession), revoking one detaches the app's client
+    // session, so every token of that sign-in stops working, a rotated one included.
+    const signIns = new Map<string, number>();
+    let signInsSoFar = 0;
     const fake: FakeAuth = {
       issuer: "",
       authorizations: [],
@@ -216,9 +239,14 @@ const fakeAuth = Effect.acquireRelease(
         idTokenNames: {},
         idToken: "valid",
         denyAuthorization: false,
+        sessionHandover: "unknown",
         now: () => 0,
         onExchange: () => {},
         exchangeGate: undefined,
+        onRefresh: () => {},
+        refreshGate: undefined,
+        onRevoke: () => {},
+        revokeGate: undefined,
       },
     };
     const idToken = (nonce: string) => {
@@ -242,6 +270,7 @@ const fakeAuth = Effect.acquireRelease(
       scope: string,
       nonce: string | undefined,
       extraAudience = false,
+      signIn = ++signInsSoFar,
     ) => {
       // Each read's scope brings its own audience; the extra one is the other read's.
       const parts = scope.split(" ");
@@ -252,6 +281,7 @@ const fakeAuth = Effect.acquireRelease(
         DEVICE_ENTRY_SCOPE,
         NETWORK_DIRECTORY_SCOPE,
         SESSION_HANDOVER_SCOPE,
+        NATIVE_CHAT_PAIRING_SCOPE,
       ].filter((audience) => parts.includes(audience) || (extraAudience && audience === extra));
       const accessToken = unsignedJwt({
         jti: next("access"),
@@ -267,6 +297,7 @@ const fakeAuth = Effect.acquireRelease(
       fake.secrets.push(accessToken, refreshToken);
       fake.accessTokens.set(accessToken, { scope, audiences });
       refreshTokens.set(refreshToken, granted);
+      signIns.set(refreshToken, signIn);
       return {
         access_token: accessToken,
         token_type: "Bearer",
@@ -290,6 +321,13 @@ const fakeAuth = Effect.acquireRelease(
           authorization_endpoint: `${fake.issuer}/protocol/auth`,
           token_endpoint: `${fake.issuer}/protocol/token`,
           revocation_endpoint: `${fake.issuer}/protocol/revoke`,
+          scopes_supported: [
+            "openid",
+            DEVICE_ENTRY_SCOPE,
+            NETWORK_DIRECTORY_SCOPE,
+            NATIVE_CHAT_PAIRING_SCOPE,
+            ...(fake.settings.sessionHandover === "unknown" ? [] : [SESSION_HANDOVER_SCOPE]),
+          ],
         });
       }
       if (request.method === "GET" && path === "/protocol/auth") {
@@ -308,6 +346,11 @@ const fakeAuth = Effect.acquireRelease(
         const back = new URL(redirectUri);
         if (fake.settings.denyAuthorization) {
           back.searchParams.set("error", "access_denied");
+        } else if (
+          fake.settings.sessionHandover !== "offered" &&
+          authorization.scope.split(" ").includes(SESSION_HANDOVER_SCOPE)
+        ) {
+          back.searchParams.set("error", "invalid_scope");
         } else {
           const code = next("code");
           fake.secrets.push(code);
@@ -354,6 +397,13 @@ const fakeAuth = Effect.acquireRelease(
             return json(response, 503, { error: "temporarily_unavailable" });
           }
           const granted = refreshTokens.get(presented);
+          if (fake.settings.refresh === "invalid-scope" && granted !== undefined) {
+            fake.refreshScopes.push(form.get("scope"));
+            return json(response, 400, {
+              error: "invalid_scope",
+              error_description: "Invalid scopes: lazurio-native-chat-pairing",
+            });
+          }
           refreshTokens.delete(presented);
           if (fake.settings.refresh === "reject" || granted === undefined) {
             return json(response, 400, {
@@ -368,28 +418,44 @@ const fakeAuth = Effect.acquireRelease(
           const narrowed =
             requested === null || mode === "keeps-openid"
               ? granted
-              : mode === "drops-scope"
-                ? "openid"
-                : requested
-                    .split(" ")
-                    .filter((part) => granted.split(" ").includes(part))
-                    .join(" ");
-          return json(
-            response,
-            200,
-            tokens(granted, narrowed, undefined, fake.settings.scopedRefresh === "two-audiences"),
+              : mode === "adds-openid"
+                ? `openid ${requested}`
+                : mode === "drops-scope"
+                  ? "openid"
+                  : requested
+                      .split(" ")
+                      .filter((part) => granted.split(" ").includes(part))
+                      .join(" ");
+          // Auth has taken the refresh and rotated its token; only the answer waits for the gate.
+          const answer = tokens(
+            granted,
+            narrowed,
+            undefined,
+            fake.settings.scopedRefresh === "two-audiences",
+            signIns.get(presented),
           );
+          fake.settings.onRefresh();
+          if (fake.settings.refreshGate !== undefined) await fake.settings.refreshGate;
+          return json(response, 200, answer);
         }
         return json(response, 400, { error: "unsupported_grant_type" });
       }
       if (request.method === "POST" && path === "/protocol/revoke") {
+        fake.settings.onRevoke();
+        if (fake.settings.revokeGate !== undefined) await fake.settings.revokeGate;
         if (fake.settings.revokeStatus !== 200) {
           response.writeHead(fake.settings.revokeStatus);
           return response.end();
         }
         const form = new URLSearchParams(body);
-        fake.revoked.push(form.get("token") ?? "");
-        refreshTokens.delete(form.get("token") ?? "");
+        const token = form.get("token") ?? "";
+        fake.revoked.push(token);
+        const ended = signIns.get(token);
+        for (const each of refreshTokens.keys()) {
+          if (each === token || (ended !== undefined && signIns.get(each) === ended)) {
+            refreshTokens.delete(each);
+          }
+        }
         response.writeHead(200);
         return response.end();
       }
@@ -515,6 +581,8 @@ interface Harness {
     overrides?: Partial<AuthClientOptions>,
     // The session's file cannot be removed, as on a read-only or failing disk.
     removeFails?: boolean,
+    // The list of tokens to revoke cannot be written.
+    revocationsWriteFails?: boolean,
   ) => Effect.Effect<AuthClientShape, InvalidIssuerError>;
 }
 
@@ -548,7 +616,25 @@ const withHarness = <A, E>(
             )
           : fileSystem.remove(path, options),
     });
-    const client = (overrides: Partial<AuthClientOptions> = {}, removeFails = false) =>
+    const failingRevocations = FileSystem.FileSystem.of({
+      ...fileSystem,
+      writeFile: (path, data, options) =>
+        path.includes("revocations.sealed")
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "writeFile",
+                pathOrDescriptor: path,
+              }),
+            )
+          : fileSystem.writeFile(path, data, options),
+    });
+    const client = (
+      overrides: Partial<AuthClientOptions> = {},
+      removeFails = false,
+      revocationsWriteFails = false,
+    ) =>
       Effect.service(AuthClient).pipe(
         Effect.provide(
           layer({
@@ -561,7 +647,10 @@ const withHarness = <A, E>(
             ...overrides,
           }).pipe(Layer.provide(FetchHttpClient.layer)),
         ),
-        Effect.provideService(FileSystem.FileSystem, removeFails ? failingRemove : fileSystem),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          removeFails ? failingRemove : revocationsWriteFails ? failingRevocations : fileSystem,
+        ),
         Effect.provide(context),
         Effect.provide(Logger.layer([capture])),
         Effect.provideService(References.MinimumLogLevel, "All"),
@@ -582,6 +671,341 @@ const signInThroughBrowser = (client: AuthClientShape, opened: Queue.Queue<strin
     return { address, page };
   });
 
+describe("AuthClient.otherAccount", () => {
+  it.effect("says once another account than the last one on this computer signed in", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lastAccount = (yield* Path.Path).join(
+          (yield* Path.Path).dirname(sessionPath),
+          "last-account",
+        );
+        const auth = yield* client();
+        // The first sign-in on this computer: nothing to compare with.
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        // Only a fingerprint of the account is kept, never its subject.
+        const kept = yield* fileSystem.readFileString(lastAccount);
+        assert.notInclude(kept, "person-1");
+        // The sign-out keeps it; another account's sign-in says so, with its name.
+        yield* auth.signOut;
+        assert.isTrue(yield* fileSystem.exists(lastAccount));
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // A restart keeps saying it, sealed with the session; the next sign-in decides anew.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedIn");
+        assert.deepStrictEqual(yield* later.otherAccount, Option.some("Alena Dvořáková"));
+        assert.notInclude(yield* fileSystem.readFileString(sessionPath), "otherAccount");
+        // Closed in the bubble, it stays closed after a restart too.
+        yield* later.dismissOtherAccount;
+        assert.isTrue(Option.isNone(yield* later.otherAccount));
+        const closed = yield* client();
+        assert.strictEqual(yield* closed.state, "signedIn");
+        assert.isTrue(Option.isNone(yield* closed.otherAccount));
+        // A sign-out ends it, and the same account again says nothing.
+        yield* auth.signOut;
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        yield* signInThroughBrowser(auth, opened);
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+      }),
+    ),
+  );
+});
+
+describe("AuthClient sign-out while a refresh is answered late", () => {
+  it.effect("ends the rotated token too when the app quits before the refresh's answer", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const refreshing = yield* Deferred.make<void>();
+        fake.settings.onRefresh = () => Deferred.doneUnsafe(refreshing, Effect.void);
+        fake.settings.refreshGate = new Promise<void>(() => {});
+        // Auth takes the refresh and rotates the token; its answer never reaches the app.
+        yield* Effect.forkChild(Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN)));
+        yield* Deferred.await(refreshing);
+        const rotated = fake.secrets.filter((secret) => secret.startsWith("refresh-")).at(-1) ?? "";
+        yield* auth.signOut;
+        assert.lengthOf(fake.revoked, 1);
+        assert.notStrictEqual(fake.revoked[0], rotated);
+        // The app quits; the next start is signed out and knows nothing of the rotated token.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+        // Revoking the old token ended the sign-in at Auth: the rotated one refreshes nothing.
+        const status = yield* Effect.promise(() =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off - Someone holding the rotated token.
+          fetch(`${fake.issuer}/protocol/token`, {
+            method: "POST",
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: rotated,
+              client_id: CLIENT_ID,
+            }),
+          }).then((answer) => answer.status),
+        );
+        assert.strictEqual(status, 400);
+      }),
+    ),
+  );
+});
+
+describe("AuthClient sign-out when the token cannot wait for its revocation", () => {
+  it.effect(
+    "signs out at once, says the token was not revoked, and the next start is signed out",
+    () =>
+      withHarness(({ fake, opened, sessionPath, logs, client }) =>
+        Effect.gen(function* () {
+          const auth = yield* client({}, false, true);
+          yield* signInThroughBrowser(auth, opened);
+          fake.settings.revokeStatus = 503;
+          const error = yield* Effect.flip(auth.signOut);
+          assert.isTrue(isSignOutError(error));
+          assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+          assert.notInclude(error.message, "SECRET");
+          assert.strictEqual(yield* auth.state, "signedOut");
+          assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+          assert.lengthOf(fake.revoked, 0);
+          assert.isTrue(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
+          assert.isTrue(yield* auth.signOutUnrevoked);
+          // The token still waits in memory, so this run tries again.
+          assert.isTrue(yield* auth.signOutRetries);
+          // A later attempt in this run that gets through ends the warning.
+          fake.settings.revokeStatus = 200;
+          yield* auth.revokeLeftOver;
+          assert.isFalse(yield* auth.signOutUnrevoked);
+          assert.lengthOf(fake.revoked, 1);
+          fake.settings.revokeStatus = 503;
+          // The app quits: the next start is signed out, with nothing left to revoke.
+          const later = yield* client();
+          assert.strictEqual(yield* later.state, "signedOut");
+          yield* later.revokeLeftOver;
+          assert.lengthOf(fake.revoked, 1);
+        }),
+      ),
+  );
+
+  it.effect("signs out without a word when Lazurio Auth revokes the token at once", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        assert.lengthOf(fake.revoked, 1);
+        assert.isFalse(yield* auth.signOutUnrevoked);
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+      }),
+    ),
+  );
+});
+
+describe("AuthClient's mark of an unrevoked sign-out", () => {
+  it.effect("says it again after a restart or a quit, until the next sign-in", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        yield* Effect.flip(auth.signOut);
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        // A new process, as after the sign-out's restart or a quit and a new start.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(yield* later.signOutUnrevoked);
+        // A new process has no token left to try with: the sign-in expires on its own.
+        assert.isFalse(yield* later.signOutRetries);
+        fake.settings.revokeStatus = 200;
+        yield* signInThroughBrowser(later, opened);
+        assert.isFalse(yield* later.signOutUnrevoked);
+        assert.isFalse(yield* (yield* client()).signOutUnrevoked);
+      }),
+    ),
+  );
+
+  it.effect("keeps the warning when the app quits while Auth has not answered yet", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        const asked = yield* Deferred.make<void>();
+        fake.settings.onRevoke = () => Deferred.doneUnsafe(asked, Effect.void);
+        fake.settings.revokeGate = new Promise<void>(() => {});
+        yield* Effect.forkChild(Effect.flip(auth.signOut));
+        yield* Deferred.await(asked);
+        // The app quits while the revocation waits: an ordinary next start says so.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(yield* later.signOutUnrevoked);
+      }),
+    ),
+  );
+
+  it.effect("says nothing more is tried when Auth answered the revocation with a refusal", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({}, false, true);
+        yield* signInThroughBrowser(auth, opened);
+        // Auth answers, but does not revoke: a 404, as before the edge routes the endpoint.
+        fake.settings.revokeStatus = 404;
+        const error = yield* Effect.flip(auth.signOut);
+        assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        assert.isFalse(yield* auth.signOutRetries);
+        const later = yield* client();
+        assert.isTrue(yield* later.signOutUnrevoked);
+        assert.isFalse(yield* later.signOutRetries);
+      }),
+    ),
+  );
+
+  it.effect("counts a token kept only in memory, without a keystore, as not kept", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const withoutKeystore = { keystore: fakeKeystore({ backend: () => "basic_text" }) };
+        const auth = yield* client(withoutKeystore);
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        const error = yield* Effect.flip(auth.signOut);
+        assert.strictEqual(isSignOutError(error) ? error.reason : "", "revocation-not-saved");
+        assert.isTrue(yield* auth.signOutUnrevoked);
+        assert.isTrue(yield* (yield* client(withoutKeystore)).signOutUnrevoked);
+      }),
+    ),
+  );
+});
+
+describe("AuthClient.dismissOtherAccount and the sign-out", () => {
+  it.effect("brings no session back when the notice closes after the sign-out", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        assert.deepStrictEqual(yield* auth.otherAccount, Option.some("Alena Dvořáková"));
+        // The person signs out, and the click on "Got it" lands only after it.
+        yield* auth.signOut;
+        yield* auth.dismissOtherAccount;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
+      }),
+    ),
+  );
+
+  it.effect("ends the session with its flag when the notice closed before the sign-out", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        fake.settings.idTokenNames = { name: "Bob Novák", sub: "person-1" };
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.signOut;
+        fake.settings.idTokenNames = { name: "Alena Dvořáková", sub: "person-2" };
+        yield* signInThroughBrowser(auth, opened);
+        // "Got it" first, the sign-out right after; both asked at once as well.
+        yield* Effect.all([auth.dismissOtherAccount, auth.signOut], { concurrency: "unbounded" });
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* auth.otherAccount));
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        assert.isTrue(Option.isNone(yield* later.otherAccount));
+      }),
+    ),
+  );
+});
+
+describe("AuthClient.signInElsewhere", () => {
+  it.effect(
+    "offers the address for another browser with prompt=login and opens no browser here",
+    () =>
+      withHarness(({ opened, client }) =>
+        Effect.gen(function* () {
+          const offered = yield* Queue.unbounded<string>();
+          const auth = yield* client({
+            offerAddress: (address) => Queue.offer(offered, address).pipe(Effect.asVoid),
+          });
+          const signingIn = yield* Effect.forkChild(auth.signInElsewhere);
+          const address = yield* Queue.take(offered);
+          assert.strictEqual(new URL(address).searchParams.get("prompt"), "login");
+          assert.strictEqual(yield* Queue.size(opened), 0);
+          // Another browser finishes it; its return reaches this computer's loopback.
+          yield* browse(address);
+          yield* Fiber.join(signingIn);
+          assert.strictEqual(yield* auth.state, "signedIn");
+          assert.strictEqual(yield* Queue.size(opened), 0);
+        }),
+      ),
+  );
+
+  it.effect("finishes with the return address a browser on another computer ended on", () =>
+    withHarness(({ client }) =>
+      Effect.gen(function* () {
+        const offered = yield* Queue.unbounded<string>();
+        const auth = yield* client({
+          offerAddress: (address) => Queue.offer(offered, address).pipe(Effect.asVoid),
+        });
+        const signingIn = yield* Effect.forkChild(auth.signInElsewhere);
+        const address = yield* Queue.take(offered);
+        // The other computer's browser stops at its own 127.0.0.1: the address is all it has.
+        const ended = yield* Effect.promise(() =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off - The other computer's browser.
+          fetch(address, { redirect: "manual" }).then(
+            (response) => response.headers.get("location") ?? "",
+          ),
+        );
+        assert.strictEqual(new URL(ended).hostname, "127.0.0.1");
+        // An address of another loopback port, or no address at all, finishes nothing.
+        const other = new URL(ended);
+        other.port = String(Number(other.port) === 1 ? 2 : 1);
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(other.toString()))),
+          "invalid-callback",
+        );
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere("not an address"))),
+          "invalid-callback",
+        );
+        // The right port and path with another sign-in's state is refused, and this one waits on.
+        const stale = new URL(ended);
+        stale.searchParams.set("state", "another-sign-in");
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(stale.toString()))),
+          "invalid-callback",
+        );
+        yield* auth.finishElsewhere(ended);
+        yield* Fiber.join(signingIn);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        // Once finished, nothing waits for an address any more.
+        assert.strictEqual(
+          signInReason(yield* Effect.flip(auth.finishElsewhere(ended))),
+          "cancelled",
+        );
+      }),
+    ),
+  );
+
+  it.effect("runs one sign-in at a time, here or elsewhere", () =>
+    withHarness(({ opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client({ offerAddress: () => Effect.void });
+        const here = yield* Effect.forkChild(auth.signIn);
+        yield* Queue.take(opened);
+        const elsewhere = yield* Effect.flip(auth.signInElsewhere);
+        assert.strictEqual(signInReason(elsewhere), "in-progress");
+        yield* Fiber.interrupt(here);
+      }),
+    ),
+  );
+});
+
 describe("AuthClient.signIn", () => {
   it.effect("signs in through the system's browser with PKCE S256, state and nonce", () =>
     withHarness(({ fake, opened, sessionPath, client }) =>
@@ -596,7 +1020,7 @@ describe("AuthClient.signIn", () => {
         assert.strictEqual(url.searchParams.get("response_type"), "code");
         assert.strictEqual(
           url.searchParams.get("scope"),
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
         );
         assert.isFalse(url.searchParams.has("client_secret"));
         const [authorization] = fake.authorizations;
@@ -1053,48 +1477,134 @@ describe("AuthClient session", () => {
   );
 });
 
-describe("AuthClient sign-out without a revocation", () => {
+// Where the sign-outs' tokens wait for their revocation, beside the session.
+const revocationsOf = (sessionPath: string) =>
+  `${sessionPath.slice(0, -"session.sealed".length)}revocations.sealed`;
+
+describe("AuthClient sign-out and its revocation", () => {
   it.effect(
-    "signs out at once, and keeps the token sealed only to revoke it at a later start",
+    "waits 5 s for Lazurio Auth's answer to the revocation unless a test says otherwise",
     () =>
-      withHarness(({ fake, opened, sessionPath, logs, client }) =>
+      withHarness(({ fake, opened, logs, client }) =>
         Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
           const auth = yield* client();
           yield* signInThroughBrowser(auth, opened);
-          // The issuer's edge does not route the revocation yet.
-          fake.settings.revokeStatus = 404;
-          yield* auth.signOut;
-          assert.strictEqual(yield* auth.state, "signedOut");
-          assert.isFalse(yield* fileSystem.exists(sessionPath));
-          assert.isTrue(yield* fileSystem.exists(`${sessionPath}.revoke`));
-          assert.isTrue(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
-          assert.isFalse(logs.some((line) => line.includes("SECRET")));
-          // The kept token signs nobody in: the next start is signed out.
-          const later = yield* client();
-          assert.strictEqual(yield* later.state, "signedOut");
-          assert.isTrue(isSignedOut(yield* Effect.flip(later.handOver(ENVIRONMENT_ORIGIN))));
-          // A start still without the revocation keeps it; the one with it revokes and forgets it.
-          yield* later.retryRevocation;
-          assert.isTrue(yield* fileSystem.exists(`${sessionPath}.revoke`));
-          assert.lengthOf(fake.revoked, 0);
-          fake.settings.revokeStatus = 200;
-          yield* (yield* client()).retryRevocation;
-          assert.lengthOf(fake.revoked, 1);
-          assert.isTrue(fake.revoked[0]?.startsWith("refresh-SECRET-"));
-          assert.isFalse(yield* fileSystem.exists(`${sessionPath}.revoke`));
+          const asked = yield* Deferred.make<void>();
+          fake.settings.onRevoke = () => Deferred.doneUnsafe(asked, Effect.void);
+          fake.settings.revokeGate = new Promise<void>(() => {});
+          const signingOut = yield* Effect.forkChild(auth.signOut);
+          yield* Deferred.await(asked);
+          yield* TestClock.adjust(Duration.millis(4_900));
+          assert.isFalse(logs.some((line) => line.includes("not revoked at Lazurio Auth")));
+          yield* TestClock.adjust(Duration.millis(200));
+          yield* Fiber.join(signingOut);
+          assert.isTrue(
+            logs.some(
+              (line) => line.includes("not revoked at Lazurio Auth") && line.includes("no answer"),
+            ),
+          );
         }),
       ),
   );
 
-  it.effect("revokes nothing at a start after a sign-out that was revoked", () =>
-    withHarness(({ fake, opened, client }) =>
+  it.effect("ends the session at once while a refresh waits for Lazurio Auth", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const refreshing = yield* Deferred.make<void>();
+        const answer = Promise.withResolvers<void>();
+        fake.settings.onRefresh = () => Deferred.doneUnsafe(refreshing, Effect.void);
+        fake.settings.refreshGate = answer.promise;
+        const handingOver = yield* Effect.forkChild(Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN)));
+        yield* Deferred.await(refreshing);
+        // The refresh holds its lock until Lazurio Auth answers; the sign-out does not wait for it.
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.lengthOf(fake.revoked, 1);
+        // The late answer brings no session back, and its rotated token waits for a revocation.
+        answer.resolve();
+        assert.isTrue(isSignedOut(yield* Fiber.join(handingOver)));
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.deepStrictEqual(fake.handOvers, []);
+        yield* auth.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 2);
+        assert.notStrictEqual(fake.revoked[0], fake.revoked[1]);
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(revocationsOf(sessionPath)));
+      }),
+    ),
+  );
+
+  it.effect("keeps a revocation without an answer sealed, and sends it after a restart", () =>
+    withHarness(({ fake, opened, sessionPath, logs, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.revokeStatus = 503;
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.isTrue(
+          logs.some(
+            (line) => line.includes("not revoked at Lazurio Auth") && line.includes("again later"),
+          ),
+        );
+        const fileSystem = yield* FileSystem.FileSystem;
+        const kept = yield* fileSystem.readFileString(revocationsOf(sessionPath));
+        assert.notInclude(kept, "SECRET");
+        // Lazurio Auth still does not answer the next start's attempt; the token stays.
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedOut");
+        yield* later.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 0);
+        assert.isTrue(yield* fileSystem.exists(revocationsOf(sessionPath)));
+        fake.settings.revokeStatus = 200;
+        yield* later.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 1);
+        assert.isTrue(fake.revoked[0]?.startsWith("refresh-SECRET-"));
+        assert.isTrue(logs.some((line) => line.includes("an earlier sign-out revoked")));
+        assert.isFalse(yield* fileSystem.exists(revocationsOf(sessionPath)));
+        assert.isFalse(logs.some((line) => line.includes("SECRET")));
+      }),
+    ),
+  );
+
+  it.effect("revokes the refresh token at Lazurio Auth and says so", () =>
+    withHarness(({ fake, opened, logs, client }) =>
       Effect.gen(function* () {
         const auth = yield* client();
         yield* signInThroughBrowser(auth, opened);
         yield* auth.signOut;
-        yield* (yield* client()).retryRevocation;
         assert.lengthOf(fake.revoked, 1);
+        assert.isTrue(fake.revoked[0]?.startsWith("refresh-SECRET-"));
+        assert.isTrue(logs.some((line) => line.includes("the sign-out revoked at Lazurio Auth")));
+      }),
+    ),
+  );
+
+  it.effect("signs out at once when the revocation is refused, and logs it without the token", () =>
+    withHarness(({ fake, opened, sessionPath, logs, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        // The issuer's edge does not route the revocation yet.
+        fake.settings.revokeStatus = 404;
+        yield* auth.signOut;
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(sessionPath));
+        assert.lengthOf(fake.revoked, 0);
+        assert.isTrue(
+          logs.some(
+            (line) => line.includes("not revoked at Lazurio Auth") && line.includes("status 404"),
+          ),
+        );
+        assert.isFalse(logs.some((line) => line.includes("SECRET")));
+        // A refusal is an answer, so nothing waits to be revoked again.
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(revocationsOf(sessionPath)));
+        // The next start finds no session to open.
+        assert.strictEqual(yield* (yield* client()).state, "signedOut");
       }),
     ),
   );
@@ -1152,7 +1662,7 @@ describe("AuthClient.handOver", () => {
         }
         assert.deepStrictEqual(refusals, [
           ["not-permitted", "forbidden"],
-          ["not-permitted", "agent_entry_not_member"],
+          ["not-member", "agent_entry_not_member"],
           ["unknown-environment", "not_found"],
           ["environment-state-conflict", "environment_state_conflict"],
           ["unavailable", "application_record_inconsistent"],
@@ -1333,6 +1843,80 @@ describe("AuthClient.signIn when the system's browser does not open", () => {
         yield* Fiber.join(signingIn);
         assert.strictEqual(yield* auth.state, "signedIn");
         assert.deepStrictEqual(fake.grants, ["authorization_code"]);
+      }),
+    ),
+  );
+});
+
+describe("AuthClient.sessionHandover", () => {
+  it.effect("asks for the hand-over's scope and gives a token of exactly it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        fake.settings.sessionHandover = "offered";
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(
+          fake.authorizations.at(-1)?.scope,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
+        );
+        assert.isTrue(yield* auth.sessionHandoverGranted);
+        const handover = Option.getOrThrow(yield* auth.sessionHandover);
+        assert.strictEqual(handover.url, `${fake.issuer}/lazurio-session-handover/session`);
+        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
+        assert.deepStrictEqual(fake.accessTokens.get(Redacted.value(handover.token)), {
+          scope: SESSION_HANDOVER_SCOPE,
+          audiences: [SESSION_HANDOVER_SCOPE],
+        });
+      }),
+    ),
+  );
+
+  it.effect("signs in as before at an issuer that does not know the hand-over", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        assert.deepStrictEqual(
+          fake.authorizations.map(({ scope }) => scope),
+          [`openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`],
+        );
+        assert.isFalse(yield* auth.sessionHandoverGranted);
+        // Nothing to hand over, and Lazurio Auth is not asked.
+        assert.isTrue(Option.isNone(yield* auth.sessionHandover));
+        assert.deepStrictEqual(fake.refreshScopes, []);
+      }),
+    ),
+  );
+
+  it.effect("signs in without the scope once the issuer names it and refuses it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        fake.settings.sessionHandover = "named";
+        const auth = yield* client();
+        const refused = yield* Effect.forkChild(Effect.flip(auth.signIn));
+        yield* browse(yield* Queue.take(opened));
+        assert.strictEqual((yield* Fiber.join(refused)).message, "sign-in: denied");
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        assert.strictEqual(
+          fake.authorizations.at(-1)?.scope,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+        );
+      }),
+    ),
+  );
+
+  it.effect("leaves a sign-in from before the issuer knew the hand-over as it is", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        yield* signInThroughBrowser(yield* client(), opened);
+        fake.settings.sessionHandover = "offered";
+        const later = yield* client();
+        assert.strictEqual(yield* later.state, "signedIn");
+        assert.isFalse(yield* later.sessionHandoverGranted);
+        assert.isTrue(Option.isNone(yield* later.sessionHandover));
+        assert.deepStrictEqual(fake.refreshScopes, []);
       }),
     ),
   );
@@ -1546,34 +2130,13 @@ describe("AuthClient.networks", () => {
         yield* signInThroughBrowser(after, opened);
         assert.strictEqual(
           fake.authorizations.at(-1)?.scope,
-          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${SESSION_HANDOVER_SCOPE}`,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
         );
         fake.settings.networksBody = {
           schema: "lazurio.network-directory.v1",
           networks: [NETWORK],
         };
         assert.strictEqual((yield* after.networks).length, 1);
-      }),
-    ),
-  );
-
-  it.effect("hands the window a token of exactly lazurio-session-handover, never without it", () =>
-    withHarness(({ fake, opened, client }) =>
-      Effect.gen(function* () {
-        const auth = yield* client();
-        yield* signInThroughBrowser(auth, opened);
-        const handover = Option.getOrThrow(yield* auth.sessionHandover);
-        assert.strictEqual(handover.url, `${fake.issuer}/lazurio-session-handover/session`);
-        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
-        assert.deepStrictEqual(fake.accessTokens.get(Redacted.value(handover.token)), {
-          scope: SESSION_HANDOVER_SCOPE,
-          audiences: [SESSION_HANDOVER_SCOPE],
-        });
-        // A sign-in from before the app asked for the scope: nothing to hand over, nothing asked.
-        const before = yield* client({ scopes: [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE] });
-        yield* signInThroughBrowser(before, opened);
-        assert.isTrue(Option.isNone(yield* before.sessionHandover));
-        assert.deepStrictEqual(fake.refreshScopes, [SESSION_HANDOVER_SCOPE]);
       }),
     ),
   );
@@ -1747,3 +2310,280 @@ describe.skipIf(CASES_PATH === undefined)(
     );
   },
 );
+
+describe("AuthClient native Chat pairing scope (feature-flagged)", () => {
+  it.effect(
+    "keeps the default authorization URL byte-for-byte identical when nativeChatEnabled is omitted or false",
+    () =>
+      withHarness(({ client, fake, opened }) =>
+        Effect.gen(function* () {
+          // 1. Default (nativeChatEnabled omitted)
+          const defaultClient = yield* client();
+          const defaultSignIn = yield* Effect.forkChild(defaultClient.signIn);
+          const defaultAddress = yield* Queue.take(opened);
+          const defaultUrl = new URL(defaultAddress);
+
+          // Construct the exact byte-for-byte legacy authorization URL using the same per-flow
+          // random parameters (redirect_uri, state, nonce, code_challenge).
+          const expectedLegacy = new URL(`${fake.issuer}/protocol/auth`);
+          expectedLegacy.searchParams.set("response_type", "code");
+          expectedLegacy.searchParams.set("client_id", CLIENT_ID);
+          expectedLegacy.searchParams.set(
+            "redirect_uri",
+            defaultUrl.searchParams.get("redirect_uri") ?? "",
+          );
+          expectedLegacy.searchParams.set(
+            "scope",
+            `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          );
+          expectedLegacy.searchParams.set("state", defaultUrl.searchParams.get("state") ?? "");
+          expectedLegacy.searchParams.set("nonce", defaultUrl.searchParams.get("nonce") ?? "");
+          expectedLegacy.searchParams.set(
+            "code_challenge",
+            defaultUrl.searchParams.get("code_challenge") ?? "",
+          );
+          expectedLegacy.searchParams.set("code_challenge_method", "S256");
+
+          assert.strictEqual(defaultAddress, expectedLegacy.toString());
+          assert.notInclude(defaultAddress, NATIVE_CHAT_PAIRING_SCOPE);
+          yield* browse(defaultAddress);
+          yield* Fiber.join(defaultSignIn);
+
+          // Even signed in, nativeChatPairingToken fails closed with scope-not-granted without
+          // hitting the token endpoint and without signing the user out.
+          const refreshesBefore = fake.refreshScopes.length;
+          const disabledErr = yield* Effect.flip(defaultClient.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(disabledErr));
+          if (isNativeChatPairingAuthError(disabledErr)) {
+            assert.strictEqual(disabledErr.reason, "scope-not-granted");
+          }
+          assert.strictEqual(fake.refreshScopes.length, refreshesBefore);
+          assert.strictEqual(yield* defaultClient.state, "signedIn");
+
+          // 2. Explicit nativeChatEnabled: false produces the exact same parameter set and scope.
+          yield* defaultClient.signOut;
+          const explicitOffClient = yield* client({ nativeChatEnabled: false });
+          const offSignIn = yield* Effect.forkChild(explicitOffClient.signIn);
+          const offAddress = yield* Queue.take(opened);
+          const offUrl = new URL(offAddress);
+          assert.strictEqual(
+            offUrl.searchParams.get("scope"),
+            `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+          );
+          assert.deepStrictEqual(
+            [...offUrl.searchParams.keys()],
+            [
+              "response_type",
+              "client_id",
+              "redirect_uri",
+              "scope",
+              "state",
+              "nonce",
+              "code_challenge",
+              "code_challenge_method",
+            ],
+          );
+          assert.notInclude(offAddress, NATIVE_CHAT_PAIRING_SCOPE);
+          yield* browse(offAddress);
+          yield* Fiber.join(offSignIn);
+        }),
+      ),
+  );
+
+  it.effect(
+    "requests lazurio-native-chat-pairing only when nativeChatEnabled is true, issues single-scope/single-audience tokens, and keeps secrets out of logs",
+    () =>
+      withHarness(({ client, fake, opened, logs }) =>
+        Effect.gen(function* () {
+          const flagged = yield* client({ nativeChatEnabled: true });
+          // Compile-time check: AuthClientShape directly satisfies NativeChatPairingAuth.
+          const asPairingAuth: NativeChatPairingAuth = flagged;
+          assert.isTrue(Option.isNone(yield* asPairingAuth.sessionId));
+
+          // Signed-out call returns SignedOutError.
+          const signedOutErr = yield* Effect.flip(asPairingAuth.nativeChatPairingToken);
+          assert.isTrue(isSignedOut(signedOutErr));
+
+          const signInFiber = yield* Effect.forkChild(flagged.signIn);
+          const authorizeAddress = yield* Queue.take(opened);
+          const authorizeUrl = new URL(authorizeAddress);
+          assert.strictEqual(
+            authorizeUrl.searchParams.get("scope"),
+            `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE} ${NATIVE_CHAT_PAIRING_SCOPE}`,
+          );
+          yield* browse(authorizeAddress);
+          yield* Fiber.join(signInFiber);
+
+          const sessionId1 = yield* asPairingAuth.sessionId;
+          assert.isTrue(Option.isSome(sessionId1));
+
+          const pairingToken = yield* asPairingAuth.nativeChatPairingToken;
+          assert.strictEqual(
+            fake.refreshScopes[fake.refreshScopes.length - 1],
+            NATIVE_CHAT_PAIRING_SCOPE,
+          );
+          const rawToken = Redacted.value(pairingToken);
+          assert.isTrue(rawToken.length > 10);
+          const issued = fake.accessTokens.get(rawToken);
+          assert.deepStrictEqual(issued, {
+            scope: NATIVE_CHAT_PAIRING_SCOPE,
+            audiences: [NATIVE_CHAT_PAIRING_SCOPE],
+          });
+          // Refresh token rotation preserves the Auth sign-in sessionId.
+          assert.deepStrictEqual(yield* asPairingAuth.sessionId, sessionId1);
+
+          // Raw pairing token must never appear in any log entry.
+          for (const line of logs) {
+            assert.notInclude(line, rawToken);
+          }
+
+          // Broadened scope (even with single aud) or multiple audiences are refused fail-closed.
+          for (const badMode of [
+            "keeps-openid",
+            "adds-openid",
+            "two-audiences",
+            "drops-scope",
+          ] as const) {
+            fake.settings.scopedRefresh = badMode;
+            const broadenedErr = yield* Effect.flip(asPairingAuth.nativeChatPairingToken);
+            assert.isTrue(
+              isNativeChatPairingAuthError(broadenedErr),
+              `expected failure for ${badMode}`,
+            );
+            if (isNativeChatPairingAuthError(broadenedErr)) {
+              assert.strictEqual(broadenedErr.reason, "scope-not-granted", `mode ${badMode}`);
+            }
+          }
+          fake.settings.scopedRefresh = "exact";
+
+          // Restart preserves sessionId; new sign-in after sign-out generates a distinct sessionId.
+          const restarted = yield* client({ nativeChatEnabled: true });
+          assert.deepStrictEqual(yield* restarted.sessionId, sessionId1);
+          yield* restarted.signOut;
+          assert.isTrue(Option.isNone(yield* restarted.sessionId));
+
+          yield* signInThroughBrowser(restarted, opened);
+          const sessionId2 = yield* restarted.sessionId;
+          assert.isTrue(Option.isSome(sessionId2));
+          if (Option.isSome(sessionId1) && Option.isSome(sessionId2)) {
+            assert.notStrictEqual(sessionId2.value, sessionId1.value);
+          }
+        }),
+      ),
+  );
+
+  it.effect(
+    "returns scope-not-granted without signing out for pre-existing sessions without the scope, invalid_scope responses, or disabled flag",
+    () =>
+      withHarness(({ client, fake, opened }) =>
+        Effect.gen(function* () {
+          // 1. Pre-existing session signed in WITHOUT nativeChatEnabled (no pairing scope).
+          const legacyClient = yield* client();
+          yield* signInThroughBrowser(legacyClient, opened);
+          const legacySessionId = yield* legacyClient.sessionId;
+          assert.isTrue(Option.isSome(legacySessionId));
+
+          // Restart with nativeChatEnabled: true on that pre-existing session.
+          const upgradedClient = yield* client({ nativeChatEnabled: true });
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+          assert.deepStrictEqual(yield* upgradedClient.sessionId, legacySessionId);
+          const refreshesBefore = fake.refreshScopes.length;
+
+          const missingScopeErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(missingScopeErr));
+          if (isNativeChatPairingAuthError(missingScopeErr)) {
+            assert.strictEqual(missingScopeErr.reason, "scope-not-granted");
+          }
+          // Zero token-endpoint call, no sign-out, and existing handOver keeps working.
+          assert.strictEqual(fake.refreshScopes.length, refreshesBefore);
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+          const handOver = yield* upgradedClient.handOver(ENVIRONMENT_ORIGIN);
+          assert.isTrue(Redacted.value(handOver.handOver).length > 0);
+
+          // 2. Fresh sign-in with nativeChatEnabled: true, then issuer answers 400 invalid_scope
+          // on refresh -> returns scope-not-granted WITHOUT signing out or revoking the session.
+          yield* upgradedClient.signOut;
+          yield* signInThroughBrowser(upgradedClient, opened);
+          fake.settings.refresh = "invalid-scope";
+          const invalidScopeErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(invalidScopeErr));
+          if (isNativeChatPairingAuthError(invalidScopeErr)) {
+            assert.strictEqual(invalidScopeErr.reason, "scope-not-granted");
+          }
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+
+          // Primary session remains intact when issuer answers normally again.
+          fake.settings.refresh = "ok";
+          const okToken = yield* upgradedClient.nativeChatPairingToken;
+          assert.isTrue(Redacted.value(okToken).length > 0);
+
+          // 3. Turning the flag back OFF refuses pairing tokens on that same persisted session.
+          const disabledAgain = yield* client({ nativeChatEnabled: false });
+          assert.strictEqual(yield* disabledAgain.state, "signedIn");
+          const refreshesBeforeOff = fake.refreshScopes.length;
+          const offErr = yield* Effect.flip(disabledAgain.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(offErr));
+          if (isNativeChatPairingAuthError(offErr)) {
+            assert.strictEqual(offErr.reason, "scope-not-granted");
+          }
+          assert.strictEqual(fake.refreshScopes.length, refreshesBeforeOff);
+
+          // 4. Outage (503) surfaces AuthUnreachableError without signing out; invalid_grant signs out.
+          fake.settings.refresh = "unavailable";
+          const unreachableErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isUnreachable(unreachableErr));
+          assert.strictEqual(yield* upgradedClient.state, "signedIn");
+
+          fake.settings.refresh = "reject";
+          const revokedErr = yield* Effect.flip(upgradedClient.nativeChatPairingToken);
+          assert.isTrue(isSignedOut(revokedErr));
+          assert.strictEqual(yield* upgradedClient.state, "signedOut");
+          assert.isTrue(Option.isNone(yield* upgradedClient.sessionId));
+        }),
+      ),
+  );
+
+  it.effect(
+    "upgrades a legacy sealed SessionRecord without sessionId on open and persists the synthesized id",
+    () =>
+      withHarness(({ client, fake, opened, sessionPath }) =>
+        Effect.gen(function* () {
+          // Sign in to obtain a real refresh token in FakeAuth, then overwrite the sealed file
+          // with a legacy pre-Kolo-5 record omitting `sessionId`.
+          const initial = yield* client();
+          yield* signInThroughBrowser(initial, opened);
+
+          const fs = yield* FileSystem.FileSystem;
+          const keystore = fakeKeystore();
+          const currentSealed = yield* fs.readFile(sessionPath);
+          const decoded = JSON.parse(keystore.open(currentSealed)) as Record<string, unknown>;
+          delete decoded.sessionId;
+          yield* fs.writeFile(sessionPath, keystore.seal(JSON.stringify(decoded)), { mode: 0o600 });
+
+          // Opening on restart synthesizes a non-empty sessionId and persists it for future restarts.
+          const firstRestart = yield* client({ nativeChatEnabled: true });
+          assert.strictEqual(yield* firstRestart.state, "signedIn");
+          const synthesized = yield* firstRestart.sessionId;
+          assert.isTrue(Option.isSome(synthesized));
+          if (Option.isSome(synthesized)) {
+            assert.isTrue(synthesized.value.length > 0);
+          }
+
+          const secondRestart = yield* client({ nativeChatEnabled: true });
+          assert.deepStrictEqual(yield* secondRestart.sessionId, synthesized);
+
+          // Legacy session has no pairing scope -> scope-not-granted without signing out.
+          const err = yield* Effect.flip(secondRestart.nativeChatPairingToken);
+          assert.isTrue(isNativeChatPairingAuthError(err));
+          if (isNativeChatPairingAuthError(err)) {
+            assert.strictEqual(err.reason, "scope-not-granted");
+          }
+          assert.strictEqual(yield* secondRestart.state, "signedIn");
+          // Existing hand-over still works with the upgraded legacy record.
+          const handOver = yield* secondRestart.handOver(ENVIRONMENT_ORIGIN);
+          assert.isTrue(Redacted.value(handOver.handOver).length > 0);
+          assert.strictEqual(fake.handOvers.length, 1);
+        }),
+      ),
+  );
+});

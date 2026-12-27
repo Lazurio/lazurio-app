@@ -37,8 +37,13 @@ export const DEVICE_ENTRY_SCOPE = "lazurio-device-entry";
 // The optional scope whose access token Lazurio Auth takes for the person's network directory
 // (Auth, docs/network-directory-read.md).
 export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
+// The optional scope whose access token Lazurio Auth issues for native Chat pairing with an
+// Environment's Launchpad. Requested only when nativeChatEnabled is true; kept in main process.
+export const NATIVE_CHAT_PAIRING_SCOPE = "lazurio-native-chat-pairing";
 // The optional scope whose access token Lazurio Auth takes to sign the app's window in to the same
-// session (the session hand-over, Matěj 5. 12.); a refresh never adds it, so a sign-in asks.
+// session (Auth, docs/session-handover.md). A refresh never adds it, so a sign-in asks, and only an
+// issuer that names it in its discovery: Keycloak refuses the whole sign-in for a scope it does not
+// know (`invalid_scope`).
 export const SESSION_HANDOVER_SCOPE = "lazurio-session-handover";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
@@ -46,6 +51,8 @@ const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
 // How far the computer's clock may differ from Lazurio Auth's for an ID token's times.
 const CLOCK_SKEW_SECONDS = 60;
 const REVOCATION_WITHIN = Duration.seconds(5);
+// How often a revocation that found no answer is tried again while the app runs.
+export const REVOKE_AGAIN_EVERY = Duration.seconds(15);
 const HAND_OVER_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 export type AuthState = "signedOut" | "signedIn";
@@ -107,10 +114,14 @@ export class SignedOutError extends Schema.TaggedError<SignedOutError>()("Signed
 
 // A sign-out that ended the session in the app but not on disk: the next start opens it again.
 export class SignOutError extends Schema.TaggedError<SignOutError>()("SignOutError", {
-  reason: Schema.Literals(["session-not-removed"]),
+  // session-not-removed: the file stays against the person's will. revocation-not-saved: the
+  // token could not wait sealed for a later revocation, and Auth did not revoke it at once either.
+  reason: Schema.Literals(["session-not-removed", "revocation-not-saved"]),
 }) {
   override get message(): string {
-    return "sign-out: the sealed session could not be removed, so the next start opens it again";
+    return this.reason === "revocation-not-saved"
+      ? "sign-out: signed out here, but Lazurio Auth did not revoke the token and it could not be kept to try again"
+      : "sign-out: the sealed session could not be removed, so the next start opens it again";
   }
 }
 
@@ -133,6 +144,7 @@ export class HandOverError extends Schema.TaggedError<HandOverError>()("HandOver
     "scope-not-granted",
     "unknown-environment",
     "not-permitted",
+    "not-member",
     "environment-state-conflict",
     "unavailable",
     "unauthorized",
@@ -170,6 +182,21 @@ export class NetworkDirectoryError extends Schema.TaggedError<NetworkDirectoryEr
   }
 }
 
+export class NativeChatPairingAuthError extends Schema.TaggedError<NativeChatPairingAuthError>()(
+  "NativeChatPairingAuthError",
+  {
+    // scope-not-granted: feature flag off, session lacks lazurio-native-chat-pairing, issuer
+    // rejected the scope, or refreshed token lacks the exact single scope and single audience.
+    reason: Schema.Literals(["scope-not-granted", "unauthorized", "unavailable", "unexpected"]),
+    status: Schema.optional(Schema.Number),
+  },
+) {
+  override get message(): string {
+    const status = this.status === undefined ? "" : ` (HTTP ${this.status})`;
+    return `native chat pairing auth: ${this.reason}${status}`;
+  }
+}
+
 // One network of the person's directory as Auth answers it: its name, its control server and,
 // when Auth knows them all, the DNS suffixes of the person's Organizations it serves, or, for a
 // personal network, of the person's own Personal Environments in it.
@@ -200,32 +227,55 @@ export interface AuthClientOptions {
   readonly allowWithoutKeystore: boolean;
   // Opens the address in the system's browser (shell.openExternal), never in a view of the app.
   readonly openBrowser: (address: string) => Effect.Effect<void, SignInError>;
+  // A sign-in for another browser (signInElsewhere) hands its address here and opens nothing.
+  readonly offerAddress?: (address: string) => Effect.Effect<void>;
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
-  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry,
-  // lazurio-network-directory and lazurio-session-handover, each use refreshing for its own.
+  // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
+  // lazurio-network-directory (plus lazurio-native-chat-pairing only when nativeChatEnabled is true)
+  // and lazurio-session-handover, which goes out only to an issuer that names it.
   readonly scopes?: ReadonlyArray<string>;
+  // Off by default: when true, sign-in also requests lazurio-native-chat-pairing and
+  // nativeChatPairingToken may refresh single-scope pairing tokens.
+  readonly nativeChatEnabled?: boolean;
   readonly signInTimeout?: Duration.Input;
+  // Tests only: how long a sign-out waits for Lazurio Auth's answer to its revocation.
+  readonly revocationWithin?: Duration.Input;
 }
 
 export interface AuthClientShape {
   readonly state: Effect.Effect<AuthState>;
+  // Opaque identifier of the active sign-in session (changes on every new sign-in; none while
+  // signed out). Binds persisted Native Chat credentials across restarts.
+  readonly sessionId: Effect.Effect<Option.Option<string>>;
   // The signed-in person's name from the sign-in's ID token (`name`, else `preferred_username`),
   // when it carried one; none when signed out.
   readonly accountName: Effect.Effect<Option.Option<string>>;
+  // After a sign-in of another account than the last one on this computer: that account's name
+  // (empty when its ID token named none), for the strip's label; none otherwise and once signed out.
+  readonly otherAccount: Effect.Effect<Option.Option<string>>;
+  // The person closed that notice: it stays closed, also after a restart, until the next sign-in.
+  readonly dismissOtherAccount: Effect.Effect<void>;
   // The current state, then every change.
   readonly changes: Stream.Stream<AuthState>;
   // One at a time, within its time limit; a sign-out or an interruption cancels it.
   readonly signIn: Effect.Effect<void, SignInError | AuthUnreachableError>;
-  // Ends the session in the app and revokes it at Lazurio Auth. Fails when the sealed session
-  // stays on disk, since the next start would open it again.
+  // As signIn, for a browser elsewhere, as on another computer: the address is only offered
+  // (offerAddress), no browser here opens, and Lazurio Auth asks to sign in (prompt=login), so
+  // no existing session of a browser here or there signs the app in by itself.
+  readonly signInElsewhere: Effect.Effect<void, SignInError | AuthUnreachableError>;
+  // Finishes a sign-in elsewhere with the address the other browser ended on: this computer's
+  // return address with its code, which that browser could not open. Any other address fails.
+  readonly finishElsewhere: (address: string) => Effect.Effect<void, SignInError>;
+  // Ends the session in the app at once, without waiting for a call to Lazurio Auth, then revokes
+  // it there. Fails when the sealed session stays on disk, since the next start would open it.
   readonly signOut: Effect.Effect<void, SignOutError>;
-  // At a start: revokes the refresh token of an earlier sign-out whose revocation failed, and
-  // forgets it once Lazurio Auth answered. The token serves nothing else.
-  readonly retryRevocation: Effect.Effect<void>;
-  // Lazurio Auth's authorization endpoint from its discovery, where a page of the window would meet
-  // Auth's sign-in (WindowSignIn.isSignInVisit); none while Auth cannot be reached.
-  readonly authorizationEndpoint: Effect.Effect<Option.Option<string>>;
+  // Sends again what earlier sign-outs could not revoke; the app repeats it (REVOKE_AGAIN_EVERY).
+  readonly revokeLeftOver: Effect.Effect<void>;
+  // The last sign-out's token was neither revoked nor kept to try again; a sign-in clears it.
+  readonly signOutUnrevoked: Effect.Effect<boolean>;
+  // Whether this run still tries to revoke it: its token waits in memory for revokeLeftOver.
+  readonly signOutRetries: Effect.Effect<boolean>;
   // `origin` is `https://<the host of the Environment's Launchpad>`.
   readonly handOver: (
     origin: string,
@@ -236,9 +286,19 @@ export interface AuthClientShape {
     ReadonlyArray<DirectoryNetwork>,
     NetworkDirectoryError | SignedOutError | AuthUnreachableError
   >;
+  // Refreshes a single-scope, single-audience access token for native Chat pairing, kept strictly
+  // in the main process. Fails with scope-not-granted without signing out when disabled or absent.
+  readonly nativeChatPairingToken: Effect.Effect<
+    Redacted.Redacted<string>,
+    NativeChatPairingAuthError | SignedOutError | AuthUnreachableError
+  >;
+  // Whether the sign-in was granted the window's hand-over; not one from before Auth offered it.
+  readonly sessionHandoverGranted: Effect.Effect<boolean>;
+  // Lazurio Auth's authorization endpoint from its discovery, where a page of the window would meet
+  // Auth's sign-in (WindowSignIn.isSignInVisit); none while Auth cannot be reached.
+  readonly authorizationEndpoint: Effect.Effect<Option.Option<string>>;
   // The window's sign-in from the app's: Lazurio Auth's address and a token of exactly its scope,
-  // for one POST in the window's partition (WindowSignIn.ts). None when the sign-in did not grant
-  // the scope, a sign-in from before the app asked for it.
+  // for one POST in the window's partition (WindowSignIn.ts). None without the grant.
   readonly sessionHandover: Effect.Effect<
     Option.Option<SessionHandover>,
     SignedOutError | AuthUnreachableError
@@ -259,6 +319,7 @@ const Discovery = Schema.Struct({
   authorization_endpoint: Schema.String,
   token_endpoint: Schema.String,
   revocation_endpoint: Schema.optional(Schema.String),
+  scopes_supported: Schema.optional(Schema.Array(Schema.String)),
 });
 const decodeDiscovery = Schema.decodeUnknownOption(Discovery);
 
@@ -272,6 +333,7 @@ const TokenResponse = Schema.Struct({
 });
 type TokenResponse = typeof TokenResponse.Type;
 const decodeTokenResponse = Schema.decodeUnknownOption(TokenResponse);
+const decodeTokenError = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const IdTokenClaims = Schema.Struct({
   iss: Schema.String,
@@ -282,6 +344,7 @@ const IdTokenClaims = Schema.Struct({
   iat: Schema.Number,
   name: Schema.optional(Schema.String),
   preferred_username: Schema.optional(Schema.String),
+  sub: Schema.optional(Schema.String),
 });
 const decodeIdTokenClaims = Schema.decodeUnknownOption(Schema.fromJsonString(IdTokenClaims));
 
@@ -322,6 +385,7 @@ const decodeHandOverRefusal = Schema.decodeUnknownOption(
 // verified by Auth, which takes it.
 const AccessTokenClaims = Schema.Struct({
   aud: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+  scope: Schema.optional(Schema.String),
 });
 const decodeAccessTokenClaims = Schema.decodeUnknownOption(
   Schema.fromJsonString(AccessTokenClaims),
@@ -332,20 +396,24 @@ const SessionRecord = Schema.Struct({
   clientId: Schema.String,
   refreshToken: Schema.String,
   scope: Schema.String,
+  // Opaque sign-in session identifier; legacy sealed records without one get one on open.
+  sessionId: Schema.optional(Schema.String),
   // The person's name for the window, sealed with the session; sessions before it have none.
   name: Schema.optional(Schema.String),
+  // The sign-in was of another account than the one before, so a restart still says so.
+  otherAccount: Schema.optional(Schema.Boolean),
 });
 const encodeSessionRecord = Schema.encodeOption(Schema.fromJsonString(SessionRecord));
 const decodeSessionRecord = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRecord));
 
-// A refresh token whose revocation failed at a sign-out, sealed only to revoke it at a later start.
-const RevocationRecord = Schema.Struct({
+// The refresh tokens of sign-outs whose revocation found no answer yet, sealed like the session.
+const RevocationsRecord = Schema.Struct({
   issuer: Schema.String,
   clientId: Schema.String,
-  refreshToken: Schema.String,
+  refreshTokens: Schema.Array(Schema.String),
 });
-const encodeRevocationRecord = Schema.encodeOption(Schema.fromJsonString(RevocationRecord));
-const decodeRevocationRecord = Schema.decodeUnknownOption(Schema.fromJsonString(RevocationRecord));
+const encodeRevocations = Schema.encodeOption(Schema.fromJsonString(RevocationsRecord));
+const decodeRevocations = Schema.decodeUnknownOption(Schema.fromJsonString(RevocationsRecord));
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -404,12 +472,16 @@ interface Endpoints {
   readonly authorization: string;
   readonly token: string;
   readonly revocation: string | undefined;
+  // Whether Lazurio Auth names the window's hand-over among its scopes.
+  readonly sessionHandover: boolean;
 }
 
 interface Session {
   readonly refreshToken: Redacted.Redacted<string>;
   readonly scope: string;
+  readonly sessionId: string;
   readonly name?: string;
+  readonly otherAccount?: true;
 }
 
 // The return to the loopback address, and its answer, which only the first call sends.
@@ -429,44 +501,64 @@ const respondOnce = (response: NodeHttp.ServerResponse, locale: Locale) => {
     });
 };
 
-// A listener on 127.0.0.1 at a port the system picks, for as long as the scope lives. It takes
-// the first GET of the return path and answers every other request with 404. Closing it answers a
-// return still waiting, then drops every connection.
-const loopback = Effect.fn("AuthClient.loopback")(function* (returnPath: string, locale: Locale) {
-  const returned = yield* Deferred.make<LoopbackReturn>();
-  let pending: Option.Option<LoopbackReturn> = Option.none();
+// Both the app's own sign-in and Integrations use scoped RFC 8252 listeners.
+// Only the two loopback addresses can be bound. The two protocols keep their
+// own response handling and never share a pending return.
+export const listenForOAuthReturn = Effect.fn("AuthClient.listenForOAuthReturn")(function* (
+  host: "127.0.0.1" | "::1",
+  port: number,
+  handle: NodeHttp.RequestListener,
+) {
   const server = yield* Effect.acquireRelease(
     Effect.callback<NodeHttp.Server, SignInError>((resume) => {
-      const server = NodeHttp.createServer((request, response) => {
-        const url = new URL(request.url ?? "/", "http://127.0.0.1");
-        if (request.method !== "GET" || url.pathname !== returnPath || Option.isSome(pending)) {
-          response.writeHead(404, { "cache-control": "no-store" });
-          response.end();
-          return;
-        }
-        const taken: LoopbackReturn = { url, respond: respondOnce(response, locale) };
-        pending = Option.some(taken);
-        Deferred.doneUnsafe(returned, Effect.succeed(taken));
-      });
+      const server = NodeHttp.createServer(handle);
       server.once("error", () => resume(Effect.fail(new SignInError({ reason: "loopback" }))));
-      server.listen({ host: "127.0.0.1", port: 0, exclusive: true }, () =>
-        resume(Effect.succeed(server)),
-      );
+      server.listen({ host, port, exclusive: true }, () => resume(Effect.succeed(server)));
     }),
     (server) =>
-      Effect.gen(function* () {
-        if (Option.isSome(pending)) yield* pending.value.respond("failed");
-        yield* Effect.callback<void>((resume) => {
-          server.close(() => resume(Effect.void));
-          server.closeAllConnections();
-        });
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void));
+        server.closeAllConnections();
       }),
   );
   const address = server.address();
   if (address === null || typeof address === "string") {
     return yield* new SignInError({ reason: "loopback" });
   }
-  return { port: address.port, returned: Deferred.await(returned) };
+  return address.port;
+});
+
+// A listener on 127.0.0.1 at a port the system picks, for as long as the scope lives. It takes
+// the first GET of the return path and answers every other request with 404. Closing it answers a
+// return still waiting, then drops every connection.
+const loopback = Effect.fn("AuthClient.loopback")(function* (returnPath: string, locale: Locale) {
+  const returned = yield* Deferred.make<LoopbackReturn>();
+  let pending: Option.Option<LoopbackReturn> = Option.none();
+  const port = yield* listenForOAuthReturn("127.0.0.1", 0, (request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (request.method !== "GET" || url.pathname !== returnPath || Option.isSome(pending)) {
+      response.writeHead(404, { "cache-control": "no-store" });
+      response.end();
+      return;
+    }
+    const taken: LoopbackReturn = { url, respond: respondOnce(response, locale) };
+    pending = Option.some(taken);
+    Deferred.doneUnsafe(returned, Effect.succeed(taken));
+  });
+  // Finalizers run in reverse order. Answer a pending browser before closing its socket.
+  yield* Effect.addFinalizer(() =>
+    Option.isSome(pending) ? pending.value.respond("failed") : Effect.void,
+  );
+  // The return address a person brought from a browser on another computer, whose own loopback it
+  // reached instead: taken as if it came here, once, and only on the return path.
+  const take = (url: URL): boolean => {
+    if (url.pathname !== returnPath || Option.isSome(pending)) return false;
+    const taken: LoopbackReturn = { url, respond: () => Effect.void };
+    pending = Option.some(taken);
+    Deferred.doneUnsafe(returned, Effect.succeed(taken));
+    return true;
+  };
+  return { port, returned: Deferred.await(returned), take };
 });
 
 export const layer = (options: AuthClientOptions) =>
@@ -477,11 +569,20 @@ export const layer = (options: AuthClientOptions) =>
       const http = yield* HttpClient.HttpClient;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const requestedScopes = options.scopes ?? [
+      const nativeChatEnabled = options.nativeChatEnabled === true;
+      const defaultScopes = [
         DEVICE_ENTRY_SCOPE,
         NETWORK_DIRECTORY_SCOPE,
+        ...(nativeChatEnabled ? [NATIVE_CHAT_PAIRING_SCOPE] : []),
         SESSION_HANDOVER_SCOPE,
       ];
+      const requestedScopes = options.scopes ?? defaultScopes;
+      // Lazurio Auth names the hand-over's scope but refused it to this client, as between creating
+      // the scope and adding it to the client: this run then signs in without it.
+      let sessionHandoverRefused = false;
+      const revocationWithin = Duration.fromInputUnsafe(
+        options.revocationWithin ?? REVOCATION_WITHIN,
+      );
       const signInTimeout = Duration.fromInputUnsafe(
         options.signInTimeout ?? DEFAULT_SIGN_IN_TIMEOUT,
       );
@@ -536,6 +637,7 @@ export const layer = (options: AuthClientOptions) =>
           authorization: document.value.authorization_endpoint,
           token: document.value.token_endpoint,
           revocation: document.value.revocation_endpoint,
+          sessionHandover: (document.value.scopes_supported ?? []).includes(SESSION_HANDOVER_SCOPE),
         };
         endpoints = Option.some(found);
         return found;
@@ -543,8 +645,85 @@ export const layer = (options: AuthClientOptions) =>
 
       const state = yield* SubscriptionRef.make<AuthState>("signedOut");
       let session: Option.Option<Session> = Option.none();
-      // Refreshes and sign-outs one at a time, so a rotated refresh token is never used twice.
+      // Refreshes one at a time, so a rotated refresh token is never used twice.
       const lock = yield* Semaphore.make(1);
+      // The session's and the revocations' files and memory change one at a time. Never held over
+      // a call to Lazurio Auth, so a sign-out ends the session at once, whatever Auth does.
+      const files = yield* Semaphore.make(1);
+      // Revocations one at a time, so no token is sent twice at once.
+      const revoking = yield* Semaphore.make(1);
+      const revocationsPath = path.join(path.dirname(options.sessionPath), "revocations.sealed");
+      // A mark, with no token in it, that a sign-out stayed unrevoked: the next start, after a
+      // restart or a quit, says so again until a sign-in. Written even without a keystore.
+      const unrevokedMarkPath = path.join(path.dirname(options.sessionPath), "sign-out-unrevoked");
+      // The refresh tokens of sign-outs that Lazurio Auth has not answered yet.
+      let unrevoked: ReadonlyArray<string> = [];
+      // The token of the last sign-out that was neither revoked nor kept, until a later attempt
+      // in this run revokes it or a sign-in starts anew.
+      let unrevokedAtSignOut: Option.Option<string> = Option.none();
+      // An earlier run's sign-out stayed unrevoked (the mark); its token is gone with that run.
+      let unrevokedEarlier = false;
+      const markUnrevoked = (marked: boolean) =>
+        (marked
+          ? fileSystem
+              .makeDirectory(path.dirname(unrevokedMarkPath), { recursive: true })
+              .pipe(Effect.andThen(fileSystem.writeFileString(unrevokedMarkPath, "")))
+          : fileSystem.remove(unrevokedMarkPath, { force: true })
+        ).pipe(
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logError("auth: the mark of an unrevoked sign-out could not be changed").pipe(
+              Effect.as(false),
+            ),
+          ),
+        );
+
+      const writeSealed = Effect.fn("AuthClient.writeSealed")(function* (
+        file: string,
+        text: Option.Option<string>,
+      ) {
+        if (Option.isNone(text)) return yield* Effect.fail("not encoded");
+        const sealed = yield* Effect.try({
+          try: () => options.keystore.seal(text.value),
+          catch: () => "not sealed",
+        });
+        const next = `${file}.new`;
+        yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fileSystem.remove(next, { force: true });
+        yield* fileSystem.writeFile(next, sealed, { mode: 0o600 });
+        yield* fileSystem.rename(next, file);
+      });
+      const openSealed = (file: string) =>
+        fileSystem
+          .readFile(file)
+          .pipe(
+            Effect.flatMap((sealed) =>
+              Effect.try({ try: () => options.keystore.open(sealed), catch: () => "not opened" }),
+            ),
+          );
+
+      const saveSession = Effect.fn("AuthClient.saveSession")(
+        function* (saved: Session) {
+          if (!persists) return;
+          yield* writeSealed(
+            options.sessionPath,
+            encodeSessionRecord({
+              issuer,
+              clientId: CLIENT_ID,
+              refreshToken: Redacted.value(saved.refreshToken),
+              scope: saved.scope,
+              sessionId: saved.sessionId,
+              ...(saved.name === undefined ? {} : { name: saved.name }),
+              ...(saved.otherAccount === true ? { otherAccount: true } : {}),
+            }),
+          );
+        },
+        Effect.catch(() =>
+          Effect.logWarning(
+            "auth: the session could not be saved, so it lasts only while the app runs",
+          ),
+        ),
+      );
 
       const openSession = Effect.gen(function* () {
         if (!persists) return Option.none<Session>();
@@ -552,10 +731,7 @@ export const layer = (options: AuthClientOptions) =>
           .exists(options.sessionPath)
           .pipe(Effect.orElseSucceed(() => false));
         if (!exists) return Option.none<Session>();
-        const opened = yield* fileSystem.readFile(options.sessionPath).pipe(
-          Effect.flatMap((sealed) =>
-            Effect.try({ try: () => options.keystore.open(sealed), catch: () => "not opened" }),
-          ),
+        const opened = yield* openSealed(options.sessionPath).pipe(
           Effect.map(decodeSessionRecord),
           Effect.orElseSucceed(() => Option.none<typeof SessionRecord.Type>()),
         );
@@ -569,40 +745,23 @@ export const layer = (options: AuthClientOptions) =>
           );
           return Option.none<Session>();
         }
-        return Option.some<Session>({
+        const existingSessionId = opened.value.sessionId?.trim();
+        const restoredSessionId =
+          existingSessionId !== undefined && existingSessionId.length > 0
+            ? existingSessionId
+            : randomToken();
+        const restored: Session = {
           refreshToken: Redacted.make(opened.value.refreshToken),
           scope: opened.value.scope,
+          sessionId: restoredSessionId,
           ...(opened.value.name === undefined ? {} : { name: opened.value.name }),
-        });
+          ...(opened.value.otherAccount === true ? { otherAccount: true as const } : {}),
+        };
+        if (restoredSessionId !== opened.value.sessionId) {
+          yield* saveSession(restored);
+        }
+        return Option.some<Session>(restored);
       });
-
-      const saveSession = Effect.fn("AuthClient.saveSession")(
-        function* (saved: Session) {
-          if (!persists) return;
-          const text = encodeSessionRecord({
-            issuer,
-            clientId: CLIENT_ID,
-            refreshToken: Redacted.value(saved.refreshToken),
-            scope: saved.scope,
-            ...(saved.name === undefined ? {} : { name: saved.name }),
-          });
-          if (Option.isNone(text)) return yield* Effect.fail("not encoded");
-          const sealed = yield* Effect.try({
-            try: () => options.keystore.seal(text.value),
-            catch: () => "not sealed",
-          });
-          const next = `${options.sessionPath}.new`;
-          yield* fileSystem.makeDirectory(path.dirname(options.sessionPath), { recursive: true });
-          yield* fileSystem.remove(next, { force: true });
-          yield* fileSystem.writeFile(next, sealed, { mode: 0o600 });
-          yield* fileSystem.rename(next, options.sessionPath);
-        },
-        Effect.catch(() =>
-          Effect.logWarning(
-            "auth: the session could not be saved, so it lasts only while the app runs",
-          ),
-        ),
-      );
 
       // Whether no sealed session is left on disk.
       const removeSession = fileSystem.remove(options.sessionPath, { force: true }).pipe(
@@ -612,7 +771,70 @@ export const layer = (options: AuthClientOptions) =>
         ),
       );
 
-      // Ends the session in memory and on disk. Callers hold the lock.
+      // Callers hold `files`. Without a keystore the tokens wait in memory only.
+      // Whether the list is on disk as it is in memory (or needs no disk, without a keystore).
+      const saveRevocations = Effect.fn("AuthClient.saveRevocations")(
+        function* () {
+          // Without a keystore the list lives in memory only: not kept for a later start.
+          if (!persists) return false;
+          if (unrevoked.length === 0) {
+            yield* fileSystem.remove(revocationsPath, { force: true });
+            return true;
+          }
+          yield* writeSealed(
+            revocationsPath,
+            encodeRevocations({ issuer, clientId: CLIENT_ID, refreshTokens: unrevoked }),
+          );
+          return true;
+        },
+        Effect.catch(() =>
+          Effect.logWarning("auth: the revocations left over could not be saved").pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+      const leaveToRevoke = (token: string) => {
+        unrevoked = [...unrevoked, token];
+        return saveRevocations();
+      };
+      const openRevocations = Effect.gen(function* () {
+        if (!persists) return;
+        const exists = yield* fileSystem
+          .exists(revocationsPath)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!exists) return;
+        const opened = yield* openSealed(revocationsPath).pipe(
+          Effect.map(decodeRevocations),
+          Effect.orElseSucceed(() => Option.none<typeof RevocationsRecord.Type>()),
+        );
+        if (
+          Option.isSome(opened) &&
+          opened.value.issuer === issuer &&
+          opened.value.clientId === CLIENT_ID
+        ) {
+          unrevoked = opened.value.refreshTokens;
+        }
+      });
+
+      // The last account signed in on this computer, kept only as a fingerprint of its subject at
+      // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
+      const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
+      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
+        subject: string | undefined,
+      ) {
+        if (subject === undefined || subject === "") return false;
+        const fingerprint = yield* s256(`${issuer}\n${subject}`);
+        const last = yield* fileSystem
+          .readFileString(lastAccountPath)
+          .pipe(Effect.option, Effect.map(Option.map((text) => text.trim())));
+        yield* fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
+          Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
+          Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
+        );
+        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint;
+      });
+
+      // Ends the session in memory and on disk. Callers hold `files`.
       const endSession = Effect.gen(function* () {
         const ended = session;
         session = Option.none();
@@ -638,9 +860,27 @@ export const layer = (options: AuthClientOptions) =>
             }),
           ),
         ).pipe(Effect.mapError(() => unreachable()));
-        if (response.status === 400 || response.status === 401) {
-          yield* Effect.logWarning("auth: Lazurio Auth refused the refresh token, so signed out");
-          yield* endSession;
+        // The session may have ended, or another begun, while Lazurio Auth answered.
+        const stillCurrent = () =>
+          Option.isSome(session) && session.value.sessionId === current.sessionId;
+        const refused = files.withPermits(1)(
+          Effect.gen(function* () {
+            if (!stillCurrent()) return;
+            yield* Effect.logWarning("auth: Lazurio Auth refused the refresh token, so signed out");
+            yield* endSession;
+          }),
+        );
+        if (response.status === 400) {
+          const tokenError = decodeTokenError(yield* jsonOf(response));
+          if (Option.isSome(tokenError) && tokenError.value.error === "invalid_scope") {
+            // Issuer rejected only the requested optional scope; preserve the active Auth session.
+            return Option.none();
+          }
+          yield* refused;
+          return yield* new SignedOutError();
+        }
+        if (response.status === 401) {
+          yield* refused;
           return yield* new SignedOutError();
         }
         if (response.status !== 200) return yield* unreachable(response.status);
@@ -649,11 +889,22 @@ export const layer = (options: AuthClientOptions) =>
           return yield* unreachable(200);
         }
         const rotated = tokens.value.refresh_token;
-        if (rotated !== undefined) {
-          const next: Session = { ...current, refreshToken: Redacted.make(rotated) };
-          session = Option.some(next);
-          yield* saveSession(next);
-        }
+        // A sign-out while the refresh waited wins: its rotated token is revoked too.
+        const stillSignedIn = yield* files.withPermits(1)(
+          Effect.gen(function* () {
+            if (!stillCurrent()) {
+              if (rotated !== undefined) yield* leaveToRevoke(rotated);
+              return false;
+            }
+            if (rotated !== undefined) {
+              const next: Session = { ...current, refreshToken: Redacted.make(rotated) };
+              session = Option.some(next);
+              yield* saveSession(next);
+            }
+            return true;
+          }),
+        );
+        if (!stillSignedIn) return yield* new SignedOutError();
         const claims = decodeAccessTokenClaims(
           Result.getOrElse(
             Base64Url.decodeString(tokens.value.access_token.split(".")[1] ?? ""),
@@ -663,12 +914,16 @@ export const layer = (options: AuthClientOptions) =>
         const audience = Option.map(claims, ({ aud }) =>
           aud === undefined ? [] : typeof aud === "string" ? [aud] : aud,
         );
+        const jwtScope = Option.flatMap(claims, ({ scope: claimScope }) =>
+          Option.fromNullishOr(claimScope),
+        );
         yield* Effect.logDebug("auth: scoped access token refreshed");
-        return {
+        return Option.some({
           token: Redacted.make(tokens.value.access_token),
           scope: tokens.value.scope,
+          jwtScope,
           audiences: Option.getOrElse(audience, () => []),
-        };
+        });
       });
 
       // A token for one call of one read: exactly the read's scope and its one audience, which
@@ -679,7 +934,9 @@ export const layer = (options: AuthClientOptions) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             if (Option.isNone(session)) return yield* new SignedOutError();
-            const scoped = yield* refresh(session.value, scope);
+            const refreshed = yield* refresh(session.value, scope);
+            if (Option.isNone(refreshed)) return Option.none<Redacted.Redacted<string>>();
+            const scoped = refreshed.value;
             return scopesOf(scoped.scope ?? "").has(scope) &&
               scoped.audiences.length === 1 &&
               scoped.audiences[0] === scope
@@ -754,15 +1011,29 @@ export const layer = (options: AuthClientOptions) =>
           return yield* new SignInError({ reason: "nonce-mismatch" });
         }
         const name = claims.value.name ?? claims.value.preferred_username;
-        return { tokens: tokens.value, refreshToken: tokens.value.refresh_token, name };
+        return {
+          tokens: tokens.value,
+          refreshToken: tokens.value.refresh_token,
+          name,
+          subject: claims.value.sub,
+        };
       });
 
       let signingIn = false;
+      // The return a sign-in elsewhere waits for, which the person may bring by hand.
+      let awaitingElsewhere: Option.Option<{
+        readonly redirectUri: string;
+        readonly state: string;
+        readonly take: (url: URL) => boolean;
+      }> = Option.none();
       // Each sign-out starts a new generation; a sign-in commits only in the one it began in.
       let generation = 0;
       let cancelSignIn: Option.Option<Deferred.Deferred<void>> = Option.none();
 
-      const attempt = Effect.fn("AuthClient.attempt")(function* (started: number) {
+      const attempt = Effect.fn("AuthClient.attempt")(function* (
+        started: number,
+        elsewhere: boolean,
+      ) {
         const found = yield* discover();
         const verifier = randomToken();
         const expectedState = randomToken();
@@ -771,12 +1042,16 @@ export const layer = (options: AuthClientOptions) =>
         const listener = yield* loopback(returnPath, options.locale);
         const redirectUri = `http://127.0.0.1:${listener.port}${returnPath}`;
 
+        const scopes = requestedScopes.filter(
+          (scope) =>
+            scope !== SESSION_HANDOVER_SCOPE || (found.sessionHandover && !sessionHandoverRefused),
+        );
         const authorize = new URL(found.authorization);
         for (const [name, value] of Object.entries({
           response_type: "code",
           client_id: CLIENT_ID,
           redirect_uri: redirectUri,
-          scope: ["openid", ...requestedScopes].join(" "),
+          scope: ["openid", ...scopes].join(" "),
           state: expectedState,
           nonce,
           code_challenge: yield* s256(verifier),
@@ -784,7 +1059,17 @@ export const layer = (options: AuthClientOptions) =>
         })) {
           authorize.searchParams.set(name, value);
         }
-        yield* options.openBrowser(authorize.toString());
+        if (elsewhere) {
+          awaitingElsewhere = Option.some({
+            redirectUri,
+            state: expectedState,
+            take: listener.take,
+          });
+          authorize.searchParams.set("prompt", "login");
+          yield* (options.offerAddress ?? (() => Effect.void))(authorize.toString());
+        } else {
+          yield* options.openBrowser(authorize.toString());
+        }
 
         const back = yield* listener.returned;
         const query = back.url.searchParams;
@@ -795,13 +1080,19 @@ export const layer = (options: AuthClientOptions) =>
         if (query.has("iss") && query.get("iss") !== issuer) {
           return yield* new SignInError({ reason: "invalid-callback" });
         }
+        if (query.get("error") === "invalid_scope" && scopes.includes(SESSION_HANDOVER_SCOPE)) {
+          sessionHandoverRefused = true;
+          yield* Effect.logWarning(
+            "auth: Lazurio Auth refused the window's hand-over, so the next sign-in goes without it",
+          );
+        }
         if (query.has("error")) return yield* new SignInError({ reason: "denied" });
         const code = query.get("code");
         if (code === null || code === "") {
           return yield* new SignInError({ reason: "invalid-callback" });
         }
 
-        const { tokens, refreshToken, name } = yield* exchange(
+        const { tokens, refreshToken, name, subject } = yield* exchange(
           found,
           code,
           redirectUri,
@@ -809,18 +1100,25 @@ export const layer = (options: AuthClientOptions) =>
           nonce,
         );
         // The sign-in's own access token is not kept: each call asks for a token of its scope.
-        const next: Session = {
+        const signedIn: Session = {
           refreshToken: Redacted.make(refreshToken),
-          scope: tokens.scope ?? ["openid", ...requestedScopes].join(" "),
+          scope: tokens.scope ?? ["openid", ...scopes].join(" "),
+          sessionId: randomToken(),
           ...(name === undefined || name.trim() === "" ? {} : { name: name.trim() }),
         };
         // A sign-out since the start wins, whenever it came.
-        yield* lock.withPermits(1)(
+        yield* files.withPermits(1)(
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (generation !== started) return yield* new SignInError({ reason: "cancelled" });
+              const next: Session = (yield* noteAccount(subject))
+                ? { ...signedIn, otherAccount: true }
+                : signedIn;
               session = Option.some(next);
               yield* saveSession(next);
+              unrevokedAtSignOut = Option.none();
+              unrevokedEarlier = false;
+              yield* markUnrevoked(false);
               yield* SubscriptionRef.set(state, "signedIn");
             }),
           ),
@@ -831,29 +1129,103 @@ export const layer = (options: AuthClientOptions) =>
 
       // The time limit holds for the whole sign-in, from discovery through the code's exchange,
       // and a sign-out ends it at once; either way its loopback address closes.
-      const signIn = Effect.gen(function* () {
-        const started = generation;
-        const cancelled = yield* Deferred.make<void>();
-        cancelSignIn = Option.some(cancelled);
-        yield* attempt(started).pipe(
-          Effect.timeoutOrElse({
-            duration: signInTimeout,
-            orElse: () => Effect.fail(new SignInError({ reason: "timed-out" })),
-          }),
-          Effect.raceFirst(
-            Deferred.await(cancelled).pipe(
-              Effect.andThen(Effect.fail(new SignInError({ reason: "cancelled" }))),
+      const signIn = Effect.fn("AuthClient.signIn")(
+        function* (elsewhere: boolean) {
+          const started = generation;
+          const cancelled = yield* Deferred.make<void>();
+          cancelSignIn = Option.some(cancelled);
+          yield* attempt(started, elsewhere).pipe(
+            Effect.timeoutOrElse({
+              duration: signInTimeout,
+              orElse: () => Effect.fail(new SignInError({ reason: "timed-out" })),
+            }),
+            Effect.raceFirst(
+              Deferred.await(cancelled).pipe(
+                Effect.andThen(Effect.fail(new SignInError({ reason: "cancelled" }))),
+              ),
             ),
-          ),
-        );
-      }).pipe(
+          );
+        },
         Effect.ensuring(
           Effect.sync(() => {
             cancelSignIn = Option.none();
+            awaitingElsewhere = Option.none();
           }),
         ),
-        Effect.withSpan("AuthClient.signIn"),
       );
+
+      // Lazurio Auth detaches the app's client from the person's session (RFC 7009, 200). Another
+      // refusal stays one; a missing answer, 429 or 5xx is tried again (revokeLeftOver).
+      const revokeOne = Effect.fn("AuthClient.revokeOne")(
+        function* (token: string) {
+          const found = yield* discover();
+          if (found.revocation === undefined) return "no revocation endpoint";
+          const response = yield* send(
+            HttpClientRequest.post(found.revocation).pipe(
+              HttpClientRequest.bodyUrlParams({
+                token,
+                token_type_hint: "refresh_token",
+                client_id: CLIENT_ID,
+              }),
+            ),
+          );
+          return response.status === 200 ? "revoked" : `status ${response.status}`;
+        },
+        Effect.timeoutOption(revocationWithin),
+        Effect.map(Option.getOrElse(() => "no answer")),
+        Effect.orElseSucceed(() => "unreachable"),
+      );
+      const tryAgain = (outcome: string) =>
+        outcome === "no answer" ||
+        outcome === "unreachable" ||
+        outcome === "status 429" ||
+        outcome.startsWith("status 5");
+      // Sends every token left, each within its limit; the answered ones leave the list.
+      const revokeNow = Effect.fn("AuthClient.revokeNow")(function* () {
+        const outcomes = yield* Effect.forEach(
+          unrevoked,
+          (token) => revokeOne(token).pipe(Effect.map((outcome) => [token, outcome] as const)),
+          { concurrency: "unbounded" },
+        );
+        const answered = new Set(
+          outcomes.filter(([, outcome]) => !tryAgain(outcome)).map(([token]) => token),
+        );
+        if (answered.size > 0) {
+          yield* files.withPermits(1)(
+            Effect.suspend(() => {
+              unrevoked = unrevoked.filter((token) => !answered.has(token));
+              return saveRevocations();
+            }),
+          );
+        }
+        const pending = Option.getOrUndefined(unrevokedAtSignOut);
+        if (
+          pending !== undefined &&
+          outcomes.some(([token, outcome]) => token === pending && outcome === "revoked")
+        ) {
+          unrevokedAtSignOut = Option.none();
+          yield* markUnrevoked(false);
+        }
+        return new Map(outcomes);
+      }, revoking.withPermits(1));
+
+      yield* openRevocations;
+      unrevokedEarlier = yield* fileSystem
+        .exists(unrevokedMarkPath)
+        .pipe(Effect.orElseSucceed(() => false));
+      // One sign-in at a time, here or elsewhere.
+      const oneSignIn = (elsewhere: boolean) =>
+        Effect.suspend(() => {
+          if (signingIn) return Effect.fail(new SignInError({ reason: "in-progress" }));
+          signingIn = true;
+          return signIn(elsewhere).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                signingIn = false;
+              }),
+            ),
+          );
+        });
 
       const opened = yield* openSession;
       if (Option.isSome(opened)) {
@@ -874,112 +1246,110 @@ export const layer = (options: AuthClientOptions) =>
         return response;
       });
 
-      // Revokes a refresh token at Lazurio Auth; whether Auth answered 200 (RFC 7009) in time.
-      const revoke = Effect.fn("AuthClient.revoke")(
-        function* (refreshToken: string) {
-          const found = yield* discover();
-          if (found.revocation === undefined) return false;
-          const response = yield* send(
-            HttpClientRequest.post(found.revocation).pipe(
-              HttpClientRequest.bodyUrlParams({
-                token: refreshToken,
-                token_type_hint: "refresh_token",
-                client_id: CLIENT_ID,
-              }),
-            ),
-          );
-          return response.status === 200;
-        },
-        Effect.timeoutOption(REVOCATION_WITHIN),
-        Effect.map(Option.getOrElse(() => false)),
-        Effect.orElseSucceed(() => false),
-      );
-
-      // A sign-out whose revocation failed keeps the token sealed, and for nothing but a revocation
-      // at a later start (the coordinator of Lazurio App, 5. 12.): the person is signed out at once.
-      const revocationPath = `${options.sessionPath}.revoke`;
-      const keepForRevocation = Effect.fn("AuthClient.keepForRevocation")(
-        function* (refreshToken: string) {
-          if (!persists) return yield* Effect.fail("no keystore");
-          const text = encodeRevocationRecord({ issuer, clientId: CLIENT_ID, refreshToken });
-          if (Option.isNone(text)) return yield* Effect.fail("not encoded");
-          const sealed = yield* Effect.try({
-            try: () => options.keystore.seal(text.value),
-            catch: () => "not sealed",
-          });
-          yield* fileSystem.makeDirectory(path.dirname(revocationPath), { recursive: true });
-          yield* fileSystem.writeFile(revocationPath, sealed, { mode: 0o600 });
-          yield* Effect.logError(
-            "auth: the sign-out was not revoked at Lazurio Auth; tried at the next start",
-          );
-        },
-        Effect.catch(() =>
-          Effect.logError(
-            "auth: the sign-out was not revoked at Lazurio Auth, and not kept to try again",
-          ),
-        ),
-      );
+      const sessionHandoverGranted = () =>
+        Option.isSome(session) && scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE);
 
       return AuthClient.of({
         state: SubscriptionRef.get(state),
+        sessionId: Effect.sync(() => Option.map(session, (current) => current.sessionId)),
+        dismissOtherAccount: files.withPermits(1)(
+          Effect.suspend(() => {
+            if (Option.isNone(session) || session.value.otherAccount !== true) return Effect.void;
+            const { refreshToken, scope, sessionId, name } = session.value;
+            const closed: Session = {
+              refreshToken,
+              scope,
+              sessionId,
+              ...(name === undefined ? {} : { name }),
+            };
+            session = Option.some(closed);
+            return saveSession(closed);
+          }),
+        ),
+        otherAccount: Effect.sync(() =>
+          Option.flatMap(session, (current) =>
+            current.otherAccount === true ? Option.some(current.name ?? "") : Option.none(),
+          ),
+        ),
         accountName: Effect.sync(() =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
         ),
         changes: SubscriptionRef.changes(state),
-        signIn: Effect.suspend(() => {
-          if (signingIn) return Effect.fail(new SignInError({ reason: "in-progress" }));
-          signingIn = true;
-          return signIn.pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                signingIn = false;
-              }),
-            ),
-          );
+        signIn: oneSignIn(false),
+        signInElsewhere: oneSignIn(true),
+        finishElsewhere: Effect.fn("AuthClient.finishElsewhere")(function* (address: string) {
+          const url = URL.parse(address.trim());
+          const waiting = Option.getOrUndefined(awaitingElsewhere);
+          if (waiting === undefined) return yield* new SignInError({ reason: "cancelled" });
+          const expected = new URL(waiting.redirectUri);
+          // An address of another sign-in is refused before it is taken, so this one still waits;
+          // the return's own checks (state, iss, PKCE) follow once it is.
+          if (
+            url === null ||
+            url.origin !== expected.origin ||
+            url.searchParams.get("state") !== waiting.state ||
+            !waiting.take(url)
+          ) {
+            return yield* new SignInError({ reason: "invalid-callback" });
+          }
         }),
-        retryRevocation: Effect.gen(function* () {
-          if (!(yield* fileSystem.exists(revocationPath).pipe(Effect.orElseSucceed(() => false)))) {
-            return;
-          }
-          const record = yield* fileSystem.readFile(revocationPath).pipe(
-            Effect.flatMap((sealed) =>
-              Effect.try({ try: () => options.keystore.open(sealed), catch: () => "not opened" }),
-            ),
-            Effect.map(decodeRevocationRecord),
-            Effect.orElseSucceed(() => Option.none<typeof RevocationRecord.Type>()),
-          );
-          const revoked =
-            Option.isSome(record) &&
-            record.value.issuer === issuer &&
-            record.value.clientId === CLIENT_ID &&
-            (yield* revoke(record.value.refreshToken));
-          if (!revoked && Option.isSome(record) && record.value.issuer === issuer) {
-            return yield* Effect.logError("auth: the earlier sign-out is still not revoked");
-          }
-          yield* fileSystem.remove(revocationPath, { force: true }).pipe(Effect.ignore);
-          if (revoked) yield* Effect.logInfo("auth: the earlier sign-out revoked at Lazurio Auth");
-        }).pipe(Effect.withSpan("AuthClient.retryRevocation")),
-        authorizationEndpoint: discover().pipe(
-          Effect.map((found) => Option.some(found.authorization)),
-          Effect.orElseSucceed(() => Option.none<string>()),
-        ),
         signOut: Effect.gen(function* () {
-          const { ended, removed } = yield* lock.withPermits(1)(
+          const ending = yield* files.withPermits(1)(
             Effect.gen(function* () {
               generation += 1;
               if (Option.isSome(cancelSignIn))
                 yield* Deferred.succeed(cancelSignIn.value, undefined);
-              return yield* endSession;
+              // The token waits for its revocation sealed, so a quit now still revokes it later.
+              // The sign-out holds even when that cannot be saved: the revocation below is then
+              // its only chance, and a failed one is said, not hidden.
+              const kept = Option.isSome(session)
+                ? yield* leaveToRevoke(Redacted.value(session.value.refreshToken))
+                : true;
+              // Not kept: the warning is marked before Auth is asked, so a quit while it answers
+              // leaves it for the next start; the revocation, once through, removes it.
+              if (!kept && Option.isSome(session)) {
+                unrevokedAtSignOut = Option.some(Redacted.value(session.value.refreshToken));
+                yield* markUnrevoked(true);
+              }
+              return { ...(yield* endSession), kept };
             }),
           );
+          const { ended, removed, kept } = ending;
+          let revoked = true;
           if (Option.isSome(ended)) {
             yield* Effect.logInfo("auth: signed out");
-            // The person is signed out already; a failed revocation is kept to try again.
-            const refreshToken = Redacted.value(ended.value.refreshToken);
-            if (!(yield* revoke(refreshToken))) yield* keepForRevocation(refreshToken);
+            const outcome =
+              (yield* revokeNow()).get(Redacted.value(ended.value.refreshToken)) ?? "unreachable";
+            if (outcome === "revoked") {
+              yield* Effect.logInfo("auth: the sign-out revoked at Lazurio Auth");
+            } else {
+              yield* Effect.logError("auth: the sign-out was not revoked at Lazurio Auth", {
+                outcome,
+                ...(tryAgain(outcome) ? { tried: "again later" } : {}),
+              });
+            }
+            revoked = outcome === "revoked";
           }
           if (!removed) return yield* new SignOutError({ reason: "session-not-removed" });
+          if (!kept && !revoked) return yield* new SignOutError({ reason: "revocation-not-saved" });
         }).pipe(Effect.withSpan("AuthClient.signOut")),
+        signOutUnrevoked: Effect.sync(() => Option.isSome(unrevokedAtSignOut) || unrevokedEarlier),
+        signOutRetries: Effect.sync(() =>
+          Option.match(unrevokedAtSignOut, {
+            onNone: () => false,
+            onSome: (token) => unrevoked.includes(token),
+          }),
+        ),
+        revokeLeftOver: Effect.gen(function* () {
+          if (unrevoked.length === 0) return;
+          for (const outcome of (yield* revokeNow()).values()) {
+            if (outcome === "revoked") {
+              yield* Effect.logInfo("auth: an earlier sign-out revoked at Lazurio Auth");
+            } else if (!tryAgain(outcome)) {
+              yield* Effect.logError("auth: an earlier sign-out was not revoked", { outcome });
+            }
+          }
+        }).pipe(Effect.withSpan("AuthClient.revokeLeftOver")),
         handOver: Effect.fn("AuthClient.handOver")(function* (origin: string) {
           if (!isEnvironmentOrigin(origin)) {
             return yield* new HandOverError({ reason: "invalid-origin" });
@@ -1005,8 +1375,12 @@ export const layer = (options: AuthClientOptions) =>
               break;
             case 401:
               return yield* refused("unauthorized");
+            // Auth names a holder who is no active member of the Organization; every other 403
+            // is the same `forbidden` on purpose, so the app cannot tell why.
             case 403:
-              return yield* refused("not-permitted");
+              return yield* refused(
+                code === "agent_entry_not_member" ? "not-member" : "not-permitted",
+              );
             case 404:
               return yield* refused("unknown-environment");
             case 409:
@@ -1030,9 +1404,14 @@ export const layer = (options: AuthClientOptions) =>
             expiresIn: Duration.seconds(answer.value.expiresIn),
           } satisfies HandOver;
         }),
+        sessionHandoverGranted: Effect.sync(sessionHandoverGranted),
+        authorizationEndpoint: discover().pipe(
+          Effect.map((found) => Option.some(found.authorization)),
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
         sessionHandover: Effect.gen(function* () {
           if (Option.isNone(session)) return yield* new SignedOutError();
-          if (!scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE)) return Option.none();
+          if (!sessionHandoverGranted()) return Option.none();
           const token = yield* scopedToken(SESSION_HANDOVER_SCOPE);
           return Option.map(token, (value): SessionHandover => ({
             url: `${issuer}/lazurio-session-handover/session`,
@@ -1087,6 +1466,46 @@ export const layer = (options: AuthClientOptions) =>
             ),
           ];
         }).pipe(Effect.withSpan("AuthClient.networks")),
+        nativeChatPairingToken: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!nativeChatEnabled || !scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {
+            return yield* new NativeChatPairingAuthError({ reason: "scope-not-granted" });
+          }
+          const token = yield* lock.withPermits(1)(
+            Effect.gen(function* () {
+              if (Option.isNone(session)) return yield* new SignedOutError();
+              if (!scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {
+                return Option.none<Redacted.Redacted<string>>();
+              }
+              const refreshed = yield* refresh(session.value, NATIVE_CHAT_PAIRING_SCOPE);
+              if (Option.isNone(refreshed)) return Option.none<Redacted.Redacted<string>>();
+              const scoped = refreshed.value;
+              const grantedScopes = scopesOf(scoped.scope ?? "");
+              const jwtScopesOk = Option.match(scoped.jwtScope, {
+                onNone: () => true,
+                onSome: (claimScope) => {
+                  const parsed = scopesOf(claimScope);
+                  return parsed.size === 1 && parsed.has(NATIVE_CHAT_PAIRING_SCOPE);
+                },
+              });
+              return grantedScopes.size === 1 &&
+                grantedScopes.has(NATIVE_CHAT_PAIRING_SCOPE) &&
+                jwtScopesOk &&
+                scoped.audiences.length === 1 &&
+                scoped.audiences[0] === NATIVE_CHAT_PAIRING_SCOPE
+                ? Option.some(
+                    Redacted.make(Redacted.value(scoped.token), {
+                      label: "nativeChatPairingToken",
+                    }),
+                  )
+                : Option.none<Redacted.Redacted<string>>();
+            }),
+          );
+          if (Option.isNone(token)) {
+            return yield* new NativeChatPairingAuthError({ reason: "scope-not-granted" });
+          }
+          return token.value;
+        }).pipe(Effect.withSpan("AuthClient.nativeChatPairingToken")),
       });
     }),
   );

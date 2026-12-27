@@ -11,6 +11,8 @@ export type PageProblem =
       readonly tailnet?: string;
     }
   | { readonly kind: "failed"; readonly code: number; readonly host: string }
+  // A main-frame navigation neither committed nor failed within the wait threshold.
+  | { readonly kind: "slow"; readonly host: string }
   // A load failed while the Organization's network is not set up (#81): that is the reason.
   | { readonly kind: "network"; readonly code: number; readonly host: string }
   // The tailnet helper's proxy refused the page's tunnel (HTTP 407).
@@ -18,16 +20,64 @@ export type PageProblem =
   // The app does not open the address, or opened it in the system's browser instead.
   | { readonly kind: "refused"; readonly host: string }
   | { readonly kind: "browser"; readonly host: string }
-  | { readonly kind: "crashed" };
+  // An in-window sign-in tried to leave for Google or Apple social sign-in.
+  | { readonly kind: "sign-in-provider"; readonly host: string }
+  // GitHub redirected an in-window sign-in to another foreign HTTP(S) host. `canReturn` is true
+  // only when a GitHub sign-in page is actually displayed underneath to return to.
+  | { readonly kind: "sign-in-external"; readonly host: string; readonly canReturn: boolean }
+  // An in-window sign-in reached GitHub's login form; the cover explains why before uncovering it.
+  | { readonly kind: "sign-in-required" }
+  // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
+  | { readonly kind: "sign-in-callback-refused" }
+  | { readonly kind: "crashed"; readonly host?: string };
+
+// What kind of Lazurio page a host belongs to, for the cover's heading (never a look-alike).
+export type PageKind = "environment" | "application" | "overview" | "page";
+
+const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = {
+  "accounts.google.com": "Google",
+  "appleid.apple.com": "Apple",
+};
+
+const normalizeHost = (host: string): string => host.toLowerCase().replace(/\.+$/u, "");
+
+const isSubdomainOf = (name: string, domain: string): boolean => {
+  const suffix = `.${domain}`;
+  if (!name.endsWith(suffix)) return false;
+  const prefix = name.slice(0, -suffix.length);
+  return prefix.length > 0 && !prefix.startsWith(".") && !prefix.endsWith(".");
+};
+
+export const pageKindOf = (host: string | undefined): PageKind => {
+  if (host === undefined || host === "") return "page";
+  const name = normalizeHost(host);
+  if (name === "dashboard.lazurio.ai") return "overview";
+  if (isSubdomainOf(name, "lazurio.app")) return "application";
+  if (isSubdomainOf(name, "lazurio.io")) return "environment";
+  return "page";
+};
+
+// Human-readable service name for a refused external sign-in provider host.
+export const signInProviderName = (host: string): string => {
+  const normalized = normalizeHost(host);
+  return SIGN_IN_PROVIDERS[normalized] ?? normalized;
+};
 
 export const problemQuery = (problem: PageProblem): string => {
   const query = new URLSearchParams({ problem: problem.kind });
-  if (problem.kind !== "crashed") query.set("host", problem.host);
+  if (problem.kind === "crashed") {
+    if (problem.host !== undefined && problem.host !== "") query.set("host", problem.host);
+  } else if (problem.kind !== "sign-in-required" && problem.kind !== "sign-in-callback-refused") {
+    query.set("host", problem.host);
+  }
   if (problem.kind === "failed" || problem.kind === "waiting" || problem.kind === "network") {
     query.set("code", String(problem.code));
   }
   if (problem.kind === "waiting" && problem.tailnet !== undefined) {
     query.set("tailnet", problem.tailnet);
+  }
+  if (problem.kind === "sign-in-external" && problem.canReturn) {
+    query.set("back", "1");
   }
   return `?${query.toString()}`;
 };
@@ -56,12 +106,19 @@ export const problemOf = (search: string): PageProblem | undefined => {
       const code = Number(query.get("code"));
       return Number.isInteger(code) ? { kind, code, host } : undefined;
     }
+    case "slow":
     case "proxy":
     case "refused":
     case "browser":
+    case "sign-in-provider":
       return { kind, host };
-    case "crashed":
+    case "sign-in-external":
+      return { kind, host, canReturn: query.get("back") === "1" };
+    case "sign-in-required":
+    case "sign-in-callback-refused":
       return { kind };
+    case "crashed":
+      return host === "" ? { kind } : { kind, host };
     default:
       return undefined;
   }

@@ -10,9 +10,10 @@ import type { DeviceStatus } from "../shared/bridge.ts";
 import { networkBarShown, offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
-import { networkHelpOf } from "./networkSentences.ts";
+import { networkBubbleSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
-import { updateNoteOf } from "./updateNote.ts";
+import { labelNamesFailed, readableNow, updateNoteOf } from "./updateNote.ts";
+import { followState } from "./followState.ts";
 
 // The label at the end of the tab strip (variant B of the window's messages, prototypes-lazurio#179):
 // one state, its one action and "?" for the bubble "Status" with every message, one thing at a
@@ -45,6 +46,12 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
   const words = text.tabs.label;
   if (failed) return words.signInFailed;
   switch (step) {
+    case "sign-out-unfinished":
+      return text.networkBarSteps.signOutUnfinished;
+    case "other-account":
+      return text.networkBarSteps.otherAccount;
+    case "window-sign-in":
+      return words.windowNotSignedIn;
     case "sign-in":
     case "sign-in-again":
       return words.notSignedIn;
@@ -74,9 +81,7 @@ export function StripLabel({
   const [stopFailed, setStopFailed] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    const stop = window.lazurio.device.subscribe(setDevice);
-    void window.lazurio.device.getState().then(setDevice);
-    return stop;
+    return followState(window.lazurio.device.subscribe, window.lazurio.device.getState, setDevice);
   }, []);
   const words = text.tabs.label;
   const kind = stripLabelOf(device, network.status);
@@ -98,33 +103,72 @@ export function StripLabel({
       .finally(() => setStopping(false));
   };
   const step = network.step;
+  // Another account than last time: sign out and sign in again. The strip says it short, the
+  // bubble in full.
+  const otherAccountButton = (words: ReactNode) => (
+    <button
+      type="button"
+      className="tabs__action tabs__action--primary"
+      data-action="account-sign-in-again"
+      onClick={() => void window.lazurio.signOut().then(() => network.signIn())}
+    >
+      {words}
+    </button>
+  );
   // While the sign-in waits in the browser, only its address can be copied, once it has one.
-  const networkAction =
-    step === undefined ? null : network.signingIn ? (
-      network.status?.signInCopyable === true ? (
+  const networkActionFor = (compact: boolean): ReactNode => {
+    if (step === undefined) return null;
+    if (network.signingIn) {
+      if (network.status?.signInCopyable !== true) return null;
+      const wideLabel =
+        network.copied === "copied"
+          ? text.networkBarSteps.copied
+          : network.copied === "failed"
+            ? text.networkBarSteps.copyFailed
+            : text.networkBarSteps.copy;
+      const narrowLabel =
+        network.copied === "copied"
+          ? text.networkBarSteps.copied
+          : network.copied === "failed"
+            ? text.networkBarSteps.copyFailedShort
+            : text.networkBarSteps.copyShort;
+      return (
         <button
           type="button"
           className="tabs__action"
           data-action="networks-copy-sign-in"
+          aria-label={compact ? wideLabel : undefined}
           onClick={network.copySignIn}
         >
-          {network.copied === "copied"
-            ? text.networkBarSteps.copied
-            : network.copied === "failed"
-              ? text.networkBarSteps.copyFailed
-              : text.networkBarSteps.copy}
+          {compact ? (
+            <>
+              <span className="tabs__wide">{wideLabel}</span>
+              <span className="tabs__narrow">{narrowLabel}</span>
+            </>
+          ) : (
+            wideLabel
+          )}
         </button>
-      ) : null
-    ) : offersSignIn(step) ? (
-      <button
-        type="button"
-        className="tabs__action tabs__action--primary"
-        data-action="networks-sign-in"
-        onClick={network.signIn}
-      >
-        {signInLabel(step, network.failed, text, "short")}
-      </button>
-    ) : null;
+      );
+    }
+    if (step === "other-account") {
+      return otherAccountButton(text.networkBarSteps.otherAccountActionShort);
+    }
+    if (offersSignIn(step)) {
+      return (
+        <button
+          type="button"
+          className="tabs__action tabs__action--primary"
+          data-action="networks-sign-in"
+          onClick={network.signIn}
+        >
+          {signInLabel(step, network.failed, text, "short")}
+        </button>
+      );
+    }
+    return null;
+  };
+  const networkAction = networkActionFor(true);
   const status = network.status;
   const installs = status !== undefined && updateBarAction(status) === "install";
   const installButton = (
@@ -178,28 +222,46 @@ export function StripLabel({
       );
     }
     if (status !== undefined && step !== undefined && networkBarShown(status)) {
-      const signIn = step === "sign-in" || step === "sign-in-again";
       items.push(
         <li key="network" data-bubble-item="network">
-          <strong>{bubble.networkTitle}</strong>
+          <strong>
+            {step === "window-sign-in" ? text.tabs.apps["sign-in"] : bubble.networkTitle}
+          </strong>
           <p>
-            {network.signingIn
-              ? text.networkBarSteps.signingIn
-              : signIn && !network.failed
-                ? bubble.networkSignIn
-                : step === "empty"
-                  ? `${text.networkBarSteps.empty} ${text.networkEmptyHelp}`
-                  : networkHelpOf(status, text).message}
+            {!network.signingIn && step === "other-account"
+              ? text.networkBarSteps.otherAccountHelp.replace(
+                  "{name}",
+                  status.otherAccount === undefined || status.otherAccount === ""
+                    ? "?"
+                    : status.otherAccount,
+                )
+              : networkBubbleSentence(step, network, status, text)}
           </p>
-          {networkAction}
-          <button
-            type="button"
-            className="tabs__link"
-            data-action="network-help"
-            onClick={() => void window.lazurio.showNetworkHelp()}
-          >
-            {bubble.whatToDo}
-          </button>
+          {step === "other-account" ? (
+            <>
+              {otherAccountButton(text.networkBarSteps.otherAccountAction)}
+              <button
+                type="button"
+                className="tabs__action"
+                data-action="account-notice-dismiss"
+                onClick={() => void window.lazurio.dismissOtherAccount()}
+              >
+                {text.networkBarSteps.otherAccountDismiss}
+              </button>
+            </>
+          ) : (
+            networkActionFor(false)
+          )}
+          {step === "window-sign-in" ? null : (
+            <button
+              type="button"
+              className="tabs__link"
+              data-action="network-help"
+              onClick={() => void window.lazurio.showNetworkHelp()}
+            >
+              {bubble.whatToDo}
+            </button>
+          )}
         </li>,
       );
     }
@@ -208,7 +270,9 @@ export function StripLabel({
       items.push(
         <li key="update" data-bubble-item="update">
           <strong>{bubble.updateTitle}</strong>
-          <p>{update.sentence}</p>
+          <SaysFailure failed={status.updateWaits !== null} as="p">
+            {update.sentence}
+          </SaysFailure>
           {installs ? installButton : null}
         </li>,
       );
@@ -261,7 +325,12 @@ export function StripLabel({
             {...(stopFailed ? { role: "alert" } : {})}
           >
             <span className="tabs__state-dot" aria-hidden="true" />
-            {stopFailed ? words.stopFailed : words.agent}
+            <span
+              className="tabs__state-text"
+              aria-label={stopFailed ? words.stopFailed : words.agent}
+            >
+              {stopFailed ? words.stopFailed : words.agent}
+            </span>
           </span>
           <button
             type="button"
@@ -279,6 +348,9 @@ export function StripLabel({
     }
     if (kind === "network" && step !== undefined) {
       const action = networkAction;
+      // Another account, or a sign-out not finished: a narrow strip names the reason instead.
+      const reasonFirst =
+        !network.signingIn && (step === "other-account" || step === "sign-out-unfinished");
       return (
         <div
           className="tabs__label"
@@ -290,10 +362,39 @@ export function StripLabel({
         >
           <span className="tabs__state">
             <span className="tabs__state-dot" aria-hidden="true" />
-            {network.signingIn ? words.signingIn : networkState(step, network.failed, text)}
+            <span
+              className="tabs__state-text"
+              aria-label={
+                network.signingIn ? words.signingIn : networkState(step, network.failed, text)
+              }
+            >
+              {network.signingIn ? words.signingIn : networkState(step, network.failed, text)}
+            </span>
           </span>
-          {action}
-          {help(text, open, toggle)}
+          {reasonFirst ? <span className="tabs__wide">{action}</span> : action}
+          {reasonFirst ? (
+            // Below 560 px one button names the reason and only opens the bubble, where the
+            // sentence and its action are; it signs no one in or out by itself.
+            <button
+              type="button"
+              className="tabs__action tabs__narrow"
+              data-action="status-reason"
+              data-bubble-toggle="status-bubble"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              onClick={toggle}
+            >
+              <span className="tabs__state-dot" aria-hidden="true" />
+              {step === "other-account"
+                ? text.networkBarSteps.otherAccountActionNarrow
+                : text.networkBarSteps.signOutUnfinishedActionNarrow}
+              {/* A small arrow: the button opens something, it does not act. */}
+              <span aria-hidden="true"> ▾</span>
+            </button>
+          ) : null}
+          <span className={reasonFirst ? "tabs__wide tabs__help" : "tabs__help"}>
+            {help(text, open, toggle)}
+          </span>
         </div>
       );
     }
@@ -308,10 +409,19 @@ export function StripLabel({
           data-has-action={installs}
           role="status"
         >
-          <span className="tabs__state">
+          <SaysFailure
+            failed={labelNamesFailed(update, status.updateWaits)}
+            as="span"
+            className="tabs__state"
+          >
             <span className="tabs__state-dot" aria-hidden="true" />
-            {words.version.replace("{version}", update.version)}
-          </span>
+            <span
+              className="tabs__state-text"
+              aria-label={words.version.replace("{version}", update.version)}
+            >
+              {words.version.replace("{version}", update.version)}
+            </span>
+          </SaysFailure>
           {installs ? installButton : null}
           {help(text, open, toggle)}
         </div>
@@ -319,4 +429,51 @@ export function StripLabel({
     }
     return null;
   }
+}
+
+// Text that says the update that did not install. Once the person can read it, in a visible page
+// and not hidden by the narrow strip's style, the app counts the failure as seen; a hidden window
+// does not count, and the next show, resize or change tries again.
+function SaysFailure(props: {
+  readonly failed: boolean;
+  readonly as: "p" | "span";
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const { failed } = props;
+  useEffect(() => {
+    if (!failed || element === null) return;
+    let asking = false;
+    let counted = false;
+    const check = () => {
+      if (asking || counted || !readableNow(document, element)) return;
+      asking = true;
+      void window.lazurio
+        .updateWaitsShown()
+        .then((done) => {
+          counted = done;
+        })
+        .finally(() => {
+          asking = false;
+        });
+    };
+    check();
+    const resized = new ResizeObserver(check);
+    resized.observe(document.documentElement);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      resized.disconnect();
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [failed, element]);
+  return props.as === "p" ? (
+    <p ref={setElement} className={props.className}>
+      {props.children}
+    </p>
+  ) : (
+    <span ref={setElement} className={props.className}>
+      {props.children}
+    </span>
+  );
 }

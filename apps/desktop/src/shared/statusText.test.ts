@@ -113,6 +113,13 @@ describe("statusText", () => {
       }),
       "Network list: lazurio-auth; not read (refused: twice-org)",
     );
+    assert.include(
+      lines({
+        ...account,
+        page: { outcome: "slow" },
+      }),
+      "Page: slow",
+    );
     const read = lines({
       ...account,
       networksByControlServer: ["first-org"],

@@ -18,6 +18,7 @@ import { _electron, type ElectronApplication } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
 import { columnPage } from "./local-page.ts";
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const ENVIRONMENT = "https://launchpad.e2e.lazurio.io/";
@@ -231,17 +232,7 @@ describe("Lazurio App GEN4 opening an Environment from the Overview", () => {
       text: "",
     });
     // The app's page shows once it has loaded.
-    await app.evaluate(async ({ BaseWindow }) => {
-      const coverView = BaseWindow.getAllWindows()[0]?.contentView.children[2] as
-        | Electron.WebContentsView
-        | undefined;
-      if (coverView === undefined) throw new Error("no cover view");
-      while (!coverView.getVisible() || !coverView.webContents.getURL().includes("problem=proxy")) {
-        await new Promise<void>((resolve) => {
-          coverView.webContents.once("did-finish-load", () => setImmediate(resolve));
-        });
-      }
-    });
+    await coverIs(app, { visible: true, problem: "proxy" });
     // Its address has #waiting from its first load; Playwright learns the newest a moment later (#74).
     const cover = app.windows().find((window) => window.url().includes("#waiting"));
     if (cover === undefined) throw new Error("no cover page");

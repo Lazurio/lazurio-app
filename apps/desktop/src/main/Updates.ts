@@ -1,3 +1,4 @@
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -132,8 +133,12 @@ export interface Updates {
   // Whether a quit leaves the ready update alone (quitDecision): one that could not install
   // before, and on Windows every one, which installs at the next start.
   readonly quitLeavesUpdate: () => boolean;
-  // The update that could not install, once per failure: the next start says so.
-  readonly takeNotice: Effect.Effect<Option.Option<UpdateNotInstalled>>;
+  // The update that could not install, while nobody has seen it said: each start says so until
+  // the person saw it.
+  readonly unnoticed: () => Option.Option<UpdateNotInstalled>;
+  // The person saw it said, in the strip's label of a shown window or behind its "?": later
+  // starts keep quiet about this failure.
+  readonly markNoticed: Effect.Effect<void>;
 }
 
 // What quitting the app does to an update (main.ts, before-quit): a ready update installs first,
@@ -167,6 +172,11 @@ const decodeNotInstalled = Schema.decodeUnknownOption(Schema.fromJsonString(NotI
 
 // electron-updater's UpdateInfo, of which the updater reads only the version.
 const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }));
+
+// NsisUpdater rejects downloadUpdate with this code after reporting its signature check.
+const isSignatureRefusal = Schema.is(
+  Schema.Struct({ code: Schema.Literal("ERR_UPDATER_INVALID_SIGNATURE"), message: Schema.String }),
+);
 
 const describe = (value: unknown): string =>
   value instanceof Error ? value.message : "electron-updater reported an error";
@@ -342,6 +352,21 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
       }
       return setState({ phase: "downloading", version: version.value.version }).pipe(
         Effect.andThen(updater.downloadUpdate),
+        // Only the rejection of this offer counts. The independent error event can arrive
+        // earlier or belong to a different operation. Never print the cause or an arbitrary code.
+        Effect.tapError((error) =>
+          Effect.suspend(() =>
+            error.operation === "download" &&
+            isSignatureRefusal(error.cause) &&
+            error.cause.message.startsWith(
+              `New version ${version.value.version} is not signed by the application owner: `,
+            )
+              ? Console.error(
+                  `[${process.pid}] downloadUpdate rejected: ERR_UPDATER_INVALID_SIGNATURE`,
+                )
+              : Effect.void,
+          ).pipe(Effect.ignoreCause),
+        ),
         Effect.catch((error) => setState({ phase: "failed", problem: error.message })),
       );
     });
@@ -582,12 +607,15 @@ export const make = Effect.fn("Updates.make")(function* (options: UpdatesOptions
     leftForPerson,
     quitLeavesUpdate: () =>
       latest.state.phase === "ready" && (options.installAtStart !== undefined || leftForPerson()),
-    takeNotice: Effect.suspend(() => {
-      if (Option.isNone(memory) || memory.value.noticed) return Effect.succeedNone;
-      const { version, reason } = memory.value;
-      const file = { version, reason, noticed: true } as const;
+    unnoticed: () =>
+      Option.isNone(memory) || memory.value.noticed
+        ? Option.none()
+        : Option.some({ version: memory.value.version, reason: memory.value.reason }),
+    markNoticed: Effect.suspend(() => {
+      if (Option.isNone(memory) || memory.value.noticed) return Effect.void;
+      const file = { version: memory.value.version, reason: memory.value.reason, noticed: true };
       memory = Option.some(file);
-      return saveMemory(file).pipe(Effect.as(Option.some({ version, reason })));
+      return saveMemory(file);
     }),
     // An install already under way stopped the helpers itself, so the quit joins it.
     installOnQuit: Effect.suspend(() =>

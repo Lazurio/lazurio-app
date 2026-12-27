@@ -14,7 +14,7 @@ import { _electron, type ElectronApplication, type Page } from "playwright-core"
 import { APP_NAME } from "../src/shared/appName.ts";
 import { STATUS_CHANGED_CHANNEL, type AppStatus } from "../src/shared/bridge.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
-import { columnPage } from "./local-page.ts";
+import { columnPage, localPage } from "./local-page.ts";
 
 let server: NodeHttp.Server;
 let userData: string;
@@ -46,6 +46,9 @@ beforeAll(async () => {
   // The column's page is ready once live (#71): on a Windows runner its view may not count as
   // visible yet, and a later step that needs it visible waits for that itself.
   await shell.locator('main[data-status="live"]').waitFor({ state: "attached" });
+  // The window loads the strip of tabs only after the column's page, which a slow runner may
+  // not have reached yet when the tests measure the window.
+  await localPage(app, "view=tabs");
   // The helper programs are folded under the technical details; this test measures their rows.
   await shell.locator("[data-details] summary").click();
 });

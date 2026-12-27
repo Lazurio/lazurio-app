@@ -20,5 +20,9 @@ const electronEntry = (entry: string) => ({
 });
 
 export default defineConfig({
-  pack: [electronEntry("src/main/main.ts"), electronEntry("src/preload/preload.ts")],
+  pack: [
+    electronEntry("src/main/main.ts"),
+    electronEntry("src/preload/preload.ts"),
+    electronEntry("src/preload/chat-preload.ts"),
+  ],
 });

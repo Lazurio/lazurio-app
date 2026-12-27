@@ -137,6 +137,34 @@ describe("DeviceService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("shows the agent between its calls until the helper says its hold ended", () =>
+    Effect.gen(function* () {
+      const helper = yield* fakeHelper;
+      const service = yield* start(helper);
+      const channel = (state: "working" | "connected") =>
+        helper.send({
+          case: "channelState",
+          value: {
+            environmentId: "env-a",
+            state:
+              state === "working"
+                ? { case: "working", value: { tool: "click", application: "" } }
+                : { case: "connected", value: {} },
+          },
+        });
+      yield* helper.send(lock(1, { idle: false, holder: "env-a" }));
+      yield* channel("working");
+      yield* channel("connected");
+      const between = yield* stateWhere(
+        service,
+        (status) => status.environments[0]?.channel.state === "connected",
+      );
+      assert.deepStrictEqual(between.agent, { environmentId: "env-a", label: "Label of env-a" });
+      yield* helper.send(lock(2));
+      yield* stateWhere(service, (status) => status.agent === null);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("shows a channel that spent its hand-over and why", () =>
     Effect.gen(function* () {
       const helper = yield* fakeHelper;

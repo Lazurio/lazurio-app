@@ -25,6 +25,8 @@ const STATES = [
   "error-paired",
   "error-unknown-environment",
   "not-turned-on",
+  "not-member",
+  "signing-in-two",
   "error-device-not-approved",
   "permissions-offer",
   "permissions-missing",
@@ -274,6 +276,33 @@ describe("Agent Desktop's panel in its sample states", () => {
     }
   });
 
+  // Auth's `forbidden` hides its cause on purpose, so only the Admin knows it; for a holder who
+  // is no active member Auth says so, and the row says that cause. Both are calm, with no retry.
+  it.each([
+    ["not-turned-on", "cs", "Nepřipojeno", /^Lazurio tomuto účtu .* Proč, ví Admin Organizace\.$/u],
+    ["not-turned-on", "en", "Not connected", /^Lazurio does not let .* knows why\.$/u],
+    ["not-member", "cs", "Nepřipojeno", /^Váš účet teď není aktivním členem .*Prostředí\.$/u],
+    ["not-member", "en", "Not connected", /^Your account is not an active member .*now\.$/u],
+  ] as const)("says calmly why Lazurio refused (%s, %s)", async (state, lang, word, sentence) => {
+    const page = await localPage(app, "view=agent-desktop");
+    await show(state, lang, "light");
+    const row = page.locator("[data-device-switch]");
+    assert.strictEqual(await row.locator('[data-row-state="not-on"]').innerText(), word);
+    const problem = row.locator('.ad__problem[data-quiet="true"][role="status"]');
+    assert.match(await problem.locator(".ad__problem-text").innerText(), sentence);
+    assert.strictEqual(await problem.locator("[data-switch-problem-at]").count(), 0);
+    assert.strictEqual(await problem.locator('[data-action="device-retry"]').count(), 0);
+  });
+
+  it("offers the one sign-in's address once, under the first switch that waits for it", async () => {
+    const page = await localPage(app, "view=agent-desktop");
+    await show("signing-in-two", "en", "light");
+    const rows = page.locator("[data-device-switch]");
+    assert.strictEqual(await rows.count(), 2);
+    assert.strictEqual(await rows.nth(0).locator("[data-sign-in-elsewhere]").count(), 1);
+    assert.strictEqual(await rows.nth(1).locator("[data-sign-in-elsewhere]").count(), 0);
+  });
+
   it("says from when a problem is, in each language", async () => {
     const page = await localPage(app, "view=agent-desktop");
     await show("error-paired", "cs", "light");
@@ -289,6 +318,52 @@ describe("Agent Desktop's panel in its sample states", () => {
     // Only a problem has a time.
     await show("off", "en", "light");
     assert.strictEqual(await page.locator("[data-switch-problem-at]").count(), 0);
+  });
+
+  it("explains directly how to add an Environment when none is open, at a readable width", async () => {
+    const page = await localPage(app, "view=agent-desktop");
+    for (const [lang, title, hint] of [
+      [
+        "cs",
+        "Zatím žádné Prostředí",
+        "Otevřete své Prostředí v hlavním okně a tady se objeví tlačítko Přidat toto Prostředí.",
+      ],
+      [
+        "en",
+        "No Environment yet",
+        "Open your Environment in the main window, and Add this Environment will appear here.",
+      ],
+    ] as const) {
+      await show("empty-hint", lang, "light");
+      const empty = page.locator('[data-device-environments="none"]');
+      assert.strictEqual(await empty.locator(".ad__empty-title").innerText(), title);
+      assert.strictEqual(await empty.locator("details").count(), 0);
+      const hintNode = empty.locator('[data-device-add="none"]');
+      assert.isTrue(await hintNode.isVisible());
+      assert.strictEqual(await hintNode.innerText(), hint);
+    }
+    const previousSize = await app.evaluate(({ BaseWindow }) => {
+      const win = BaseWindow.getAllWindows().find((each) => each.getParentWindow() !== null);
+      if (win === undefined) return null;
+      const size = win.getSize();
+      win.setSize(1280, 800);
+      return size;
+    });
+    await page.waitForFunction(() => innerWidth > 1000);
+    const widths = await page.evaluate(() => ({
+      lead: document.querySelector("[data-device-lead]")?.getBoundingClientRect().width ?? Infinity,
+      hint:
+        document.querySelector('[data-device-add="none"]')?.getBoundingClientRect().width ??
+        Infinity,
+    }));
+    assert.isAtMost(widths.lead, 560);
+    assert.isAtMost(widths.hint, 560);
+    if (previousSize !== null) {
+      await app.evaluate(({ BaseWindow }, size) => {
+        const win = BaseWindow.getAllWindows().find((each) => each.getParentWindow() !== null);
+        win?.setSize(size[0] ?? 360, size[1] ?? 540);
+      }, previousSize);
+    }
   });
 
   // The window has no menu of its own (DevicePanel.removeMenu): Chromium's editing keys still copy.

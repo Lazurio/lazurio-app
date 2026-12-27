@@ -22,6 +22,8 @@ import { columnPage, localPage } from "./local-page.ts";
 const PAGE = "https://launchpad.e2e.lazurio.io/";
 // Longer than MainWindow's five seconds between attempts.
 const SLOW_ANSWER_MS = 7000;
+// Same page-wait limit as other e2e waits (e.g. status.e2e.test.ts), instead of Vitest's 1 s poll default.
+const PAGE_WAIT_MS = 10_000;
 
 let pageServer: NodeHttps.Server;
 let control: NodeHttp.Server;
@@ -174,7 +176,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     // The node needs a sign-in, so the page does not load yet: the window shows the app's page
     // in the page's place, not a blank one.
     const page = await localPage(app, "#waiting");
-    await expect.poll(waitingShown).toBe(true);
+    await expect.poll(waitingShown, { timeout: PAGE_WAIT_MS }).toBe(true);
 
     // The node needs a sign-in: the page says so, the app opened it, and a button opens it again.
     await page.locator('main.waiting[data-waiting-step="sign-in"]').waitFor();
@@ -207,10 +209,12 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     );
     // The page loads again at each attempt, which may end a read in the middle: asked again then.
     await expect
-      .poll(() =>
-        page
-          .locator("main.waiting button")
-          .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-action"))),
+      .poll(
+        () =>
+          page
+            .locator("main.waiting button")
+            .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-action"))),
+        { timeout: PAGE_WAIT_MS },
       )
       .toEqual(["page-first"]);
     await shot(page, "waiting-approval.png");

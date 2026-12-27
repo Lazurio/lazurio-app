@@ -1,16 +1,16 @@
-// What a page gets and what the app says about what it does not get (decision 0248: every
-// permission is refused, Hardening.ts, with the clipboard's one exception, ADR 0001 point 4). A page
-// that asked for the microphone gets an icon at its tab (variant B, prototypes-lazurio#179).
+import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import { tabTitleOf } from "./TabTitle.ts";
 import { destinationOf } from "./Navigation.ts";
 
 // How long after a person's click or key in a page it may write to the clipboard: the transient
 // activation a browser gives a click.
 export const CLIPBOARD_AFTER_INPUT_MS = 5_000;
 
-// The one permission a page gets: a page of Lazurio, in a tab's main frame, may write text to the
+// A page of Lazurio, in a tab's main frame, may write text to the
 // clipboard within CLIPBOARD_AFTER_INPUT_MS of a person's click or key in it, so its copy buttons
 // work. Reading the clipboard, a page without such input, a subframe, a page outside Lazurio
-// (ADR 0002 point 1) and every other permission stay refused.
+// (ADR 0002 point 1) remain outside this clipboard rule.
 export const mayWriteClipboard = (
   permission: string,
   page: {
@@ -36,3 +36,44 @@ export const asksForMicrophone = (permission: string, details: object): boolean 
   "mediaTypes" in details &&
   Array.isArray(details.mediaTypes) &&
   details.mediaTypes.includes("audio");
+
+// An Environment's service or module and a production application each have a distinct
+// origin. An Environment sign-in, the identity provider and an unrecognized host never qualify.
+export const microphoneSite = (address: string): string | undefined => {
+  const url = URL.parse(address);
+  if (
+    url === null ||
+    url.port !== "" ||
+    destinationOf(address)._tag !== "Lazurio" ||
+    /^\/oauth2(?:\/|$)/iu.test(url.pathname)
+  )
+    return undefined;
+  const { app } = tabTitleOf(address);
+  return app === "chat" ||
+    app === "module" ||
+    app === "apps" ||
+    app === "settings" ||
+    app === "automations"
+    ? url.origin
+    : undefined;
+};
+
+const audioRequest = Schema.decodeUnknownOption(
+  Schema.Struct({
+    isMainFrame: Schema.Literal(true),
+    requestingUrl: Schema.String,
+    securityOrigin: Schema.String,
+    mediaTypes: Schema.Tuple([Schema.Literal("audio")]),
+  }),
+);
+
+export const microphoneOrigin = (address: string, details: unknown): string | undefined => {
+  const request = audioRequest(details);
+  if (Option.isNone(request)) return undefined;
+  const origin = microphoneSite(address);
+  return origin !== undefined &&
+    microphoneSite(request.value.requestingUrl) === origin &&
+    URL.parse(request.value.securityOrigin)?.origin === origin
+    ? origin
+    : undefined;
+};

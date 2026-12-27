@@ -37,6 +37,7 @@ export const COPY_STATUS_CHANNEL = "lazurio:copy-status";
 export const NETWORK_HELP_CHANNEL = "lazurio:network-help";
 // Ends, for this run, the strip's label that says an update waits (UpdateNotInstalled).
 export const DISMISS_UPDATE_WAITS_CHANNEL = "lazurio:dismiss-update-waits";
+export const UPDATE_WAITS_SHOWN_CHANNEL = "lazurio:update-waits-shown";
 // Copies the sign-in address of a tailnet that waits for sign-in; the address stays in the main
 // process.
 export const COPY_TAILNET_SIGN_IN_CHANNEL = "lazurio:copy-tailnet-sign-in";
@@ -53,7 +54,13 @@ export const TABS_CHANNEL = "lazurio:tabs";
 export const TABS_CHANGED_CHANNEL = "lazurio:tabs-changed";
 export const TAB_COMMAND_CHANNEL = "lazurio:tab-command";
 export const SIGN_IN_CHANNEL = "lazurio:sign-in";
+// A sign-in for a browser elsewhere: the address only, no browser here opens (AuthClient).
+export const SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:sign-in-elsewhere";
+// The return address the other browser ended on, brought here by the person.
+export const FINISH_SIGN_IN_ELSEWHERE_CHANNEL = "lazurio:finish-sign-in-elsewhere";
 export const SIGN_OUT_CHANNEL = "lazurio:sign-out";
+// Closes the notice of another account than last time, until the next such sign-in.
+export const DISMISS_OTHER_ACCOUNT_CHANNEL = "lazurio:dismiss-other-account";
 // Copies the address of the account's sign-in under way, for a browser other than the system's.
 export const COPY_SIGN_IN_CHANNEL = "lazurio:copy-sign-in";
 
@@ -99,6 +106,7 @@ export type PageOutcome =
   | { readonly outcome: "none" }
   | { readonly outcome: "shown"; readonly responseCode: number }
   | { readonly outcome: "waiting"; readonly code: number }
+  | { readonly outcome: "slow" }
   | { readonly outcome: "failed"; readonly code: number }
   | { readonly outcome: "proxy-refused" }
   | { readonly outcome: "refused"; readonly inBrowser: boolean }
@@ -174,6 +182,7 @@ export type DeviceSwitchProblem =
         | "signed-out"
         | "unknown-environment"
         | "not-permitted"
+        | "not-member"
         | "environment-state-conflict"
         | "rejected";
     }
@@ -269,6 +278,9 @@ export interface DeviceStatus {
   readonly switches: ReadonlyArray<DeviceSwitchStatus>;
   // The origin of the Environment the main window shows, when it is not in the list yet.
   readonly addable: string | null;
+  // The account's sign-in under way has handed its address to the browser, so the main process
+  // can copy it for another browser or profile; the address never comes here.
+  readonly signInCopyable?: true;
   // Only on a Mac: the guide at the first start, after a click on a switch in this run found a
   // permission missing (the switch stayed off), or from a guide started earlier, until both are
   // allowed and, for the guide, closed.
@@ -283,6 +295,19 @@ export interface AppStatus {
   // No network of the Organization, and none joined in its place: a stable build with neither IT's
   // policy, the person's setting nor a list from their account, or an account whose list is empty.
   readonly networkMissing: boolean;
+  // The networks wait for the account's sign-in: a packaged app signed out starts none of them,
+  // whatever their source (SignedOutNetworks).
+  readonly networksWaitForSignIn?: boolean;
+  // After a sign-in of another account than the last one on this computer: its name, empty when
+  // unknown (AuthClient.otherAccount); absent otherwise.
+  readonly otherAccount?: string;
+  // The last sign-out ended the session here, but Lazurio Auth did not revoke its token and the
+  // app could not keep it (AuthClient.signOutUnrevoked): "retrying" while this run still tries,
+  // "expires" once nothing will and the session at Auth ends on its own.
+  readonly signOutUnrevoked?: "retrying" | "expires";
+  // Lazurio Auth refused to sign the window in from the app's sign-in (WindowSignIn), so the label
+  // offers the account's sign-in; absent otherwise.
+  readonly windowSignInRefused?: true;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";
@@ -297,6 +322,8 @@ export interface AppStatus {
   // The networks of the latest read the app left out: no zones and a control server of another
   // form, or a personal network without its own suffixes. The others are used.
   readonly networksSkipped: ReadonlyArray<string>;
+  // True while a sign-in with the Lazurio account is already under way in any local view.
+  readonly signingIn?: boolean;
   // The account's sign-in under way has handed its address to the browser, so it can be copied.
   readonly signInCopyable: boolean;
   readonly updates: UpdatesStatus;
@@ -304,6 +331,9 @@ export interface AppStatus {
   // its "?" opened the app's status.
   readonly updateWaits: UpdateNotInstalled | null;
   readonly page: PageOutcome;
+  // True while the status panel takes the whole window width (below 640 px) instead of sitting
+  // beside the page as a side column.
+  readonly statusFullWidth?: boolean;
 }
 
 // The strip of the main window's tabs, as the main process gives it: no address, only each
@@ -313,8 +343,9 @@ export interface TabsView {
     readonly id: number;
     readonly title: TabTitle;
     readonly loading: boolean;
-    // Its page asked for the microphone, which the app refused (main/PagePermissions.ts).
-    readonly microphone?: true;
+    readonly documentId: number;
+    readonly microphone?: "denied" | "allowed" | "system";
+    readonly canForget?: boolean;
   }>;
   readonly active: number;
   // Whether a tab can close; the window keeps one tab at least.
@@ -346,6 +377,7 @@ export type TabCommand =
   | { readonly _tag: "Back" }
   | { readonly _tag: "Forward" }
   // Shows the file of the download the strip speaks of in the system's file manager.
+  | { readonly _tag: "ForgetMicrophone"; readonly id: number; readonly documentId: number }
   | { readonly _tag: "ShowDownload" }
   // The bubble "Status" under the strip: the height it takes over the page, 0 once it closed.
   | { readonly _tag: "Bubble"; readonly height: number }
@@ -366,6 +398,10 @@ export interface LazurioBridge {
   // Says in a dialog of the system why the Organization's network is missing and what to do.
   readonly showNetworkHelp: () => Promise<void>;
   readonly dismissUpdateWaits: () => Promise<void>;
+  // The strip showed the update that did not install, in its label or its bubble, while the
+  // window could be seen: later starts keep quiet about it. False when the main window was hidden
+  // or minimized, so the strip says it again once it shows.
+  readonly updateWaitsShown: () => Promise<boolean>;
   // Copies the sign-in address of a tailnet that waits for sign-in to the clipboard; fails when
   // the app holds none.
   readonly copyTailnetSignIn: (tailnet: string) => Promise<void>;
@@ -377,8 +413,14 @@ export interface LazurioBridge {
   readonly firstPage: () => Promise<void>;
   // Signs in to Lazurio in the system's browser; the app then joins the person's networks.
   readonly signIn: () => Promise<void>;
+  // Starts the sign-in for a browser elsewhere; copySignIn then copies its address.
+  readonly signInElsewhere: () => Promise<void>;
+  // Finishes that sign-in with the address the other browser ended on (127.0.0.1 of this computer).
+  readonly finishSignInElsewhere: (address: string) => Promise<void>;
   // Copies the address of the sign-in under way; refused while none waits.
   readonly copySignIn: () => Promise<void>;
+  // Closes the notice of another account than last time; it stays closed after a restart.
+  readonly dismissOtherAccount: () => Promise<void>;
   // Signs out of the app's Lazurio account, with or without Agent Desktop.
   readonly signOut: () => Promise<void>;
   // Agent Desktop. Only the app's local windows have it, never a remote page.

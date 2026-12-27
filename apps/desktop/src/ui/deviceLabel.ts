@@ -15,8 +15,8 @@ export type RowState =
   | "working"
   | "stopping"
   | "error"
-  // Lazurio Auth refused the hand-over with `forbidden` (not-permitted): Agent Desktop is not
-  // turned on for this Environment for this account, which the Organization's Admin does.
+  // Lazurio Auth does not let this account connect this computer to the Environment (not-permitted,
+  // not-member): a calm state, since nothing on this computer changes it.
   | "not-on"
   | "unknown";
 
@@ -26,7 +26,8 @@ export const rowState = (entry: DeviceSwitchStatus): RowState => {
     case "off":
       return phase.problem === null
         ? "off"
-        : phase.problem.from === "auth" && phase.problem.reason === "not-permitted"
+        : phase.problem.from === "auth" &&
+            (phase.problem.reason === "not-permitted" || phase.problem.reason === "not-member")
           ? "not-on"
           : "error";
     case "signing-in":
@@ -100,6 +101,8 @@ export const problemKey = (problem: DeviceSwitchProblem): ProblemKey => {
           return "unknownEnvironment";
         case "not-permitted":
           return "notPermitted";
+        case "not-member":
+          return "notMember";
         case "environment-state-conflict":
           return "environmentStateConflict";
         case "rejected":

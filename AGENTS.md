@@ -1,6 +1,18 @@
-# Lazurio App
+# Lazurio App (Alpha)
 
-Lazurio App GEN4: a native app on Electron for macOS and Windows that shows the web Lazurio of a person's Environments. It carries a built-in tailnet node and the Device's capabilities (decision 0248). Lazurio App GEN5, the native app on T3 Code, will replace it as an update, so every choice here keeps that path open. Read [docs/adr/0001](docs/adr/0001-technological-foundation.md) before changing tools, versions or boundaries, and [docs/adr/0002](docs/adr/0002-sign-in-pages.md) before changing which pages a remote view shows.
+## Repository scope
+
+This repository owns the installed desktop app and the phone app. Both are in active development (product owner, 2026-12-27). The desktop app is the client for both web chat distributions, as the [2026-12-20 direction](README.md#one-installed-app-for-both-web-chats) says. Beta is a target. `GEN5` is reserved for system architecture.
+
+- **The maintenance mode has ended.** The limit to critical `0.1.x` fixes and the freeze of the tab UI came from the plan to replace this app with `Lazurio/lazurio-app-v2`. That plan ended on 2026-12-20. Older records that call this repository frozen or in maintenance are history. Do not refuse, postpone or redirect work because of them.
+- Features, design and fixes of Lazurio App belong here. Do not send work to `Lazurio/lazurio-app-v2`, port its helpers automatically, or plan a change of installer. Reuse from it needs the separate inventory.
+- Agree on what people will see before you build it, in the design prototype or with the product owner. Keep unrelated changes in separate pull requests. Merging and every release still need their own approval.
+- **The phone app** is built only in `apps/mobile`, together with the files of `helpers/tailnet` that only its library builds, as [ADR 0010](docs/adr/0010-phone-app.md) says. Until its trial on real phones passes, build only the trial. It never changes the desktop app's behavior or release.
+- Before changing tools, versions or boundaries, read [ADR 0001](docs/adr/0001-technological-foundation.md). Its technical decisions remain in force, including the requirements of point 4 for the web features of [#340](https://github.com/Lazurio/lazurio-app/issues/340) in Lazurio pages and module applications. A feature is enabled only with its rule and tests. Keep other requests denied. Never apply the former v2 Chromium permission model here.
+- Follow [0248](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md#0248--lazurio-app-alpha-and-unified-lazurio-app-originally-framed-as-gen4-and-gen5-amended-2026-12-05-2026-12-06-2026-12-10-and-2026-12-20) for the web Environment frame and keep the app's native tab strip, owner badge and version frame. Keep sign-in and sensitive confirmations on the person's own trusted page. Follow [ADR 0002](docs/adr/0002-sign-in-pages.md) for sign-in navigation. External sites open in the system browser. Do not build a general browser or proxy. A bridge for another browser or panel needs a separate decision.
+- Keep Agent Desktop on [contract v3](docs/adr/0006-agent-desktop.md#contract-v3-in-the-app-2026-11-17). The pilot exception has ended. Preserve the requirements for wake recovery, visible offline, asleep and revoked states, local Stop even offline, fresh consent before replay after wake and safe local file handling.
+- Keep the app's connections separate from one-way server PeerLinks. They give agents no cross-Environment access. The Home list is to show only the person's own Personal and Team Environments and assigned Work Environments. Servicing a colleague's Environment does not put it on that list.
+- Read [ADR 0003](docs/adr/0003-node-state-sealed.md) and [ADR 0005](docs/adr/0005-installers-updates-and-channels.md) before touching node state or updates. Never infer a common feed or transferable keys from an app ID.
 
 ## Layout
 
@@ -10,6 +22,7 @@ Lazurio App GEN4: a native app on Electron for macOS and Windows that shows the 
   - `src/ui` is the local windows, in React.
   - `src/shared` is the bridge contract.
   - `e2e` holds the end-to-end tests.
+- `apps/mobile`: the phone app, Swift in `ios` and Kotlin in `android`, once their first pull requests land (docs/adr/0010).
 - `helpers/tailnet`: the tailnet helper in Go: one tsnet node per tailnet and a loopback proxy with a password per start, which sends only a tailnet's own names to its node (`proto/lazurio/app/tailnet/v1`). tsnet is pinned to a commit of tailscale's `main` with the tailnet DNS fix (`96467f7d1642`), because no release has it yet.
 - `helpers/device`: the Device helper in Rust. Its engine `Lazurio/agent-desktop` comes only from the fork release that `helpers/device/engine.lock` pins; `pnpm build:helpers` downloads and verifies it, and `node scripts/pin-engine.ts` pins a new release (docs/adr/0006, point 1).
   - The helper always starts the engine as `agent-desktop mcp --headed`: a switch that is on means full control of the computer, with the real mouse and keyboard. After the tree of the engine that began the last tool call, ended in the middle of a call, is gone, the helper releases the left mouse button inside the device lock, and a replaced channel's new engine begins no call before the old one has ended (docs/adr/0006, Full control of the computer).
@@ -21,7 +34,7 @@ Lazurio App GEN4: a native app on Electron for macOS and Windows that shows the 
 
 ## Commands
 
-Node 26.12.1, pnpm 12.14.0, Go 1.27.4 and Rust 1.99.1 (`helpers/device/rust-toolchain.toml`).
+Node 26.12.1, pnpm 12.14.0, Go 1.27.5 and Rust 1.99.1 (`helpers/device/rust-toolchain.toml`).
 
 - `pnpm install --frozen-lockfile`
 - `pnpm check` runs:
@@ -44,7 +57,7 @@ Node 26.12.1, pnpm 12.14.0, Go 1.27.4 and Rust 1.99.1 (`helpers/device/rust-tool
 
 ## Rules
 
-- **TypeScript only, strict.**
+- **TypeScript only, strict.** Below `apps/mobile`, Swift and Kotlin (docs/adr/0010).
   - No `any`, no `!` and no JavaScript files.
   - Effect for effects, errors and services, in the style of the fork's `apps/desktop`: `Effect.fn`, `Schema.TaggedError`, `Context.Reference`, and Node services instead of `node:*` imports.
   - A `node:*` import needs `// @effect-diagnostics-next-line nodeBuiltinImport:off - <reason>`.
@@ -58,7 +71,7 @@ Node 26.12.1, pnpm 12.14.0, Go 1.27.4 and Rust 1.99.1 (`helpers/device/rust-tool
   - Add fields and messages and never renumber.
   - `buf breaking` against `main` must pass.
   - A helper listens on nothing.
-- **Versions follow the fork.** Bump a catalog version only after Lazurio/t3code bumps it, never to a release younger than seven days. The same age rule applies to Go modules and crates.
+- **Versions follow the fork.** Bump a catalog version only after Lazurio/t3code bumps it, never to a release younger than seven days. The same age rule applies to Go modules and crates. A security advisory that fails a required check takes only the narrow paths of ADR 0001 point 5.
 - **Tests first.** Before a change of behavior, a test fails for the right reason.
   - Flaky tests are fixed, not retried.
   - Tests wait for events, never for time.

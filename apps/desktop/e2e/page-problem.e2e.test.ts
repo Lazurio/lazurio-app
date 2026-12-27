@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
+import { coverIs } from "./cover.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 let server: NodeHttp.Server;
@@ -46,7 +47,10 @@ beforeAll(async () => {
   firstAddress = remoteUrl;
   userData = temporaryUserData();
   app = await _electron.launch({
-    args: [NodePath.resolve(import.meta.dirname, "..")],
+    args: [
+      NodePath.resolve(import.meta.dirname, ".."),
+      "--host-resolver-rules=MAP deals.example-org.lazurio.app ~NOTFOUND",
+    ],
     chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
     env: {
       ...process.env,
@@ -66,30 +70,9 @@ afterAll(async () => {
 });
 
 // The remote view (second) and the app's page in its place (third), once the window shows the
-// expected one: read again after each load of either view, which is when it changes.
+// expected one.
 const viewsOnceShowing = (expected: "cover" | "page") =>
-  app.evaluate(async ({ BaseWindow }, want) => {
-    const views = BaseWindow.getAllWindows()[0]?.contentView.children ?? [];
-    const remote = views[1] as Electron.WebContentsView | undefined;
-    const cover = views[2] as Electron.WebContentsView | undefined;
-    if (remote === undefined || cover === undefined) throw new Error("no remote or cover view");
-    const read = () => ({
-      remoteVisible: remote.getVisible(),
-      coverVisible: cover.getVisible(),
-      coverUrl: cover.webContents.getURL(),
-    });
-    let state = read();
-    while (state.coverVisible !== (want === "cover")) {
-      await new Promise<void>((resolve) => {
-        const next = () => setImmediate(resolve);
-        cover.webContents.once("did-finish-load", next);
-        remote.webContents.once("did-navigate", next);
-        remote.webContents.once("did-fail-load", next);
-      });
-      state = read();
-    }
-    return state;
-  }, expected);
+  coverIs(app, { visible: expected === "cover" });
 
 const coverPage = (): Page => {
   const page = app.windows().find((window) => window.url().includes("#waiting"));
@@ -128,6 +111,10 @@ describe("Lazurio App GEN4 when the window's page does not show", () => {
     const covered = await viewsOnceShowing("cover");
     assert.isFalse(covered.remoteVisible);
     assert.include(covered.coverUrl, "problem=failed");
+    assert.match(
+      await cover.locator("main h1").innerText(),
+      /The page did not load|Stránka se nenačetla/u,
+    );
     assert.match(await cover.locator("main").innerText(), /-324/u);
     assert.deepStrictEqual((await cover.evaluate(() => window.lazurio.status())).page, {
       outcome: "failed",
@@ -208,5 +195,31 @@ describe("Lazurio App GEN4 when the window's page does not show", () => {
     assert.strictEqual(await shown, firstAddress);
     const after = await viewsOnceShowing("page");
     assert.isTrue(after.remoteVisible);
+  });
+
+  it("names a failed Organization Application as an Application, not an Environment", async () => {
+    const failed = app.evaluate(({ BaseWindow }) => {
+      const remote = BaseWindow.getAllWindows()[0]?.contentView.children[1] as
+        | Electron.WebContentsView
+        | undefined;
+      const result = new Promise<void>((resolve) => {
+        remote?.webContents.once("did-fail-load", () => resolve());
+      });
+      void remote?.webContents
+        .loadURL("https://deals.example-org.lazurio.app/")
+        .catch(() => undefined);
+      return result;
+    });
+    await failed;
+    const cover = coverPage();
+    await cover.waitForURL(
+      (url) => url.searchParams.get("host") === "deals.example-org.lazurio.app",
+    );
+    await cover.locator('main[data-problem="failed"]').waitFor();
+    await viewsOnceShowing("cover");
+    assert.match(
+      await cover.locator("main h1").innerText(),
+      /The Application did not load|Aplikace se nenačetla/u,
+    );
   });
 });

@@ -24,6 +24,9 @@ export interface NetworksProblem {
 // networks (NetworkDirectory), sign in again, the read under way or failed, or an account whose
 // list names no network; "help" where the account plays no part (IT's policy or a setting).
 export type NetworkBarStep =
+  | "sign-out-unfinished"
+  | "other-account"
+  | "window-sign-in"
   | "sign-in"
   | "sign-in-again"
   | "reading"
@@ -35,16 +38,41 @@ export type NetworkBarStep =
 // The account and the latest read come first: an empty list saved earlier says "no network" only
 // while the account is signed in and its latest read did not fail.
 export const networkBarStep = (
-  status: Pick<AppStatus, "tailnetSource" | "account" | "networksProblem" | "networksSkipped">,
+  status: Pick<
+    AppStatus,
+    | "tailnetSource"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "networksWaitForSignIn"
+    | "otherAccount"
+    | "signOutUnrevoked"
+    | "windowSignInRefused"
+  >,
 ): NetworkBarStep => {
-  // The window's sign-in needs the account whatever the networks' source (WindowSignIn.ts).
-  if (status.account === "needs-sign-in") return "sign-in-again";
+  // A sign-out the Lazurio account did not end yet: the label says so, and its action is still the
+  // sign-in (offersSignIn), which comes first for a signed-out app.
+  if (status.account === "signed-out" && status.signOutUnrevoked !== undefined) {
+    return "sign-out-unfinished";
+  }
+  // Networks wait for the account's sign-in whatever their source (SignedOutNetworks).
+  if (status.networksWaitForSignIn === true) return "sign-in";
+  // Another account than the last one on this computer signed in: the person checks it first,
+  // whatever the networks' source.
+  if (status.account === "signed-in" && status.otherAccount !== undefined) return "other-account";
+  // Lazurio Auth refused to sign the window in from the app's sign-in (WindowSignIn): a new sign-in
+  // of the account, whatever the networks' source.
+  if (status.account === "signed-in" && status.windowSignInRefused === true) {
+    return "window-sign-in";
+  }
   if (status.tailnetSource !== "built-in" && status.tailnetSource !== "lazurio-auth") {
     return "help";
   }
   switch (status.account) {
     case "signed-out":
       return "sign-in";
+    case "needs-sign-in":
+      return "sign-in-again";
     case "signed-in":
       if (status.networksProblem !== null) return "not-read";
       if (status.tailnetSource !== "lazurio-auth") return "reading";
@@ -52,20 +80,35 @@ export const networkBarStep = (
   }
 };
 
-// Whether the strip's label says something about the networks: the Organization's network is missing,
-// the account needs a new sign-in, or its latest read was not taken or left networks out, even while
-// other networks are joined.
+// Whether the strip's label says something about the networks: the Organization's network is missing, or the
+// account's latest read was not taken or left networks out, even while other networks are joined; or
+// Lazurio Auth refused the window's sign-in.
 export const networkBarShown = (
-  status: Pick<AppStatus, "networkMissing" | "account" | "networksProblem" | "networksSkipped">,
+  status: Pick<
+    AppStatus,
+    | "networkMissing"
+    | "account"
+    | "networksProblem"
+    | "networksSkipped"
+    | "networksWaitForSignIn"
+    | "otherAccount"
+    | "signOutUnrevoked"
+    | "windowSignInRefused"
+  >,
 ): boolean =>
   status.networkMissing ||
-  status.account === "needs-sign-in" ||
+  (status.account === "signed-out" && status.signOutUnrevoked !== undefined) ||
+  status.networksWaitForSignIn === true ||
+  (status.account === "signed-in" &&
+    (status.otherAccount !== undefined || status.windowSignInRefused === true)) ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));
 
 // The steps where a sign-in is what the person does next: an empty list offers it to read again
 // once the Admin added the person.
 export const offersSignIn = (step: NetworkBarStep): boolean =>
+  step === "sign-out-unfinished" ||
+  step === "window-sign-in" ||
   step === "sign-in" ||
   step === "sign-in-again" ||
   step === "not-read" ||

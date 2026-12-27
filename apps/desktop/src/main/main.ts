@@ -40,17 +40,19 @@ import { networkHelpOf } from "../ui/networkSentences.ts";
 import { statusText } from "../shared/statusText.ts";
 import { localeOf, messages } from "../ui/messages.ts";
 
+import { openChoices } from "./Microphone.ts";
 import * as AuthClient from "./AuthClient.ts";
 import * as BrowserOpen from "./BrowserOpen.ts";
 import { DeviceActivity } from "./DeviceActivity.ts";
 import * as DeviceEnvironments from "./DeviceEnvironments.ts";
+import * as ChildProcessGone from "./ChildProcessGone.ts";
 import * as DeviceIpc from "./DeviceIpc.ts";
 import * as DevicePanel from "./DevicePanel.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as DeviceSwitches from "./DeviceSwitches.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 import * as Hardening from "./Hardening.ts";
-import { withAppToken } from "./UserAgent.ts";
+import { withAppToken, withImageMenu } from "./UserAgent.ts";
 import * as KeystoreCheck from "./KeystoreCheck.ts";
 import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
@@ -62,6 +64,11 @@ import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
 import * as MacSelfUpdate from "./MacSelfUpdate.ts";
 import * as MainWindow from "./MainWindow.ts";
+import * as NativeChatCatalog from "./NativeChatCatalog.ts";
+import * as NativeChatPanel from "./NativeChatPanel.ts";
+import * as NativeChatSession from "./NativeChatSession.ts";
+import * as NativeChatTransport from "./NativeChatTransport.ts";
+import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
 import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
@@ -69,6 +76,8 @@ import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
 import * as ShellNames from "./ShellNames.ts";
 import * as SignInAddress from "./SignInAddress.ts";
+import * as RestartGate from "./RestartGate.ts";
+import * as SignedOutNetworks from "./SignedOutNetworks.ts";
 import * as SignInIpc from "./SignInIpc.ts";
 import * as Tailnet from "./Tailnet.ts";
 import * as ReleaseFeed from "./ReleaseFeed.ts";
@@ -80,6 +89,7 @@ import * as Updates from "./Updates.ts";
 import * as UpdatesIpc from "./UpdatesIpc.ts";
 import * as WindowIpc from "./WindowIpc.ts";
 import * as WindowSignIn from "./WindowSignIn.ts";
+import * as WindowsSession from "./WindowsSession.ts";
 import * as MacLoginItem from "./MacLoginItem.ts";
 
 // Lazurio App GEN4 (decision 0248): the main process. It serves the app's own windows, guards
@@ -116,6 +126,8 @@ const testHooks = Effect.gen(function* () {
       tailnetHelper: Option.none<Helpers.HelperBinary>(),
       deviceHelper: Option.none<Helpers.HelperBinary>(),
       authIssuer: Option.none<string>(),
+      revocationWithin: Option.none<number>(),
+      navigationStallAfter: Option.none<number>(),
       openBrowser: openInSystemBrowser,
       helperStarted: (_name: string, _pid: number) => {},
       fixtures: false,
@@ -128,12 +140,29 @@ const testHooks = Effect.gen(function* () {
       macPermissions: Option.none<MacPermissions.PermissionSystem>(),
       downloads: Option.none<string>(),
       revealFile: undefined,
+      nativeChatEnvironments: [] as ReadonlyArray<string>,
+      // The app's own restart (restartOnce); a test reads a line instead of a new process.
+      restartApp: (args: ReadonlyArray<string>) => restartOnce(args),
+      signInOffered: undefined as ((address: string) => void) | undefined,
+      // How the program's end began, for a test's order of events; nothing in the app.
+      programEnds: (_how: string) => {},
     };
   }
   // A launch may keep its data apart from the development profile, before the app is ready.
   const userData = yield* Config.option(Config.String("LAZURIO_APP_E2E_USER_DATA"));
   if (Option.isSome(userData)) Electron.app.setPath("userData", userData.value);
   const remoteUrl = yield* Config.option(Config.String("LAZURIO_APP_E2E_REMOTE_URL"));
+  const nativeChatEnvironmentsRaw = yield* Config.option(
+    Config.String("LAZURIO_APP_E2E_NATIVE_CHAT_ENVIRONMENTS"),
+  );
+  const nativeChatEnvironments = Option.match(nativeChatEnvironmentsRaw, {
+    onNone: () => [] as ReadonlyArray<string>,
+    onSome: (value) =>
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== ""),
+  });
   // A folder a download goes into without the Save dialog, which a test cannot click.
   const downloads = yield* Config.option(Config.String("LAZURIO_APP_E2E_DOWNLOADS"));
   // A tailnet helper of the tests (e2e/fake-tailnet-helper.ts), run by the given Node.
@@ -159,6 +188,12 @@ const testHooks = Effect.gen(function* () {
         })
       : Option.none<Helpers.HelperBinary>();
   const authIssuer = yield* Config.option(Config.String("LAZURIO_APP_E2E_AUTH_ISSUER"));
+  // A test that holds Lazurio Auth's answer for a while lets the sign-out wait longer than 5 s.
+  const revocationWithin = yield* Config.option(
+    Config.Number("LAZURIO_APP_E2E_REVOCATION_WITHIN_MS"),
+  );
+  // A test that stalls a remote server uses a shorter wait before the slow-navigation cover shows.
+  const navigationStallAfter = yield* Config.option(Config.Number("LAZURIO_APP_E2E_STALL_MS"));
   const observer: Hardening.NavigationObserver = {
     openExternally: (url) => {
       process.stdout.write(`lazurio-app-e2e system-browser ${url}\n`);
@@ -265,8 +300,33 @@ const testHooks = Effect.gen(function* () {
     tailnetHelper,
     deviceHelper,
     authIssuer,
+    revocationWithin,
+    navigationStallAfter,
     openBrowser,
     helperStarted,
+    nativeChatEnvironments,
+    // The program's end in the same file as the restarts, so their order shows.
+    programEnds: (how: string) =>
+      NodeFS.appendFileSync(`${Electron.app.getPath("userData")}/e2e-restarts`, `ends ${how}\n`),
+    // The real quit of a restart, without the new process a test cannot follow.
+    restartApp: (args: ReadonlyArray<string>) =>
+      restartGate.request(args, (merged) =>
+        Effect.sync(() => {
+          // A line in a file as well: a quit may cut off the output, never a synchronous write.
+          NodeFS.appendFileSync(
+            `${Electron.app.getPath("userData")}/e2e-restarts`,
+            merged.includes(SIGN_OUT_UNREVOKED_ARG)
+              ? `restart ${SIGN_OUT_UNREVOKED_ARG}\n`
+              : "restart\n",
+          );
+          process.stdout.write("lazurio-app-e2e restart app\n");
+          Electron.app.quit();
+        }),
+      ),
+    // A sign-in for a browser elsewhere: the test reads its address, no browser opens.
+    signInOffered: (address: string) => {
+      process.stdout.write(`lazurio-app-e2e sign-in-offered ${address}\n`);
+    },
     // Agent Desktop's sample states for its screenshots (AgentDesktopFixtures).
     fixtures: true,
   };
@@ -456,14 +516,22 @@ const keystoreOn = (platform: string, development: boolean): NodeKeys.Keystore =
 // One restart for the whole run: the network setting (SettingWatch) and Agent Desktop's Screen
 // Recording both start the app again, and a second request while one runs does nothing.
 let restartRequested = false;
+// Every restart waits while a sign-out runs (RestartGate).
+const restartGate = RestartGate.make();
 const restartOnce = (args: ReadonlyArray<string>) =>
-  Effect.sync(() => {
-    if (restartRequested) return;
-    restartRequested = true;
-    Electron.app.relaunch({ args: [...args] });
-    Electron.app.quit();
-  });
-const argsWithoutHidden = () => process.argv.slice(1).filter((arg) => arg !== "--hidden");
+  restartGate.request(args, (merged) =>
+    Effect.sync(() => {
+      if (restartRequested) return;
+      restartRequested = true;
+      Electron.app.relaunch({ args: [...merged] });
+      Electron.app.quit();
+    }),
+  );
+// The start after a sign-out whose token Lazurio Auth did not revoke and the app could not keep
+// says so again: the restart that stops the networks would otherwise lose the warning.
+const SIGN_OUT_UNREVOKED_ARG = "--sign-out-unrevoked";
+const argsWithoutHidden = () =>
+  process.argv.slice(1).filter((arg) => arg !== "--hidden" && arg !== SIGN_OUT_UNREVOKED_ARG);
 
 // Whether the first start on a Mac offers the guide through macOS's permissions; with false the
 // window shows the steps only after a click on a switch, as before 0.1.9.
@@ -568,15 +636,34 @@ const program = Effect.gen(function* () {
   // The log also in a file a person can send (LogFile.ts), once this start holds the data folder.
   const log = LogFile.rotatingLog(path.join(Electron.app.getPath("userData"), LogFile.LOG_FOLDER));
   LogFile.teeProcessOutput(log);
+  const platform = yield* HostProcess.Platform;
   const logFileShown = LogFile.displayPath(log.file, {
     home: Electron.app.getPath("home"),
     appData: Electron.app.getPath("appData"),
-    platform: yield* HostProcess.Platform,
+    platform,
   });
   // `--quit` with no app running has nothing to quit, and starts none.
   if (Lifecycle.secondStart(process.argv) === "quit") {
     yield* Effect.logInfo("--quit, and the app does not run");
     return;
+  }
+  // Windows Session 0 (services and non-interactive S4U scheduled tasks) has no visible desktop
+  // and no user logon credentials for DPAPI (docs/adr/0005). Exit cleanly with a log message
+  // before starting helpers, keystore checks, or windows.
+  if (platform === "win32") {
+    const session = yield* WindowsSession.check(process.pid);
+    if (session.kind === "non-interactive") {
+      yield* Effect.logError(WindowsSession.NON_INTERACTIVE_MESSAGE, {
+        sessionId: session.sessionId,
+      });
+      Electron.app.exit(1);
+      return;
+    }
+    if (session.kind === "unknown") {
+      yield* Effect.logInfo("windows session check skipped; continuing", {
+        reason: session.reason,
+      });
+    }
   }
   // From here a quit waits for the program's own (Lifecycle.startQuitStep): it is held until the
   // program's before-quit is registered and asked again then. Both listeners end with the scope, so
@@ -596,7 +683,6 @@ const program = Effect.gen(function* () {
     }),
     (holdQuit) => Effect.sync(() => Electron.app.off("before-quit", holdQuit)),
   );
-  const platform = yield* HostProcess.Platform;
   // Windows: the same AppUserModelID as the Start menu shortcut, so the hidden-window toast shows.
   if (platform === "win32") Electron.app.setAppUserModelId(Lifecycle.APP_USER_MODEL_ID);
   // A start right after a quiet install (QuietInstall.ts) stays hidden as the app was, though the
@@ -658,6 +744,7 @@ const program = Effect.gen(function* () {
   // the menu, the tray, --show-status or the waiting page. An agent at work shows in the strip's
   // label (TabStrip.tsx), not by opening the column.
   let statusShown = Lifecycle.showsStatus(process.argv);
+  let statusFullWidth = false;
   let windowControls = Option.none<MainWindow.MainWindowControls>();
   // How the window's page last ended, for Copy status (MainWindow.pageOutcome).
   let page: PageOutcome = { outcome: "none" };
@@ -680,11 +767,18 @@ const program = Effect.gen(function* () {
     if (Option.isSome(windowControls)) windowControls.value.relayout();
     refreshMenu();
   };
+  // Off by default: enables isolated Native Chat partition, pairing scope, session, IPC, and UI.
+  const nativeChatEnabled = yield* Config.Boolean(NativeChatView.NATIVE_CHAT_FLAG_ENV).pipe(
+    Config.withDefault(false),
+  );
   // The Agent Desktop window (DevicePanel.ts): asked for before it can open, it opens once the
   // main window exists, and not before a main window that is to show first shows, which would
   // take the focus and leave the first click into the Agent Desktop window without effect.
   let devicePanel = Option.none<DevicePanel.DevicePanel>();
   let agentDesktopWanted = Lifecycle.secondStart(process.argv) === "agent-desktop";
+  let nativeChatPanel = Option.none<NativeChatPanel.NativeChatPanel>();
+  let nativeChatWanted =
+    nativeChatEnabled && Lifecycle.secondStart(process.argv, true) === "native-chat";
   let mainShown = false;
   const openAgentDesktop = () => {
     if (Option.isNone(devicePanel) || Option.isNone(mainWindow)) {
@@ -697,14 +791,27 @@ const program = Effect.gen(function* () {
       main.once("show", () => panel.open());
     } else panel.open();
   };
+  const openNativeChat = () => {
+    if (!nativeChatEnabled) return;
+    if (Option.isNone(nativeChatPanel) || Option.isNone(mainWindow)) {
+      nativeChatWanted = true;
+      return;
+    }
+    const panel = nativeChatPanel.value;
+    const main = mainWindow.value;
+    if (showWanted && !mainShown && !main.isDestroyed() && !main.isVisible()) {
+      main.once("show", () => panel.open());
+    } else panel.open();
+  };
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       const secondInstance = (_event: Electron.Event, argv: ReadonlyArray<string>) => {
         hooks.secondInstance();
-        const step = Lifecycle.secondStart(argv);
+        const step = Lifecycle.secondStart(argv, nativeChatEnabled);
         if (step === "quit") Electron.app.quit();
         else if (step === "show-status") setStatusShown(true);
         else if (step === "agent-desktop") openAgentDesktop();
+        else if (step === "native-chat") openNativeChat();
         else showWindow();
       };
       Electron.app.on("second-instance", secondInstance);
@@ -778,9 +885,8 @@ const program = Effect.gen(function* () {
   const appPath = Electron.app.getAppPath();
 
   // Before any session or page exists, so every request carries it (UserAgent.ts).
-  Electron.app.userAgentFallback = withAppToken(
-    Electron.app.userAgentFallback,
-    Electron.app.getVersion(),
+  Electron.app.userAgentFallback = withImageMenu(
+    withAppToken(Electron.app.userAgentFallback, Electron.app.getVersion()),
   );
   yield* Hardening.guardAllWebContents(hooks.observer);
   yield* Hardening.hardenSession(Electron.session.defaultSession);
@@ -808,13 +914,22 @@ const program = Effect.gen(function* () {
   const stateRoot = path.join(Electron.app.getPath("userData"), "tailnets");
   // The app's own sign-in with Lazurio Auth, one for the person's networks and Agent Desktop.
   // The address of the account's sign-in under way; a change reaches the windows' status.
-  const signInAddress = SignInAddress.make(() => broadcastStatus());
+  // Agent Desktop's window follows it too, for the address under a switch that waits.
+  const signInListeners = new Set<() => void>();
+  const signInAddress = SignInAddress.make(() => {
+    broadcastStatus();
+    for (const listener of signInListeners) listener();
+  });
   const auth = yield* Effect.service(AuthClient.AuthClient).pipe(
     Effect.provide(
       AuthClient.layer({
         ...Option.match(hooks.authIssuer, {
           onNone: () => ({}),
           onSome: (issuer) => ({ issuer }),
+        }),
+        ...Option.match(hooks.revocationWithin, {
+          onNone: () => ({}),
+          onSome: (millis) => ({ revocationWithin: Duration.millis(millis) }),
         }),
         keystore,
         sessionPath: path.join(Electron.app.getPath("userData"), "auth", "session.sealed"),
@@ -824,34 +939,69 @@ const program = Effect.gen(function* () {
           signInAddress.offer(address);
           return hooks.openBrowser(address);
         },
+        // A sign-in for a browser elsewhere: the address only, to copy (SignInIpc).
+        offerAddress: (address: string) =>
+          Effect.sync(() => {
+            signInAddress.offer(address);
+            if (hooks.signInOffered !== undefined) hooks.signInOffered(address);
+          }),
         locale: localeOf(Electron.app.getLocale()),
+        nativeChatEnabled,
       }).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
   );
-  // The window's partition, whose sign-in the app hands over (WindowSignIn.ts) and whose cookies go
-  // with the app's sign-out, and Lazurio Auth's origin.
-  const windowFetch: WindowSignIn.PartitionFetch = (url, init) =>
-    Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(url, init);
+  // The window's sign-in, taken over from the app's, in the partition of its pages.
+  const windowPartition = Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
   const authOrigin = new URL(Option.getOrElse(hooks.authIssuer, () => LAZURIO_AUTH_ISSUER)).origin;
-  const windowPartition = () => Electron.session.fromPartition(MainWindow.REMOTE_PARTITION);
-  const windowStorage: WindowSignIn.WindowPartition = {
-    clearCookies: () => windowPartition().clearStorageData({ storages: ["cookies"] }),
-    cookiesLeft: () =>
-      windowPartition()
-        .cookies.get({})
-        .then((cookies) => cookies.length),
-    clearAll: () => windowPartition().clearStorageData(),
-  };
-  const signOutPendingPath = path.join(
-    Electron.app.getPath("userData"),
-    WindowSignIn.SIGN_OUT_PENDING_FILE,
+  // Set when Lazurio Auth refused to hand the app's sign-in to the window (401), until a hand-over
+  // succeeds or the account changes: the strip's label offers the sign-in.
+  let windowSignInRefused = false;
+  const windowSignIn = yield* WindowSignIn.make({
+    auth,
+    fetch: (url, init) => windowPartition.fetch(url, init),
+    partition: {
+      signedIn: () =>
+        windowPartition.cookies
+          .get({ domain: new URL(authOrigin).hostname, name: "KEYCLOAK_IDENTITY" })
+          .then((cookies) => cookies.length > 0),
+      // Written to disk at once, so a crash brings no cookie back.
+      clearCookies: () =>
+        windowPartition
+          .clearStorageData({ storages: ["cookies"] })
+          .then(() => windowPartition.cookies.flushStore()),
+      cookiesLeft: () => windowPartition.cookies.get({}).then((cookies) => cookies.length),
+      clearAll: () => windowPartition.clearStorageData(),
+    },
+    markPath: path.join(Electron.app.getPath("userData"), WindowSignIn.WINDOW_SESSION_FILE),
+    settled: (outcome) =>
+      Effect.sync(() => {
+        if (outcome !== "refused" && outcome !== "handed") return;
+        windowSignInRefused = outcome === "refused";
+        broadcastStatus();
+      }),
+  });
+  // A sign-out whose clearing a quit cut off, before anything of the window loads.
+  yield* windowSignIn.takeOut;
+  // A sign-out that Lazurio Auth did not answer, even before a quit, is revoked from the start on.
+  yield* auth.revokeLeftOver.pipe(
+    Effect.repeat(Schedule.spaced(AuthClient.REVOKE_AGAIN_EVERY)),
+    Effect.forkScoped,
   );
+  // Networks belong to the signed-in account (SignedOutNetworks): a packaged app that starts
+  // signed out removes their list and states and starts no network, so no node signs in through
+  // the browser's single sign-on. Development keeps its own tailnets for its tests.
+  const accountHoldsNetworks =
+    Electron.app.isPackaged ||
+    (yield* Config.Boolean("LAZURIO_APP_E2E_NETWORK_MISSING").pipe(Config.withDefault(false)));
+  const networkPaths = { directory: yield* savedDirectoryPath(), stateRoot };
+  const networksWaitForSignIn = accountHoldsNetworks && (yield* auth.state) === "signedOut";
+  if (networksWaitForSignIn) yield* SignedOutNetworks.clear(networkPaths);
   const joining = yield* tailnetsToJoin;
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
   const tailnetHelper = helpers.find((helper) => helper.status.name === "lazurio-tailnet");
   const tailnets: Tailnet.Tailnets =
-    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection)
+    tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection) && !networksWaitForSignIn
       ? yield* Tailnet.run({
           connection: tailnetHelper.connection.value,
           tailnets: joining.tailnets,
@@ -863,7 +1013,10 @@ const program = Effect.gen(function* () {
               keystore,
               path: keyFile,
               allowWithoutKeystore: !Electron.app.isPackaged,
-            }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
         })
       : Tailnet.noTailnets;
   // Agent Desktop (docs/adr/0006): the Device helper of the helpers list, if this build has it.
@@ -913,7 +1066,8 @@ const program = Effect.gen(function* () {
   const switches: DeviceSwitches.DeviceSwitches = Option.isSome(device)
     ? yield* DeviceSwitches.run({
         device: device.value,
-        auth,
+        // A switch's sign-in owns the address it opens, so it goes when that sign-in ends.
+        auth: { ...auth, signIn: signInAddress.attempt(auth.signIn) },
         environments: deviceEnvironments,
         // The Environment's names from its Lazurio, read as the main window's page reads them:
         // with that window's session, so its cookie and its tailnet's proxy, and nothing more.
@@ -938,8 +1092,75 @@ const program = Effect.gen(function* () {
     }
   }
   const openWindow = Effect.sync(openAgentDesktop);
+  // The person's sign-out ends whole, the revocation at Lazurio Auth included, before the app
+  // starts again without its networks (SignedOutNetworks); a quit in between would cut it off.
+  let signingOut = false;
+  // The last sign-out left its token unrevoked at Lazurio Auth (AuthClient.signOutUnrevoked).
+  // From the restart's argument, or from AuthClient's mark of an earlier run.
+  let unrevokedByArgument = process.argv.includes(SIGN_OUT_UNREVOKED_ARG);
+  // What the window says of it: undefined, "retrying" or "expires" (AppStatus.signOutUnrevoked).
+  const unrevokedNow = Effect.gen(function* () {
+    if (!(yield* auth.signOutUnrevoked) && !unrevokedByArgument) return undefined;
+    return (yield* auth.signOutRetries) ? ("retrying" as const) : ("expires" as const);
+  });
+  let signOutUnrevoked = yield* unrevokedNow;
+  const restartWithoutNetworks = Effect.suspend(() =>
+    quitting || restartRequested || networksWaitForSignIn || !accountHoldsNetworks
+      ? Effect.void
+      : // The removal first, whether or not the change of the account's state got to it.
+        SignedOutNetworks.clear(networkPaths).pipe(
+          Effect.andThen(
+            Effect.logInfo("auth: signed out, so the app starts again without networks"),
+          ),
+          Effect.andThen(
+            Effect.suspend(() =>
+              hooks.restartApp(
+                signOutUnrevoked
+                  ? [...argsWithoutHidden(), SIGN_OUT_UNREVOKED_ARG]
+                  : argsWithoutHidden(),
+              ),
+            ),
+          ),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+  );
+  const signOutApp = Effect.suspend(() => {
+    signingOut = true;
+    return restartGate.hold.pipe(Effect.andThen(switches.signOut));
+  }).pipe(
+    Effect.ensuring(
+      Effect.suspend(() => {
+        signingOut = false;
+        // The sign-out's own restart, then every restart asked for meanwhile: one for all. First
+        // the window says whether the token stayed unrevoked.
+        return unrevokedNow.pipe(
+          Effect.flatMap((unrevoked) =>
+            Effect.sync(() => {
+              signOutUnrevoked = unrevoked;
+              broadcastStatus();
+            }),
+          ),
+          Effect.andThen(restartWithoutNetworks),
+          Effect.andThen(restartGate.release),
+        );
+      }),
+    ),
+  );
   const deviceControls: DeviceIpc.DeviceControls = {
     ...switches,
+    current: () => ({
+      ...switches.current(),
+      ...(Option.isSome(signInAddress.current()) ? { signInCopyable: true as const } : {}),
+    }),
+    subscribe: (listener) => {
+      signInListeners.add(listener);
+      const stop = switches.subscribe(listener);
+      return () => {
+        signInListeners.delete(listener);
+        stop();
+      };
+    },
+    signOut: signOutApp,
     openWindow,
     openPermissionSettings: permissions.openSettings,
     askScreenRecording: permissions.askScreen,
@@ -973,6 +1194,20 @@ const program = Effect.gen(function* () {
   // Set once the person quits or closes the last window: a failed install then lets the app end
   // instead of starting it again.
   let quitting = false;
+  // Squirrel.Mac's quitAndInstall (the window's Restart on a Mac) emits this, then closes every
+  // window and quits once none is left; no before-quit comes first. A window that only hid would
+  // keep the app running and the installer waiting, so the quit counts from here.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const forUpdate = () => {
+        quitting = true;
+        restartGate.quit();
+      };
+      Electron.autoUpdater.on("before-quit-for-update", forUpdate);
+      return forUpdate;
+    }),
+    (forUpdate) => Effect.sync(() => Electron.autoUpdater.off("before-quit-for-update", forUpdate)),
+  );
   // The update feed's GitHub repository, from the packaged app's own app-update.yml; none in
   // development or with a trial build's local feed, whose failures then stay failures.
   const feedRepository = Electron.app.isPackaged
@@ -1058,7 +1293,8 @@ const program = Effect.gen(function* () {
         (Option.isNone(mainWindow) ||
           mainWindow.value.isDestroyed() ||
           !mainWindow.value.isVisible()) &&
-        !(Option.isSome(devicePanel) && devicePanel.value.visible()),
+        !(Option.isSome(devicePanel) && devicePanel.value.visible()) &&
+        !(Option.isSome(nativeChatPanel) && nativeChatPanel.value.visible()),
       idleState: Electron.powerMonitor.getSystemIdleState(threshold),
       idleSeconds: Electron.powerMonitor.getSystemIdleTime(),
       threshold,
@@ -1097,9 +1333,10 @@ const program = Effect.gen(function* () {
     );
     yield* Effect.logInfo("updates: quiet install on", { idleSeconds: threshold });
   }
-  // The start after a quit that could not install the update says so, once: in the window's bar,
-  // which needs no permission, and as a notice, which a Mac may not show.
-  const notInstalled = yield* updates.takeNotice;
+  // The start after a quit that could not install the update says so: in the window's bar, which
+  // needs no permission, and as a notice, which a Mac may not show. Each start says it again until
+  // the strip showed it (updateWaitsShown), since another label may hold the strip for a whole run.
+  const notInstalled = updates.unnoticed();
   let updateWaits = Option.getOrNull(notInstalled);
   if (Option.isSome(notInstalled)) {
     const words = messages[localeOf(Electron.app.getLocale())].updates;
@@ -1111,11 +1348,10 @@ const program = Effect.gen(function* () {
     );
   }
   let account = yield* auth.state;
+  // Another account than the last one on this computer, once it signed in (AuthClient.otherAccount).
+  let otherAccount: string | undefined;
   // Set when the session lacks the directory's scope, until a read succeeds or the app signs out.
   let needsSignIn = false;
-  // Set when Lazurio Auth refused to hand the app's sign-in to the window (401), until a hand-over
-  // succeeds: the strip's label offers the sign-in (the coordinator of Lazurio App, 5. 12.).
-  let windowSignInRefused = false;
   // Why the latest read of the person's networks was not taken, and which networks of the latest
   // read are routed by their control server's suffix or left out.
   let networksProblem: NetworksProblem | null = null;
@@ -1127,20 +1363,22 @@ const program = Effect.gen(function* () {
     helpers: helpers.map((helper) => helper.status),
     tailnets: tailnets.current(),
     networkMissing: joining.networkMissing,
+    networksWaitForSignIn:
+      networksWaitForSignIn && account === "signedOut" && joining.tailnets.length > 0,
+    ...(otherAccount === undefined ? {} : { otherAccount }),
+    ...(signOutUnrevoked === undefined ? {} : { signOutUnrevoked }),
     tailnetSource: joining.source,
-    account:
-      account === "signedOut"
-        ? "signed-out"
-        : needsSignIn || windowSignInRefused
-          ? "needs-sign-in"
-          : "signed-in",
+    ...(windowSignInRefused ? { windowSignInRefused } : {}),
+    account: account === "signedOut" ? "signed-out" : needsSignIn ? "needs-sign-in" : "signed-in",
     networksProblem,
     networksByControlServer,
     networksSkipped,
+    ...(signInAddress.inProgress() ? { signingIn: true } : {}),
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
     updateWaits,
     page,
+    ...(statusFullWidth ? { statusFullWidth: true } : {}),
   });
   // Every change of status goes to every local window, from before the first window exists. A
   // window reads the status after subscribing to these messages, so no change falls between.
@@ -1192,15 +1430,49 @@ const program = Effect.gen(function* () {
   };
   yield* auth.changes.pipe(
     Stream.runForEach((state) =>
-      Effect.sync(() => {
-        account = state;
-        signInAddress.clear();
-        if (state === "signedOut") {
-          needsSignIn = false;
-          networksProblem = null;
-        }
-        broadcastStatus();
-      }),
+      Effect.flatMap(auth.otherAccount, (other) =>
+        Effect.sync(() => {
+          otherAccount = Option.getOrUndefined(other);
+          if (state === "signedIn") {
+            unrevokedByArgument = false;
+            signOutUnrevoked = undefined;
+          }
+          account = state;
+          signInAddress.clear();
+          if (state === "signedOut") {
+            needsSignIn = false;
+            networksProblem = null;
+          }
+          if (Option.isSome(windowControls)) windowControls.value.accountChanged();
+          broadcastStatus();
+        }),
+      ).pipe(
+        // A sign-out: the networks' list and states go. When the networks run, the app starts
+        // again so the nodes stop: after the person's sign-out ended (signOutApp), or at once for
+        // a session that ended by itself, as when Lazurio Auth refuses its refresh.
+        Effect.andThen(
+          state === "signedOut" && accountHoldsNetworks
+            ? SignedOutNetworks.clear(networkPaths).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => (signingOut ? Effect.void : restartWithoutNetworks)),
+                ),
+              )
+            : // A sign-in of an app that started without networks: those of IT's policy or the
+              // person's setting start with the next start; the directory's restart on its own.
+              state === "signedIn" &&
+                networksWaitForSignIn &&
+                joining.source !== "lazurio-auth" &&
+                joining.source !== "built-in"
+              ? Effect.suspend(() =>
+                  quitting || restartRequested
+                    ? Effect.void
+                    : Effect.logInfo(
+                        "auth: signed in, so the app starts again with its networks",
+                      ).pipe(Effect.andThen(hooks.restartApp(argsWithoutHidden()))),
+                )
+              : Effect.void,
+        ),
+      ),
     ),
     Effect.forkScoped,
   );
@@ -1208,75 +1480,23 @@ const program = Effect.gen(function* () {
   // directory to read the person's networks again (NetworkDirectory.entersOverview).
   const overviewEntered = yield* Queue.sliding<void>(1);
   let frontPage: string | undefined;
-  const settleWindowSignIn = (outcome: WindowSignIn.Outcome) =>
-    Effect.sync(() => {
-      if (outcome !== "refused" && outcome !== "handed") return;
-      windowSignInRefused = outcome === "refused";
-      broadcastStatus();
-    });
-  // A visit of Lazurio Auth's sign-in in the window, while the app is signed in and the window has
-  // no cookie of its session, waits for one hand-over and then goes on (WindowSignIn.isSignInVisit).
-  const signInVisitServices = yield* Effect.context<never>();
-  // Auth's authorization endpoint, once its discovery answered.
-  let authorizationEndpoint: string | undefined;
-  yield* auth.authorizationEndpoint.pipe(
-    Effect.tap((found) =>
-      Effect.sync(() => {
-        authorizationEndpoint = Option.getOrUndefined(found);
-      }),
-    ),
-    Effect.repeat({
-      schedule: Schedule.spaced(Duration.minutes(1)),
-      until: (found) => Option.isSome(found),
-    }),
-    Effect.forkScoped,
-  );
-  windowPartition().webRequest.onBeforeRequest(
-    { urls: [`${authOrigin}/*`] },
-    (details, callback) => {
-      if (
-        account !== "signedIn" ||
-        windowSignInRefused ||
-        authorizationEndpoint === undefined ||
-        !WindowSignIn.isSignInVisit(details, authorizationEndpoint)
-      ) {
-        callback({});
-        return;
-      }
-      Effect.runForkWith(signInVisitServices)(
-        Effect.gen(function* () {
-          const identity = yield* Effect.tryPromise({
-            try: () =>
-              windowPartition().cookies.get({
-                domain: new URL(authOrigin).hostname,
-                name: "KEYCLOAK_IDENTITY",
-              }),
-            catch: () => "not read" as const,
-          }).pipe(Effect.orElseSucceed(() => []));
-          if (identity.length > 0) return;
-          yield* Effect.logInfo(
-            "auth: the window visits Lazurio Auth's sign-in, so it takes the app's",
-          );
-          yield* WindowSignIn.handOver(auth, windowFetch).pipe(Effect.flatMap(settleWindowSignIn));
-        }).pipe(Effect.ensuring(Effect.sync(() => callback({})))),
-      );
-    },
-  );
-  // After a sign-in, the window takes it too, and a page that waits at Lazurio Auth's sign-in
-  // goes to the window's first page; a sign-out takes every cookie out of the window.
+  // Before the window's page meets Lazurio Auth's sign-in, one hand-over (WindowSignIn). The only
+  // listener of this event in the window's partition: Electron keeps one.
+  const windowRequestServices = yield* Effect.context<never>();
+  windowPartition.webRequest.onBeforeRequest({ urls: [`${authOrigin}/*`] }, (details, callback) => {
+    Effect.runForkWith(windowRequestServices)(
+      windowSignIn.beforeRequest(details).pipe(Effect.ensuring(Effect.sync(() => callback({})))),
+    );
+  });
+  // After a sign-in the window takes it too, and a page that waits at Lazurio Auth's sign-in goes
+  // to the window's first page; the end of the app's session takes it out of the window.
   yield* auth.changes.pipe(
     Stream.drop(1),
     Stream.runForEach((state) =>
       Effect.gen(function* () {
-        if (state !== "signedIn") {
-          yield* WindowSignIn.takeOut(windowStorage, signOutPendingPath);
-          return;
-        }
-        const outcome = yield* WindowSignIn.handOverAndSettle(
-          auth,
-          windowFetch,
-          settleWindowSignIn,
-        );
+        windowSignInRefused = false;
+        if (state === "signedOut") return yield* windowSignIn.takeOut;
+        const outcome = yield* windowSignIn.handOver;
         const controls = windowControls;
         if (
           outcome === "handed" &&
@@ -1302,7 +1522,10 @@ const program = Effect.gen(function* () {
       overviewEntered: Stream.fromQueue(overviewEntered),
       onRead: (outcome) =>
         Effect.sync(() => {
-          if (outcome.kind !== "not-read") needsSignIn = outcome.kind === "needs-sign-in";
+          if (outcome.kind !== "not-read") {
+            needsSignIn = outcome.kind === "needs-sign-in";
+            if (Option.isSome(windowControls)) windowControls.value.accountChanged();
+          }
           networksProblem = outcome.kind === "not-read" ? outcome.problem : null;
           if (outcome.kind === "read") {
             networksByControlServer = outcome.byControlServer;
@@ -1318,7 +1541,7 @@ const program = Effect.gen(function* () {
             ? Effect.void
             : Effect.logInfo("network directory changed, so the app starts again").pipe(
                 Effect.andThen(hooks.notice(text.networksChanged)),
-                Effect.andThen(restartOnce(argsWithoutHidden())),
+                Effect.andThen(hooks.restartApp(argsWithoutHidden())),
               ),
         ),
       ),
@@ -1327,31 +1550,106 @@ const program = Effect.gen(function* () {
   // Only the app's local windows may start the sign-in for the person's networks.
   yield* SignInIpc.serve(
     signInAddress.attempt(auth.signIn),
-    switches.signOut,
+    signOutApp,
     Effect.suspend(() =>
       Option.match(signInAddress.current(), {
         onNone: () => Effect.fail(new SignInIpc.NoSignInUnderWay()),
         onSome: (address) => Effect.promise(async () => Electron.clipboard.writeText(address)),
       }),
     ),
+    signInAddress.attempt(auth.signInElsewhere),
+    auth.finishElsewhere,
+    auth.dismissOtherAccount.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          otherAccount = undefined;
+          broadcastStatus();
+        }),
+      ),
+    ),
+  );
+  // The window follows AuthClient, a cheap read each second: a later attempt in this run that
+  // revokes the token ends the warning, whenever that came.
+  yield* unrevokedNow.pipe(
+    Effect.flatMap((now) =>
+      Effect.sync(() => {
+        if (now === signOutUnrevoked) return;
+        signOutUnrevoked = now;
+        broadcastStatus();
+      }),
+    ),
+    Effect.repeat(Schedule.spaced("1 second")),
+    Effect.forkScoped,
   );
   // Only the app's local windows may pick the channel or install (UpdatesIpc.ts).
   yield* UpdatesIpc.serve(updates);
   // Only the app's local windows see Agent Desktop's state and may press Stop (DeviceIpc.ts).
   yield* DeviceIpc.serve(deviceControls);
+  // Feature-flagged Native Chat (default off): only when LAZURIO_APP_NATIVE_CHAT=true does the app
+  // harden persist:lazurio-chat, build the known-Environments catalog, start the session manager,
+  // register the 5 IPC channels, and open the isolated Native Chat panel. Without the flag, zero
+  // partition/IPC/UI side effects occur.
+  let chatCatalog = Option.none<NativeChatCatalog.NativeChatCatalog>();
+  const chatCatalogNamedOrigins = new Set<string>();
+  if (nativeChatEnabled) {
+    const chatSession = yield* NativeChatView.hardenChatSession();
+    yield* LocalScheme.serve(path.join(appPath, "dist-ui"), {
+      fixtures: hooks.fixtures,
+      session: chatSession,
+    });
+    const catalogSeeds: Array<NativeChatCatalog.CatalogSeed> = [
+      ...deviceEnvironments.origins().map((origin) => ({
+        origin,
+        names: deviceEnvironments.names(origin),
+      })),
+      ...joining.tailnets.flatMap((tailnet) =>
+        tailnet.domains.flatMap((domain) => {
+          const origin = NativeChatCatalog.launchpadOriginFromPersonalDomain(domain);
+          return origin === undefined ? [] : [{ origin }];
+        }),
+      ),
+      ...hooks.nativeChatEnvironments.map((origin) => ({ origin })),
+    ];
+    const catalog = NativeChatCatalog.makeCatalog(catalogSeeds);
+    chatCatalog = Option.some(catalog);
+    const chatTransport = NativeChatTransport.makeTransport({ proxyFor: tailnets.proxyFor });
+    const chatManager = yield* NativeChatSession.make({
+      auth,
+      transport: chatTransport,
+      keystore,
+      storageDir: path.join(Electron.app.getPath("userData"), "native-chat"),
+      allowWithoutKeystore: !Electron.app.isPackaged,
+    });
+    const chatBridge = yield* NativeChatView.serveNativeChatBridge({
+      session: chatManager,
+      catalog,
+    });
+    nativeChatPanel = Option.some(
+      yield* NativeChatPanel.make({
+        preloadPath: path.join(appPath, "dist-electron", "chat-preload.cjs"),
+        title: messages[localeOf(Electron.app.getLocale())].nativeChat.title,
+        parent: () => mainWindow,
+        bridge: chatBridge,
+      }),
+    );
+  }
   // The app ends only when it quits: Quit in the tray, Cmd+Q on a Mac, a session that ends, or
   // opening the window failing. Closing the window hides it (Lifecycle.closeStep), so the app and
   // Agent Desktop run on.
   const quitRequested = yield* Deferred.make<void>();
-  const endProgram = () => {
+  const endProgram = (how: string) => () => {
+    // The app ends from here on, also without a before-quit (the last window gone): no restart.
+    hooks.programEnds(how);
+    restartGate.quit();
     Deferred.doneUnsafe(quitRequested, Effect.void);
   };
+  const endByLastWindow = endProgram("window-all-closed");
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Only a window that is truly gone gets here; the app then has nothing to show.
-      Electron.app.on("window-all-closed", endProgram);
+      Electron.app.on("window-all-closed", endByLastWindow);
     }),
-    () => Effect.sync(() => Electron.app.off("window-all-closed", endProgram)),
+    () => Effect.sync(() => Electron.app.off("window-all-closed", endByLastWindow)),
   );
   yield* hooks.startGate;
   // Every quit while the program runs goes through its end (Lifecycle.beforeQuitStep): a
@@ -1359,10 +1657,23 @@ const program = Effect.gen(function* () {
   // waits for the computer joins it (Updates.quitDecision), and the helpers stop before the app quits. The install quits the app
   // once its installer started.
   const services = yield* Effect.context<never>();
+  // A Chromium process other than a page's renderer that ended, such as the GPU process, which
+  // could leave the window unpainted: only its type, reason and exit code go to the log.
+  const childGone = (_event: Electron.Event, details: Electron.Details) => {
+    const entry = ChildProcessGone.logEntry(details);
+    if (entry !== undefined)
+      Effect.runForkWith(services)(Effect.logError("child process gone", entry));
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => Electron.app.on("child-process-gone", childGone)),
+    () => Effect.sync(() => Electron.app.off("child-process-gone", childGone)),
+  );
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       const beforeQuit = (event: Electron.Event) => {
         quitting = true;
+        // Quit means quit: no restart that waits or comes later starts the app again.
+        restartGate.quit();
         event.preventDefault();
         const step = Lifecycle.beforeQuitStep(
           Updates.quitDecision(
@@ -1372,7 +1683,7 @@ const program = Effect.gen(function* () {
           ),
         );
         if (step === "end-program") {
-          endProgram();
+          endProgram("before-quit")();
           return;
         }
         // An install that does not start (the channel changed meanwhile) lets the quit through.
@@ -1426,7 +1737,7 @@ const program = Effect.gen(function* () {
       iconPath: Electron.app.isPackaged
         ? path.join(process.resourcesPath, "icons", "icon.png")
         : path.join(appPath, "build", "icon.png"),
-      iconBuilt: hooks.trayIcon,
+      iconShown: hooks.trayIcon,
     });
   }
   const tabKey = (key: Tabs.TabKey) => {
@@ -1450,6 +1761,7 @@ const program = Effect.gen(function* () {
           actions: {
             toggleStatus: () => setStatusShown(!statusShown),
             openAgentDesktop,
+            ...(nativeChatEnabled ? { openNativeChat } : {}),
             reloadPage: () => {
               if (Option.isSome(windowControls)) windowControls.value.reloadPage();
             },
@@ -1480,6 +1792,7 @@ const program = Effect.gen(function* () {
     );
     // On Windows and Linux that set the menu on the Agent Desktop window too, which has none.
     if (Option.isSome(devicePanel)) devicePanel.value.removeMenu();
+    if (Option.isSome(nativeChatPanel)) nativeChatPanel.value.removeMenu();
   };
   refreshMenu();
   yield* WindowIpc.serve({
@@ -1504,7 +1817,18 @@ const program = Effect.gen(function* () {
     dismissUpdateWaits: Effect.sync(() => {
       updateWaits = null;
       broadcastStatus();
-    }),
+    }).pipe(Effect.andThen(updates.markNoticed)),
+    // The strip reports when its label or bubble showed the update that did not install (StripLabel);
+    // only a main window the person can see counts.
+    updateWaitsShown: Effect.suspend(() =>
+      updateWaits !== null &&
+      Option.isSome(mainWindow) &&
+      !mainWindow.value.isDestroyed() &&
+      mainWindow.value.isVisible() &&
+      !mainWindow.value.isMinimized()
+        ? updates.markNoticed.pipe(Effect.as(true))
+        : Effect.succeed(false),
+    ),
     networkHelp: Effect.promise(async () => {
       const options = {
         type: "info" as const,
@@ -1573,14 +1897,21 @@ const program = Effect.gen(function* () {
     hooks.notice(text.tray.hiddenNotice),
   );
   // A signed-in app hands its sign-in to the window before its first page loads.
-  yield* WindowSignIn.clearPending(windowStorage, signOutPendingPath);
-  yield* auth.retryRevocation.pipe(Effect.forkScoped);
-  if ((yield* auth.state) === "signedIn") {
-    yield* WindowSignIn.handOverAndSettle(auth, windowFetch, settleWindowSignIn);
-  }
+  yield* windowSignIn.handOver;
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   yield* Effect.raceFirst(
     MainWindow.open({
+      microphone: yield* openChoices(
+        fileSystem,
+        path.join(Electron.app.getPath("userData"), "microphone.sealed"),
+        keystore,
+        () =>
+          hooks.fixtures && Option.isNone(hooks.authIssuer)
+            ? "test-profile"
+            : account === "signedIn" && !needsSignIn
+              ? Option.getOrUndefined(Effect.runSyncWith(services)(auth.sessionId))
+              : undefined,
+      ),
       preloadPath: path.join(appPath, "dist-electron", "preload.cjs"),
       status,
       remoteUrl: yield* remoteUrlOf(hooks.remoteUrl),
@@ -1588,10 +1919,38 @@ const program = Effect.gen(function* () {
         ? {}
         : { downloadPath: (name: string) => path.join(downloadsFolder, name) }),
       ...(hooks.revealFile === undefined ? {} : { revealFile: hooks.revealFile }),
+      ...Option.match(hooks.navigationStallAfter, {
+        onNone: () => ({}),
+        onSome: (millis) => ({ navigationStallAfter: Duration.millis(millis) }),
+      }),
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {
         switches.pageShown(url);
+        if (Option.isSome(chatCatalog)) {
+          const catalog = chatCatalog.value;
+          const derived = NativeChatCatalog.targetFromLaunchpadOrigin(url);
+          if (derived !== undefined) {
+            catalog.observeUrl(
+              derived.launchpadOrigin,
+              deviceEnvironments.names(derived.launchpadOrigin),
+            );
+            if (!chatCatalogNamedOrigins.has(derived.launchpadOrigin)) {
+              chatCatalogNamedOrigins.add(derived.launchpadOrigin);
+              Effect.runForkWith(services)(
+                ShellNames.read(derived.launchpadOrigin, (fetchUrl, init) =>
+                  Electron.session.fromPartition(MainWindow.REMOTE_PARTITION).fetch(fetchUrl, init),
+                ).pipe(
+                  Effect.tap((names) =>
+                    Option.isSome(names)
+                      ? Effect.sync(() => catalog.updateNames(derived.launchpadOrigin, names.value))
+                      : Effect.void,
+                  ),
+                ),
+              );
+            }
+          }
+        }
         if (NetworkDirectory.entersOverview(frontPage, url)) {
           Queue.offerUnsafe(overviewEntered, undefined);
         }
@@ -1601,7 +1960,7 @@ const program = Effect.gen(function* () {
         page = outcome;
         broadcastStatus();
       },
-      networkMissing: () => joining.networkMissing,
+      networkMissing: () => joining.networkMissing || networksWaitForSignIn,
       servingTailnet: (address) => Tailnet.servingTailnet(joining.tailnets, address),
       servedByTailnet: (address) => {
         const url = URL.parse(address);
@@ -1618,6 +1977,10 @@ const program = Effect.gen(function* () {
           agentDesktopWanted = false;
           openAgentDesktop();
         }
+        if (nativeChatWanted) {
+          nativeChatWanted = false;
+          openNativeChat();
+        }
       },
       labelShown: () => stripLabelOf(deviceControls.current(), status()) !== "none",
       showOnLoad: () => showWanted,
@@ -1628,6 +1991,10 @@ const program = Effect.gen(function* () {
       },
       sessionEnds: () => Electron.app.quit(),
       statusShown: () => statusShown,
+      statusLayoutChanged: (fullWidth) => {
+        statusFullWidth = fullWidth;
+        broadcastStatus();
+      },
       controls: (controls) => {
         windowControls = Option.some(controls);
       },
@@ -1637,6 +2004,7 @@ const program = Effect.gen(function* () {
   // A downloaded update installs when the app ends, or the install a quit started finishes first.
   // The switches stop before anything else ends, with no notice.
   quitting = true;
+  restartGate.quit();
   yield* switches.appEnds;
   yield* updates.installOnQuit;
 });

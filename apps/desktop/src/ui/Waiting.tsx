@@ -2,7 +2,14 @@ import { useState } from "react";
 
 import type { AppStatus } from "../shared/bridge.ts";
 import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
-import { problemOf, reasonOf, servingTailnetOf, type PageProblem } from "../shared/pageProblem.ts";
+import {
+  pageKindOf,
+  problemOf,
+  reasonOf,
+  servingTailnetOf,
+  signInProviderName,
+  type PageProblem,
+} from "../shared/pageProblem.ts";
 import { waitingStepFor, waitsWithoutAction, type WaitingStep } from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
 import { notReadSentence, skippedSentence } from "./networkSentences.ts";
@@ -37,9 +44,16 @@ export function Waiting() {
     setRetrying(true);
     void window.lazurio.firstPage().finally(() => setRetrying(false));
   };
+  const hideMissingNetworkCode =
+    network.status === undefined || network.status.account === "signed-out";
   const words =
     step === undefined
-      ? wordsOf(problem, text, networkLead(network.status, network.step, text))
+      ? wordsOf(
+          problem,
+          text,
+          networkLead(network.status, network.step, text),
+          hideMissingNetworkCode,
+        )
       : stepWords(step, text);
   return (
     <main
@@ -52,6 +66,9 @@ export function Waiting() {
       {problem === undefined ||
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
+      problem.kind === "sign-in-provider" ||
+      problem.kind === "sign-in-external" ||
+      problem.kind === "sign-in-required" ||
       problem.kind === "network" ? null : (
         <p>{text.page.persists}</p>
       )}
@@ -94,18 +111,30 @@ export function Waiting() {
                 : signInLabel(network.step, network.failed, text)}
             </button>
           ) : null}
+          {problem?.kind === "sign-in-external" && !problem.canReturn ? null : (
+            <button
+              type="button"
+              className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
+              data-action="page-retry"
+              disabled={retrying}
+              onClick={retry}
+            >
+              {retrying
+                ? text.page.retrying
+                : problem?.kind === "sign-in-provider" || problem?.kind === "sign-in-external"
+                  ? text.page.signInProviderBack
+                  : problem?.kind === "sign-in-required"
+                    ? text.page.signInRequiredContinue
+                    : text.page.retry}
+            </button>
+          )}
           <button
             type="button"
-            className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
-            data-action="page-retry"
-            disabled={retrying}
-            onClick={retry}
-          >
-            {retrying ? text.page.retrying : text.page.retry}
-          </button>
-          <button
-            type="button"
-            className="waiting__secondary"
+            className={
+              problem?.kind === "sign-in-external" && !problem.canReturn
+                ? undefined
+                : "waiting__secondary"
+            }
             data-action="page-first"
             disabled={retrying}
             onClick={back}
@@ -158,13 +187,14 @@ const networkLead = (
   if (step === "skipped" && status !== undefined) {
     return `${skippedSentence(status.networksSkipped, text)} ${text.networkSkippedHelp}`;
   }
-  return text.networkMissing;
+  return text.page.networkLead;
 };
 
 const wordsOf = (
   problem: PageProblem | undefined,
   text: Text,
   networkMissing: string,
+  hideMissingNetworkCode: boolean,
 ): { readonly title: string; readonly lead: string; readonly code?: string } => {
   const page = text.page;
   const withHost = (template: string, host: string) => template.replace("{host}", host);
@@ -179,13 +209,18 @@ const wordsOf = (
       };
     case "failed":
       return {
-        title: page.failedTitle,
+        title: page.failedTitles[pageKindOf(problem.host)],
         lead: withHost(page.reasons[reasonOf(problem.code)], problem.host),
         code: page.code.replace("{code}", String(problem.code)),
       };
+    case "slow":
+      return {
+        title: page.slowTitles[pageKindOf(problem.host)],
+        lead: withHost(page.slowLead, problem.host),
+      };
     case "proxy":
       return {
-        title: page.failedTitle,
+        title: page.failedTitles[pageKindOf(problem.host)],
         lead: withHost(page.proxyLead, problem.host),
         code: page.code.replace("{code}", "407"),
       };
@@ -193,13 +228,44 @@ const wordsOf = (
       return { title: page.refusedTitle, lead: withHost(page.refusedLead, problem.host) };
     case "browser":
       return { title: page.browserTitle, lead: withHost(page.browserLead, problem.host) };
+    case "sign-in-provider": {
+      const service = signInProviderName(problem.host);
+      return {
+        title: page.signInProviderTitle.replace("{service}", service),
+        lead: page.signInProviderLead.replace("{service}", service),
+      };
+    }
+    case "sign-in-external":
+      return {
+        title: withHost(page.signInExternalTitle, problem.host),
+        lead: withHost(
+          problem.canReturn ? page.signInExternalLead : page.signInExternalNoBackLead,
+          problem.host,
+        ),
+      };
+    case "sign-in-required":
+      return {
+        title: page.signInRequiredTitle,
+        lead: page.signInRequiredLead,
+      };
+    case "sign-in-callback-refused":
+      return {
+        title: page.signInCallbackRefusedTitle,
+        lead: page.signInCallbackRefusedLead,
+        code: page.code.replace("{code}", "403"),
+      };
     case "network":
       return {
         title: page.networkTitle,
         lead: networkMissing,
-        code: page.code.replace("{code}", String(problem.code)),
+        ...(problem.code === -105 && hideMissingNetworkCode
+          ? {}
+          : { code: page.code.replace("{code}", String(problem.code)) }),
       };
     case "crashed":
-      return { title: page.crashedTitle, lead: page.crashedLead };
+      return {
+        title: page.crashedTitles[pageKindOf(problem.host)],
+        lead: page.crashedLead,
+      };
   }
 };

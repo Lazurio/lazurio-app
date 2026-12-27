@@ -3,7 +3,7 @@
 
 import type { NetworksProblemCode } from "../shared/networkBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
-import type { FailureReason } from "../shared/pageProblem.ts";
+import type { FailureReason, PageKind } from "../shared/pageProblem.ts";
 import type { TabApp } from "../shared/tabTitle.ts";
 
 // What to do about a node that did not start (ADR 0003): the lead before the files it names, and
@@ -44,9 +44,28 @@ export interface Text {
     readonly ownNetworks: string;
     // The sign-in button's words in a narrow window.
     readonly signInShort: string;
+    // Another account than the last one signed in (AuthClient.otherAccount), and what to do.
+    readonly otherAccount: string;
+    // A sign-out the Lazurio account has not ended yet (AppStatus.signOutUnrevoked): the label,
+    // and the sentence while the app still tries again or once the sign-in expires on its own.
+    readonly signOutUnfinished: string;
+    // Below 560 px one button names the reason and opens the bubble with the sentence and action.
+    readonly signOutUnfinishedActionNarrow: string;
+    readonly signOutUnfinishedRetrying: string;
+    readonly signOutUnfinishedExpires: string;
+    readonly otherAccountAction: string;
+    // The action in the strip, short so that the label fits at 600 px.
+    readonly otherAccountActionShort: string;
+    // Below 560 px the button that names the reason and opens the bubble (signOutUnfinished too).
+    readonly otherAccountActionNarrow: string;
+    // Closes the notice until the next sign-in of another account.
+    readonly otherAccountDismiss: string;
+    readonly otherAccountHelp: string;
     readonly copy: string;
+    readonly copyShort: string;
     readonly copied: string;
     readonly copyFailed: string;
+    readonly copyFailedShort: string;
   };
   // The heading of the nodes' addresses under the technical details.
   readonly addresses: string;
@@ -59,6 +78,13 @@ export interface Text {
   readonly networksByControlServer: string;
   // Signing in for the person's networks, while the app has none from their account yet.
   readonly networksSignIn: string;
+  // The status column's sign-in for a browser elsewhere, which opens no browser here.
+  readonly networksSignInElsewhere: string;
+  // How to finish it, its field for the return address, and its button.
+  readonly networksSignInElsewhereSteps: string;
+  readonly networksSignInElsewhereField: string;
+  readonly networksSignInElsewhereFinish: string;
+  readonly networksSignInElsewhereWrong: string;
   readonly networksSignInHint: string;
   readonly networksSignInFailed: string;
   // The app's account while Agent Desktop does not show it.
@@ -75,6 +101,7 @@ export interface Text {
   readonly stateUnreadable: Advice;
   readonly updates: UpdatesText;
   readonly device: DeviceText;
+  readonly nativeChat: NativeChatText;
   // The remote page's place while a tailnet's page cannot be reached yet (Waiting.tsx).
   readonly waiting: {
     readonly title: string;
@@ -106,6 +133,9 @@ export interface Text {
   readonly browser: { readonly failed: string; readonly copy: string; readonly close: string };
   // The menu of a right-click on a page (ContextMenu.ts).
   readonly contextMenu: {
+    readonly saveImage: string;
+    readonly copyImageUrl: string;
+    readonly imageFailed: string;
     readonly cut: string;
     readonly copy: string;
     readonly paste: string;
@@ -121,7 +151,9 @@ interface PageText {
   readonly retrying: string;
   // To the window's first page, the Overview (#68).
   readonly back: string;
-  readonly failedTitle: string;
+  readonly failedTitles: Readonly<Record<PageKind, string>>;
+  readonly slowTitles: Readonly<Record<PageKind, string>>;
+  readonly slowLead: string;
   readonly reasons: Readonly<Record<FailureReason, string>>;
   readonly code: string;
   readonly proxyLead: string;
@@ -129,9 +161,25 @@ interface PageText {
   readonly refusedLead: string;
   readonly browserTitle: string;
   readonly browserLead: string;
-  readonly crashedTitle: string;
+  // An in-window sign-in tried to leave for an external provider such as Google or Apple.
+  readonly signInProviderTitle: string;
+  readonly signInProviderLead: string;
+  readonly signInProviderBack: string;
+  // GitHub redirected an in-window sign-in to another foreign HTTP(S) host.
+  readonly signInExternalTitle: string;
+  readonly signInExternalLead: string;
+  readonly signInExternalNoBackLead: string;
+  // An in-window sign-in reached GitHub's login form; explain why before uncovering it.
+  readonly signInRequiredTitle: string;
+  readonly signInRequiredLead: string;
+  readonly signInRequiredContinue: string;
+  // An Environment's oauth2-proxy callback returned HTTP 403.
+  readonly signInCallbackRefusedTitle: string;
+  readonly signInCallbackRefusedLead: string;
+  readonly crashedTitles: Readonly<Record<PageKind, string>>;
   // A load failed while the Organization's network is not set up (#81).
   readonly networkTitle: string;
+  readonly networkLead: string;
   readonly crashedLead: string;
   readonly persists: string;
 }
@@ -139,6 +187,7 @@ interface PageText {
 interface StatusText {
   readonly title: string;
   readonly hide: string;
+  readonly close: string;
   // Why Hide does not work while an agent holds the computer.
   readonly copy: string;
   readonly copied: string;
@@ -170,9 +219,14 @@ export interface TabsText {
   };
   // The strip without a page (no tab): its place says so, and the label stays.
   readonly noPage: string;
-  // A tab whose page asked for the microphone, which the app refused: its icon, and the bubble's
-  // title and sentence after a click on it.
   readonly microphone: {
+    readonly ask: string;
+    readonly deny: string;
+    readonly allow: string;
+    readonly remember: string;
+    readonly allowed: string;
+    readonly system: string;
+    readonly forget: string;
     readonly icon: string;
     readonly title: string;
     readonly text: string;
@@ -188,6 +242,8 @@ export interface TabsText {
     // A stop that failed, short enough for a narrow window beside Stop, which tries again.
     readonly stopFailed: string;
     readonly notSignedIn: string;
+    // Lazurio Auth refused to sign the window in from the app's sign-in (WindowSignIn).
+    readonly windowNotSignedIn: string;
     readonly signingIn: string;
     readonly signInFailed: string;
     readonly reading: string;
@@ -221,6 +277,79 @@ export interface TabsText {
   };
 }
 
+export interface NativeChatText {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly refresh: string;
+  readonly unavailableTitle: string;
+  readonly unavailableLead: string;
+  readonly availableHeading: string;
+  readonly connectedHeading: string;
+  readonly noEnvironmentsTitle: string;
+  readonly noEnvironmentsLead: string;
+  readonly connectButton: string;
+  readonly reconnectButton: string;
+  readonly connectingButton: string;
+  readonly disconnectButton: string;
+  readonly removeButton: string;
+  readonly threadsLabel: string;
+  readonly threadsEmpty: string;
+  readonly threadsLoadFailed: string;
+  readonly threadsSnapshotTruncated: string;
+  readonly loadOlderThreadsButton: string;
+  // {count} is formatted with Intl.NumberFormat.
+  readonly loadOlderThreadsWithCount: string;
+  readonly olderThreadsLoadFailed: string;
+  readonly searchThreadsLabel: string;
+  readonly searchThreadsPlaceholder: string;
+  readonly searchThreadsButton: string;
+  readonly clearSearchButton: string;
+  readonly searchThreadsTooShort: string;
+  readonly searchThreadsEmpty: string;
+  readonly searchThreadsFailed: string;
+  readonly untitledThread: string;
+  // {thread} is the human title of the currently selected thread.
+  readonly messageLabelSelected: string;
+  readonly messageLabelNoThread: string;
+  readonly messagePlaceholder: string;
+  readonly sendButton: string;
+  // {count} is formatted with Intl.NumberFormat; selected by Intl.PluralRules.
+  readonly threadCountOne: string;
+  readonly threadCountFew: string;
+  readonly threadCountOther: string;
+  readonly phaseLabels: {
+    readonly idle: string;
+    readonly pairing: string;
+    readonly connected: string;
+    readonly "re-pairing": string;
+    readonly outage: string;
+    readonly "needs-sign-in": string;
+    readonly refused: string;
+  };
+  readonly pairingHint: string;
+  readonly rePairingHint: string;
+  // {attempt} and {seconds} are formatted with Intl.NumberFormat.
+  readonly outageHint: string;
+  readonly needsSignInScope: string;
+  readonly needsSignInSignedOut: string;
+  readonly refusedReasons: {
+    readonly unauthorized: string;
+    readonly forbidden: string;
+    readonly conflict: string;
+    readonly "lease-revoked": string;
+  };
+  readonly credentialsClearedHint: string;
+  readonly wipeFailedWarning: string;
+  readonly actionErrorPrefix: string;
+  readonly actionErrors: {
+    readonly outage: string;
+    readonly refused: string;
+    readonly unknownEnvironment: string;
+    readonly notConnected: string;
+    readonly unexpected: string;
+  };
+}
+
 export interface MenuText {
   readonly edit: string;
   readonly undo: string;
@@ -232,6 +361,7 @@ export interface MenuText {
   readonly view: string;
   readonly status: string;
   readonly agentDesktop: string;
+  readonly nativeChat: string;
   readonly back: string;
   readonly forward: string;
   readonly reload: string;
@@ -294,7 +424,7 @@ export interface DeviceText {
   readonly lostConfirmedDetail: string;
   readonly noEnvironments: string;
   readonly add: string;
-  // Behind "?" when the main window shows no Environment to add.
+  // Shown directly under noEnvironments when the main window shows no Environment to add.
   readonly addHint: string;
   // One short state per switch (deviceLabel.rowState).
   readonly states: {
@@ -333,13 +463,18 @@ export interface DeviceText {
   readonly technical: string;
   readonly copy: string;
   readonly copied: string;
+  // Under a switch that waits for the account's sign-in: another browser or profile may finish it.
+  readonly signInElsewhere: string;
+  readonly copyAddress: string;
+  readonly copyFailed: string;
   // "{code}" stands for the code of a refusal.
   readonly code: string;
   // Under a switch's problem: the problem is the outcome of the last attempt, from "{time}" (the
   // time of day, with the date when it was another day).
   readonly asOf: string;
-  // After the sentence of an Environment Agent Desktop is not turned on for: who turns it on.
-  readonly notOnWho: string;
+  // After the sentence of an Environment Lazurio does not let this account connect to, for a
+  // reason the app cannot know: who knows it.
+  readonly whyAdmin: string;
   // The column's way into the Agent Desktop window, and the label of "?".
   readonly openWindow: string;
   readonly help: string;
@@ -396,6 +531,7 @@ interface SwitchProblemText {
   readonly signedOut: string;
   readonly unknownEnvironment: string;
   readonly notPermitted: string;
+  readonly notMember: string;
   readonly environmentStateConflict: string;
   readonly rejected: string;
   readonly helperUnavailable: string;
@@ -486,11 +622,33 @@ const cs: Text = {
     tryAgain: "Zkusit znovu",
     ownNetworks: "Přihlaste se účtem Lazurio, ať aplikace zná sítě vašich Organizací.",
     signInShort: "Přihlásit se",
+    otherAccount: "Přihlášen jiný účet než minule",
+    signOutUnfinished: "Odhlášení nedokončené",
+    signOutUnfinishedActionNarrow: "Nedokončeno",
+    signOutUnfinishedRetrying:
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil. Aplikace to zkusí znovu, jinak přihlášení časem vyprší samo.",
+    signOutUnfinishedExpires:
+      "V aplikaci jste odhlášeni. Účet Lazurio ale přihlášení této aplikace zatím nezrušil. Přihlášení časem vyprší samo.",
+    otherAccountAction: "Odhlásit a zkusit znovu",
+    otherAccountActionShort: "Odhlásit",
+    otherAccountActionNarrow: "Jiný účet",
+    otherAccountDismiss: "Rozumím",
+    otherAccountHelp:
+      "Přihlášený účet: {name}. Když to není ten, kterým jste se chtěli přihlásit, odhlaste se a přihlaste se znovu.",
     copy: "Kopírovat adresu",
+    copyShort: "Kopírovat",
     copied: "Zkopírováno",
     copyFailed: "Kopírování selhalo",
+    copyFailedShort: "Selhalo",
   },
   networksSignIn: "Přihlásit se účtem Lazurio",
+  networksSignInElsewhere: "Přihlásit v jiném prohlížeči",
+  networksSignInElsewhereSteps:
+    "Zkopírujte adresu přihlášení a otevřete ji v prohlížeči, kde se chcete přihlásit, třeba na jiném počítači. Po přihlášení se tam otevře stránka, která se nenačte (adresa začíná http://127.0.0.1). Celou její adresu zkopírujte a vložte sem.",
+  networksSignInElsewhereField: "Adresa, na které přihlášení skončilo",
+  networksSignInElsewhereFinish: "Dokončit přihlášení",
+  networksSignInElsewhereWrong:
+    "Tato adresa k tomuto přihlášení nepatří. Zkopírujte celou adresu z druhého prohlížeče.",
   networksSignInHint: `Přihlaste se účtem Lazurio a ${APP_NAME} připojí sítě vašich Organizací.`,
   networksSignInFailed: "Přihlášení se nepovedlo. Zkuste to prosím znovu.",
   accountSignedIn: "Přihlášeno k Lazuriu",
@@ -536,7 +694,20 @@ const cs: Text = {
     retry: "Zkusit znovu",
     retrying: "Zkouším znovu…",
     back: "Zpět na Přehled",
-    failedTitle: "Prostředí se nenačetlo",
+    failedTitles: {
+      environment: "Prostředí se nenačetlo",
+      application: "Aplikace se nenačetla",
+      overview: "Přehled se nenačetl",
+      page: "Stránka se nenačetla",
+    },
+    slowTitles: {
+      environment: "Prostředí se načítá déle než obvykle",
+      application: "Aplikace se načítá déle než obvykle",
+      overview: "Přehled se načítá déle než obvykle",
+      page: "Stránka se načítá déle než obvykle",
+    },
+    slowLead:
+      "Adresa {host} zatím neodpověděla. Načítání běží dál a stránka se ukáže sama, jakmile odpoví.",
     reasons: {
       certificate: "Zabezpečené spojení s {host} se nepodařilo ověřit.",
       connection: "Spojení s {host} se přerušilo nebo nevzniklo.",
@@ -551,9 +722,28 @@ const cs: Text = {
     refusedLead: `Stránka chtěla přejít na {host}. ${APP_NAME} otevírá jen adresy Lazuria.`,
     browserTitle: "Stránka pokračuje v prohlížeči",
     browserLead: `${APP_NAME} otevřela {host} ve vašem prohlížeči. Až tam budete hotovi, zkuste to tady znovu.`,
-    crashedTitle: "Stránka Prostředí přestala fungovat",
+    signInProviderTitle: "Přihlášení přes {service} v okně aplikace nefunguje",
+    signInProviderLead:
+      "{service} nedovolí přihlásit se uvnitř aplikace. Vraťte se na přihlášení GitHubu a přihlaste se e-mailem a heslem k GitHubu.",
+    signInProviderBack: "Zpět na přihlášení GitHubu",
+    signInExternalTitle: "Přihlášení přes {host} v okně aplikace nefunguje",
+    signInExternalLead: `GitHub při přihlášení přesměroval na {host}. ${APP_NAME} tuto adresu ve svém okně neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a přihlaste se e-mailem a heslem. Jinak se obraťte na Admina své Organizace.`,
+    signInExternalNoBackLead: `GitHub při přihlášení přesměroval na {host}. ${APP_NAME} tuto adresu ve svém okně neotevírá. Obraťte se na Admina své Organizace.`,
+    signInRequiredTitle: "Přihlášení přes GitHub",
+    signInRequiredLead:
+      "Tato stránka chce, abyste se přihlásili přes GitHub. Přihlášení v okně po čase vyprší, proto se ptá znovu. Po přihlášení se vrátíte na stránku, kterou jste otevřeli.",
+    signInRequiredContinue: "Pokračovat na přihlášení",
+    signInCallbackRefusedTitle: "Přihlášení se nedokončilo",
+    signInCallbackRefusedLead: "Přihlášení do Prostředí se nepodařilo dokončit. Zkuste to znovu.",
+    crashedTitles: {
+      environment: "Stránka Prostředí přestala fungovat",
+      application: "Aplikace přestala fungovat",
+      overview: "Přehled přestal fungovat",
+      page: "Stránka přestala fungovat",
+    },
     networkTitle: "Síť vaší Organizace zatím není nastavená",
-    crashedLead: "Načtěte ji prosím znovu.",
+    networkLead: `Přihlaste se účtem Lazurio, se kterým vás Admin přidal do Organizace. ${APP_NAME} pak síť načte a sama se spustí znovu. Když k účtu žádná síť nepatří, požádejte Admina své Organizace, aby vás přidal, a ${APP_NAME} spusťte znovu.`,
+    crashedLead: "Načtěte stránku znovu.",
     persists: "Když se to opakuje, otevřete stav aplikace, zkopírujte ho a pošlete podpoře.",
   },
   updates: {
@@ -606,7 +796,7 @@ const cs: Text = {
     noEnvironments: "Zatím žádné Prostředí",
     add: "Přidat toto Prostředí",
     addHint:
-      "Otevřete v hlavním okně Lazurio svého Prostředí. Tady se pak objeví tlačítko Přidat toto Prostředí.",
+      "Otevřete své Prostředí v hlavním okně a tady se objeví tlačítko Přidat toto Prostředí.",
     states: {
       off: "Vypnuto",
       signingIn: "Přihlaste se v prohlížeči",
@@ -616,7 +806,7 @@ const cs: Text = {
       working: "Agent pracuje",
       stopping: "Vypíná se",
       error: "Chyba",
-      notOn: "Nezapnuto",
+      notOn: "Nepřipojeno",
       unknown: "Neznámý stav",
     },
     workingTitle: "Agent pracuje",
@@ -642,9 +832,13 @@ const cs: Text = {
     technical: "Technické podrobnosti",
     copy: "Kopírovat",
     copied: "Zkopírováno",
+    signInElsewhere:
+      "Přihlášení se otevřelo ve výchozím prohlížeči. Pro jiný prohlížeč nebo profil zkopírujte adresu a otevřete ji tam.",
+    copyAddress: "Kopírovat adresu",
+    copyFailed: "Kopírování selhalo",
     code: "Kód: {code}",
     asOf: "Stav z {time}",
-    notOnWho: "Zapíná ho Admin Organizace.",
+    whyAdmin: "Proč, ví Admin Organizace.",
     openWindow: "Otevřít Agent Desktop",
     help: "Nápověda",
     problems: {
@@ -652,7 +846,8 @@ const cs: Text = {
       signedOut: "Přihlášení k Lazurio účtu skončilo.",
       unknownEnvironment:
         "Lazurio toto Prostředí pro ovládání počítače nezná. U Osobních to zatím nejde.",
-      notPermitted: "Agent Desktop pro toto Prostředí zatím není zapnutý.",
+      notPermitted: "Lazurio tomuto účtu nedovolilo připojit počítač k tomuto Prostředí.",
+      notMember: "Váš účet teď není aktivním členem Organizace tohoto Prostředí.",
       environmentStateConflict: "Prostředí se teď mění. Zkuste to později.",
       rejected: "Lazurio připojení odmítlo.",
       helperUnavailable: `Agent Desktop neodpovídá. Spusťte ${APP_NAME} znovu.`,
@@ -677,8 +872,12 @@ const cs: Text = {
       // the new sign-in to Environments yet; the app cannot tell them apart, so the text fits both.
       unknownEnvironment:
         "U Osobních Prostředí ovládání počítače zatím nejde. U jiného Prostředí platí jedno ze dvou: buď ještě nepřešlo na nové přihlášení do Prostředí, nebo tato adresa žádnému Prostředí nepatří. Nechte vypínač vypnutý a zeptejte se Admina své Organizace, co z toho platí.",
+      // Auth's `forbidden` is the same for every cause on purpose, so the text names them all; an
+      // Environment that has not moved to the new sign-in is a 404 (unknownEnvironment), not this.
       notPermitted:
-        "Lazurio pro toto Prostředí a váš účet Agent Desktop zatím nezapnulo. Zapíná ho Admin Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
+        "Agent Desktop jde zapnout jen pro Prostředí, které Lazurio vede jako vaše. U tohoto Prostředí to pro váš účet neplatí: buď patří někomu jinému, nebo není přidělené jen jednomu člověku, třeba proto, že je Týmové nebo bylo uvolněné. Aplikace nepozná, co z toho platí. Zeptejte se Admina své Organizace. Prostředí samo se v aplikaci otevírá jako obvykle.",
+      notMember:
+        "Lazurio vede toto Prostředí jako vaše, ale váš účet v jeho Organizaci teď není aktivním členem, proto počítač připojit nejde. Členství spravuje Admin Organizace.",
       environmentStateConflict:
         "Prostředí teď počítač připojit nemůže, například proto, že se zrovna mění nebo aktualizuje. Zapněte vypínač znovu později.",
       rejected:
@@ -761,6 +960,7 @@ const cs: Text = {
   status: {
     title: "Stav aplikace",
     hide: "Skrýt",
+    close: "Zavřít",
     copy: "Kopírovat stav",
     copied: "Stav je zkopírovaný. Vložte ho do zprávy.",
     copyFailed: "Stav se nepodařilo zkopírovat.",
@@ -772,6 +972,10 @@ const cs: Text = {
     close: "Zavřít",
   },
   contextMenu: {
+    saveImage: "Uložit obrázek jako…",
+    copyImageUrl: "Kopírovat adresu obrázku",
+    imageFailed:
+      "Obrázek nelze uložit. Zkontrolujte připojení. Podporujeme veřejné obrázky PNG, JPEG, GIF a WebP do 16 MB bez přesměrování.",
     cut: "Vyjmout",
     copy: "Kopírovat",
     paste: "Vložit",
@@ -794,7 +998,16 @@ const cs: Text = {
     },
     noPage: "Žádná otevřená stránka",
     microphone: {
-      icon: "Mikrofon nepovolen",
+      icon: "Oprávnění mikrofonu",
+      ask: "Povolit této aplikaci přístup k mikrofonu?",
+      deny: "Nepovolit",
+      allow: "Povolit",
+      remember: "Zapamatovat do odhlášení",
+      allowed:
+        "Přístup k mikrofonu je povolený. Odebráním přístupu se znovu načtou stránky, které mikrofon použily.",
+      system:
+        "Systém přístup k mikrofonu nepovolil. V nastavení soukromí zkontrolujte přístup aplikací k mikrofonu.",
+      forget: "Zrušit volbu",
       title: "Mikrofon",
       text: "Lazurio App této stránce nepovolila mikrofon.",
     },
@@ -804,7 +1017,8 @@ const cs: Text = {
       stop: "Zastavit",
       stopAgent: "Zastavit agenta",
       stopFailed: "Nezastaveno",
-      notSignedIn: "Nepřihlášeno",
+      notSignedIn: "Sítě nepřipojené",
+      windowNotSignedIn: "Nepřihlášeno",
       signingIn: "Přihlášení v prohlížeči",
       signInFailed: "Přihlášení se nedokončilo",
       reading: "Načítají se sítě",
@@ -812,7 +1026,7 @@ const cs: Text = {
       skipped: "Některé sítě chybí",
       empty: "Žádná síť",
       notSetUp: "Síť není nastavená",
-      version: "Verze {version}",
+      version: "Lazurio App {version}",
       install: "Aktualizovat",
     },
     bubble: {
@@ -824,14 +1038,14 @@ const cs: Text = {
       agentText: "Agent z Prostředí {label} ovládá tento počítač.",
       networkTitle: "Sítě Organizací",
       networkSignIn:
-        "Nepřihlášeno účtem Lazurio. Po přihlášení aplikace najde sítě vašich Organizací.",
+        "Aplikace zatím nezná sítě vašich Organizací. Najde je po přihlášení k vašemu účtu Lazurio. Na stránce Lazuria jste přihlášeni zvlášť.",
       whatToDo: "Co dělat",
       updateTitle: "Aktualizace",
       updateAdministrator:
-        "Verze {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
-      updateFailed: "Verze {version} se nenainstalovala.",
-      updateReady: "Verze {version} se nainstaluje, až aplikaci ukončíte.",
-      updateReadyAtStart: `Verze {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
+        "Lazurio App {version} čeká na instalaci: na tomto Macu ji musí povolit správce.",
+      updateFailed: "Lazurio App {version} se nenainstalovala.",
+      updateReady: "Lazurio App {version} se nainstaluje, až aplikaci ukončíte.",
+      updateReadyAtStart: `Lazurio App {version} se nainstaluje při příštím spuštění ${APP_NAME}.`,
     },
     apps: {
       apps: "Aplikace",
@@ -855,6 +1069,7 @@ const cs: Text = {
     view: "Zobrazit",
     status: "Stav aplikace",
     agentDesktop: "Agent Desktop…",
+    nativeChat: "Chat…",
     back: "Zpět",
     forward: "Vpřed",
     reload: "Znovu načíst stránku",
@@ -871,6 +1086,81 @@ const cs: Text = {
     checkUpdates: "Zkontrolovat aktualizace…",
     restartToUpdate: "Restartovat a aktualizovat na {version}",
     quit: `Ukončit ${APP_NAME}`,
+  },
+  nativeChat: {
+    title: "Chat",
+    subtitle: "Vyberte Prostředí, ke kterému se chcete v Chatu připojit.",
+    refresh: "Obnovit stav",
+    unavailableTitle: "Chat není v tomto okně dostupný",
+    unavailableLead: "Toto okno teď nemá spojení s Chatem. Otevřete Chat znovu z nabídky Zobrazit.",
+    availableHeading: "Dostupná Prostředí",
+    connectedHeading: "Připojení",
+    noEnvironmentsTitle: "Zatím tu není žádné Prostředí",
+    noEnvironmentsLead:
+      "Otevřete své Prostředí v hlavním okně Lazuria. Pak se tady objeví k připojení.",
+    connectButton: "Připojit",
+    reconnectButton: "Připojit znovu",
+    connectingButton: "Připojování…",
+    disconnectButton: "Odpojit",
+    removeButton: "Odebrat",
+    threadsLabel: "Vlákna",
+    threadsEmpty: "V tomto Prostředí zatím nejsou žádná vlákna.",
+    threadsLoadFailed:
+      "Seznam vláken se teď nepodařilo načíst. Aplikace to zkusí znovu automaticky, nebo můžete stav obnovit ručně.",
+    threadsSnapshotTruncated:
+      "Přehled je moc velký, načetla se jen část vláken. Když vlákno nenajdete podle názvu, zkuste hledat text z jeho zpráv.",
+    loadOlderThreadsButton: "Načíst starší vlákna",
+    loadOlderThreadsWithCount: "Načíst starší vlákna (zbývá {count})",
+    olderThreadsLoadFailed: "Starší vlákna se teď nepodařilo načíst. Zkuste to prosím znovu.",
+    searchThreadsLabel: "Hledat ve vláknech",
+    searchThreadsPlaceholder: "Zadejte alespoň 2 znaky…",
+    searchThreadsButton: "Hledat",
+    clearSearchButton: "Zrušit hledání",
+    searchThreadsTooShort: "Pro hledání zadejte alespoň 2 znaky.",
+    searchThreadsEmpty: "Žádné vlákno tomuto hledání neodpovídá.",
+    searchThreadsFailed: "Vyhledávání vláken se teď nezdařilo. Zkuste to prosím znovu.",
+    untitledThread: "Vlákno bez názvu",
+    messageLabelSelected: "Zpráva do vlákna {thread}",
+    messageLabelNoThread: "Zpráva (vyberte vlákno výše)",
+    messagePlaceholder: "Napište zprávu…",
+    sendButton: "Odeslat zprávu",
+    threadCountOne: "{count} vlákno",
+    threadCountFew: "{count} vlákna",
+    threadCountOther: "{count} vláken",
+    phaseLabels: {
+      idle: "Odpojeno",
+      pairing: "Připojování…",
+      connected: "Připojeno",
+      "re-pairing": "Obnovování relace…",
+      outage: "Dočasný výpadek",
+      "needs-sign-in": "Vyžaduje přihlášení",
+      refused: "Přístup odepřen",
+    },
+    pairingHint: "Připojuje se k Prostředí přes síť Organizace.",
+    rePairingHint: "Relace se obnovuje na pozadí. Rozpracované zprávy zůstávají zachované.",
+    outageHint: "Spojení se teď nezdařilo (pokus {attempt}). Další pokus proběhne za {seconds} s.",
+    needsSignInScope:
+      "Toto přihlášení zatím nezahrnuje oprávnění pro Chat. Přihlaste se prosím v Lazurio App znovu.",
+    needsSignInSignedOut:
+      "Nejste přihlášení k účtu Lazurio. Přihlaste se v hlavním okně Lazurio App.",
+    refusedReasons: {
+      unauthorized: "Prostředí odmítlo přihlášení (401).",
+      forbidden: "K tomuto Prostředí nemáte přístup (403). Požádejte Admina Organizace.",
+      conflict: "Prostředí teď nemůže přijmout připojení (409).",
+      "lease-revoked": "Přístup k tomuto Prostředí byl odebrán a spojení bylo ukončeno.",
+    },
+    credentialsClearedHint: "Uložené přihlašovací údaje pro toto Prostředí byly smazány.",
+    wipeFailedWarning:
+      "Uložené přihlašovací údaje teď nejde spravovat ani bezpečně odstranit z tohoto počítače. Aplikace to zkusí znovu automaticky, při dalším spuštění i při dalším připojení. Pokud toto varování nezmizí, kontaktujte Admina Organizace.",
+    actionErrorPrefix: "Operace se nezdařila",
+    actionErrors: {
+      outage: "Spojení s Prostředím se nepodařilo. Zkuste to znovu.",
+      refused: "Prostředí připojení odmítlo.",
+      unknownEnvironment:
+        "Toto Prostředí teď není v seznamu dostupné. Obnovte stav a zkuste to znovu.",
+      notConnected: "Prostředí teď není připojené.",
+      unexpected: "Akci se nepodařilo dokončit. Zkuste to znovu.",
+    },
   },
 };
 
@@ -913,11 +1203,33 @@ const en: Text = {
     tryAgain: "Try again",
     ownNetworks: "Sign in with your Lazurio account so the app knows your Organizations' networks.",
     signInShort: "Sign in",
+    otherAccount: "A different account than last time",
+    signOutUnfinished: "Sign-out not finished",
+    signOutUnfinishedActionNarrow: "Unfinished",
+    signOutUnfinishedRetrying:
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet. The app will try again; otherwise the sign-in will expire on its own.",
+    signOutUnfinishedExpires:
+      "You are signed out in the app. Your Lazurio account has not ended this app's sign-in yet. The sign-in will expire on its own.",
+    otherAccountAction: "Sign out and try again",
+    otherAccountActionShort: "Sign out",
+    otherAccountActionNarrow: "Other account",
+    otherAccountDismiss: "Got it",
+    otherAccountHelp:
+      "Signed-in account: {name}. If it is not the one you meant to sign in with, sign out and sign in again.",
     copy: "Copy address",
+    copyShort: "Copy",
     copied: "Copied",
     copyFailed: "Copy failed",
+    copyFailedShort: "Failed",
   },
   networksSignIn: "Sign in with Lazurio",
+  networksSignInElsewhere: "Sign in in another browser",
+  networksSignInElsewhereSteps:
+    "Copy the sign-in address and open it in the browser you want to sign in with, for example on another computer. After the sign-in it shows a page that does not load (its address starts with http://127.0.0.1). Copy that whole address and paste it here.",
+  networksSignInElsewhereField: "The address the sign-in ended on",
+  networksSignInElsewhereFinish: "Finish the sign-in",
+  networksSignInElsewhereWrong:
+    "This address does not belong to this sign-in. Copy the whole address from the other browser.",
   networksSignInHint: `Sign in with your Lazurio account and ${APP_NAME} joins your Organizations' networks.`,
   networksSignInFailed: "The sign-in did not work. Please try again.",
   accountSignedIn: "Signed in to Lazurio",
@@ -965,7 +1277,20 @@ const en: Text = {
     retry: "Try again",
     retrying: "Trying again…",
     back: "Back to the Overview",
-    failedTitle: "The Environment did not load",
+    failedTitles: {
+      environment: "The Environment did not load",
+      application: "The Application did not load",
+      overview: "The Overview did not load",
+      page: "The page did not load",
+    },
+    slowTitles: {
+      environment: "The Environment is taking longer than usual",
+      application: "The Application is taking longer than usual",
+      overview: "The Overview is taking longer than usual",
+      page: "The page is taking longer than usual",
+    },
+    slowLead:
+      "{host} has not answered yet. Loading continues, and the page will show as soon as it answers.",
     reasons: {
       certificate: "The secure connection to {host} could not be verified.",
       connection: "The connection to {host} broke or could not be made.",
@@ -980,8 +1305,27 @@ const en: Text = {
     refusedLead: `The page wanted to go to {host}. ${APP_NAME} opens only Lazurio's addresses.`,
     browserTitle: "The page continues in your browser",
     browserLead: `${APP_NAME} opened {host} in your browser. When you are done there, try again here.`,
-    crashedTitle: "The Environment's page stopped working",
+    signInProviderTitle: "Signing in with {service} does not work in the app's window",
+    signInProviderLead:
+      "{service} does not allow signing in inside an app. Return to GitHub's sign-in and sign in with your GitHub email and password.",
+    signInProviderBack: "Back to GitHub sign-in",
+    signInExternalTitle: "Signing in with {host} does not work in the app's window",
+    signInExternalLead: `GitHub redirected sign-in to {host}. ${APP_NAME} does not open this address in its window. If your account allows it, return to GitHub and sign in with your email and password. Otherwise, ask your Organization's Admin.`,
+    signInExternalNoBackLead: `GitHub redirected sign-in to {host}. ${APP_NAME} does not open this address in its window. Ask your Organization's Admin.`,
+    signInRequiredTitle: "Sign in with GitHub",
+    signInRequiredLead:
+      "This page asks you to sign in with GitHub. Sign-in in the window ends after a while, so it asks again. Once you sign in, you return to the page you opened.",
+    signInRequiredContinue: "Continue to sign-in",
+    signInCallbackRefusedTitle: "Sign-in did not finish",
+    signInCallbackRefusedLead: "Signing in to the Environment did not finish. Please try again.",
+    crashedTitles: {
+      environment: "The Environment's page stopped working",
+      application: "The Application stopped working",
+      overview: "The Overview stopped working",
+      page: "The page stopped working",
+    },
     networkTitle: "Your Organization's network is not set up yet",
+    networkLead: `Sign in with the Lazurio account your Admin added to the Organization. ${APP_NAME} then reads the network and starts again by itself. If no network belongs to the account, ask your Organization's Admin to add you, then start ${APP_NAME} again.`,
     crashedLead: "Please load it again.",
     persists: "If it keeps happening, open the app's status, copy it and send it to support.",
   },
@@ -1034,8 +1378,7 @@ const en: Text = {
     lostConfirmedDetail: `The connection to Agent Desktop was lost. Before that it confirmed that every agent's work had ended. Updates do not install until you quit ${APP_NAME} and start it again.`,
     noEnvironments: "No Environment yet",
     add: "Add this Environment",
-    addHint:
-      "Open your Environment's Lazurio in the main window. The button Add this Environment then shows here.",
+    addHint: "Open your Environment in the main window, and Add this Environment will appear here.",
     states: {
       off: "Off",
       signingIn: "Sign in in your browser",
@@ -1045,7 +1388,7 @@ const en: Text = {
       working: "Agent working",
       stopping: "Turning off",
       error: "Error",
-      notOn: "Not turned on",
+      notOn: "Not connected",
       unknown: "State unknown",
     },
     workingTitle: "An agent is working",
@@ -1071,9 +1414,13 @@ const en: Text = {
     technical: "Technical details",
     copy: "Copy",
     copied: "Copied",
+    signInElsewhere:
+      "The sign-in opened in your default browser. For another browser or profile, copy the address and open it there.",
+    copyAddress: "Copy address",
+    copyFailed: "Copy failed",
     code: "Code: {code}",
     asOf: "As of {time}",
-    notOnWho: "Your Organization's Admin turns it on.",
+    whyAdmin: "Your Organization's Admin knows why.",
     openWindow: "Open Agent Desktop",
     help: "Help",
     problems: {
@@ -1081,7 +1428,8 @@ const en: Text = {
       signedOut: "Your sign-in to your Lazurio account ended.",
       unknownEnvironment:
         "Lazurio does not know this Environment. Personal ones cannot do this yet.",
-      notPermitted: "Agent Desktop is not turned on for this Environment yet.",
+      notPermitted: "Lazurio does not let this account connect this computer to this Environment.",
+      notMember: "Your account is not an active member of this Environment's Organization now.",
       environmentStateConflict: "The Environment is changing. Try again later.",
       rejected: "Lazurio refused the connection.",
       helperUnavailable: `Agent Desktop is not answering. Start ${APP_NAME} again.`,
@@ -1105,7 +1453,9 @@ const en: Text = {
       unknownEnvironment:
         "Personal Environments cannot be used with a computer yet. For another Environment, one of two holds: either it has not moved to the new sign-in to Environments yet, or this address belongs to no Environment. Leave the switch off and ask your Organization's Admin which one it is.",
       notPermitted:
-        "Lazurio has not turned Agent Desktop on for this Environment and your account yet. Your Organization's Admin turns it on. The Environment itself opens in the app as usual.",
+        "Agent Desktop can be turned on only for an Environment that Lazurio holds as yours. For this Environment that is not so for your account: either it belongs to someone else, or it is not assigned to one person only, for example because it is a Team Environment or was released. The app cannot tell which. Ask your Organization's Admin. The Environment itself opens in the app as usual.",
+      notMember:
+        "Lazurio holds this Environment as yours, but your account is not an active member of its Organization right now, so the computer cannot connect. Your Organization's Admin manages membership.",
       environmentStateConflict:
         "The Environment cannot connect a computer right now, for example because it is changing or updating. Turn the switch on again later.",
       rejected:
@@ -1188,6 +1538,7 @@ const en: Text = {
   status: {
     title: "App status",
     hide: "Hide",
+    close: "Close",
     copy: "Copy status",
     copied: "The status is copied. Paste it into a message.",
     copyFailed: "The status could not be copied.",
@@ -1200,6 +1551,10 @@ const en: Text = {
     close: "Close",
   },
   contextMenu: {
+    saveImage: "Save image as…",
+    copyImageUrl: "Copy image address",
+    imageFailed:
+      "Could not save this image. Check your connection. Public PNG, JPEG, GIF and WebP images up to 16 MB are supported without redirects.",
     cut: "Cut",
     copy: "Copy",
     paste: "Paste",
@@ -1222,7 +1577,16 @@ const en: Text = {
     },
     noPage: "No page open",
     microphone: {
-      icon: "Microphone denied",
+      icon: "Microphone permission",
+      ask: "Allow this application to use the microphone?",
+      deny: "Don’t allow",
+      allow: "Allow",
+      remember: "Remember until sign-out",
+      allowed:
+        "Microphone access is allowed. Removing access reloads pages that used the microphone.",
+      system:
+        "The system blocked the microphone. Check microphone access for apps in your privacy settings.",
+      forget: "Reset permission",
       title: "Microphone",
       text: "Lazurio App denied microphone access to this page.",
     },
@@ -1232,7 +1596,8 @@ const en: Text = {
       stop: "Stop",
       stopAgent: "Stop the agent",
       stopFailed: "Not stopped",
-      notSignedIn: "Not signed in",
+      notSignedIn: "Networks not connected",
+      windowNotSignedIn: "Not signed in",
       signingIn: "Signing in in your browser",
       signInFailed: "The sign-in did not finish",
       reading: "Reading networks",
@@ -1240,7 +1605,7 @@ const en: Text = {
       skipped: "Some networks missing",
       empty: "No network",
       notSetUp: "No network set up",
-      version: "Version {version}",
+      version: "Lazurio App {version}",
       install: "Update",
     },
     bubble: {
@@ -1252,14 +1617,14 @@ const en: Text = {
       agentText: "An agent from the Environment {label} is controlling this computer.",
       networkTitle: "Organizations' networks",
       networkSignIn:
-        "Not signed in with Lazurio. Once you sign in, the app finds your Organizations' networks.",
+        "The app does not know your Organizations' networks yet. It finds them once it signs in to your Lazurio account. On Lazurio's page you sign in separately.",
       whatToDo: "What to do",
       updateTitle: "Update",
       updateAdministrator:
-        "Version {version} is waiting to install: on this Mac an administrator has to allow it.",
-      updateFailed: "Version {version} did not install.",
-      updateReady: "Version {version} installs when you quit the app.",
-      updateReadyAtStart: `Version {version} installs the next time ${APP_NAME} starts.`,
+        "Lazurio App {version} is waiting to install: on this Mac an administrator has to allow it.",
+      updateFailed: "Lazurio App {version} did not install.",
+      updateReady: "Lazurio App {version} installs when you quit the app.",
+      updateReadyAtStart: `Lazurio App {version} installs the next time ${APP_NAME} starts.`,
     },
     apps: {
       apps: "Apps",
@@ -1283,6 +1648,7 @@ const en: Text = {
     view: "View",
     status: "App status",
     agentDesktop: "Agent Desktop…",
+    nativeChat: "Chat…",
     back: "Back",
     forward: "Forward",
     reload: "Reload page",
@@ -1299,6 +1665,82 @@ const en: Text = {
     checkUpdates: "Check for updates…",
     restartToUpdate: "Restart and update to {version}",
     quit: `Quit ${APP_NAME}`,
+  },
+  nativeChat: {
+    title: "Chat",
+    subtitle: "Choose an Environment to connect in Chat.",
+    refresh: "Refresh status",
+    unavailableTitle: "Chat is not available in this window",
+    unavailableLead:
+      "This window is not connected to Chat right now. Reopen Chat from the View menu.",
+    availableHeading: "Available Environments",
+    connectedHeading: "Connections",
+    noEnvironmentsTitle: "No Environments available yet",
+    noEnvironmentsLead:
+      "Open your Environment in the main Lazurio window. It will then appear here to connect.",
+    connectButton: "Connect",
+    reconnectButton: "Reconnect",
+    connectingButton: "Connecting…",
+    disconnectButton: "Disconnect",
+    removeButton: "Remove",
+    threadsLabel: "Threads",
+    threadsEmpty: "No threads in this Environment yet.",
+    threadsLoadFailed:
+      "Could not load the thread list right now. The app will try again automatically or you can refresh status manually.",
+    threadsSnapshotTruncated:
+      "The overview is too large, so only some threads loaded. If you cannot find a thread by its title, try searching for text from its messages.",
+    loadOlderThreadsButton: "Load older threads",
+    loadOlderThreadsWithCount: "Load older threads ({count} remaining)",
+    olderThreadsLoadFailed: "Could not load older threads right now. Please try again.",
+    searchThreadsLabel: "Search threads",
+    searchThreadsPlaceholder: "Enter at least 2 characters…",
+    searchThreadsButton: "Search",
+    clearSearchButton: "Clear search",
+    searchThreadsTooShort: "Enter at least 2 characters to search.",
+    searchThreadsEmpty: "No threads match this search.",
+    searchThreadsFailed: "Thread search failed right now. Please try again.",
+    untitledThread: "Untitled thread",
+    messageLabelSelected: "Message to thread {thread}",
+    messageLabelNoThread: "Message (select a thread above)",
+    messagePlaceholder: "Write a message…",
+    sendButton: "Send message",
+    threadCountOne: "{count} thread",
+    threadCountFew: "{count} threads",
+    threadCountOther: "{count} threads",
+    phaseLabels: {
+      idle: "Disconnected",
+      pairing: "Connecting…",
+      connected: "Connected",
+      "re-pairing": "Renewing session…",
+      outage: "Temporary outage",
+      "needs-sign-in": "Sign-in required",
+      refused: "Access refused",
+    },
+    pairingHint: "Connecting to the Environment over the Organization's network.",
+    rePairingHint: "Renewing the session in the background. Unsent messages are preserved.",
+    outageHint: "Connection failed (attempt {attempt}). Retrying in {seconds} s.",
+    needsSignInScope:
+      "Your current sign-in does not yet include Chat access. Sign in again in Lazurio App.",
+    needsSignInSignedOut:
+      "You are not signed in to Lazurio. Sign in from the main Lazurio App window.",
+    refusedReasons: {
+      unauthorized: "The Environment rejected the sign-in (401).",
+      forbidden: "Access to this Environment was refused (403). Contact your Organization's Admin.",
+      conflict: "The Environment cannot accept a connection right now (409).",
+      "lease-revoked": "Access to this Environment was revoked and the connection closed.",
+    },
+    credentialsClearedHint: "Saved sign-in credentials for this Environment were cleared.",
+    wipeFailedWarning:
+      "Saved sign-in credentials cannot be managed or safely removed on this computer right now. The app will try again automatically, at the next start and on the next connection attempt. If this warning stays, contact your Organization's Admin.",
+    actionErrorPrefix: "Action failed",
+    actionErrors: {
+      outage: "Could not reach the Environment. Please try again.",
+      refused: "The Environment refused the connection.",
+      unknownEnvironment:
+        "This Environment is not available in the list right now. Refresh and try again.",
+      notConnected: "The Environment is not connected right now.",
+      unexpected: "Could not complete the action. Please try again.",
+    },
   },
 };
 

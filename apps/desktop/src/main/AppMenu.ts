@@ -9,6 +9,8 @@ import { channelOfVersion } from "./UpdateChannel.ts";
 export interface AppMenuActions {
   readonly toggleStatus: () => void;
   readonly openAgentDesktop: () => void;
+  // Present only when the feature-flagged Native Chat window is enabled.
+  readonly openNativeChat?: () => void;
   readonly reloadPage: () => void;
   // Back and Forward in the page's history (the coordinator's request after the first installation
   // by a person, 2026-11-20): functions at hand before the window gets buttons of its own (#82).
@@ -122,6 +124,9 @@ export const menuTemplate = (options: {
           click: actions.toggleStatus,
         },
         { label: text.agentDesktop, click: actions.openAgentDesktop },
+        ...(actions.openNativeChat === undefined
+          ? []
+          : [{ label: text.nativeChat, click: actions.openNativeChat }]),
         separator,
         {
           label: text.back,

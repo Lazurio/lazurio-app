@@ -52,17 +52,22 @@ export const showsStatus = (argv: ReadonlyArray<string>): boolean =>
 // `--show-agent-desktop`: the Agent Desktop window opens, at the start or from a second start, so a
 // coordinator can open it over SSH without a click.
 const AGENT_DESKTOP_ARGUMENT = "--show-agent-desktop";
+// `--show-native-chat`: opens the isolated Native Chat window when LAZURIO_APP_NATIVE_CHAT is on.
+const NATIVE_CHAT_ARGUMENT = "--show-native-chat";
 
 export const secondStart = (
   argv: ReadonlyArray<string>,
-): "quit" | "show-status" | "agent-desktop" | "show" =>
+  nativeChatEnabled = false,
+): "quit" | "show-status" | "agent-desktop" | "native-chat" | "show" =>
   argv.includes(QUIT_ARGUMENT)
     ? "quit"
     : showsStatus(argv)
       ? "show-status"
       : argv.includes(AGENT_DESKTOP_ARGUMENT)
         ? "agent-desktop"
-        : "show";
+        : nativeChatEnabled && argv.includes(NATIVE_CHAT_ARGUMENT)
+          ? "native-chat"
+          : "show";
 
 // The app's AppUserModelID on Windows: electron-builder gives the Start menu shortcut the
 // `appId` of electron-builder.yml, and a toast shows only when the app names the same one. The

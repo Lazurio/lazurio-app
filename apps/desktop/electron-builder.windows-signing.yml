@@ -1,0 +1,9 @@
+# Used only by build-windows-stable (release.yml, docs/signing.md): routes Windows signing through
+# electron-builder's custom signtoolOptions.sign hook instead of azureSignOptions, so
+# WindowsSignAzureManager never runs `Install-Module -MinimumVersion 0.5.0 -Force` from PSGallery.
+extends: ./electron-builder.yml
+win:
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+    sign: ./scripts/sign-windows-trusted.ts

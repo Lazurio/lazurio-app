@@ -1,7 +1,8 @@
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -9,6 +10,9 @@ import * as Scope from "effect/Scope";
 import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Electron from "electron";
 
+import { localeOf, messages } from "../ui/messages.ts";
+import { decide, type Choices } from "./Microphone.ts";
+import { microphoneSite } from "./PagePermissions.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import {
   STATUS_CHANNEL,
@@ -25,6 +29,7 @@ import { problemQuery, waitingQuery, type PageProblem } from "../shared/pageProb
 import {
   hardenSession,
   hostOf,
+  isSigningIn,
   onMainFrameRefused,
   onOpenTab,
   registerView,
@@ -41,7 +46,15 @@ import {
 } from "./Downloads.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
-import { destinationOf, isOrganizationHost } from "./Navigation.ts";
+import { windowLayout } from "./windowLayout.ts";
+import {
+  destinationOf,
+  isGitHubLoginForm,
+  isGitHubSignIn,
+  isOAuthCallback,
+  isOrganizationHost,
+  isSignInTarget,
+} from "./Navigation.ts";
 import {
   activated,
   atPosition,
@@ -64,11 +77,11 @@ import {
 
 // The session of every remote view; the tailnet gives it its PAC script (Tailnet.ts).
 export const REMOTE_PARTITION = "persist:lazurio-remote";
-const LOCAL_COLUMN_WIDTH = 360;
 // The local page's background, shown before a page paints instead of white.
 const WINDOW_BACKGROUND = "#111318";
 
 export interface MainWindowOptions {
+  readonly microphone: Choices;
   readonly preloadPath: string;
   // Reads the app's current status whenever a local window asks.
   readonly status: () => AppStatus;
@@ -102,6 +115,8 @@ export interface MainWindowOptions {
   readonly sessionEnds: () => void;
   // Whether the app's status column shows beside the page; hidden by default (2026-11-18).
   readonly statusShown: () => boolean;
+  // Notified when the status panel switches between full-width (below 640 px) and side-column layout.
+  readonly statusLayoutChanged?: (fullWidth: boolean) => void;
   // Whether the strip's label says something (shared/agentBar.stripLabelShown): without a page the
   // strip then spans the window over the column, so Stop and the sign-in stay in reach.
   readonly labelShown: () => boolean;
@@ -111,10 +126,13 @@ export interface MainWindowOptions {
   readonly downloadPath?: (name: string) => string;
   // Shows a file in the system's file manager (Finder, File Explorer); a test records it instead.
   readonly revealFile?: (path: string) => void;
+  // End-to-end tests only: how long a pending main-frame navigation waits before the slow cover.
+  readonly navigationStallAfter?: Duration.Duration;
 }
 
 export interface MainWindowControls {
   // Lays the views out again, after the status column or the strip's label showed or hid.
+  readonly accountChanged: () => void;
   readonly relayout: () => void;
   readonly reloadPage: () => void;
   // Back and Forward in the page's history, and where it can go (the View menu).
@@ -251,6 +269,9 @@ const loadRemote = Effect.fn("MainWindow.loadRemote")(function* (
 const UNREACHABLE: ReadonlySet<number> = new Set([-21, -102, -105, -109, -111, -118, -130]);
 // How often a waiting page tries its address again.
 const RETRY_EVERY = "5 seconds";
+// How long a main-frame navigation may stay pending without committing or failing before the
+// window shows its slow-loading cover in the page's place.
+const STALLED_NAVIGATION_AFTER = Duration.seconds(20);
 
 interface PageWatch {
   readonly retry: () => Promise<void>;
@@ -258,6 +279,8 @@ interface PageWatch {
   readonly reload: () => void;
   // The first load waits for its tailnet: the app's page says why, until a page shows.
   readonly waitsForNetwork: (address: string) => void;
+  // A download took over the pending navigation: cancel the stall timer so no false cover shows.
+  readonly downloadStarted: () => void;
 }
 
 // The page never stays blank (#36): an unreachable tailnet's page waits and loads again every few
@@ -276,12 +299,18 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   readonly outcome: (outcome: PageOutcome) => void;
   // The app's page that says why the page does not show, to show in its place; none for the page.
   readonly coverChanged: (address: string | undefined) => void;
+  // The tab cleared a stale /oauth2/callback history entry after recovering from HTTP 403.
+  readonly historyCleared: () => void;
   // A tab that a page opened went to the system's browser before it showed any page.
   readonly leftForBrowser?: () => void;
+  readonly stallAfter: Duration.Duration;
 }) {
   const { remote } = options;
   const contents = remote.webContents;
-  const log = Effect.runForkWith(yield* Effect.context<never>());
+  const watchScope = yield* Scope.Scope;
+  const watchContext = yield* Effect.context<never>();
+  const log = Effect.runForkWith(watchContext);
+  const nowMs = () => Effect.runSyncWith(watchContext)(Clock.currentTimeMillis);
   // A tailnet's address that waits to become reachable.
   let pending: string | undefined;
   // The address Retry loads, while the app's page shows instead of the page.
@@ -289,24 +318,136 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // The address of the app's page in the page's place, while it shows or loads.
   let covered: string | undefined;
   let lastShown: string | undefined;
+  let lastShownOutcome: PageOutcome | undefined;
+  let slowCovered = false;
+  let stoppingToReload = false;
+  // When an in-window sign-in shows a cover over GitHub's loaded sign-in page, Retry uncovers
+  // that intact page directly instead of reloading it.
+  let uncoverOnRetry = false;
+  // Shown at most once per in-window sign-in; resets once the tab leaves sign-in.
+  let signInExplained = false;
+  // The Environment page a navigation was trying to open before sign-in intercepted it, so Retry
+  // after an HTTP 403 on /oauth2/callback reloads that page instead of the expired callback.
+  let signInTarget: string | undefined = isSignInTarget(options.startAddress)
+    ? options.startAddress
+    : undefined;
+  // Clear a stale 403 /oauth2/callback history entry once the next non-sign-in page loads, so
+  // Back never returns to the expired callback URL.
+  let clearCallbackHistory = false;
+  interface PendingNavigation {
+    readonly id: number;
+    address: string;
+    host: string;
+    readonly startedAtMs: number;
+    readonly timer: Fiber.Fiber<void>;
+  }
+  let navigationSeq = 0;
+  let activeNavigation: PendingNavigation | undefined;
+  const stallWaiters = new Set<() => void>();
+  const notifyStallWaiters = () => {
+    for (const resolve of stallWaiters) resolve();
+    stallWaiters.clear();
+  };
+  yield* Scope.addFinalizer(
+    watchScope,
+    Effect.sync(() => {
+      if (activeNavigation !== undefined) {
+        const timer = activeNavigation.timer;
+        activeNavigation = undefined;
+        log(Fiber.interrupt(timer));
+      }
+      notifyStallWaiters();
+    }),
+  );
 
   const uncover = () => {
+    slowCovered = false;
+    uncoverOnRetry = false;
     covered = undefined;
     options.coverChanged(undefined);
   };
   const showCover = (address: string) => {
+    slowCovered = false;
     covered = address;
     options.coverChanged(address);
   };
   const showProblem = (problem: PageProblem, outcome: PageOutcome, retry: string) => {
     pending = undefined;
     retryAddress = retry;
+    uncoverOnRetry =
+      ((problem.kind === "sign-in-provider" || problem.kind === "sign-in-required") &&
+        lastShown !== undefined) ||
+      (problem.kind === "sign-in-external" && problem.canReturn && lastShown !== undefined);
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
+    slowCovered = problem.kind === "slow";
     options.outcome(outcome);
   };
-  // A refused navigation ends without any failure: a page that shows stays as it is, but in place
-  // of nothing or of the app's page (a Retry refused, review of #66) the reason must show.
+  const restoreSlowCover = () => {
+    if (!slowCovered || lastShownOutcome === undefined) return;
+    const outcome = lastShownOutcome;
+    retryAddress = undefined;
+    uncover();
+    options.outcome(outcome);
+  };
+  const finishNavigation = (outcome: string) => {
+    if (activeNavigation === undefined) return;
+    const finished = activeNavigation;
+    activeNavigation = undefined;
+    log(Fiber.interrupt(finished.timer));
+    const waitedMs = Math.max(0, nowMs() - finished.startedAtMs);
+    log(Effect.logInfo("navigation ended", { host: finished.host, outcome, waitedMs }));
+  };
+  const startNavigation = (address: string) => {
+    const host = hostOf(address);
+    if (host === "") return;
+    if (activeNavigation !== undefined) finishNavigation("superseded");
+    const id = ++navigationSeq;
+    const startedAtMs = nowMs();
+    log(Effect.logInfo("navigation started", { host }));
+    const timer = log(
+      Effect.sleep(options.stallAfter).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (activeNavigation?.id !== id || contents.isDestroyed()) return;
+            const waitedMs = Math.max(0, nowMs() - startedAtMs);
+            log(Effect.logWarning("navigation stalled", { host: activeNavigation.host, waitedMs }));
+            if (pending === undefined) {
+              showProblem(
+                { kind: "slow", host: activeNavigation.host },
+                { outcome: "slow" },
+                activeNavigation.address,
+              );
+            }
+            notifyStallWaiters();
+          }),
+        ),
+      ),
+    );
+    activeNavigation = { id, address, host, startedAtMs, timer };
+  };
+  // A refused navigation ends without any failure: a page that shows stays as it is, except when
+  // an in-window sign-in left for Google/Apple or another foreign domain, or in place of nothing /
+  // the app's cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
+    finishNavigation("refused");
+    if (refused.signInRefusal !== undefined) {
+      const host = hostOf(refused.address);
+      const problem: PageProblem =
+        refused.signInRefusal === "provider"
+          ? { kind: "sign-in-provider", host }
+          : {
+              kind: "sign-in-external",
+              host,
+              canReturn:
+                isSigningIn(contents) && lastShown !== undefined && isGitHubSignIn(lastShown),
+            };
+      showProblem(
+        problem,
+        { outcome: "refused", inBrowser: false },
+        lastShown ?? options.startAddress,
+      );
+      return;
+    }
     const inBrowser = destinationOf(refused.address)._tag === "SystemBrowser";
     if (lastShown === undefined && inBrowser && options.leftForBrowser !== undefined) {
       options.outcome({ outcome: "refused", inBrowser });
@@ -321,31 +462,95 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       lastShown ?? options.startAddress,
     );
   });
+  contents.on("did-start-navigation", (event) => {
+    if (!event.isMainFrame || event.isSameDocument) return;
+    if (isSignInTarget(event.url)) signInTarget = event.url;
+    startNavigation(event.url);
+  });
+  contents.on("did-redirect-navigation", (event) => {
+    if (!event.isMainFrame || event.isSameDocument || activeNavigation === undefined) return;
+    const nextHost = hostOf(event.url);
+    if (nextHost === "") return;
+    activeNavigation.address = event.url;
+    activeNavigation.host = nextHost;
+  });
   contents.on("did-navigate", (_event, address, responseCode) => {
     const host = hostOf(address);
     // The tailnet helper's proxy answered instead of the page: never an Environment's own page.
     if (responseCode === 407) {
+      finishNavigation("proxy-refused");
       log(Effect.logWarning("page refused by the proxy", { host }));
       showProblem({ kind: "proxy", host }, { outcome: "proxy-refused" }, address);
       return;
     }
     if (responseCode <= 0) return;
+    if (responseCode === 403 && isOAuthCallback(address)) {
+      finishNavigation("sign-in-callback-refused");
+      const retryTarget = signInTarget ?? `https://${host}/`;
+      signInExplained = false;
+      signInTarget = undefined;
+      clearCallbackHistory = true;
+      log(Effect.logWarning("sign-in callback refused", { host, responseCode }));
+      showProblem(
+        { kind: "sign-in-callback-refused" },
+        { outcome: "shown", responseCode },
+        retryTarget,
+      );
+      return;
+    }
+    finishNavigation("shown");
+    const signingIn = isSigningIn(contents);
+    if (!signingIn) {
+      signInExplained = false;
+      signInTarget = undefined;
+      if (clearCallbackHistory) {
+        clearCallbackHistory = false;
+        contents.navigationHistory.clear();
+        options.historyCleared();
+      }
+    }
     lastShown = address;
+    lastShownOutcome = { outcome: "shown", responseCode };
     pending = undefined;
     retryAddress = undefined;
     log(Effect.logInfo("page shown", { host, responseCode }));
+    if (
+      signingIn &&
+      !signInExplained &&
+      responseCode >= 200 &&
+      responseCode < 300 &&
+      isGitHubLoginForm(address)
+    ) {
+      signInExplained = true;
+      showProblem({ kind: "sign-in-required" }, { outcome: "shown", responseCode }, address);
+      return;
+    }
     options.outcome({ outcome: "shown", responseCode });
     if (covered !== undefined) uncover();
   });
   contents.on("did-fail-load", (_event, code, description, address, isMainFrame) => {
     if (!isMainFrame) return;
     // An abort follows a newer navigation, a page's stop or a download, or the proxy's 407 above.
-    if (code === -3) return;
+    if (code === -3) {
+      if (
+        activeNavigation !== undefined &&
+        activeNavigation.address === address &&
+        !contents.isLoadingMainFrame()
+      ) {
+        finishNavigation("aborted");
+        if (!stoppingToReload) restoreSlowCover();
+      }
+      return;
+    }
+    signInExplained = false;
+    signInTarget = undefined;
     const host = hostOf(address);
     if (UNREACHABLE.has(code) && options.servedByTailnet(address)) {
+      finishNavigation("waiting");
       log(Effect.logWarning("page waits for its tailnet", { host, code }));
       pending = address;
       retryAddress = address;
+      uncoverOnRetry = false;
       const tailnet = options.servingTailnet(address);
       const problem = { kind: "waiting" as const, code, host };
       showCover(
@@ -354,19 +559,33 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       options.outcome({ outcome: "waiting", code });
       return;
     }
+    finishNavigation("failed");
     log(Effect.logWarning("page failed", { host, code, description }));
     // Only a page of the Organization's network fails for want of it; any other failure, the
     // public Dashboard's for one, keeps its own reason (review of #84).
     const kind = options.networkMissing() && isOrganizationHost(host) ? "network" : "failed";
     showProblem({ kind, code, host }, { outcome: "failed", code }, address);
   });
+  contents.on("did-stop-loading", () => {
+    if (activeNavigation !== undefined && !contents.isLoadingMainFrame()) {
+      finishNavigation("stopped");
+      if (!stoppingToReload) restoreSlowCover();
+    }
+  });
   contents.on("render-process-gone", (_event, details) => {
     if (details.reason === "clean-exit") return;
+    finishNavigation("crashed");
+    lastShownOutcome = undefined;
+    signInExplained = false;
+    signInTarget = undefined;
+    clearCallbackHistory = false;
+    const retry = lastShown ?? options.startAddress;
+    const host = hostOf(retry);
     log(Effect.logError("page renderer gone", { reason: details.reason }));
     showProblem(
-      { kind: "crashed" },
+      host === "" ? { kind: "crashed" } : { kind: "crashed", host },
       { outcome: "crashed", reason: details.reason },
-      lastShown ?? options.startAddress,
+      retry,
     );
   });
   // One attempt at a time: the next waits until the previous load has finished or failed, so a
@@ -385,10 +604,33 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     Effect.forever,
     Effect.forkScoped,
   );
+  const loadUntilSettledOrStalled = (address: string): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        stallWaiters.delete(done);
+        resolve();
+      };
+      // Stop any still-pending load first: Chromium coalesces loadURL to the same pending URL
+      // instead of opening a fresh request.
+      if (contents.isLoadingMainFrame()) {
+        stoppingToReload = true;
+        try {
+          contents.stop();
+        } finally {
+          stoppingToReload = false;
+        }
+      }
+      stallWaiters.add(done);
+      void contents.loadURL(address).then(done, done);
+    });
   const retry = async () => {
     if (contents.isDestroyed()) return;
+    if (uncoverOnRetry && lastShown !== undefined) {
+      uncover();
+      return;
+    }
     const address = retryAddress ?? (contents.getURL() || options.startAddress);
-    await contents.loadURL(address).catch(() => undefined);
+    await loadUntilSettledOrStalled(address);
   };
   return {
     retry,
@@ -398,7 +640,10 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       if (contents.isDestroyed()) return;
       pending = undefined;
       retryAddress = undefined;
-      await contents.loadURL(options.firstAddress).catch(() => undefined);
+      uncoverOnRetry = false;
+      signInExplained = false;
+      signInTarget = undefined;
+      await loadUntilSettledOrStalled(options.firstAddress);
     },
     reload: () => {
       if (contents.isDestroyed()) return;
@@ -409,11 +654,12 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       if (covered !== undefined || lastShown !== undefined) return;
       showCover(`${LOCAL_ENTRY}${waitingQuery(options.servingTailnet(address))}#waiting`);
     },
+    downloadStarted: () => {
+      finishNavigation("download");
+      restoreSlowCover();
+    },
   } satisfies PageWatch;
 });
-
-// The strip of tabs over the page (#82, variant A): Back, Forward, Reload, the tabs and a new tab.
-const STRIP_HEIGHT = 40;
 
 // What the strip asks for, decoded before it acts (every value from outside goes through Schema).
 const TabCommandSchema = Schema.Union([
@@ -425,6 +671,7 @@ const TabCommandSchema = Schema.Union([
   Schema.TaggedStruct("Forward", {}),
   Schema.TaggedStruct("Reload", {}),
   Schema.TaggedStruct("ShowDownload", {}),
+  Schema.TaggedStruct("ForgetMicrophone", { id: Schema.Number, documentId: Schema.Number }),
   Schema.TaggedStruct("Bubble", { height: Schema.Number }),
 ]);
 // The most the strip's bubble may take over the page.
@@ -444,9 +691,8 @@ interface Tab {
   // Whether a page of Lazurio opened the tab, and whether it has shown a page since (Downloads.ts).
   readonly fromPage: boolean;
   shown: boolean;
-  // Whether its page asked for the microphone, which the app refused (PagePermissions.ts), until
-  // the tab shows another page.
-  microphone: boolean;
+  microphone: "denied" | "allowed" | "system" | undefined;
+  documentId: number;
 }
 
 export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowOptions) {
@@ -455,7 +701,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   const runSync = Effect.runSyncWith(context);
   const runFork = Effect.runForkWith(context);
   const windowScope = yield* Scope.Scope;
-  const mac = (yield* HostProcess.Platform) === "darwin";
+  const platform = yield* HostProcess.Platform;
+  const mac = platform === "darwin";
   const window = yield* Effect.acquireRelease(
     Effect.sync(
       () =>
@@ -519,6 +766,19 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   const front = (): Tab | undefined => (list === undefined ? undefined : tabs.get(list.active));
   const pageOf = (tab: Tab | undefined): Electron.WebContents | undefined =>
     liveContents(tab?.view);
+  const choices = options.microphone;
+  let owner = choices.current();
+  const microphoneStatus = (tab: Tab | undefined, contents: Electron.WebContents) => {
+    const origin = microphoneSite(contents.getURL());
+    const saved = origin === undefined ? undefined : choices.get(origin);
+    const status =
+      tab?.microphone ??
+      (saved === undefined ? undefined : saved ? ("allowed" as const) : ("denied" as const));
+    return status === undefined
+      ? {}
+      : { microphone: status, canForget: saved !== undefined || status === "allowed" };
+  };
+  let pending: AbortController | undefined;
   const tabsView = (): TabsView => {
     const shown = pageOf(front());
     return {
@@ -531,7 +791,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             id,
             title: tabTitleOf(contents.getURL()),
             loading: contents.isLoading(),
-            ...(tab?.microphone === true ? { microphone: true as const } : {}),
+            documentId: tab?.documentId ?? 0,
+            ...microphoneStatus(tab, contents),
           },
         ];
       }),
@@ -547,14 +808,16 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   const publish = () => {
     liveContents(strip)?.send(TABS_CHANGED_CHANNEL, tabsView());
   };
+  let pageVisible = true;
+  let lastStatusFullWidth = false;
   // The front tab's page shows, or the app's page in its place once that has loaded, so a previous
   // reason never flashes; every other tab is hidden.
   const showFront = () => {
     const shown = front();
     const want = shown?.cover;
     const ready = want !== undefined && coverLoaded === want;
-    for (const tab of tabs.values()) tab.view.setVisible(tab === shown && !ready);
-    waiting?.setVisible(ready);
+    for (const tab of tabs.values()) tab.view.setVisible(pageVisible && tab === shown && !ready);
+    waiting?.setVisible(pageVisible && ready);
     const cover = liveContents(waiting);
     if (cover === undefined || want === undefined || ready || coverLoading === want) return;
     coverLoading = want;
@@ -574,37 +837,38 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     if (window.isDestroyed()) return;
     // The content view's own size: on Linux the menu bar takes part of the content size.
     const { width, height } = window.contentView.getBounds();
-    const hasPage = list !== undefined;
-    const shown = !hasPage || options.statusShown();
-    const column = !hasPage ? width : shown ? Math.min(LOCAL_COLUMN_WIDTH, width) : 0;
-    const pageWidth = Math.max(0, width - column);
-    // Over the page; without a page over the whole window while its label says something, so
-    // Stop stays usable without a remote page (review of #62).
-    const stripHeight = hasPage || options.labelShown() ? Math.min(STRIP_HEIGHT, height) : 0;
-    // The bubble lies over the page, which keeps its place; the strip learns how much room it has.
-    const stripView = stripHeight === 0 ? 0 : Math.min(height, stripHeight + bubbleHeight);
-    const room = Math.max(0, height - stripHeight);
-    if (room !== bubbleRoom) {
-      bubbleRoom = room;
+    const laid = windowLayout({
+      width,
+      height,
+      hasPage: list !== undefined,
+      statusShown: options.statusShown(),
+      labelShown: options.labelShown(),
+      bubbleHeight,
+    });
+    if (laid.bubbleRoom !== bubbleRoom) {
+      bubbleRoom = laid.bubbleRoom;
       publish();
     }
-    strip.setBounds(
-      hasPage
-        ? { x: column, y: 0, width: pageWidth, height: stripView }
-        : { x: 0, y: 0, width, height: stripView },
-    );
-    const columnTop = hasPage ? 0 : stripHeight;
-    local.setVisible(shown);
-    local.setBounds({ x: 0, y: columnTop, width: column, height: height - columnTop });
-    const top = stripHeight;
-    const page = { x: column, y: top, width: pageWidth, height: Math.max(0, height - top) };
-    for (const tab of tabs.values()) tab.view.setBounds(page);
-    waiting?.setBounds(page);
+    strip.setVisible(laid.stripVisible);
+    strip.setBounds(laid.stripBounds);
+    local.setVisible(laid.localVisible);
+    local.setBounds(laid.localBounds);
+    for (const tab of tabs.values()) tab.view.setBounds(laid.pageBounds);
+    waiting?.setBounds(laid.pageBounds);
+    if (laid.pageVisible !== pageVisible) {
+      pageVisible = laid.pageVisible;
+      showFront();
+    }
+    if (laid.statusFullWidth !== lastStatusFullWidth) {
+      lastStatusFullWidth = laid.statusFullWidth;
+      options.statusLayoutChanged?.(laid.statusFullWidth);
+    }
   };
 
   // The front tab changed, or its page: the window shows it, the menu follows its history, Agent
   // Desktop learns its page (its offer to add the Environment) and the strip redraws.
   const frontChanged = () => {
+    pending?.abort();
     showFront();
     const shown = front();
     const contents = pageOf(shown);
@@ -715,13 +979,19 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       outcome: { outcome: "none" },
       fromPage,
       shown: false,
-      microphone: false,
+      microphone: undefined,
+      documentId: 0,
     };
     tabs.set(id, tab);
     const isFront = () => list?.active === id;
+    contents.on("did-start-navigation", (event) => {
+      if (!event.isMainFrame || event.isSameDocument) return;
+      tab.documentId++;
+      if (isFront()) pending?.abort();
+    });
     contents.on("did-navigate", (_event, _address, responseCode) => {
       if (responseCode > 0) tab.shown = true;
-      tab.microphone = false;
+      tab.microphone = undefined;
       if (isFront()) frontChanged();
       else publish();
     });
@@ -773,7 +1043,12 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
             tab.cover = address;
             if (isFront()) showFront();
           },
+          historyCleared: () => {
+            if (isFront()) options.historyChanged();
+            publish();
+          },
           ...(fromPage ? { leftForBrowser: () => closeTab(id) } : {}),
+          stallAfter: options.navigationStallAfter ?? STALLED_NAVIGATION_AFTER,
         }),
       ),
     );
@@ -830,12 +1105,93 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
-    yield* hardenSession(remote.webContents.session, (contents) => {
-      const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
-      if (tab === undefined || tab.microphone) return;
-      tab.microphone = true;
-      runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
-      publish();
+    const labels = messages[localeOf(Electron.app.getLocale())].tabs;
+    const words = labels.microphone;
+    const systemStatus = () =>
+      mac || platform === "win32"
+        ? Electron.systemPreferences.getMediaAccessStatus("microphone")
+        : "granted";
+    yield* hardenSession(remote.webContents.session, {
+      allowed: (contents, origin) =>
+        pageOf(front()) === contents &&
+        front()?.microphone === "allowed" &&
+        systemStatus() === "granted" &&
+        owner !== undefined &&
+        owner === choices.current() &&
+        microphoneSite(contents.getURL()) === origin,
+      request: (contents, origin, done) => {
+        const tab = front();
+        if (tab === undefined || pageOf(tab) !== contents || pending !== undefined)
+          return done(false);
+        if (
+          origin === undefined ||
+          !contents.isFocused() ||
+          !tab.view.getVisible() ||
+          contents.isLoadingMainFrame() ||
+          owner !== choices.current()
+        ) {
+          if (tab.microphone === undefined) tab.microphone = "denied";
+          runFork(Effect.logInfo("microphone refused", { host: hostOf(contents.getURL()) }));
+          publish();
+          return done(false);
+        }
+        const controller = new AbortController();
+        pending = controller;
+        const documentId = tab.documentId;
+        const valid = () =>
+          !controller.signal.aborted &&
+          owner !== undefined &&
+          owner === choices.current() &&
+          window.isVisible() &&
+          front() === tab &&
+          tab.documentId === documentId &&
+          pageOf(tab) === contents &&
+          tab.view.getVisible() &&
+          !isSigningIn(contents) &&
+          microphoneSite(contents.getURL()) === origin;
+        const ask = async () => {
+          const title = tabTitleOf(origin);
+          const name = title.app === "module" ? title.module : labels.apps[title.app];
+          const answer = await Electron.dialog.showMessageBox(window, {
+            type: "question",
+            title: APP_NAME,
+            message: words.ask,
+            detail: [name, title.place].filter(Boolean).join(" · ") + "\n" + origin,
+            buttons: [words.deny, words.allow],
+            defaultId: 0,
+            cancelId: 0,
+            checkboxLabel: words.remember,
+            checkboxChecked: false,
+            signal: controller.signal,
+          });
+          return { allow: answer.response === 1, remember: answer.checkboxChecked };
+        };
+        const system = async () => {
+          const status = systemStatus();
+          if (mac && status === "not-determined")
+            return Electron.systemPreferences.askForMediaAccess("microphone");
+          return status === "granted";
+        };
+        runFork(
+          decide({ choices, origin, valid, ask, system }).pipe(
+            Effect.matchCause({ onFailure: () => "denied" as const, onSuccess: (value) => value }),
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                pending = undefined;
+                if (!valid()) return done(false);
+                if (result === "denied" && choices.get(origin) === false) {
+                  done(false);
+                  return revoke(origin);
+                }
+                // Refusing another request must not hide an earlier stream's revocation control.
+                if (tab.microphone !== "allowed") tab.microphone = result;
+                publish();
+                done(result === "allowed");
+              }),
+            ),
+          ),
+        );
+      },
     });
     // The app's own page in a tab's place while its page cannot show. It has the bridge, so it can
     // open the status column.
@@ -875,6 +1231,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
       contents: Electron.WebContents,
     ) => {
       const tab = [...tabs.values()].find((candidate) => pageOf(candidate) === contents);
+      tab?.watch?.downloadStarted();
       const closes = closesTab(tab);
       const host = hostOf(item.getURL());
       const id = nextDownload++;
@@ -935,6 +1292,14 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           return goForward();
         case "Reload":
           return reloadPage();
+        case "ForgetMicrophone": {
+          const tab = tabs.get(command.id);
+          if (tab?.documentId !== command.documentId) return;
+          const origin = microphoneSite(pageOf(tab)?.getURL() ?? "");
+          if (origin === undefined) return;
+          runFork(choices.set(origin, undefined));
+          return revoke(origin);
+        }
         case "ShowDownload":
           if (downloadShown?.note?.phase !== "saved") return;
           return (options.revealFile ?? Electron.shell.showItemInFolder)(downloadShown.savePath);
@@ -955,7 +1320,29 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     const history = pageOf(front())?.navigationHistory;
     if (history?.canGoForward() === true) history.goForward();
   }
+  function revoke(origin?: string) {
+    pending?.abort();
+    for (const tab of tabs.values()) {
+      const page = pageOf(tab);
+      if (
+        page === undefined ||
+        (origin !== undefined && URL.parse(page.getURL())?.origin !== origin)
+      )
+        continue;
+      const active = tab.microphone === "allowed";
+      tab.microphone = undefined;
+      if (active) page.reload();
+    }
+    publish();
+  }
+  window.on("hide", () => pending?.abort());
   options.controls({
+    accountChanged: () => {
+      const session = choices.current();
+      if (owner === session) return;
+      owner = session;
+      revoke();
+    },
     relayout: layout,
     reloadPage,
     goBack,

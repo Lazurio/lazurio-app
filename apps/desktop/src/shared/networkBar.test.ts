@@ -123,6 +123,51 @@ describe("networkBarStep for networks left out", () => {
   });
 });
 
+describe("networks that wait for the account's sign-in", () => {
+  it("offers the sign-in whatever the networks' source, while the app is signed out", () => {
+    for (const tailnetSource of ["policy", "user-setting", "lazurio-auth", "built-in"] as const) {
+      assert.strictEqual(
+        networkBarStep({
+          tailnetSource,
+          account: "signed-out",
+          networksWaitForSignIn: true,
+          networksProblem: null,
+          networksSkipped: [],
+        }),
+        "sign-in",
+      );
+    }
+    // A policy's networks that run (signed in) keep IT's help.
+    assert.strictEqual(
+      networkBarStep({
+        tailnetSource: "policy",
+        account: "signed-in",
+        networksWaitForSignIn: false,
+        networksProblem: null,
+        networksSkipped: [],
+      }),
+      "help",
+    );
+  });
+});
+
+describe("another account than last time", () => {
+  it("shows its step first, whatever the networks' source", () => {
+    for (const tailnetSource of ["policy", "lazurio-auth", "built-in"] as const) {
+      const status = {
+        tailnetSource,
+        networkMissing: false,
+        account: "signed-in" as const,
+        otherAccount: "Alena",
+        networksProblem: null,
+        networksSkipped: [],
+      };
+      assert.strictEqual(networkBarStep(status), "other-account");
+      assert.isTrue(networkBarShown(status));
+    }
+  });
+});
+
 describe("networkBarShown", () => {
   const joined = {
     networkMissing: false,
@@ -139,12 +184,24 @@ describe("networkBarShown", () => {
     );
   });
 
-  it("offers a new sign-in when Auth refused the window's sign-in, whatever the networks' source", () => {
-    const refused = { ...joined, account: "needs-sign-in" as const };
+  it("offers the sign-in when Auth refused the window's, whatever the networks' source", () => {
+    const refused = {
+      ...joined,
+      account: "signed-in" as const,
+      windowSignInRefused: true as const,
+    };
     assert.isTrue(networkBarShown(refused));
     for (const tailnetSource of ["policy", "lazurio-auth"] as const) {
-      assert.strictEqual(networkBarStep({ tailnetSource, ...refused }), "sign-in-again");
+      const step = networkBarStep({ tailnetSource, ...refused });
+      assert.strictEqual(step, "window-sign-in");
+      assert.isTrue(offersSignIn(step));
+      // The person first checks which account signed in.
+      assert.strictEqual(
+        networkBarStep({ tailnetSource, ...refused, otherAccount: "Someone" }),
+        "other-account",
+      );
     }
+    assert.isFalse(networkBarShown({ ...joined, account: "needs-sign-in" }));
   });
 
   it("shows the bar for a read not taken while the saved networks stay joined", () => {
@@ -166,5 +223,36 @@ describe("networkBarShown", () => {
       }),
     );
     assert.isTrue(networkBarShown({ ...joined, networkMissing: true }));
+  });
+});
+
+describe("a sign-out the Lazurio account has not ended yet", () => {
+  it("shows its step whatever the networks' source, and still offers the sign-in", () => {
+    for (const tailnetSource of ["policy", "lazurio-auth", "built-in"] as const) {
+      for (const signOutUnrevoked of ["retrying", "expires"] as const) {
+        const status = {
+          tailnetSource,
+          networkMissing: false,
+          account: "signed-out" as const,
+          networksWaitForSignIn: true,
+          signOutUnrevoked,
+          networksProblem: null,
+          networksSkipped: [],
+        };
+        assert.strictEqual(networkBarStep(status), "sign-out-unfinished");
+        assert.isTrue(networkBarShown(status));
+      }
+    }
+    assert.isTrue(offersSignIn("sign-out-unfinished"));
+    // Once signed in again, it is gone.
+    assert.notStrictEqual(
+      networkBarStep({
+        tailnetSource: "lazurio-auth",
+        account: "signed-in",
+        networksProblem: null,
+        networksSkipped: [],
+      }),
+      "sign-out-unfinished",
+    );
   });
 });

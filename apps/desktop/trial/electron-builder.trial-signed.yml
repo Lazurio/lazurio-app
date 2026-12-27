@@ -1,0 +1,9 @@
+# Used only by the synthetic signed-acceptance dry run in desktop-update-trial.yml: packages a
+# trial build signed with an ephemeral runner-local test certificate (scripts/sign-windows-trial.ts)
+# so signed-acceptance.ps1 runs in PR CI without any signing secret, Azure identity or upload.
+extends: ./trial/electron-builder.trial.yml
+win:
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+    sign: ./scripts/sign-windows-trial.ts

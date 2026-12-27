@@ -18,9 +18,11 @@ export const stripLabelOf = (
     | Pick<
         AppStatus,
         | "networkMissing"
+        | "networksWaitForSignIn"
         | "account"
         | "networksProblem"
         | "networksSkipped"
+        | "windowSignInRefused"
         | "updateWaits"
         | "updates"
       >

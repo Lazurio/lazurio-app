@@ -34,6 +34,7 @@ Lazurio gives the Organization the exact values. Lazurio App takes only control 
 - A policy that is not valid JSON in this shape joins no tailnet at all.
 - Only an administrator can write under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies`, so the policy stays an administrator's setting. Lazurio App is installed per user, though, and a program running with the person's rights can change the app itself; the policy does not protect against that.
 - Updates of Lazurio App keep the policy, because it lives outside the app.
+- Lazurio App on Windows requires a signed-in interactive user session with the user's profile loaded (both for its window and for DPAPI). Starting it as a Windows service or from a non-interactive scheduled task ("run whether user is logged on or not", Session 0 / S4U) is not supported: the app writes that requirement to `logs\main.log` and exits with code `1`.
 
 ## Deploying it
 

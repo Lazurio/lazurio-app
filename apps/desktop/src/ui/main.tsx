@@ -6,6 +6,8 @@ import type { AppStatus } from "../shared/bridge.ts";
 import { AgentDesktopFixtures } from "./AgentDesktopFixtures.tsx";
 import { AgentDesktopWindow } from "./AgentDesktopWindow.tsx";
 import { App } from "./App.tsx";
+import { NativeChatFixtures } from "./NativeChatFixtures.tsx";
+import { NativeChatWindow } from "./NativeChatWindow.tsx";
 import { TabStrip } from "./TabStrip.tsx";
 import { viewOf } from "./view.ts";
 import { Waiting } from "./Waiting.tsx";
@@ -26,6 +28,10 @@ function LocalPage() {
       return <AgentDesktopWindow />;
     case "agent-desktop-fixtures":
       return <AgentDesktopFixtures />;
+    case "native-chat":
+      return <NativeChatWindow />;
+    case "native-chat-fixtures":
+      return <NativeChatFixtures />;
     case "tabs":
       return <TabStrip />;
     case "column":

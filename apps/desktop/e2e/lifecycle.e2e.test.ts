@@ -308,6 +308,38 @@ describe("Lazurio App asked to quit by a second start with --quit", () => {
   });
 });
 
+describe("Lazurio App closed by Squirrel.Mac for an update", () => {
+  let userData: string;
+  let running: Launched;
+
+  beforeAll(async () => {
+    userData = temporaryUserData();
+    running = await launch(userData);
+  });
+
+  afterAll(async () => {
+    if (running?.child.exitCode === null && running.child.signalCode === null) {
+      await running.app.close();
+    }
+    removeUserData(userData);
+  });
+
+  // The window's Restart on a Mac ends in Electron's autoUpdater.quitAndInstall: it emits
+  // before-quit-for-update, closes every window, and quits once none is left (Electron 44,
+  // AutoUpdater::QuitAndInstall). No before-quit comes first, so a window that only hid itself
+  // kept the app running and the installer waiting.
+  it("closes its window and ends, with its helpers", async () => {
+    const pids = await helperPids(running);
+    const ended = exited(running);
+    await running.app.evaluate(({ autoUpdater, BaseWindow }) => {
+      autoUpdater.emit("before-quit-for-update");
+      for (const window of BaseWindow.getAllWindows()) window.close();
+    });
+    await ended;
+    for (const pid of pids) assert.isFalse(isAlive(pid));
+  });
+});
+
 describe("Lazurio App started with --hidden", () => {
   let userData: string;
   let hidden: Launched;

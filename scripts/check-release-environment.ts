@@ -1,5 +1,5 @@
-// Fails unless the release Environment of RELEASE_CHANNEL protects its publication
-// (lib/release-environment.ts). Reads GitHub's API through HttpClient and Schema.
+// Check the publication gate for both channels. For stable, also check the deployment rules
+// on the Windows signing and verification Environments against this run's nightly tag.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -10,6 +10,11 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { environmentProblem } from "./lib/release-environment.ts";
+import {
+  WINDOWS_SIGNING,
+  WINDOWS_VERIFY,
+  windowsSigningProblems,
+} from "./lib/windows-signing-environment.ts";
 
 const Environments = Schema.Struct({
   environments: Schema.Array(
@@ -18,6 +23,7 @@ const Environments = Schema.Struct({
       protection_rules: Schema.Array(
         Schema.Struct({
           type: Schema.String,
+          prevent_self_review: Schema.optional(Schema.Boolean),
           reviewers: Schema.optional(
             Schema.Array(
               Schema.Struct({
@@ -28,12 +34,23 @@ const Environments = Schema.Struct({
           ),
         }),
       ),
-      deployment_branch_policy: Schema.NullOr(Schema.Unknown),
+      deployment_branch_policy: Schema.NullOr(
+        Schema.Struct({
+          protected_branches: Schema.Boolean,
+          custom_branch_policies: Schema.Boolean,
+        }),
+      ),
       can_admins_bypass: Schema.optional(Schema.Boolean),
     }),
   ),
 });
 const decodeEnvironments = Schema.decodeUnknownEffect(Environments);
+
+const DeploymentRules = Schema.Struct({
+  total_count: Schema.Number.check(Schema.isInt()),
+  branch_policies: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })),
+});
+const decodeDeploymentRules = Schema.decodeUnknownEffect(DeploymentRules);
 
 class UnprotectedEnvironment extends Schema.TaggedError<UnprotectedEnvironment>()(
   "UnprotectedEnvironment",
@@ -48,38 +65,82 @@ const program = Effect.gen(function* () {
   const channel = yield* Config.Literals(["nightly", "stable"], "RELEASE_CHANNEL");
   const repository = yield* Config.String("GITHUB_REPOSITORY");
   const token = yield* Config.Redacted("GITHUB_TOKEN");
-  const stableApprover = yield* Config.Int("RELEASE_STABLE_APPROVER_ID");
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  const listed = yield* client
-    .execute(
-      HttpClientRequest.get(
-        `https://api.github.com/repos/${repository}/environments?per_page=100`,
-      ).pipe(
-        HttpClientRequest.acceptJson,
-        HttpClientRequest.bearerToken(Redacted.value(token)),
-        HttpClientRequest.setHeader("x-github-api-version", "2022-11-28"),
-      ),
-    )
-    .pipe(
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap(decodeEnvironments),
-    );
-  const environment = listed.environments.find((item) => item.name === `lazurio-app-${channel}`);
-  const problem = environmentProblem(
-    channel,
-    {
-      exists: environment !== undefined,
-      reviewers: (environment?.protection_rules ?? [])
-        .filter((rule) => rule.type === "required_reviewers")
+  const get = (path: string) =>
+    client
+      .execute(
+        HttpClientRequest.get(`https://api.github.com${path}`).pipe(
+          HttpClientRequest.acceptJson,
+          HttpClientRequest.bearerToken(Redacted.value(token)),
+          HttpClientRequest.setHeader("x-github-api-version", "2022-11-28"),
+        ),
+      )
+      .pipe(Effect.flatMap((response) => response.json));
+  const listed = yield* get(`/repos/${repository}/environments?per_page=100`).pipe(
+    Effect.flatMap(decodeEnvironments),
+  );
+  const readProtection = Effect.fn("readProtection")(function* (
+    name: typeof WINDOWS_SIGNING | typeof WINDOWS_VERIFY | `lazurio-app-${typeof channel}`,
+  ) {
+    const item = listed.environments.find((entry) => entry.name === name);
+    const policy = item?.deployment_branch_policy;
+    const rules =
+      channel === "stable" && policy?.custom_branch_policies
+        ? yield* get(
+            `/repos/${repository}/environments/${name}/deployment-branch-policies?per_page=100`,
+          ).pipe(Effect.flatMap(decodeDeploymentRules))
+        : undefined;
+    const required = item?.protection_rules.filter((rule) => rule.type === "required_reviewers");
+    return {
+      preventSelfReview: required?.length === 1 ? required[0]?.prevent_self_review : undefined,
+      exists: item !== undefined,
+      adminsCanBypass: item?.can_admins_bypass,
+      policy:
+        policy == null
+          ? null
+          : {
+              protectedBranches: policy.protected_branches,
+              custom: policy.custom_branch_policies,
+            },
+      totalCount: rules?.total_count ?? 0,
+      rules: rules?.branch_policies ?? [],
+      reviewers: (required ?? [])
         .flatMap((rule) => rule.reviewers ?? [])
         .map((entry) => ({ type: entry.type, id: entry.reviewer.id })),
-      deploymentPolicy: environment?.deployment_branch_policy != null,
-      adminsCanBypass: environment?.can_admins_bypass,
-    },
-    stableApprover,
-  );
+    };
+  });
+  const ref = channel === "stable" ? yield* Config.String("GITHUB_REF") : "";
+  const gate = yield* readProtection(`lazurio-app-${channel}`);
+  const problem = environmentProblem(channel, {
+    ...gate,
+    deploymentPolicy: gate.policy !== null,
+    ref,
+    stableTag:
+      gate.policy?.custom &&
+      !gate.policy.protectedBranches &&
+      gate.totalCount === 1 &&
+      gate.rules.length === 1 &&
+      gate.rules[0]?.type === "tag"
+        ? gate.rules[0].name
+        : undefined,
+  });
   if (problem !== undefined) return yield* new UnprotectedEnvironment({ problem });
-  yield* Effect.logInfo(`the Environment lazurio-app-${channel} protects the release`);
+  yield* Effect.logInfo(`the Environment lazurio-app-${channel} passed configuration checks`);
+  if (channel !== "stable") return;
+
+  // Only a stable build signs Windows, and only through these two Environments (docs/signing.md).
+  const windowsProblems = windowsSigningProblems({
+    ref,
+    approver: yield* Config.Int("RELEASE_WINDOWS_SIGNING_APPROVER_ID"),
+    signing: yield* readProtection(WINDOWS_SIGNING),
+    verify: yield* readProtection(WINDOWS_VERIFY),
+  });
+  if (windowsProblems.length > 0) {
+    return yield* new UnprotectedEnvironment({ problem: windowsProblems.join("; ") });
+  }
+  yield* Effect.logInfo(
+    `${WINDOWS_SIGNING} and ${WINDOWS_VERIFY} open only to this run's nightly tag`,
+  );
 });
 
 NodeRuntime.runMain(

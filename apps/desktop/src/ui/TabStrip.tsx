@@ -22,6 +22,7 @@ import {
   stepAside,
   type Slot,
 } from "./tabDrag.ts";
+import { followState } from "./followState.ts";
 
 // The strip of the main window's tabs (?view=tabs, #82 variant A): Back, Forward, Reload, the tabs,
 // a new tab and at the end the label with what the person needs to know (StripLabel.tsx). Tabs
@@ -126,6 +127,7 @@ export function TabStrip() {
   const [microphone, setMicrophone] = useState<{
     readonly id: number;
     readonly left: number;
+    readonly documentId: number;
   } | null>(null);
   const closeMicrophone = useCallback(() => setMicrophone(null), []);
   // A bubble whose tab no longer has the icon (another page, or the tab closed) is closed for good,
@@ -133,7 +135,12 @@ export function TabStrip() {
   if (
     microphone !== null &&
     view !== null &&
-    !view.tabs.some((tab) => tab.id === microphone.id && tab.microphone === true)
+    !view.tabs.some(
+      (tab) =>
+        tab.id === microphone.id &&
+        tab.documentId === microphone.documentId &&
+        tab.microphone !== undefined,
+    )
   ) {
     setMicrophone(null);
   }
@@ -142,9 +149,7 @@ export function TabStrip() {
   // The click that ends a drag does not also act on the tab's button.
   const swallowClick = useRef(false);
   useEffect(() => {
-    const stop = window.lazurio.tabs.subscribe(setView);
-    void window.lazurio.tabs.getState().then(setView);
-    return stop;
+    return followState(window.lazurio.tabs.subscribe, window.lazurio.tabs.getState, setView);
   }, []);
   // The tab in front stays in view, however many tabs there are and however narrow the window.
   useEffect(() => {
@@ -166,6 +171,7 @@ export function TabStrip() {
   const text = words.tabs;
   const command = window.lazurio.tabs.command;
   if (view === null) return <div className="tabs" />;
+  const selected = view.tabs.find((tab) => tab.id === microphone?.id);
   if (view.tabs.length === 0) {
     return (
       <div className="tabs" data-page="none">
@@ -421,20 +427,23 @@ export function TabStrip() {
                   {place === undefined ? null : <span className="tabs__place"> · {place}</span>}
                 </span>
               </button>
-              {tab.microphone === true ? (
+              {tab.microphone !== undefined ? (
                 <button
                   type="button"
                   className="tabs__mic"
+                  data-permission={tab.microphone}
                   aria-label={text.microphone.icon}
                   aria-expanded={microphone?.id === tab.id}
                   data-action="tab-microphone"
                   onClick={(event) => {
                     const left =
                       event.currentTarget.closest(".tabs__tab")?.getBoundingClientRect().left ?? 8;
-                    setMicrophone((open) => (open?.id === tab.id ? null : { id: tab.id, left }));
+                    setMicrophone((open) =>
+                      open?.id === tab.id ? null : { id: tab.id, left, documentId: tab.documentId },
+                    );
                   }}
                 >
-                  <MicrophoneOff />
+                  <Microphone allowed={tab.microphone === "allowed"} />
                 </button>
               ) : null}
               {view.canClose ? (
@@ -478,15 +487,41 @@ export function TabStrip() {
           name="microphone"
           onClose={closeMicrophone}
         >
-          <p>{text.microphone.text}</p>
+          <p>
+            {selected?.microphone === "allowed"
+              ? text.microphone.allowed
+              : selected?.microphone === "system"
+                ? text.microphone.system
+                : text.microphone.text}
+          </p>
+          {selected?.canForget ? (
+            <button
+              type="button"
+              className="tabs__bubble-action"
+              data-action="forget-microphone"
+              onClick={() => {
+                closeMicrophone();
+                strip.current
+                  ?.querySelector<HTMLElement>(`[data-tab="${selected.id}"] [role="tab"]`)
+                  ?.focus();
+                void command({
+                  _tag: "ForgetMicrophone",
+                  id: selected.id,
+                  documentId: selected.documentId,
+                });
+              }}
+            >
+              {text.microphone.forget}
+            </button>
+          ) : null}
         </Bubble>
       ) : null}
     </div>
   );
 }
 
-// A microphone struck through (prototypes-lazurio#179), in the text's colour.
-function MicrophoneOff() {
+// A slash marks a refusal.
+function Microphone({ allowed }: { allowed: boolean }) {
   return (
     <svg
       width={14}
@@ -497,7 +532,11 @@ function MicrophoneOff() {
       focusable="false"
     >
       <path
-        d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-5.6-1.5M9 9v3a3 3 0 0 0 4.5 2.6M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 11.3 5.5M12 18v3M3 3l18 18"
+        d={
+          allowed
+            ? "M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4"
+            : "M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-5.6-1.5M9 9v3a3 3 0 0 0 4.5 2.6M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 11.3 5.5M12 18v3M3 3l18 18"
+        }
         stroke="currentColor"
         strokeWidth="1.8"
         strokeLinecap="round"

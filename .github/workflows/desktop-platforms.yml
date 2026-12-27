@@ -5,6 +5,7 @@ name: Desktop on macOS and Windows
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - apps/desktop/**
       - helpers/**
@@ -26,6 +27,8 @@ concurrency:
 
 jobs:
   desktop:
+    # A draft pull request gets only CI's Linux checks; these run once it is ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -73,3 +76,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: pnpm --filter @lazurio/app-desktop package:dir
       - run: pnpm --filter @lazurio/app-desktop check:fuses
+      # Windows only: a non-interactive Session 0 start (S4U scheduled task) writes a clear log
+      # message and exits with code 1 instead of running invisibly or hanging.
+      - name: Non-interactive Session 0 exits cleanly with a log message
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: >-
+          ./apps/desktop/trial/windows-session0.ps1
+          -App "apps/desktop/release/win-unpacked/Lazurio App.exe"

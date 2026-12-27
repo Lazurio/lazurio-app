@@ -55,7 +55,7 @@ describe("the strip's label", () => {
     );
     assert.strictEqual(stripLabelOf(status("unknown", "lost"), missing), "network");
     assert.strictEqual(stripLabelOf(null, waits), "update");
-    // A ready update says so too, after the networks (variant B's "Version …" with Update).
+    // A ready update says so too, after the networks (variant B's "Lazurio App …" with Update).
     const ready = {
       ...quiet,
       updates: { channel: "latest", state: { phase: "ready", version: "0.1.14" } },

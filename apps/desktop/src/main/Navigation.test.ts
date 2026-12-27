@@ -4,6 +4,10 @@ import {
   afterNavigation,
   destinationOf,
   environmentOriginOf,
+  isExternalSignInProvider,
+  isGitHubLoginForm,
+  isOAuthCallback,
+  isSignInTarget,
   mayLoad,
   newView,
   step,
@@ -365,6 +369,192 @@ describe("the guard's steps, in Electron's order", () => {
     assert.isFalse(local.tracked.shown.signingIn);
     assert.deepStrictEqual(local.refused, [`Navigate ${LOGIN}`]);
   });
+
+  it("flags Google/Apple handoffs as provider and GitHub-to-foreign-host redirects as external while keeping clicks, GitHub redirects and normal pages in the browser", () => {
+    const onGitHub = run(toGitHub).tracked;
+    const googleAuth = "https://accounts.google.com/o/oauth2/v2/auth?client_id=gh";
+    const googleHelp = "https://accounts.google.com/help";
+    const appleAuth = "https://appleid.apple.com/auth/authorize?client_id=gh";
+    const applePrivacy = "https://appleid.apple.com/privacy";
+    const orgSso = "https://sso.corp.example/saml/login";
+    const socialStart = "https://github.com/sessions/social/google";
+    const ssoStart = "https://github.com/sessions/saml/consume";
+    const forgotPassword = "https://github.com/password_reset";
+    const githubSupport = "https://support.github.com/request";
+    const externalLink = "https://example.com/privacy";
+
+    // Redirect from GitHub's social sign-in endpoint to Google during sign-in.
+    const startedSocial = step(onGitHub, start(socialStart));
+    assert.isTrue(startedSocial.allowed);
+    const navigatedSocial = step(startedSocial.tracked, navigate(socialStart));
+    assert.isTrue(navigatedSocial.allowed);
+    const redirectedToGoogle = step(navigatedSocial.tracked, redirect(googleAuth));
+    assert.isFalse(redirectedToGoogle.allowed);
+    assert.strictEqual(redirectedToGoogle.signInRefusal, "provider");
+    assert.isTrue(redirectedToGoogle.tracked.shown.signingIn);
+
+    // Direct navigation from GitHub's login page to Google/Apple sign-in endpoints.
+    const navigatedToGoogle = step(step(onGitHub, start(googleAuth)).tracked, navigate(googleAuth));
+    assert.isFalse(navigatedToGoogle.allowed);
+    assert.strictEqual(navigatedToGoogle.signInRefusal, "provider");
+    const navigatedToApple = step(step(onGitHub, start(appleAuth)).tracked, navigate(appleAuth));
+    assert.isFalse(navigatedToApple.allowed);
+    assert.strictEqual(navigatedToApple.signInRefusal, "provider");
+
+    // Non-sign-in pages on accounts.google.com / appleid.apple.com stay normal browser opens on click.
+    const clickedGoogleHelp = step(step(onGitHub, start(googleHelp)).tracked, navigate(googleHelp));
+    assert.isFalse(clickedGoogleHelp.allowed);
+    assert.isUndefined(clickedGoogleHelp.signInRefusal);
+    const clickedApplePrivacy = step(
+      step(onGitHub, start(applePrivacy)).tracked,
+      navigate(applePrivacy),
+    );
+    assert.isFalse(clickedApplePrivacy.allowed);
+    assert.isUndefined(clickedApplePrivacy.signInRefusal);
+
+    // Server redirect from GitHub during sign-in to a foreign HTTP(S) host triggers the external cover.
+    const startedSso = step(onGitHub, start(ssoStart));
+    const navigatedSso = step(startedSso.tracked, navigate(ssoStart));
+    const redirectedToSso = step(navigatedSso.tracked, redirect(orgSso));
+    assert.isFalse(redirectedToSso.allowed);
+    assert.strictEqual(redirectedToSso.signInRefusal, "external");
+    assert.isTrue(redirectedToSso.tracked.shown.signingIn);
+
+    // Direct click or popup to the same foreign SSO host stays a normal system-browser open.
+    const clickedSso = step(step(onGitHub, start(orgSso)).tracked, navigate(orgSso));
+    assert.isFalse(clickedSso.allowed);
+    assert.isUndefined(clickedSso.signInRefusal);
+    assert.strictEqual(windowOpenOf(onGitHub.shown, orgSso), "SystemBrowser");
+
+    // Server redirect from GitHub to github.com or *.github.com outside sign-in stays a browser open.
+    const redirectedToForgot = step(navigatedSso.tracked, redirect(forgotPassword));
+    assert.isFalse(redirectedToForgot.allowed);
+    assert.isUndefined(redirectedToForgot.signInRefusal);
+    const redirectedToGitHubSupport = step(navigatedSso.tracked, redirect(githubSupport));
+    assert.isFalse(redirectedToGitHubSupport.allowed);
+    assert.isUndefined(redirectedToGitHubSupport.signInRefusal);
+
+    // Server redirect from Lazurio Auth (not GitHub) to a foreign host does not trigger the cover.
+    const startedAuth = step(onGitHub, start(AUTH));
+    const redirectedFromAuth = step(startedAuth.tracked, redirect(orgSso));
+    assert.isFalse(redirectedFromAuth.allowed);
+    assert.isUndefined(redirectedFromAuth.signInRefusal);
+
+    // Blocked schemes or URLs with credentials never trigger the external cover.
+    const redirectedToJs = step(navigatedSso.tracked, redirect("javascript:alert(1)"));
+    assert.isFalse(redirectedToJs.allowed);
+    assert.isUndefined(redirectedToJs.signInRefusal);
+    const redirectedWithCreds = step(
+      navigatedSso.tracked,
+      redirect("https://user:pass@sso.corp.example/saml/login"),
+    );
+    assert.isFalse(redirectedWithCreds.allowed);
+    assert.isUndefined(redirectedWithCreds.signInRefusal);
+
+    // Clicking an ordinary external link outside github.com still opens in the system browser.
+    const clickedExternal = step(
+      step(onGitHub, start(externalLink)).tracked,
+      navigate(externalLink),
+    );
+    assert.isFalse(clickedExternal.allowed);
+    assert.isUndefined(clickedExternal.signInRefusal);
+
+    // GitHub's own links outside the allowlist (such as "Forgot password?") stay normal browser opens.
+    const startedForgot = step(onGitHub, start(forgotPassword));
+    const navigatedForgot = step(startedForgot.tracked, navigate(forgotPassword));
+    assert.isFalse(navigatedForgot.allowed);
+    assert.isUndefined(navigatedForgot.signInRefusal);
+
+    // Subframes during sign-in never trigger any sign-in cover.
+    const subGoogle = step(onGitHub, { _tag: "Navigate", address: googleAuth, frame: "sub" });
+    assert.isFalse(subGoogle.allowed);
+    assert.isUndefined(subGoogle.signInRefusal);
+    const subSsoRedirect = step(navigatedSso.tracked, {
+      _tag: "Redirect",
+      address: orgSso,
+      frame: "sub",
+    });
+    assert.isFalse(subSsoRedirect.allowed);
+    assert.isUndefined(subSsoRedirect.signInRefusal);
+
+    // Outside sign-in, external redirects and Google remain normal system-browser opens.
+    const outsideStart = step(signedIn, start(googleAuth));
+    const outsideNav = step(outsideStart.tracked, navigate(googleAuth));
+    assert.isFalse(outsideNav.allowed);
+    assert.isUndefined(outsideNav.signInRefusal);
+    const outsideRedirectStart = step(signedIn, start(LAUNCHPAD));
+    const outsideRedirect = step(outsideRedirectStart.tracked, redirect(googleAuth));
+    assert.isFalse(outsideRedirect.allowed);
+    assert.isUndefined(outsideRedirect.signInRefusal);
+    const outsideSsoRedirect = step(outsideRedirectStart.tracked, redirect(orgSso));
+    assert.isFalse(outsideSsoRedirect.allowed);
+    assert.isUndefined(outsideSsoRedirect.signInRefusal);
+  });
+});
+
+describe("isExternalSignInProvider", () => {
+  it("matches only Google and Apple sign-in paths over HTTPS and excludes non-auth pages and other hosts", () => {
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com/o/oauth2/v2/auth"));
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com/v3/signin/identifier"));
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com/ServiceLogin"));
+    assert.isTrue(isExternalSignInProvider("https://accounts.google.com./AccountChooser"));
+    assert.isTrue(isExternalSignInProvider("https://appleid.apple.com/auth/authorize"));
+    assert.isFalse(isExternalSignInProvider("https://accounts.google.com/help"));
+    assert.isFalse(isExternalSignInProvider("https://accounts.google.com/TOS"));
+    assert.isFalse(isExternalSignInProvider("https://appleid.apple.com/privacy"));
+    assert.isFalse(isExternalSignInProvider("https://accounts.google.com:8443/o/oauth2/v2/auth"));
+    assert.isFalse(isExternalSignInProvider("http://accounts.google.com/o/oauth2/v2/auth"));
+    assert.isFalse(isExternalSignInProvider("https://sso.corp.example/saml/login"));
+    assert.isFalse(isExternalSignInProvider("https://example.com/privacy"));
+    assert.isFalse(isExternalSignInProvider("https://github.com/password_reset"));
+    assert.isFalse(isExternalSignInProvider("https://docs.github.com/en/site-policy"));
+    assert.isFalse(isExternalSignInProvider("https://auth.lazurio.ai/realms/workspace"));
+    assert.isFalse(isExternalSignInProvider("https://user:pass@accounts.google.com/o/oauth2/auth"));
+    assert.isFalse(isExternalSignInProvider("javascript:alert(1)"));
+  });
+});
+
+describe("isGitHubLoginForm", () => {
+  it("matches only GitHub's login form over HTTPS on the default port", () => {
+    assert.isTrue(isGitHubLoginForm("https://github.com/login"));
+    assert.isTrue(isGitHubLoginForm("https://github.com/login/"));
+    assert.isTrue(
+      isGitHubLoginForm("https://github.com/login?client_id=abc&return_to=%2Flogin%2Foauth"),
+    );
+    assert.isTrue(isGitHubLoginForm("https://github.com./login?return_to=%2F"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/login/oauth/authorize"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/session"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/sessions/two-factor/app"));
+    assert.isFalse(isGitHubLoginForm("https://github.com/password_reset"));
+    assert.isFalse(isGitHubLoginForm("https://github.com:8443/login"));
+    assert.isFalse(isGitHubLoginForm("http://github.com/login"));
+    assert.isFalse(isGitHubLoginForm("https://user:pass@github.com/login"));
+    assert.isFalse(isGitHubLoginForm("https://github.com.attacker.example/login"));
+  });
+});
+
+describe("isOAuthCallback and isSignInTarget", () => {
+  it("recognizes Environment oauth2 callbacks and non-oauth Environment pages", () => {
+    assert.isTrue(isOAuthCallback("https://env.example-org.lazurio.io/oauth2/callback?code=c"));
+    assert.isTrue(
+      isOAuthCallback("https://launchpad.env.example-org.lazurio.io./oauth2/callback/"),
+    );
+    assert.isFalse(isOAuthCallback("https://env.example-org.lazurio.io/oauth2/start"));
+    assert.isFalse(isOAuthCallback("https://env.example-org.lazurio.io/"));
+    assert.isFalse(isOAuthCallback("https://dashboard.lazurio.ai/oauth2/callback"));
+    assert.isFalse(isOAuthCallback("https://evil-lazurio.io/oauth2/callback"));
+    assert.isFalse(isOAuthCallback("http://env.example-org.lazurio.io/oauth2/callback"));
+    assert.isFalse(isOAuthCallback("https://env.example-org.lazurio.io:8443/oauth2/callback"));
+
+    assert.isTrue(isSignInTarget("https://launchpad.env.example-org.lazurio.io/"));
+    assert.isTrue(isSignInTarget("https://notes.env.example-org.lazurio.io/today"));
+    assert.isFalse(isSignInTarget("https://env.example-org.lazurio.io/oauth2/start"));
+    assert.isFalse(isSignInTarget("https://env.example-org.lazurio.io/oauth2/callback?code=c"));
+    assert.isFalse(isSignInTarget("https://dashboard.lazurio.ai/"));
+    assert.isFalse(isSignInTarget("https://auth.lazurio.ai/realms/workspace"));
+    assert.isFalse(isSignInTarget("https://github.com/login"));
+    assert.isFalse(isSignInTarget("http://launchpad.env.example-org.lazurio.io/"));
+  });
 });
 
 describe("environmentOriginOf", () => {
@@ -443,5 +633,34 @@ describe("windowOpenOf", () => {
     );
     assert.strictEqual(windowOpenOf(signingIn, "about:blank"), "Refused");
     assert.strictEqual(windowOpenOf(signingIn, "https://github.com/settings"), "SystemBrowser");
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://github.com/password_reset"),
+      "SystemBrowser",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://docs.github.com/en/site-policy"),
+      "SystemBrowser",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://accounts.google.com/o/oauth2/v2/auth"),
+      "SignInProvider",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://appleid.apple.com/auth/authorize"),
+      "SignInProvider",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://accounts.google.com/help"),
+      "SystemBrowser",
+    );
+    assert.strictEqual(
+      windowOpenOf(signingIn, "https://appleid.apple.com/privacy"),
+      "SystemBrowser",
+    );
+    assert.strictEqual(windowOpenOf(signingIn, "https://example.com/privacy"), "SystemBrowser");
+    assert.strictEqual(
+      windowOpenOf(lazurio, "https://accounts.google.com/o/oauth2/v2/auth"),
+      "SystemBrowser",
+    );
   });
 });

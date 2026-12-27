@@ -2,8 +2,10 @@
 // Auth whose cookies are those of Keycloak 26.7.3 for the hand-over (KEYCLOAK_IDENTITY without
 // Max-Age, KEYCLOAK_SESSION with it). The window's partition keeps them, a page of the window sends
 // them to Auth, a restart loses the one without Max-Age and the next start's hand-over brings it
-// back, and a sign-out takes Auth's cookies out of the window. Every launch has the same data folder.
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The note of a failed sign-out, on disk.
+// back, and a sign-out takes Auth's cookies out of the window. Before that, the same against an Auth
+// that does not know the hand-over yet: it refuses a sign-in that asks for its scope, as Keycloak
+// does, and the app signs in and out as before. Every launch has the same data folder.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The mark of a failed sign-out, on disk.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
 import * as NodeHttp from "node:http";
@@ -26,12 +28,18 @@ let userData: string;
 let app: ElectronApplication;
 const output: Array<string> = [];
 let signIns = 0;
+// Whether Auth knows the hand-over: its scope in the discovery, and a sign-in that asks for it.
+let handoverOffered = false;
+// The scope of each sign-in of the app.
+const signInScopes: Array<string> = [];
 // Each hand-over: what the request carried.
 const handovers: Array<{
   readonly origin: string | undefined;
   readonly scope: unknown;
   readonly aud: unknown;
   readonly length: number;
+  readonly contentLength: string;
+  readonly transferEncoding: string | undefined;
   readonly search: string;
 }> = [];
 // Each visit of the Overview's sign-in at Auth: whether it carried the session's cookie.
@@ -48,6 +56,8 @@ const claimsOf = (token: string): Record<string, unknown> =>
     unknown
   >;
 const nonces = new Map<string, string>();
+// The scope each code and refresh token was granted.
+const granted = new Map<string, string>();
 const idToken = (nonce: string) =>
   [
     segment({ alg: "none", typ: "JWT" }),
@@ -102,6 +112,12 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
         authorization_endpoint: `${issuer}/protocol/openid-connect/auth`,
         token_endpoint: `${issuer}/protocol/openid-connect/token`,
         revocation_endpoint: `${issuer}/protocol/openid-connect/revoke`,
+        scopes_supported: [
+          "openid",
+          "lazurio-device-entry",
+          "lazurio-network-directory",
+          ...(handoverOffered ? [HANDOVER_SCOPE] : []),
+        ],
       });
     // A page's sign-in (prompt=none, or the Overview's client): Keycloak signs in only with its
     // login cookie, and shows its sign-in page to a window without it.
@@ -127,11 +143,19 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
         response.end();
         return;
       }
-      signIns += 1;
+      const scope = url.searchParams.get("scope") ?? "";
+      signInScopes.push(scope);
       const back = new URL(url.searchParams.get("redirect_uri") ?? "");
-      const code = `code-${signIns}`;
-      nonces.set(code, url.searchParams.get("nonce") ?? "");
-      back.searchParams.set("code", code);
+      if (scope.split(" ").includes(HANDOVER_SCOPE) && !handoverOffered) {
+        back.searchParams.set("error", "invalid_scope");
+      } else {
+        signIns += 1;
+        const code = `code-${signIns}`;
+        nonces.set(code, url.searchParams.get("nonce") ?? "");
+        granted.set(code, scope);
+        granted.set(`refresh-${signIns}`, scope);
+        back.searchParams.set("code", code);
+      }
       back.searchParams.set("state", url.searchParams.get("state") ?? "");
       back.searchParams.set("iss", issuer);
       response.writeHead(302, { location: back.toString() });
@@ -141,9 +165,14 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
     case "POST /protocol/openid-connect/token": {
       const form = new URLSearchParams(body);
       const nonce = nonces.get(form.get("code") ?? "");
-      const scope =
-        form.get("scope") ??
-        `openid lazurio-device-entry lazurio-network-directory ${HANDOVER_SCOPE}`;
+      const scope = form.get("scope") ?? granted.get(form.get("code") ?? "") ?? "";
+      // A refresh only narrows what the sign-in was granted.
+      if (
+        form.get("grant_type") === "refresh_token" &&
+        !(granted.get(form.get("refresh_token") ?? "") ?? "").split(" ").includes(scope)
+      ) {
+        return json(response, 400, { error: "invalid_scope" });
+      }
       return json(response, 200, {
         ...(form.get("grant_type") === "authorization_code" && nonce !== undefined
           ? { id_token: idToken(nonce) }
@@ -169,6 +198,8 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
         scope: claims["scope"],
         aud: claims["aud"],
         length: body.length,
+        contentLength: request.headers["content-length"] ?? "0",
+        transferEncoding: request.headers["transfer-encoding"],
         search: url.search,
       });
       if (handoverAnswer === 401) return json(response, 401, { error: "unauthorized" });
@@ -318,20 +349,65 @@ afterAll(async () => {
   }
 });
 
+// The person signs the app in: their browser follows Auth back to the app's loopback.
+const signIn = async () => {
+  const strip = await localPage(app, "view=tabs");
+  const signedIn = strip.evaluate(() => window.lazurio.signIn());
+  await printed("lazurio-app-e2e system-browser ");
+  const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join(""))?.[1];
+  if (address === undefined) return assert.fail("no sign-in address");
+  // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
+  await fetch(address);
+  await signedIn;
+};
+
 describe("Lazurio App GEN4 handing its sign-in to the window", () => {
-  it("signs the window in with one POST after the app's sign-in", async () => {
+  it("signs in and out as before while Auth does not know the hand-over", async () => {
+    // The window's own sign-in, made in it as today.
+    await app.evaluate(
+      ({ session }, url) =>
+        session.fromPartition("persist:lazurio-remote").cookies.set({
+          url,
+          name: "KEYCLOAK_IDENTITY",
+          value: "own",
+          path: "/realms/workspace/",
+          expirationDate: 4_102_444_800,
+        }),
+      `${issuer}/`,
+    );
+    await signIn();
+    assert.deepStrictEqual(signInScopes, ["openid lazurio-device-entry lazurio-network-directory"]);
     const strip = await localPage(app, "view=tabs");
-    const from = output.join("").length;
-    void strip.evaluate(() => window.lazurio.signIn());
-    await printed("lazurio-app-e2e system-browser ");
-    const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join("").slice(from))?.[1];
-    if (address === undefined) return assert.fail("no sign-in address");
-    // The person's browser signs in and comes back to the app's loopback.
-    // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
-    await fetch(address);
+    await strip.evaluate(() => window.lazurio.signOut());
+    assert.deepStrictEqual(revoked, ["refresh-1"]);
+    await app.close();
+    // The next start runs before the window loads: the window's own sign-in is still there.
+    await launch();
+    assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_IDENTITY"]);
+    assert.strictEqual(await silentSignIn(), "silent");
+    assert.deepStrictEqual(handovers, []);
+    await app.evaluate(({ session }) =>
+      session.fromPartition("persist:lazurio-remote").clearStorageData({ storages: ["cookies"] }),
+    );
+    await app.close();
+    revoked.length = 0;
+    handoverOffered = true;
+    await launch();
+  });
+
+  it("signs the window in with one POST after the app's sign-in", async () => {
+    await signIn();
     await printed("auth: the window's sign-in handed over");
     assert.deepStrictEqual(handovers, [
-      { origin: undefined, scope: HANDOVER_SCOPE, aud: HANDOVER_SCOPE, length: 0, search: "" },
+      {
+        origin: undefined,
+        scope: HANDOVER_SCOPE,
+        aud: HANDOVER_SCOPE,
+        length: 0,
+        contentLength: "0",
+        transferEncoding: undefined,
+        search: "",
+      },
     ]);
     assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_IDENTITY", "KEYCLOAK_SESSION"]);
     assert.include(await echoInWindow(), "KEYCLOAK_IDENTITY=identity-1");
@@ -348,7 +424,7 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     // The strip's label offers the account's sign-in again; nothing opens by itself.
     const strip = await localPage(app, "view=tabs");
     await strip
-      .locator('[data-strip-label="network"][data-network-step="sign-in-again"]')
+      .locator('[data-strip-label="network"][data-network-step="window-sign-in"]')
       .waitFor();
     assert.notInclude(output.join(""), "lazurio-app-e2e system-browser ");
     await app.close();
@@ -360,7 +436,7 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     const quiet = await localPage(app, "view=tabs");
     assert.strictEqual(
       await quiet
-        .locator('[data-strip-label="network"][data-network-step="sign-in-again"]')
+        .locator('[data-strip-label="network"][data-network-step="window-sign-in"]')
         .count(),
       0,
     );
@@ -425,7 +501,7 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
   });
 
   it("clears the window's storage at the next start when a sign-out could not", async () => {
-    // A sign-out whose clearing failed left Auth's cookie and its note (WindowSignIn.takeOut).
+    // A sign-out whose clearing failed left Auth's cookie and its mark (WindowSignIn.takeOut).
     await app.evaluate(
       ({ session }, url) =>
         session.fromPartition("persist:lazurio-remote").cookies.set({
@@ -438,11 +514,13 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     );
     assert.deepStrictEqual(await authCookies(), ["KEYCLOAK_SESSION"]);
     await app.close();
-    NodeFS.writeFileSync(NodePath.join(userData, "window-sign-out-pending"), "");
+    const mark = NodePath.join(userData, "window-sign-in");
+    assert.isFalse(NodeFS.existsSync(mark));
+    NodeFS.writeFileSync(mark, "sign-out-pending");
     await launch();
-    await printed("auth: the window's storage cleared at the start, after a sign-out");
+    await printed("auth: the window's sign-in taken out");
     assert.deepStrictEqual(await authCookies(), []);
-    assert.isFalse(NodeFS.existsSync(NodePath.join(userData, "window-sign-out-pending")));
+    assert.isFalse(NodeFS.existsSync(mark));
     assert.strictEqual(await silentSignIn(), "login_required");
   });
 });

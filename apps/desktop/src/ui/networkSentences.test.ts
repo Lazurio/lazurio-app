@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import { messages } from "./messages.ts";
-import { networkHelpOf } from "./networkSentences.ts";
+import {
+  networkBubbleSentence,
+  networkHelpOf,
+  signOutUnfinishedSentence,
+} from "./networkSentences.ts";
 
 describe("networkHelpOf", () => {
   const signedIn = {
@@ -73,5 +77,70 @@ describe("networkHelpOf", () => {
         .detail,
       text.networkMissing,
     );
+  });
+});
+
+describe("networkBubbleSentence", () => {
+  const status = {
+    tailnetSource: "lazurio-auth" as const,
+    account: "signed-out" as const,
+    networksProblem: null,
+    networksSkipped: [],
+    tailnets: [],
+  };
+  const quiet = { signingIn: false, failed: false };
+
+  it("says one sentence for a sign-in and for a session without the networks' scope", () => {
+    for (const text of [messages.cs, messages.en]) {
+      assert.strictEqual(
+        networkBubbleSentence("sign-in", quiet, status, text),
+        text.tabs.bubble.networkSignIn,
+      );
+      // scope-not-granted: the app is signed in, yet its session cannot read the networks.
+      assert.strictEqual(
+        networkBubbleSentence(
+          "sign-in-again",
+          quiet,
+          { ...status, account: "needs-sign-in" },
+          text,
+        ),
+        text.tabs.bubble.networkSignIn,
+      );
+    }
+  });
+
+  it("says of a refused window's sign-in nothing about the networks", () => {
+    for (const text of [messages.cs, messages.en]) {
+      assert.strictEqual(
+        networkBubbleSentence(
+          "window-sign-in",
+          quiet,
+          { ...status, account: "signed-in", windowSignInRefused: true },
+          text,
+        ),
+        text.networkBarSteps.notReadBecause.unauthorized,
+      );
+    }
+  });
+
+  it("does not say the app is signed out, which a session without the scope is not", () => {
+    assert.notMatch(messages.cs.tabs.bubble.networkSignIn, /není přihlášen|nepřihlášen/iu);
+    assert.notMatch(messages.en.tabs.bubble.networkSignIn, /not signed in|signed out/iu);
+  });
+});
+
+describe("signOutUnfinishedSentence", () => {
+  it("promises another attempt only while one comes, and names no cause it cannot know", () => {
+    for (const text of [messages.cs, messages.en]) {
+      const retrying = signOutUnfinishedSentence("retrying", text);
+      const expires = signOutUnfinishedSentence("expires", text);
+      assert.match(retrying, /zkusí znovu|try again/u);
+      assert.notMatch(expires, /zkusí znovu|try again/u);
+      // The state says only that Auth did not revoke, not why: it may have answered, and a mark
+      // from an earlier run carries no cause.
+      for (const sentence of [retrying, expires]) {
+        assert.notMatch(sentence, /dostupn|reachable|Lazurio Auth/u);
+      }
+    }
   });
 });

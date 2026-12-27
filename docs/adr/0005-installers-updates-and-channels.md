@@ -1,13 +1,19 @@
 # 0005 — Installers, self-updates and the stable and nightly channels
 
+> **Current scope (2026-12-20).** The [two web chats](../../README.md#one-installed-app-for-both-web-chats) are independent of this app's stable and nightly channels. Switching the chat served by an Environment or returning to the previous chat must leave the installed app in place. The automatic replacement described below was dropped in December 2026. The subsequent clean-install plan has also ended. Do not upgrade or reinstall to move to v2.
+>
+> **Configuration.** [This app's packaging](../../apps/desktop/electron-builder.yml) targets GitHub Releases of `Lazurio/lazurio-app`. The [v2 configuration](https://github.com/Lazurio/lazurio-app-v2/blob/d64fbbc4d47d6cab5e8388aabc65427fca4fc9a8/apps/desktop/electron-builder.yml) targets `Lazurio/lazurio-app-v2`. Both specify `io.lazurio.app`. This app retains its identity and signing identities. The matching ID establishes no joint publication, feed handoff, common version sequence or automatic transfer of signing credentials, OS permissions, profile or [sealed node state](0003-node-state-sealed.md).
+>
+> Nightly builds follow this repository's CI or schedule, with publication gated separately. Stable promotion is manual. For the actual build gates see the [release workflow](../../.github/workflows/release.yml) and [signing guide](../signing.md). The original signing scenarios below do not establish which builds have shipped. The update trial in point 9 covers updates within this app only.
+
 - **Status:** accepted
 - **Decided:** 2026-11-15 by Matěj Suchánek: two channels, nightly and stable, after T3 Code; Windows right away, the Mac on test builds until the Developer ID. The version numbers were decided by the coordinating thread on the recommendation of this ADR, as Matěj asked to be asked only about important choices ([#16](https://github.com/Lazurio/lazurio-app/pull/16#issuecomment-6900362821)).
 - **Related:**
-  - decisions 0241 and 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md): one identity `io.lazurio.app`, the same signing identities and the same update channel for GEN4 and GEN5;
+  - decisions 0241 and 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md): one identity `io.lazurio.app`, the same signing identities and the former assumption of a shared update channel for GEN4 and GEN5;
   - [ADR 0001](0001-technological-foundation.md) (Electron Fuses, supply chain, CI) and [ADR 0003](0003-node-state-sealed.md) (keys sealed by the system's keystore);
   - T3 Code's updater and release train, which this follows: `apps/desktop/src/updates/DesktopUpdates.ts`, `apps/desktop/src/electron/ElectronUpdater.ts`, `.github/workflows/release.yml` and `release-desktop.yml` in [Lazurio/t3code](https://github.com/Lazurio/t3code).
 
-## Context
+## Original context (replacement scenario superseded)
 
 Lazurio App GEN4 has to install on a Mac and on Windows, update itself and have a stable and a nightly channel like T3 Code. GEN5, built in the fork of T3 Code, will arrive as an update of the same installed app, without a new install and without asking macOS for its permissions again (0248). Whatever GEN4 ships as its installer, feed and versions is therefore a contract GEN5 has to honour.
 
@@ -15,7 +21,7 @@ Three facts shape the design:
 
 - **Squirrel.Mac installs only a signed update.** Electron's updater on macOS refuses an app without a Developer ID signature. Lazurio's Apple Developer ID is not there yet; Apple has not confirmed when.
 - **macOS ties more than updates to the signature.** It keeps the Accessibility and Screen Recording permissions, and the access to the Keychain item that `safeStorage` uses (ADR 0003, cookie encryption), with the app's designated requirement: its identity and its signing team. An unsigned or ad-hoc signed build has no stable requirement, so every new build is a stranger to macOS.
-- **Windows SmartScreen warns about an unsigned installer** until the publisher has a reputation, and company antivirus may block it. Windows itself lets an unsigned app update itself. DPAPI, which `safeStorage` uses there, is tied to the Windows user, not to the signature.
+- **Windows SmartScreen warns about an unsigned installer** until the publisher has a reputation, and company antivirus may block it. Windows itself lets an unsigned app update itself. DPAPI, which `safeStorage` uses there, is tied to the Windows user, not to the signature. On Windows the app requires a signed-in interactive user session with the user's profile loaded (both for its window and for DPAPI); it is not meant to run in non-interactive Session 0 (a Windows service or an S4U scheduled task), where it logs that requirement and exits with code `1`.
 
 ## Decision
 
@@ -39,17 +45,19 @@ Three facts shape the design:
   - nightly: `nightly.yml` and `nightly-mac.yml`.
 - The release workflow builds each system and architecture in its own job and merges the per-architecture metadata of macOS (and later Windows) into one file per channel, as `release-desktop.yml` does in T3 Code.
 - A release is published only once every asset is attached: it is created as a draft and published in one step at the end. A published release is never edited or overwritten; a broken one is withdrawn and replaced by a higher version.
-- **GEN5 publishes to the same feed.** Installed GEN4 apps read this repository's releases. GEN5, built in the fork, publishes its first release here (or a GEN4 release first moves the feed to a new place, since an update may carry a new `app-update.yml`).
+- **Historical scenario (superseded).** **GEN5 publishes to the same feed.** Installed GEN4 apps read this repository's releases. GEN5, built in the fork, publishes its first release here (or a GEN4 release first moves the feed to a new place, since an update may carry a new `app-update.yml`).
 
 ### 3. Versions and channels
 
 - **Stable** is `X.Y.Z`. **Nightly** is `X.Y.Z-nightly.YYYYMMDD.N`, where `X.Y.Z` is the version in `apps/desktop/package.json`, which is the next stable, `YYYYMMDD` the UTC date of the run and `N` the workflow's run number. The same scheme as T3 Code, so SemVer orders every nightly below the stable it leads to and above the stable before it.
-- **Nightly runs on a schedule.** The workflow wakes up every 30 minutes (minutes 8 and 38, away from GitHub's busy minute zero) and releases only when `main` has commits since the last nightly and that nightly is at least six hours old. That is T3 Code's rule, which gives at most four nightlies a day and none on a quiet day.
+- **Nightly runs on a schedule and after CI.** The workflow starts when `CI` has passed on a push to `main` (`workflow_run`, only `conclusion: success`, only this repository's `main`, and only while that commit is still `main`'s head, as the run builds it), and it wakes up every 30 minutes as a fallback (minutes 8 and 38, away from GitHub's busy minute zero). Both release only when `main` has commits since the last nightly and that nightly is at least six hours old. That is T3 Code's rule, which gives at most four nightlies a day and none on a quiet day. GitHub ran the schedule alone only a few times a day: 9 runs from 2026-12-05 to 2026-12-09 instead of about 200 (Lazurio/lazurio-app#33). Neither start can release a stable, which only a run by hand on a nightly's tag does.
 - **Stable is promoted by hand from nightly.** A manual run of the release workflow builds the commit of the latest published nightly, under that nightly's `X.Y.Z`. Stable therefore only ever ships what nightly users have already run. A stable version may be given by hand only to repeat a promotion.
 - **After a stable release** a pull request raises `apps/desktop/package.json` to the next version. The nightly workflow refuses to run while a stable release with the version in `package.json` exists, because its nightlies would sort below that stable.
-- **GEN4 stays below `1.0.0`; GEN5 starts at `1.0.0`.** The first release of GEN4 is `0.1.0`.
+- **Historical scenario (superseded).** **GEN4 stays below `1.0.0`; GEN5 starts at `1.0.0`.** The first release of GEN4 is `0.1.0`.
 - **Publishing needs approval.** The jobs that create a release run in GitHub Environments:
-  - `lazurio-app-stable` requires an approval on every run. Stable reaches everyone, so until Matěj says otherwise he is its approver: a stable release is a Publication that needs his go-ahead;
+  - **Current stable workflow.** The preflight requires exactly one user matching `RELEASE_STABLE_APPROVER_ID` for both `lazurio-app-stable` and Windows signing. Each Environment requires separate approval. The stable check rejects administrator bypass and team reviewers. It does not check self-review prevention. Verify that setting and the exact nightly tag manually before proceeding.
+  - **Proposed stable workflow ([#356](https://github.com/Lazurio/lazurio-app/pull/356)).** Use this procedure only after verifying that the selected nightly tag includes the new workflow and preflight and that the live Environment protections match. GitHub determines who can approve from the required users and teams on `lazurio-app-stable`. The new preflight checks for required reviewers, prevention of self-review, disabled administrator bypass and a single tag matching the verified nightly. It grants no approval.
+  - **For either workflow**, require one independent approval for each stable run. An agent needs a traceable, explicit instruction for this release and attempt. Check current GitHub permissions each time. A previously rejected instruction may pass a later check after a role change. Check the original run and every retry for the same version and commit. Neither the initiators nor anyone they represented may approve, directly or through an agent. Stop if independence cannot be established.
   - `lazurio-app-nightly` runs on its own, after T3 Code, once the first nightly was published with Matěj's go-ahead.
 
   No version goes out before it was verified on real Macs and Windows PCs and Agent Desktop works in the app (plan LZD-0017). Until the first nightly, the schedule only checks, and a run by hand builds without publishing (amended 2026-11-16: building on every schedule without a published nightly would build twice an hour): the repository variable `LAZURIO_APP_NIGHTLY_PUBLISH` is off, and the publishing job is skipped. Turning it on is the Publication of nightly. The fork's `lazurio-release.yml` gates its releases the same way.
@@ -79,11 +87,13 @@ Three facts shape the design:
 - An install that did not apply (the next start still runs the old version) is logged with both versions and shown once in the window.
 - **An install that cannot run does not hold the quit** (Lazurio/lazurio-app#177, 2026-12-01).
   - When the install fails, or a Mac's prompt for an administrator is cancelled or refused, the app still ends. Squirrel.Mac needs that prompt when the person cannot write the app's folder, such as `/Applications` on a standard account.
-  - The app notes the version (`update-not-installed.json` in `userData`) and says so once at the next start.
+  - The app notes the version (`update-not-installed.json` in `userData`) and says so at the next start, in the tab strip's label and as a system notice. Each start says it again until the label showed in a visible window or its "?" was opened, since an agent's or the networks' label, or a hidden start, can keep it out of sight for a whole run (Lazurio/lazurio-app#256).
   - Its quits then leave that version alone until the person chooses Restart and update or a newer version is ready.
   - The stopped helpers come back only when the person did not quit.
 
 ### 6. What an update keeps
+
+> **Scope of the table.** The Device key row describes the old pilot. Agent Desktop uses [contract v3](0006-agent-desktop.md#contract-v3-in-the-app-2026-11-17) without that pairing key. The tailnet node keys are separate.
 
 An update replaces the app's files and nothing else. Everything the person has lives in `userData` or in the system's keystore:
 
@@ -98,7 +108,7 @@ An update replaces the app's files and nothing else. Everything the person has l
 - **The window's sign-in at Lazurio Auth comes back at each start** (ADR 0002, point 4): Auth's login cookie lasts only while the app runs, so neither a restart nor an update keeps it, and the first start of the new version hands it over again from the app's own session. A start after a sign-out hands nothing over (ADR 0002, point 4).
 - **Nothing lives beside the binaries.** The helpers keep no state in `resources/helpers`, which an update replaces.
 - **On macOS every helper sits inside the bundle,** is signed by the same team and is started by the app's main process, so macOS counts its permissions to `io.lazurio.app`.
-- **GEN5 opens the same `userData`, the same Keychain item and the same sealed keys,** because it is the same identity, the same signing team and the same data folder name (point 1).
+- **Historical scenario (superseded).** **GEN5 opens the same `userData`, the same Keychain item and the same sealed keys,** because it is the same identity, the same signing team and the same data folder name (point 1).
 - The update test (point 9) proves this for every release on Windows and Linux; macOS joins once builds are signed.
 
 ### 7. Signing, before and after Lazurio's identities

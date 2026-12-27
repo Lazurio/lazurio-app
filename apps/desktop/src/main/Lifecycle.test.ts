@@ -66,6 +66,10 @@ describe("Lifecycle", () => {
     // A coordinator opens the Agent Desktop window over SSH, without a click.
     assert.strictEqual(secondStart(["Lazurio App.exe", "--show-agent-desktop"]), "agent-desktop");
     assert.strictEqual(secondStart(["x", "--show-agent-desktop", "--quit"]), "quit");
+    // --show-native-chat is ignored when the feature flag is off, and honored when on.
+    assert.strictEqual(secondStart(["Lazurio App.exe", "--show-native-chat"]), "show");
+    assert.strictEqual(secondStart(["Lazurio App.exe", "--show-native-chat"], false), "show");
+    assert.strictEqual(secondStart(["Lazurio App.exe", "--show-native-chat"], true), "native-chat");
   });
 
   it("starts at the sign-in to Windows only from a packaged app on Windows", () => {

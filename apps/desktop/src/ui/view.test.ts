@@ -10,6 +10,11 @@ describe("viewOf", () => {
       viewOf("?view=agent-desktop-fixtures&state=empty", ""),
       "agent-desktop-fixtures",
     );
+    assert.strictEqual(viewOf("?view=native-chat", ""), "native-chat");
+    assert.strictEqual(
+      viewOf("?view=native-chat-fixtures&state=empty", ""),
+      "native-chat-fixtures",
+    );
     assert.strictEqual(viewOf("", "#waiting"), "waiting");
   });
 

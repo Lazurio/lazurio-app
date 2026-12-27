@@ -14,6 +14,7 @@ import {
   type AuthClientShape,
   type AuthState,
   type DirectoryNetwork,
+  NativeChatPairingAuthError,
   NetworkDirectoryError,
 } from "./AuthClient.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
@@ -93,18 +94,31 @@ const fakeAuth = (
     let reads = 0;
     const auth: AuthClientShape = {
       state: SubscriptionRef.get(state),
+      sessionId: SubscriptionRef.get(state).pipe(
+        Effect.map((now) => (now === "signedIn" ? Option.some("test-session") : Option.none())),
+      ),
       changes: SubscriptionRef.changes(state),
       signIn: SubscriptionRef.set(state, "signedIn"),
+      signInElsewhere: SubscriptionRef.set(state, "signedIn"),
+      otherAccount: Effect.succeedNone,
+      dismissOtherAccount: Effect.void,
+      finishElsewhere: () => Effect.void,
       signOut: SubscriptionRef.set(state, "signedOut"),
+      revokeLeftOver: Effect.void,
+      signOutUnrevoked: Effect.succeed(false),
+      signOutRetries: Effect.succeed(false),
       handOver: () => Effect.die("no hand-over here"),
       sessionHandover: Effect.succeedNone,
       authorizationEndpoint: Effect.succeedNone,
-      retryRevocation: Effect.void,
+      sessionHandoverGranted: Effect.succeed(false),
       accountName: Effect.succeedNone,
       networks: Effect.suspend(() => {
         reads += 1;
         return answer();
       }),
+      nativeChatPairingToken: Effect.fail(
+        new NativeChatPairingAuthError({ reason: "scope-not-granted" }),
+      ),
     };
     return { auth, reads: () => reads, signOut: SubscriptionRef.set(state, "signedOut") };
   });
@@ -175,6 +189,31 @@ describe("NetworkDirectory.follow", () => {
         }),
     ),
   );
+
+  it.effect("drops a list whose read was still waiting when the person signed out", () => {
+    const asked = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<void>();
+    return withFollow(
+      () =>
+        Effect.sync(() => asked.resolve()).pipe(
+          Effect.andThen(Effect.promise(() => answered.promise)),
+          Effect.as([EXAMPLE]),
+        ),
+      Option.none(),
+      ({ auth, signOut, savedPath, changes, outcomes, handled }) =>
+        Effect.gen(function* () {
+          yield* auth.signIn;
+          // The sign-out comes while Lazurio Auth's answer is on its way.
+          yield* Effect.promise(() => asked.promise);
+          yield* signOut;
+          answered.resolve();
+          yield* handled;
+          assert.isTrue(Option.isNone(yield* readSaved(savedPath)));
+          assert.strictEqual(changes(), 0);
+          assert.deepStrictEqual(kinds(outcomes), []);
+        }),
+    );
+  });
 
   it.effect("starts nothing again when the list in use is the person's", () =>
     withFollow(

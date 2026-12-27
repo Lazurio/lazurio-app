@@ -607,7 +607,7 @@ mod tests {
             Duration::from_millis(50),
             Arc::new(SharedLock::new(
                 crate::lock::DeviceLock::new(scratch("guard-lock").join("agent.lock")),
-                |_| {},
+                |_, _| {},
             )),
             Arc::new(History::new(&scratch("guard-history"))),
             Arc::new(|_, _| {}),

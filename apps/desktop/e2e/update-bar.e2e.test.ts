@@ -64,10 +64,7 @@ describe("Lazurio App GEN4's label after an update that could not install", () =
     const bar = await localPage(app, "view=tabs");
     const update = bar.locator('[data-strip-label="update"][data-update-reason="administrator"]');
     await update.waitFor();
-    assert.match(
-      await update.locator(".tabs__state").innerText(),
-      /Version 99\.0\.0|Verze 99\.0\.0/u,
-    );
+    assert.match(await update.locator(".tabs__state").innerText(), /Lazurio App 99\.0\.0/u);
     // An unpackaged app never has an update ready: no Update, only "?" with the sentence and the
     // way to the app's status.
     assert.strictEqual(await update.locator('[data-action="update-install"]').count(), 0);
@@ -80,7 +77,7 @@ describe("Lazurio App GEN4's label after an update that could not install", () =
     const bubble = bar.locator("[data-status-bubble]");
     assert.match(
       await bubble.locator('[data-bubble-item="update"]').innerText(),
-      /Version 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Verze 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
+      /Lazurio App 99\.0\.0 is waiting to install: on this Mac an administrator has to allow it\.|Lazurio App 99\.0\.0 čeká na instalaci: na tomto Macu ji musí povolit správce\./u,
     );
     await bubble.locator('[data-action="status-show"]').click();
     await expect.poll(columnVisible).toBe(true);
@@ -101,5 +98,56 @@ describe("Lazurio App GEN4's label after an update that could not install", () =
     const status = await bar.evaluate(() => window.lazurio.status());
     assert.isNull(status.updateWaits);
     assert.strictEqual(await bar.locator('[data-strip-label="update"]').count(), 0);
+  });
+});
+
+// A start nobody sees, hidden at sign-in, does not count as said: the next start says it again,
+// and a start whose window shows the label marks it seen.
+describe("Lazurio App GEN4's label after an update that could not install, in a hidden start", () => {
+  let hiddenData: string;
+  let hidden: ElectronApplication | undefined;
+  const notePath = () => NodePath.join(hiddenData, "update-not-installed.json");
+  const noticed = () =>
+    (JSON.parse(NodeFS.readFileSync(notePath(), "utf8")) as { noticed: boolean }).noticed;
+  const launchWith = (extra: ReadonlyArray<string>) =>
+    _electron.launch({
+      args: [NodePath.resolve(import.meta.dirname, ".."), ...extra],
+      chromiumSandbox: process.env["LAZURIO_APP_E2E_OS_SANDBOX"] === "true",
+      env: {
+        ...process.env,
+        LAZURIO_APP_E2E: "true",
+        LAZURIO_APP_E2E_USER_DATA: hiddenData,
+        LAZURIO_APP_E2E_REMOTE_URL: `${origin}/`,
+      },
+    });
+
+  beforeAll(() => {
+    hiddenData = temporaryUserData();
+    NodeFS.writeFileSync(
+      notePath(),
+      JSON.stringify({ version: "99.0.1", reason: "failed", noticed: false }),
+    );
+  });
+
+  afterAll(async () => {
+    await hidden?.close();
+    removeUserData(hiddenData);
+  });
+
+  it("says it again at the start after a hidden one, and marks it once the label shows", async () => {
+    hidden = await launchWith(["--hidden"]);
+    const hiddenBar = await localPage(hidden, "view=tabs");
+    await hiddenBar
+      .locator('[data-strip-label="update"][data-update-reason="failed"]')
+      .waitFor({ state: "attached" });
+    await hidden.close();
+    hidden = undefined;
+    assert.isFalse(noticed());
+    hidden = await launchWith([]);
+    const bar = await localPage(hidden, "view=tabs");
+    const update = bar.locator('[data-strip-label="update"][data-update-reason="failed"]');
+    await update.waitFor();
+    assert.match(await update.locator(".tabs__state").innerText(), /Lazurio App 99\.0\.1/u);
+    await expect.poll(noticed).toBe(true);
   });
 });

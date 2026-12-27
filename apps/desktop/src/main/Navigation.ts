@@ -129,7 +129,7 @@ const isLazurioAuth = (address: string): boolean => {
   return url !== undefined && url.port === "" && nameOf(url.hostname) === LAZURIO_AUTH_HOST;
 };
 
-const isGitHubSignIn = (address: string): boolean => {
+export const isGitHubSignIn = (address: string): boolean => {
   const url = httpsUrl(address);
   return (
     url !== undefined &&
@@ -137,6 +137,45 @@ const isGitHubSignIn = (address: string): boolean => {
     nameOf(url.hostname) === GITHUB_HOST &&
     isGitHubSignInPath(url.pathname)
   );
+};
+
+// Whether an address is GitHub's sign-in form itself (never /session, /sessions/…, or OAuth
+// authorize), over HTTPS on the default port without credentials.
+export const isGitHubLoginForm = (address: string): boolean => {
+  const url = httpsUrl(address);
+  return (
+    url !== undefined &&
+    url.port === "" &&
+    nameOf(url.hostname) === GITHUB_HOST &&
+    (url.pathname === "/login" || url.pathname === "/login/")
+  );
+};
+
+const isOAuthEndpointPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return (
+    lower === "/oauth2/start" ||
+    lower === "/oauth2/start/" ||
+    lower === "/oauth2/callback" ||
+    lower === "/oauth2/callback/"
+  );
+};
+
+// Whether an address is an Environment's oauth2-proxy callback over HTTPS on the default port.
+export const isOAuthCallback = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  if (!isOrganizationHost(url.hostname)) return false;
+  const lower = url.pathname.toLowerCase();
+  return lower === "/oauth2/callback" || lower === "/oauth2/callback/";
+};
+
+// Whether an address is an Environment page outside oauth2-proxy endpoints, suitable as the
+// target Retry reloads if /oauth2/callback returns HTTP 403.
+export const isSignInTarget = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  return isOrganizationHost(url.hostname) && !isOAuthEndpointPath(url.pathname);
 };
 
 // An empty frame a page creates for itself; it shares the page's origin and loads nothing.
@@ -154,12 +193,65 @@ export const mayLoad = (view: ViewState | undefined, address: string, frame: Fra
   return frame === "main" && view.kind === "Lazurio" && view.signingIn && isGitHubSignIn(address);
 };
 
-// A window a page opens (#82): a tab for a page of Lazurio, or an empty tab its page navigates
+const GOOGLE_SIGN_IN_HOST = "accounts.google.com";
+const APPLE_SIGN_IN_HOST = "appleid.apple.com";
+
+const isGoogleSignInPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return (
+    lower.startsWith("/o/oauth2/") ||
+    lower === "/signin" ||
+    lower.startsWith("/signin/") ||
+    lower === "/v3/signin" ||
+    lower.startsWith("/v3/signin/") ||
+    lower === "/servicelogin" ||
+    lower === "/accountchooser"
+  );
+};
+
+const isAppleSignInPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return lower === "/auth" || lower.startsWith("/auth/");
+};
+
+const isGitHubHost = (hostname: string): boolean =>
+  isUnder(nameOf(hostname.toLowerCase()), GITHUB_HOST);
+
+// Whether an address is a Google or Apple social sign-in handoff inside an in-window sign-in.
+// Ordinary pages on those hosts (such as help or privacy links) and other external destinations
+// stay normal system-browser opens.
+export const isExternalSignInProvider = (address: string): boolean => {
+  const url = httpsUrl(address);
+  if (url === undefined || url.port !== "") return false;
+  const host = nameOf(url.hostname.toLowerCase());
+  if (host === GOOGLE_SIGN_IN_HOST) return isGoogleSignInPath(url.pathname);
+  if (host === APPLE_SIGN_IN_HOST) return isAppleSignInPath(url.pathname);
+  return false;
+};
+
+// Whether a server redirect left an allowed GitHub sign-in page for a foreign HTTP(S) host
+// outside GitHub and outside Google/Apple social sign-in.
+const isExternalSignInRedirect = (
+  fromAddress: string | undefined,
+  targetAddress: string,
+): boolean => {
+  if (fromAddress === undefined || !isGitHubSignIn(fromAddress)) return false;
+  if (isExternalSignInProvider(targetAddress)) return false;
+  if (destinationOf(targetAddress)._tag !== "SystemBrowser") return false;
+  const host = URL.parse(targetAddress)?.hostname;
+  return host !== undefined && !isGitHubHost(host);
+};
+
+// A window a page opens: a tab for a page of Lazurio, or an empty tab its page navigates
 // under the tab's own guard (the Launchpad's start of an app); the system's browser for any other
-// page; nothing else. Inside a sign-in no page opens a tab (ADR 0002).
-export type WindowOpen = "Tab" | "SystemBrowser" | "Refused";
+// page, except a Google or Apple social sign-in handoff during an in-window sign-in; nothing else.
+// Inside a sign-in no page opens a tab (ADR 0002).
+export type WindowOpen = "Tab" | "SystemBrowser" | "SignInProvider" | "Refused";
 
 export const windowOpenOf = (opener: ViewState | undefined, address: string): WindowOpen => {
+  if (opener?.kind === "Lazurio" && opener.signingIn && isExternalSignInProvider(address)) {
+    return "SignInProvider";
+  }
   const destination = destinationOf(address)._tag;
   if (destination === "SystemBrowser") return "SystemBrowser";
   if (opener?.kind !== "Lazurio" || opener.signingIn) return "Refused";
@@ -202,18 +294,31 @@ export type NavigationStep =
   // The main frame shows an error page for the address (did-fail-provisional-load).
   | { readonly _tag: "ShowError"; readonly address: string };
 
+// Why the main frame was refused while leaving an in-window sign-in:
+// - "provider": Google or Apple social sign-in handoff
+// - "external": server redirect from GitHub's sign-in to another foreign HTTP(S) domain
+export type SignInRefusal = "provider" | "external";
+
 export interface StepOutcome {
   readonly allowed: boolean;
   readonly tracked: Tracked;
   // The main frame left a sign-in for another page; the view forgets the sign-in's pages.
   readonly signInEnded: boolean;
+  // Set when the main frame was refused while leaving an in-window sign-in for another domain.
+  readonly signInRefusal: SignInRefusal | undefined;
 }
 
 export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
-  const outcome = (allowed: boolean, next: Tracked, signInEnded = false): StepOutcome => ({
+  const outcome = (
+    allowed: boolean,
+    next: Tracked,
+    signInEnded = false,
+    signInRefusal?: SignInRefusal,
+  ): StepOutcome => ({
     allowed,
     tracked: next,
     signInEnded,
+    signInRefusal,
   });
   switch (event._tag) {
     case "Start":
@@ -230,7 +335,14 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
       if (mayLoad(tracked.shown, event.address, event.frame)) return outcome(true, tracked);
       // Its Start came just before; a refused navigation never runs.
       const refusedStart = event.frame === "main" && tracked.underWay?.address === event.address;
-      return outcome(false, refusedStart ? { ...tracked, underWay: undefined } : tracked);
+      return outcome(
+        false,
+        refusedStart ? { ...tracked, underWay: undefined } : tracked,
+        false,
+        event.frame === "main" && tracked.shown.signingIn && isExternalSignInProvider(event.address)
+          ? "provider"
+          : undefined,
+      );
     }
     case "Redirect": {
       if (event.frame === "sub")
@@ -238,7 +350,14 @@ export const step = (tracked: Tracked, event: NavigationStep): StepOutcome => {
       // A redirect continues the navigation under way. Without one, no sign-in carries over.
       const from = tracked.underWay?.view ?? notSigningIn(tracked.shown);
       if (!mayLoad(from, event.address, "main")) {
-        return outcome(false, { ...tracked, underWay: undefined });
+        const refusal: SignInRefusal | undefined = !from.signingIn
+          ? undefined
+          : isExternalSignInProvider(event.address)
+            ? "provider"
+            : isExternalSignInRedirect(tracked.underWay?.address, event.address)
+              ? "external"
+              : undefined;
+        return outcome(false, { ...tracked, underWay: undefined }, false, refusal);
       }
       return outcome(true, {
         ...tracked,

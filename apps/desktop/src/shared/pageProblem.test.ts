@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  pageKindOf,
   problemOf,
   problemQuery,
   reasonOf,
   servingTailnetOf,
+  signInProviderName,
   waitingQuery,
   type PageProblem,
 } from "./pageProblem.ts";
@@ -20,14 +22,24 @@ describe("pageProblem", () => {
         tailnet: "example-org",
       },
       { kind: "failed", code: -324, host: "launchpad.ada.example-org.lazurio.io" },
+      { kind: "slow", host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "network", code: -105, host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "proxy", host: "launchpad.ada.example-org.lazurio.io" },
       { kind: "refused", host: "evil.example" },
       { kind: "browser", host: "docs.example" },
+      { kind: "sign-in-provider", host: "accounts.google.com" },
+      { kind: "sign-in-external", host: "sso.corp.example", canReturn: true },
+      { kind: "sign-in-external", host: "sso.corp.example", canReturn: false },
+      { kind: "sign-in-required" },
+      { kind: "sign-in-callback-refused" },
       { kind: "crashed" },
+      { kind: "crashed", host: "deals.example-org.lazurio.app" },
     ];
     for (const problem of problems)
       assert.deepStrictEqual(problemOf(problemQuery(problem)), problem);
+    assert.deepStrictEqual(problemOf(problemQuery({ kind: "crashed", host: "" })), {
+      kind: "crashed",
+    });
   });
 
   it("finds no problem in an address without one, or with a code that is not a number", () => {
@@ -50,5 +62,42 @@ describe("pageProblem", () => {
     assert.strictEqual(reasonOf(-105), "not-found");
     assert.strictEqual(reasonOf(-118), "timeout");
     assert.strictEqual(reasonOf(-20), "other");
+  });
+
+  it("names known external sign-in providers and falls back to the host", () => {
+    assert.strictEqual(signInProviderName("accounts.google.com"), "Google");
+    assert.strictEqual(signInProviderName("ACCOUNTS.GOOGLE.COM."), "Google");
+    assert.strictEqual(signInProviderName("appleid.apple.com"), "Apple");
+    assert.strictEqual(
+      signInProviderName("login.microsoftonline.com"),
+      "login.microsoftonline.com",
+    );
+  });
+
+  it("classifies Lazurio hosts into Environment, Application, Overview, or general page", () => {
+    assert.strictEqual(pageKindOf("launchpad.ada.example-org.lazurio.io"), "environment");
+    assert.strictEqual(pageKindOf("ADA.EXAMPLE-ORG.LAZURIO.IO."), "environment");
+    assert.strictEqual(pageKindOf("deals.example-org.lazurio.app"), "application");
+    assert.strictEqual(pageKindOf("DEALS.EXAMPLE-ORG.LAZURIO.APP."), "application");
+    assert.strictEqual(pageKindOf("dashboard.lazurio.ai"), "overview");
+    assert.strictEqual(pageKindOf("DASHBOARD.LAZURIO.AI."), "overview");
+
+    for (const host of [
+      undefined,
+      "",
+      "auth.lazurio.ai",
+      "github.com",
+      "127.0.0.1",
+      "lazurio.app",
+      "lazurio.io",
+      ".lazurio.app",
+      ".lazurio.io",
+      "evil-lazurio.app",
+      "evil-lazurio.io",
+      "deals.example-org.lazurio.app.attacker.example",
+      "launchpad.ada.example-org.lazurio.io.attacker.example",
+    ]) {
+      assert.strictEqual(pageKindOf(host), "page", String(host));
+    }
   });
 });

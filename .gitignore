@@ -11,5 +11,7 @@ playwright-report/
 *.tsbuildinfo
 helpers/device/target/
 helpers/tailnet/bin/
+# The tailnet helper's Windows resource, made by pnpm build:helpers.
+helpers/tailnet/resource_windows_amd64.syso
 .DS_Store
 apps/desktop/trial/out/

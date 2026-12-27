@@ -4,5 +4,9 @@
 // not depend on that name.
 const appToken = (version: string): string => `LazurioApp/${version}`;
 
+// UI capability hint only. The native menu always checks Chromium's frame and image itself.
+export const withImageMenu = (userAgent: string): string =>
+  userAgent.includes("LazurioImageSave/1") ? userAgent : userAgent + " LazurioImageSave/1";
+
 export const withAppToken = (userAgent: string, version: string): string =>
   userAgent.includes(appToken(version)) ? userAgent : `${userAgent} ${appToken(version)}`;
