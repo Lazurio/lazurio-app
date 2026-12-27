@@ -2,6 +2,8 @@
 
 A throwaway proof for the phone app's proposal ([docs/proposals/phone-app.md](../../docs/proposals/phone-app.md)), the iOS counterpart of the [Android proof](../android-tailnet-webview/README.md). It is not Lazurio App and ships nowhere. It runs in CI on a macOS runner (`.github/workflows/phone-proof-ios.yml`), on the iOS simulator, which runs an app signed ad hoc, so it needs no Apple account.
 
+Whether a lasting connection holds on the same path is measured in [phone-connection](../phone-connection/README.md).
+
 **It works on the simulator.** Run of 2026-11-26 on the iOS 26 simulator (iPhone 17 Pro):
 
 1. The test tailnet of the Android proof (`../android-tailnet-webview/hostenv`) runs on the runner's loopback, here without the node's sign-in (`-no-auth`), since the Android proof showed the sign-in.

@@ -2,6 +2,8 @@
 
 A throwaway proof for the phone app's proposal ([docs/proposals/phone-app.md](../../docs/proposals/phone-app.md)). It is not Lazurio App and ships nowhere. It answers one question: can an Android app reach an Environment's page through Lazurio App's own tailnet helper, without Tailscale installed, a VPN or any special permission?
 
+Whether a lasting connection holds on the same path is measured in [phone-connection](../phone-connection/README.md).
+
 **Yes.** On an emulator with Android 16 (API 36, WebView 133), on 2026-11-26:
 
 1. The app starts the desktop app's tailnet helper (`helpers/tailnet`) as a child process and speaks the helper protocol with it (`proto/lazurio/app`, size-delimited protobuf over standard input and output), exactly as the desktop app's main process does.
