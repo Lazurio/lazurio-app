@@ -358,3 +358,42 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	// The same page all the time: nothing loaded it again.
 	runIn(t, page, "return 1")
 }
+
+// Pictures of the screens in Czech for a person's eyes: light and dark, large text, on its side.
+func TestPicturesOfTheScreens(t *testing.T) {
+	inChat(t)
+	afterwards(t, "cmd locale set-app-locales "+appID+" --locales ''; cmd uimode night no; settings put system font_scale 1.0; cmd window user-rotation free; cmd connectivity airplane-mode disable")
+	shell(t, "cmd locale set-app-locales "+appID+" --locales cs-CZ")
+	front(t)
+	for _, look := range []struct{ name, on, off string }{
+		{"light", "cmd uimode night no", ""},
+		{"dark", "cmd uimode night yes", "cmd uimode night no"},
+		{"large", "settings put system font_scale 1.5", "settings put system font_scale 1.0"},
+		{"side", "cmd window user-rotation lock 1", "cmd window user-rotation lock 0"},
+	} {
+		shell(t, look.on)
+		page := inChat(t)
+		phone.Picture(t.Context(), "chat-"+look.name)
+		leave(t, page, "location.href = 'https://"+downHost+"/'")
+		find(t, "Prostředí zatím neodpovídá")
+		phone.Picture(t.Context(), "waiting-"+look.name)
+		tap(t, "Zpět na Přehled")
+		pageOf(t, "https://"+overviewHost+"/")
+		tap(t, "Výsledek zkoušky")
+		find(t, "Všechny časy jsou v UTC")
+		phone.Picture(t.Context(), "result-"+look.name)
+		shell(t, "input keyevent BACK")
+		if look.off != "" {
+			shell(t, look.off)
+		}
+	}
+	shell(t, "cmd connectivity airplane-mode enable")
+	find(t, "Bez připojení")
+	phone.Picture(t.Context(), "strip-offline")
+	shell(t, "am force-stop "+appID)
+	front(t)
+	find(t, "Jste bez připojení")
+	phone.Picture(t.Context(), "offline")
+	shell(t, "cmd connectivity airplane-mode disable")
+	pageOf(t, "https://"+overviewHost+"/")
+}

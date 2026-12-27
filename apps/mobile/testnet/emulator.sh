@@ -60,10 +60,10 @@ adb logcat -c
 
 result=0
 "$out/phone.test" -test.v -test.timeout 25m -app "$app" -bind "$bridge" -out "$out" "$@" || result=$?
+rm -f "$out/phone.test"
 if [ "$result" != 0 ]; then
   adb exec-out screencap -p > "$out/last.png" || true
   adb logcat -d > "$out/logcat.txt" || true
   adb shell run-as io.lazurio.app.trial cat cache/tailnet.log > "$out/tailnet.log" || true
 fi
-rm -f "$out/phone.test"
 exit "$result"

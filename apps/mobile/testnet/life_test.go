@@ -224,6 +224,7 @@ func TestZAccessTakenAway(t *testing.T) {
 		network.Approved.Store(true)
 	})
 	find(t, "Sign in to your Organization")
+	phone.Picture(t.Context(), "sign-in")
 	report := result(t)
 	if !regexp.MustCompile(`Poslední přijatý bajt z Prostředí: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}`).MatchString(report) {
 		t.Errorf("no time of the last byte: %s", report)

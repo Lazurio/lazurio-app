@@ -168,7 +168,7 @@ jobs:
           mv signed/*.apk signed/app.apk
       - run: apps/mobile/testnet/emulator.sh signed/app.apk logs ${{ matrix.run }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        if: failure()
+        if: always()
         with:
           name: logs-${{ matrix.part }}
           path: logs
