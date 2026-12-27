@@ -361,15 +361,21 @@ class Trial:
         self.fresh_report()
         self.save(path=self.helper("status"), path_early=path_early)
 
-    def background(self, number, minutes=1.0, reopen=False, tell=False, **_):
-        """2: away for some minutes and back."""
+    def background(self, number, minutes=1.0, reopen=False, tell=False, glance=False, **_):
+        """2: away for some minutes and back; with `glance`, looked at once more half a minute after
+        leaving, so the last word both sides heard is from the middle of falling asleep."""
         options = {name: True for name, wanted in (("reopen", reopen), ("tell", tell)) if wanted}
-        self.begin("-".join([f"background{minutes:g}", *options]), number, **options)
+        self.begin("-".join([f"background{minutes:g}".replace(".", "_"), *options] + ["glance"] * bool(glance)), number, **options)
         if not self.connected():
             return
         time.sleep(15)
         left = mark(self.run, "leave")
         self.phone.background()
+        if glance:
+            time.sleep(35)
+            self.phone.foreground()
+            time.sleep(5)
+            self.phone.background()
         time.sleep(minutes * 60)
         evidence = self.phone.evidence()
         returned = mark(self.run, "return")

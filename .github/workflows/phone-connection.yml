@@ -32,15 +32,19 @@ jobs:
           - name: sleep-1
             version: 26
             cases: >-
-              background:minutes=11,rounds=3
+              background:minutes=14.1,rounds=2,glance=1
           - name: sleep-2
             version: 26
             cases: >-
-              background:minutes=11,rounds=3
+              background:minutes=14.3,rounds=2,glance=1
           - name: sleep-3
             version: 26
             cases: >-
-              background:minutes=12,rounds=3
+              background:minutes=14.5,rounds=2,glance=1
+          - name: sleep-4
+            version: 26
+            cases: >-
+              background:minutes=14.4,rounds=2,glance=1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
