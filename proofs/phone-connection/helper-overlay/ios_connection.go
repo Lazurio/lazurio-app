@@ -18,6 +18,17 @@ import (
 
 var iosTaken *proofProxy
 
+// proofLogger keeps the node's whole log beside the app's, so a node that stops working after a
+// sleep can be looked at.
+func proofLogger(stateDirectory string) *slog.Logger {
+	folder := filepath.Join(stateDirectory, "..", "..", "..", "..", "Documents")
+	file, err := os.OpenFile(filepath.Join(folder, "helper.log"), os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	}
+	return slog.New(slog.NewTextHandler(file, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
 // LazurioProofTake takes over the proxy that LazurioTailnetStart began and returns an error or "".
 //
 //export LazurioProofTake

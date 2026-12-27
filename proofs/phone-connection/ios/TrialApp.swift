@@ -214,8 +214,13 @@ final class TrialViewController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     /// What a real app would do around sleep: give the proxy up when it leaves the foreground, so no
-    /// dead socket is left, and open it again on the same port before the page is seen.
+    /// dead socket is left, and open it again on the same port before the page is seen (`reopen`).
+    /// With `tell` it tells the node about the return, because the node does not look for a long
+    /// sleep by itself on a phone.
     private func lifecycle(_ line: String) {
+        if arguments["tell"] == "1", line == "will enter foreground" {
+            note("helper answered: \(call("rebind", LazurioProofControl))")
+        }
         guard arguments["reopen"] == "1" else { return }
         if line == "background" { note("helper answered: \(call("proxy-stop", LazurioProofControl))") }
         if line == "will enter foreground" { note("helper answered: \(call("proxy-start same", LazurioProofControl))") }

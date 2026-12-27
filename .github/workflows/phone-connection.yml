@@ -123,6 +123,10 @@ jobs:
             version: 26
             cases: >-
               background:minutes=15,rounds=3
+          - name: background-15-told
+            version: 26
+            cases: >-
+              background:minutes=15,rounds=3,tell=1
           - name: restart-files
             version: 26
             cases: >-

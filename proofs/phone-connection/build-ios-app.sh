@@ -12,9 +12,13 @@ app="$build/LazurioTrial.app"
 mkdir -p "$app"
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 flags="-isysroot $sdk -target arm64-apple-ios17.0-simulator"
+# The first proof's export, with a log of everything the node says.
+sed 's|slog.New(slog.NewJSONHandler(os.Stderr, nil))|proofLogger(request.StateDirectory)|; /^[[:space:]]*"os"$/d; /^[[:space:]]*"log\/slog"$/d' \
+  "$repo/proofs/ios-tailnet-webview/helper-overlay/ios_export.go" > "$build/ios_export.go"
+grep -q proofLogger "$build/ios_export.go"
 cat > "$build/overlay.json" <<JSON
 {"Replace":{
-  "$helper/ios_export.go":"$repo/proofs/ios-tailnet-webview/helper-overlay/ios_export.go",
+  "$helper/ios_export.go":"$build/ios_export.go",
   "$helper/proof_control.go":"$here/helper-overlay/proof_control.go",
   "$helper/ios_connection.go":"$here/helper-overlay/ios_connection.go"
 }}

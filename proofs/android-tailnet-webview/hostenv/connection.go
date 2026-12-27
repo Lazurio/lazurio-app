@@ -43,6 +43,8 @@ type trial struct {
 	file    []byte
 	fileSHA string
 	signIns atomic.Int64
+	// One report is written at a time.
+	reporting sync.Mutex
 
 	mu   sync.Mutex
 	runs map[string]*trialRun
@@ -327,7 +329,9 @@ func (t *trial) saveReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := filepath.Join(t.dir, values[0]+"."+values[1]+".page.json")
-	if err := os.WriteFile(target+".tmp", body, 0o644); err == nil {
+	t.reporting.Lock()
+	defer t.reporting.Unlock()
+	if err = os.WriteFile(target+".tmp", body, 0o644); err == nil {
 		err = os.Rename(target+".tmp", target)
 	}
 	if err != nil {

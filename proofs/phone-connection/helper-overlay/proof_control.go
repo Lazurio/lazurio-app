@@ -159,6 +159,11 @@ func (p *proofProxy) control(line string) string {
 		for _, server := range p.nodes.servers() {
 			server.Sys().NetMon.Get().InjectEvent()
 		}
+	case len(words) == 1 && words[0] == "rebind":
+		for _, server := range p.nodes.servers() {
+			server.Sys().MagicSock.Get().Rebind()
+			server.Sys().MagicSock.Get().ReSTUN("wake")
+		}
 	case len(words) == 2 && words[0] == "probe":
 		// One tunnel through the own proxy to a name of the tailnet: does this half of the way work?
 		started := time.Now()

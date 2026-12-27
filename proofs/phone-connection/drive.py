@@ -256,7 +256,10 @@ class Trial:
     def pages(self):
         reports = []
         for file in (self.out / "tailnet" / "runs").glob(f"{self.run}.*.page.json"):
-            reports.append(json.loads(file.read_text()))
+            try:
+                reports.append(json.loads(file.read_text()))
+            except (json.JSONDecodeError, FileNotFoundError):
+                continue  # The page is writing it right now.
         return sorted(reports, key=lambda report: report["at"])
 
     def fresh_report(self, seconds=20):
@@ -334,6 +337,9 @@ class Trial:
             result["measure_error"] = repr(error)
         (self.out / "logs").mkdir(exist_ok=True)
         (self.out / "logs" / f"{self.run}.log").write_text(self.phone.log())
+        if self.phone.name == "ios" and (self.phone.documents / "helper.log").exists():
+            text = (self.phone.documents / "helper.log").read_text(errors="replace")
+            (self.out / "logs" / f"{self.run}.helper.log").write_text(text)
         self.results.append(result)
         with open(self.out / "results.jsonl", "a") as file:
             file.write(json.dumps(result) + "\n")
@@ -355,10 +361,10 @@ class Trial:
         self.fresh_report()
         self.save(path=self.helper("status"), path_early=path_early)
 
-    def background(self, number, minutes=1.0, reopen=False, **_):
+    def background(self, number, minutes=1.0, reopen=False, tell=False, **_):
         """2: away for some minutes and back."""
-        options = {"reopen": True} if reopen else {}
-        self.begin(f"background{minutes:g}{'-reopen' if reopen else ''}", number, **options)
+        options = {name: True for name, wanted in (("reopen", reopen), ("tell", tell)) if wanted}
+        self.begin("-".join([f"background{minutes:g}", *options]), number, **options)
         if not self.connected():
             return
         time.sleep(15)
@@ -388,19 +394,26 @@ class Trial:
         self.save(moments, server_heard_plain_ms=heard_by_server and heard_by_server - returned, **more)
 
     def repair(self, returned):
-        """The Chat's lane did not come back by itself: what works, and which step brings it back?"""
+        """The Chat's lane did not come back by itself: what works, and which step brings it back?
+        The steps go from the node to the page and end with a new start of the app."""
         say("the page did not come back")
         self.phone.command("look")
         found = {"status": self.helper("status"), "probe": self.helper(f"probe {HOST.split('//')[1]}:443")}
         time.sleep(5)
         found["page"] = re.findall(r"page says: (.*)", self.phone.log())[-1:]
         self.phone.picture(self.out / f"{self.run}.png")
-        ladder = ["wake", "reload", "recreate"] + (["recreate-in-new-store"] if self.phone.name == "ios" else [])
-        for step in ladder:
-            at = mark(self.run, step)
-            self.phone.command(step)
-            if until(lambda: self.alive(at), 25):
-                found.update(step=step, recovered_ms=self.alive(at) - at)
+        found["steps"] = []
+        for step in ("wake", "helper network-changed", "helper rebind", "reload", "restart"):
+            at = mark(self.run, step.replace(" ", "-"))
+            if step == "restart":
+                self.phone.start(f"{HOST}/connection?run={self.run}", {}, fresh=False)
+            else:
+                self.phone.command(*step.split(" ", 1))
+            time.sleep(10)
+            probe = self.helper(f"probe {HOST.split('//')[1]}:443")
+            back = until(lambda: self.alive(at), 25)
+            found["steps"].append({"step": step, "probe": probe, "recovered_ms": back and back - at})
+            if back:
                 break
         say(json.dumps(found))
         return found
