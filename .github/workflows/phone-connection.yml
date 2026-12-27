@@ -1,0 +1,114 @@
+# The connection trial of the phone app's proofs (proofs/phone-connection): an Android emulator and
+# iPhone simulators hold a WebSocket through the built-in tailnet while each case disturbs it. It
+# builds nothing that ships and needs no account or secret.
+#
+# A pull request that changes the trial's code runs the short cases, one emulator and one macOS
+# runner. All cases, with the long sleeps, run only by hand:
+#   gh workflow run phone-connection.yml --ref <branch> -f cases=full
+# The cases are in proofs/phone-connection/cases.json. A green job means that every case was
+# measured; what was measured is in its artifact.
+name: Phone connection trial
+
+on:
+  pull_request:
+    paths:
+      - "proofs/phone-connection/**"
+      - "proofs/android-tailnet-webview/**"
+      - "proofs/ios-tailnet-webview/App/Info.plist"
+      - "proofs/ios-tailnet-webview/helper-overlay/**"
+      - ".github/workflows/phone-connection.yml"
+      - "!proofs/**/*.md"
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "short, or full with the long sleeps (11 jobs on Linux, 8 on macOS)"
+        type: choice
+        options: [short, full]
+        default: short
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-connection-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.cases.outputs.android }}
+      ios: ${{ steps.cases.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: cases
+        env:
+          CASES: ${{ inputs.cases || 'short' }}
+        run: |
+          for system in android ios; do
+            jq -ce --arg cases "$CASES" --arg system "$system" \
+              '.[$cases][$system] | map(.cases |= join(" "))' proofs/phone-connection/cases.json \
+              | sed "s/^/$system=/" >> "$GITHUB_OUTPUT"
+          done
+
+  android:
+    needs: plan
+    name: android ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.android) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            proofs/android-tailnet-webview/hostenv/go.sum
+      - run: proofs/phone-connection/ci-android.sh a-${{ matrix.name }} ${{ matrix.cases }}
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: android-${{ matrix.name }}
+          path: |
+            proofs/phone-connection/out/*.jsonl
+            proofs/phone-connection/out/*.log
+            proofs/phone-connection/out/*.txt
+            proofs/phone-connection/out/*.png
+            proofs/phone-connection/out/logs/
+            proofs/phone-connection/out/tailnet/runs/
+
+  ios:
+    needs: plan
+    name: ios ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 100
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      BUFFERS: ${{ matrix.buffers }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.ios) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            proofs/android-tailnet-webview/hostenv/go.sum
+      - run: proofs/phone-connection/ci-ios.sh i-${{ matrix.name }} ${{ matrix.version }} ${{ matrix.cases }}
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ios-${{ matrix.name }}
+          path: |
+            proofs/phone-connection/out/*.jsonl
+            proofs/phone-connection/out/*.log
+            proofs/phone-connection/out/*.png
+            proofs/phone-connection/out/logs/
+            proofs/phone-connection/out/tailnet/runs/

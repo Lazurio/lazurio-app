@@ -18,7 +18,11 @@ The web draws the chat, the choice of Environment and every other screen of Lazu
    - The library's entry calls `checkBuild(missingOmissions())` before anything else and starts nothing when it fails, as `main()` does. It never calls `closeInheritedFDs()`, which would close the app's own descriptors.
    - On Android, apps may not read the network's interfaces, so the app tells the library its networks and each change of them.
    - The proxy keeps its port and its password for as long as the app runs. After the app returns to the front, it checks that the proxy still listens, opens it again on the same port when it does not, and tells the nodes to renew their connections.
-   - The app is responsible for how soon the connection is ready again and makes that time as short as it can. How soon the chat then loads its data belongs to the chat (upstream T3 Code). The two times are measured separately. When the connection is ready, the app may raise the browser's own events in the page (such as `online`), so that the chat does not wait for its next attempt.
+   - So the library also opens the proxy on a port and with a password it is given. `StartProxy` makes both itself at every start today. When the proxy came back on its old port, the page recovered by itself in 42 of 42 attempts; on another port it stayed dead until the app set the new one ([trial](../../proofs/phone-connection/README.md#what-was-measured)).
+   - After each return the app opens one connection through the proxy. When none succeeds within about 10 seconds, it starts the node anew, on the same port and with the same password. A node stuck after a long sleep did not recover from a network event or from new sockets, only from a new start of the app ([trial](../../proofs/phone-connection/README.md#the-long-sleep-on-ios-found-explained-and-what-cures-it)). Whether starting only the node is enough is still to be measured.
+   - On iOS the app does not ship the library's limit of 64 packet buffers (`wgengine/wgcfg/mem_ios.go`). The limit is meant for network extensions, and this node runs in the app itself. With it the page stayed away after 9 of 22 sleeps of about 15 minutes; with 4,096 buffers it came back after 9 of 9 (the same trial). `tsnet` has no setting for it, so the app is built with a changed copy of this one file, and the build fails when the original's checksum changes.
+   - Where the node runs in a process of its own on Android, as in the trial, the app watches that process and starts it again when it ends. A node inside the app's process ends with the app.
+   - The app is responsible for how soon the connection is ready again and makes that time as short as it can. How soon the chat then loads its data belongs to the chat (upstream T3 Code). The two times are measured separately. When the connection is ready, the app may raise the browser's own events in the page, so that the chat does not wait for its next attempt. `visibilitychange` worked in the trial; `online` alone is not enough, because the chat ignores it while it believes it is online.
    - The state key is sealed by the Keychain or the Android Keystore, for this device only, and is left out of backups (ADR 0003).
    - There is no VPN, no inbound access and no proxy for other apps (0246).
 4. **Lazurio's pages work as in a browser, and only they do.** The person uses the chat and the Organization's applications with everything a phone's browser offers. ADR 0002 applies, and the requirements of ADR 0001, point 4, hold for each function.
@@ -37,7 +41,7 @@ The web draws the chat, the choice of Environment and every other screen of Lazu
    - iPhone builds go through TestFlight. An upload runs from a GitHub Environment with a required reviewer, as in ADR 0005.
    - Who holds Android's app signing key is decided before the first build that people keep, because it can never change afterwards.
    - A release, a store, turning on notifications and each upload have their own approval.
-8. **Notifications without names, through Lazurio.** Lazurio's own service sends them, never T3 Connect. The phone shows that an agent is waiting, and a tap opens the thread. No name of a project or thread and no content passes through Lazurio, Apple or Google. The message carries only a reference that means nothing outside Lazurio. The service does not exist yet and is a stage of its own.
+8. **Notifications without names, through Lazurio.** In the background no message reaches the page on either system ([trial](../../proofs/phone-connection/README.md#what-explains-the-numbers)), so a notification cannot come over the chat's own connection. Lazurio's own service sends them, never T3 Connect. The phone shows that an agent is waiting, and a tap opens the thread. No name of a project or thread and no content passes through Lazurio, Apple or Google. The message carries only a reference that means nothing outside Lazurio. The service does not exist yet and is a stage of its own.
 9. **Supply chain.** ADR 0001, point 5, applies: exact versions, verified checksums, nothing younger than seven days, actions pinned to commits.
 
 ## Not part of it
@@ -53,6 +57,6 @@ A native chat or thread list, a native choice of Environment, work offline, Agen
 
 ## Consequences
 
-- The repository gets two more languages and their tools (Xcode, Gradle, the Android NDK), only below `apps/mobile`.
+- The repository gets two more languages and their tools (Xcode, Gradle, the Android NDK), only below `apps/mobile`. The trials this ADR rests on stay in `proofs`: throwaway Go, Java, Swift and Python that ship nowhere, with workflows of their own.
 - Two implementations of a small shell and of one table of rules have to stay equal. The shared cases hold them together.
 - The library's files live in `helpers/tailnet`, so a change there runs the desktop app's checks as well.
