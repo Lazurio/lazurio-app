@@ -469,8 +469,8 @@ describe("Lazurio App GEN4 handing its sign-in to the window", () => {
     const mark = NodePath.join(userData, "window-sign-in");
     assert.isFalse(NodeFS.existsSync(mark));
     NodeFS.writeFileSync(mark, "sign-out-pending");
+    // The clearing ends before the window opens, which `launch` waits for.
     await launch();
-    await printed("auth: the window's sign-in taken out");
     assert.deepStrictEqual(await authCookies(), []);
     assert.isFalse(NodeFS.existsSync(mark));
     assert.strictEqual(await silentSignIn(), "login_required");

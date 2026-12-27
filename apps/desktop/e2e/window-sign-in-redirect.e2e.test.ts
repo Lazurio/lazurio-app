@@ -170,13 +170,19 @@ const windowSays = (text: string): Promise<void> =>
     });
   }, text);
 
+// Playwright's call can interrupt the app's code inside an event that Electron emits while it
+// replaces a page (the focus of the next one, on macOS), and a load started there ends the app. So
+// the load waits for the event loop's next turn, as one that a person causes.
 const loadInWindow = (address: string) =>
   app.evaluate(async ({ BaseWindow }, url) => {
     const view = BaseWindow.getAllWindows()
       .flatMap((window) => window.contentView.children.slice(1))
       .find((child): child is Electron.WebContentsView => "webContents" in child);
     if (view === undefined) throw new Error("no remote view");
-    await view.webContents.loadURL(url);
+    await new Promise<void>((resolve, reject) => {
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- one turn, no clock
+      setImmediate(() => void view.webContents.loadURL(url).then(resolve, reject));
+    });
   }, address);
 
 // The person signs the app in: their browser follows Auth back to the app's loopback.
