@@ -459,8 +459,8 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     await signInThroughBrowser();
     await app.close();
     leaveNetworks();
-    // What signOutApp writes before it turns Agent Desktop off and ends the session.
-    NodeFS.writeFileSync(NodePath.join(userData, "networks-to-remove"), "sign-out");
+    // The mark signOutApp writes first, here empty, as a quit during its write leaves it.
+    NodeFS.writeFileSync(NodePath.join(userData, "networks-to-remove"), "");
     const revoked = revocations.length;
     revocationAnswer.resolve();
     await launch(withNode());

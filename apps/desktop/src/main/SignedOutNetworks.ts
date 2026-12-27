@@ -12,13 +12,14 @@ export interface NetworkPaths {
   // The nodes' states and their sealed keys, one folder and one key per network.
   readonly stateRoot: string;
   // A file that says the list and the states are still to be removed: written before a removal, so
-  // one that a quit cut off is finished at the next start. SIGN_OUT in it: the person's sign-out.
+  // one that a quit cut off is finished at the next start. Its text says which removal (readMark).
   readonly mark: string;
   // The note of the account the networks belong to (AuthClient, last-account).
   readonly owner: string;
 }
 
 const SIGN_OUT = "sign-out";
+const NETWORKS = "networks";
 
 // Removes the list and the nodes' states; whether nothing of them is left. A failure is logged and
 // the start goes on without networks all the same.
@@ -60,12 +61,13 @@ const writeMark = Effect.fn("SignedOutNetworks.writeMark")(function* (
 // Marks the networks for the person's sign-out, which ends the session too; whether it is on disk.
 export const markSignOut = (paths: NetworkPaths) => writeMark(paths, SIGN_OUT);
 
-// What the mark says at a start; one that cannot be read is no missing one.
+// What the mark says at a start; one that cannot be read is no missing one. An empty or partial
+// one, whose write a quit cut off, counts as the sign-out's, so no session outlives it.
 export type Removal = "none" | "networks" | "sign-out" | "unreadable";
 export const readMark = Effect.fn("SignedOutNetworks.readMark")(function* (paths: NetworkPaths) {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.readFileString(paths.mark).pipe(
-    Effect.map((text): Removal => (text === SIGN_OUT ? "sign-out" : "networks")),
+    Effect.map((text): Removal => (text === NETWORKS ? "networks" : "sign-out")),
     Effect.catch((error) =>
       error.reason._tag === "NotFound"
         ? Effect.succeed<Removal>("none")
@@ -97,7 +99,7 @@ export const forget = Effect.fn("SignedOutNetworks.forget")(function* (
   nodesRun: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const marked = yield* writeMark(paths, "");
+  const marked = yield* writeMark(paths, NETWORKS);
   const cleared = yield* clear(paths);
   if (cleared && !nodesRun) yield* unmark(paths);
   if (marked || cleared) return true;

@@ -237,7 +237,13 @@ describe("SignedOutNetworks.forget and finish", () => {
   it.effect("tells a sign-out that was cut off from any other removal", () =>
     inTemp((paths) =>
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
         assert.strictEqual(yield* readMark(paths), "none");
+        // A quit during the mark's own write leaves it empty or partial: no session may outlive it.
+        for (const text of ["", "sign", "netw"]) {
+          yield* fileSystem.writeFileString(paths.mark, text);
+          assert.strictEqual(yield* readMark(paths), "sign-out");
+        }
         yield* markSignOut(paths);
         assert.strictEqual(yield* readMark(paths), "sign-out");
         yield* forget(paths, true);
