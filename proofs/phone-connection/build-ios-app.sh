@@ -2,6 +2,7 @@
 # Builds the trial's iOS app for the simulator with the newest Xcode chosen by DEVELOPER_DIR:
 # helpers/tailnet as a C archive with the first proof's export and the trial's additions, linked
 # into TrialApp.swift and signed ad hoc. Usage: build-ios-app.sh <hostenv out> <build folder>
+# BUFFERS=<count> builds the node with that many packet buffers instead of the library's 64 on iOS.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -23,8 +24,22 @@ cat > "$build/overlay.json" <<JSON
   "$helper/ios_connection.go":"$here/helper-overlay/ios_connection.go"
 }}
 JSON
+modfile=()
+if [ -n "${BUFFERS:-}" ]; then
+  # An overlay cannot replace a file of the module cache, so the library is copied.
+  cp -R "$(cd "$helper" && go mod download tailscale.com && go list -m -f '{{.Dir}}' tailscale.com)" "$build/tailscale"
+  chmod -R u+w "$build/tailscale"
+  limit="$build/tailscale/wgengine/wgcfg/mem_ios.go"
+  sed "s/WithPreallocatedBuffersPerPool(64)/WithPreallocatedBuffersPerPool($BUFFERS)/" "$limit" > "$limit.new"
+  mv "$limit.new" "$limit"
+  grep "WithPreallocatedBuffersPerPool($BUFFERS)" "$limit"
+  cp "$helper/go.sum" "$build/helper.sum"
+  cp "$helper/go.mod" "$build/helper.mod"
+  echo "replace tailscale.com => $build/tailscale" >> "$build/helper.mod"
+  modfile=(-modfile "$build/helper.mod")
+fi
 (cd "$helper" && GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$(xcrun --sdk iphonesimulator -f clang)" \
-  CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags" go build -buildmode=c-archive -overlay "$build/overlay.json" -trimpath \
+  CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags" go build ${modfile[@]+"${modfile[@]}"} -buildmode=c-archive -overlay "$build/overlay.json" -trimpath \
   -tags ts_omit_c2n,ts_omit_netlog,ts_omit_peerapiserver -o "$build/libtailnet.a" .)
 sed 's/LazurioProof</LazurioTrial</; s/io.lazurio.app.proof/io.lazurio.app.trial/' \
   "$repo/proofs/ios-tailnet-webview/App/Info.plist" > "$app/Info.plist"
