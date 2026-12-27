@@ -125,12 +125,14 @@ func (n *Network) start(ctx context.Context) error {
 
 // ExpirePhone ends the phone's key, as an Admin does who takes its access away. The Environment's
 // node keeps its own.
-func (n *Network) ExpirePhone() {
+func (n *Network) ExpirePhone() { n.setPhoneExpiry(time.Now().Add(-time.Minute)) }
+
+func (n *Network) setPhoneExpiry(at time.Time) {
 	for _, node := range n.Control.AllNodes() {
 		if !node.Hostinfo.Valid() || node.Hostinfo.Hostname() == environmentName {
 			continue
 		}
-		node.KeyExpiry = time.Now().Add(-time.Minute)
+		node.KeyExpiry = at
 		n.Control.UpdateNode(node)
 	}
 }
@@ -232,6 +234,8 @@ func (n *Network) serveControl(w http.ResponseWriter, r *http.Request) {
 	switch {
 	// The page a person signs in on. Opening it is enough here.
 	case strings.HasPrefix(r.URL.Path, "/auth/"):
+		// A new key gets a new time from a real control server; this one would copy the old key's.
+		n.setPhoneExpiry(time.Time{})
 		if n.Control.CompleteAuth(r.URL.Path) {
 			n.SignIns.Add(1)
 		}
