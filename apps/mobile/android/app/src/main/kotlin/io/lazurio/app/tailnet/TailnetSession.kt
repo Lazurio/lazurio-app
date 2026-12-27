@@ -112,7 +112,7 @@ class TailnetSession(
         private val writer = Executors.newSingleThreadExecutor { Thread(it, "tailnet-writer") }
 
         fun begin() {
-            tell(network.toEvent())
+            tell(network.toEvent().put("directory", File(directory, "library").path))
             val input = toLibrary[0].detachFd()
             val output = fromLibrary[1].detachFd()
             val phoneEvents = phone[0].detachFd()

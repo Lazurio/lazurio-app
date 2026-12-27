@@ -177,18 +177,17 @@ func (p Phone) Trust(ctx context.Context, caFile string) error {
 	return p.root(ctx, "unroot", "2000")
 }
 
+// root asks until it is so: the phone's end of adb starts anew each time and may be away for a while.
 func (p Phone) root(ctx context.Context, how, user string) error {
-	if _, err := p.ADB(ctx, how); err != nil {
-		return err
-	}
 	for {
+		_, asked := p.ADB(ctx, how)
 		if id, err := p.Shell(ctx, "id -u"); err == nil && strings.TrimSpace(id) == user {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(300 * time.Millisecond):
+			return errors.Join(ctx.Err(), asked)
+		case <-time.After(time.Second):
 		}
 	}
 }

@@ -28,6 +28,9 @@ android {
         versionName = "0.1.0"
     }
 
+    // Only the languages of the app's own words, not every one its libraries come with.
+    androidResources { localeFilters += listOf("en", "cs") }
+
     // The trial is a flavor of its own, so that src/trial and these lines are all there is to
     // remove when the app itself is built from the rest.
     flavorDimensions += "purpose"

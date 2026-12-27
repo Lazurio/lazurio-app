@@ -41,6 +41,8 @@ type phoneEvent struct {
 	Networks *[]phoneInterface `json:"networks"`
 	// The interface of the network the system routes through now, or "" without a network.
 	DefaultInterface string `json:"defaultInterface"`
+	// A folder of the app's for what the library keeps outside a node's state. Only in the first event.
+	Directory string `json:"directory"`
 	// How long the app was away, when it is back in front.
 	AwayMillis *int64 `json:"awayMillis"`
 }
@@ -236,6 +238,19 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Out
 	}
 }
 
+// useDirectory gives the node a place for its own bookkeeping. Without it the node looks through the
+// folders of a computer, finds none of them on Android and ends the whole app. Nothing is sent from
+// there: nologs.go holds for a phone too.
+func useDirectory(directory string) error {
+	if directory == "" {
+		return nil
+	}
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return fmt.Errorf("make the library's folder: %w", err)
+	}
+	return os.Setenv("TS_LOGS_DIR", directory)
+}
+
 // runLibrary has one whole conversation with the app: it starts nothing in a build without the
 // tags of harden.go, then waits for the phone's networks, because a node that starts without them
 // finds no way out, and then serves in and out exactly as main does. It never calls
@@ -254,6 +269,9 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logge
 		return errors.New("the phone's first event must be its networks")
 	}
 	usePhoneNetworks(*first.Networks, first.DefaultInterface)
+	if err := useDirectory(first.Directory); err != nil {
+		return err
+	}
 
 	outbox := NewOutbox(out)
 	nodes := NewNodes(func(state *tailnetv1.NodeState) {

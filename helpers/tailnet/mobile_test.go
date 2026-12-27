@@ -12,11 +12,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protodelim"
+	"tailscale.com/logpolicy"
 	"tailscale.com/net/netmon"
 
 	helperv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/helper/v1"
@@ -98,6 +100,20 @@ func TestLibraryNeedsThePhonesNetworksFirst(t *testing.T) {
 	}
 	if _, err := l.messages.ReadByte(); err != io.EOF {
 		t.Fatalf("the library said something before it stopped: %v", err)
+	}
+}
+
+// Android has none of the folders a node on a computer keeps its bookkeeping in, and a node that
+// finds no place for it ends the whole app.
+func TestLibraryGivesTheNodeAFolderOfTheApps(t *testing.T) {
+	builtForUse(t)
+	t.Setenv("TS_LOGS_DIR", "")
+	directory := filepath.Join(t.TempDir(), "library")
+	l := startLibrary(t)
+	l.tell(t, fmt.Sprintf(`{"networks":[],"directory":%q}`, directory)+"\n")
+	_ = l.next(t)
+	if got := logpolicy.LogsDir(t.Logf); got != directory {
+		t.Fatalf("the node would use %q", got)
 	}
 }
 
