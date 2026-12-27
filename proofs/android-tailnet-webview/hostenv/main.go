@@ -47,6 +47,8 @@ func main() {
 	envName := flag.String("env", "lazurio-example", "the test Environment's host name")
 	outDir := flag.String("out", "out", "folder for ca.pem and tailnet.json")
 	noAuth := flag.Bool("no-auth", false, "register every node without a sign-in, for unattended runs")
+	confirm := flag.Bool("confirm-sign-in", false, "confirm a sign-in as soon as its page is opened, for unattended runs")
+	apiAddr := flag.String("api", "", "loopback address of the connection trial's API; empty turns the trial off")
 	flag.Parse()
 	// On Linux a node binds its control and DERP dials to the default route's interface, which
 	// never reaches the Docker bridge; tsnet's own tests turn that off the same way.
@@ -73,11 +75,13 @@ func main() {
 	}
 	controlURL := fmt.Sprintf("https://%s:%d", *bind, *controlPort)
 	control.ExplicitBaseURL = controlURL
+	measured := newTrial(*outDir)
 	mux := http.NewServeMux()
 	// The sign-in page stands in for Lazurio Auth: the person confirms, and only then does the
 	// control server register the node.
 	mux.HandleFunc("/auth/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
+		if r.Method == http.MethodPost || *confirm {
+			measured.signIns.Add(1)
 			ok := control.CompleteAuth(r.URL.Path)
 			log.Printf("sign-in confirmed for %s: %v", r.URL.Path, ok)
 			fmt.Fprint(w, page("Přihlášeno", "<p>Zařízení je přihlášené. Vraťte se do aplikace.</p>"))
@@ -143,6 +147,10 @@ func main() {
 <p>Telefon ji načetl přes vestavěný uzel aplikace, adresa telefonu v tailnetu: <code>%s</code>.</p>`,
 			html.EscapeString(envHost), html.EscapeString(strings.Split(r.RemoteAddr, ":")[0]))))
 	})
+	measured.routes(envMux)
+	if *apiAddr != "" {
+		go measured.serveAPI(*apiAddr)
+	}
 	envServer := &http.Server{Handler: envMux}
 	go func() {
 		log.Fatal(envServer.Serve(tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{envCert}})))

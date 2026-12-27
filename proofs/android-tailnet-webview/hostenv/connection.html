@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connection trial</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:16px;line-height:1.5}
+pre{white-space:pre-wrap;font-size:12px}
+</style>
+</head>
+<body>
+<h1>Connection trial</h1>
+<pre id="view"></pre>
+<script>
+// Two WebSockets in one page. The lane "plain" connects once and never again: what a connection
+// survives by itself. The lane "chat" recovers with the web Chat's own rules and times (its
+// connection supervisor, 2026-12): a ping when nothing came for 10 seconds, a check of the socket
+// on return to the page and on a change of the network, and retries with a growing delay.
+// Every message is kept with its times; the page posts them to the test server.
+const params = new URLSearchParams(location.search);
+const run = params.get("run");
+const page = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const SEND_EVERY = 500;
+const REPORT_EVERY = 5000;
+const events = [];
+const lanes = [];
+let clock = { rtt: Infinity, offset: 0 };
+const boots = Number(localStorage.getItem("boots") ?? 0) + 1;
+localStorage.setItem("boots", String(boots));
+
+const note = (name, detail) => events.push({ name, at: Date.now(), ...(detail === undefined ? {} : { detail }) });
+
+class Lane {
+  constructor(name) {
+    this.name = name;
+    this.conns = [];
+    this.received = []; // number, arrival
+    this.acks = []; // number, sent, answered
+    this.waiting = new Map();
+    this.next = 1;
+    this.lastInbound = 0;
+    this.socket = undefined;
+    lanes.push(this);
+  }
+  open(onEnd) {
+    const conn = { tried: Date.now() };
+    this.conns.push(conn);
+    const socket = new WebSocket(`wss://${location.host}/ws?run=${run}&page=${page}&lane=${this.name}`);
+    this.socket = socket;
+    let ended = false;
+    const end = (why) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      conn.ended = Date.now();
+      conn.why ??= why;
+      if (this.socket === socket) this.socket = undefined;
+      onEnd?.(conn);
+    };
+    conn.give = (why) => {
+      conn.why = why;
+      socket.close();
+      end(why);
+    };
+    const timer = setTimeout(() => {
+      if (conn.opened === undefined && this.name === "chat") conn.give("not open in 15 s");
+    }, 15000);
+    socket.onopen = () => {
+      conn.opened = Date.now();
+      clearTimeout(timer);
+      this.lastInbound = Date.now();
+      this.onOpen?.(conn);
+    };
+    socket.onmessage = (event) => {
+      const at = Date.now();
+      const message = JSON.parse(event.data);
+      this.lastInbound = at;
+      this.inbound = (this.inbound ?? 0) + 1;
+      if (message.k === "s") {
+        conn.first ??= message.n;
+        conn.last = message.n;
+        this.received.push(message.n, at);
+      } else if (message.k === "a") {
+        if (message.n > 0) {
+          this.acks.push(message.n, message.t, at);
+          this.waiting.delete(message.n);
+        } else {
+          this.onProbe?.(message.n);
+        }
+        const rtt = at - message.t;
+        if (rtt < clock.rtt) clock = { rtt, offset: Math.round(message.s - (message.t + at) / 2) };
+      }
+    };
+    socket.onclose = (event) => {
+      conn.code = event.code;
+      conn.clean = event.wasClean;
+      conn.closeEvent = Date.now();
+      end(`close ${event.code}`);
+    };
+    return conn;
+  }
+  send() {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    const number = this.next++;
+    const at = Date.now();
+    this.waiting.set(number, at);
+    this.socket.send(JSON.stringify({ k: "m", n: number, t: at }));
+  }
+}
+
+const plain = new Lane("plain");
+plain.open();
+
+const chat = new Lane("chat");
+let failures = 0;
+let current;
+let retry;
+let probe;
+let nextProbe = -1;
+
+const connect = () => {
+  clearTimeout(retry);
+  retry = undefined;
+  if (!navigator.onLine) {
+    note("chat waits for the network");
+    return;
+  }
+  current = chat.open((conn) => {
+    stopProbe();
+    current = undefined;
+    const established = conn.opened !== undefined;
+    if (established && conn.ended - conn.opened >= 30000) failures = 0;
+    if (conn.now) {
+      failures = 0;
+      connect();
+      return;
+    }
+    const firstLoss = established && failures === 0;
+    failures += 1;
+    const ceiling = Math.min(300000, 1000 * 2 ** failures);
+    const delay = firstLoss ? 250 * (0.5 + Math.random() / 2) : ceiling / 2 + (ceiling / 2) * Math.random();
+    retry = setTimeout(connect, delay);
+  });
+};
+const replaceNow = (why) => {
+  if (!current) return;
+  current.now = true;
+  current.give(why);
+};
+const stopProbe = () => {
+  if (!probe) return;
+  clearTimeout(probe.timer);
+  probe.over = true;
+  probe = undefined;
+};
+// The Chat's check of a live socket. `silent` also asks the server over HTTP and replaces the
+// socket once the server answers while the socket stays silent for 2.5 seconds.
+const check = (why, timeout, tolerated, silent) => {
+  if (!current || current.opened === undefined || chat.socket?.readyState !== WebSocket.OPEN) return;
+  stopProbe();
+  const started = Date.now();
+  const mine = (probe = { number: nextProbe--, over: false });
+  const ask = () => {
+    chat.socket?.send(JSON.stringify({ k: "p", n: mine.number, t: Date.now() }));
+    mine.timer = setTimeout(() => {
+      if (mine.over) return;
+      if (tolerated-- > 0) return ask();
+      note("chat probe timed out", why);
+      replaceNow(`no answer to a check (${why})`);
+    }, timeout);
+  };
+  ask();
+  if (!silent) return;
+  void (async () => {
+    await new Promise((done) => setTimeout(done, 500));
+    const before = chat.inbound;
+    while (!mine.over) {
+      try {
+        await fetch("/health", { cache: "no-store" });
+        break;
+      } catch {
+        await new Promise((done) => setTimeout(done, 1000));
+      }
+    }
+    await new Promise((done) => setTimeout(done, Math.max(0, started + 2500 - Date.now())));
+    if (!mine.over && chat.inbound === before) replaceNow(`silent socket (${why})`);
+  })();
+};
+chat.onProbe = (number) => {
+  if (probe?.number === number) stopProbe();
+};
+const wake = (why) => {
+  if (!current) {
+    failures = 0;
+    connect();
+  }
+};
+// The ping of an idle socket: after 10 seconds of silence, given up 15 seconds after the last
+// message and at least 5 seconds after the first unanswered ping.
+let firstPing;
+setInterval(() => {
+  if (!current || current.opened === undefined) return void (firstPing = undefined);
+  const now = Date.now();
+  if (firstPing !== undefined && chat.lastInbound > firstPing) firstPing = undefined;
+  if (firstPing === undefined) {
+    if (now - chat.lastInbound >= 10000) {
+      firstPing = now;
+      chat.socket?.send(JSON.stringify({ k: "p", n: nextProbe--, t: now }));
+    }
+  } else if (now >= Math.max(chat.lastInbound + 15000, firstPing + 5000)) {
+    firstPing = undefined;
+    current.give("ping timeout");
+  }
+}, 250);
+connect();
+
+document.addEventListener("visibilitychange", () => {
+  note(document.visibilityState);
+  if (document.visibilityState !== "visible") return;
+  plain.send();
+  wake("visible");
+  check("visible", 15000, 1, false);
+  chat.send();
+});
+for (const name of ["focus", "blur", "pagehide", "pageshow"]) addEventListener(name, () => note(name));
+for (const name of ["freeze", "resume"]) document.addEventListener(name, () => note(name));
+addEventListener("online", () => {
+  note("online");
+  wake("online");
+  check("online", 15000, 0, true);
+});
+addEventListener("offline", () => {
+  note("offline");
+  check("offline", 3000, 0, true);
+});
+let networkType = navigator.connection?.type;
+navigator.connection?.addEventListener("change", () => {
+  const type = navigator.connection.type;
+  if (type === networkType) return;
+  networkType = type;
+  note("network type", type);
+  wake("network");
+  check("network", 15000, 0, true);
+});
+
+setInterval(() => lanes.forEach((lane) => lane.send()), SEND_EVERY);
+let lastBeat = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  // Timers that stand still show a throttled or suspended page.
+  if (now - lastBeat > 3000) note("timers stood still", now - lastBeat);
+  lastBeat = now;
+}, 500);
+
+const report = () => {
+  const body = JSON.stringify({
+    run, page, boots, clock, at: Date.now(), agent: navigator.userAgent, networkType, events,
+    lanes: lanes.map((lane) => ({
+      name: lane.name,
+      conns: lane.conns.map(({ give, now, ...conn }) => conn),
+      received: lane.received,
+      acks: lane.acks,
+      unanswered: [...lane.waiting].flat(),
+    })),
+  });
+  fetch(`/report?run=${run}&page=${page}`, { method: "POST", body }).catch(() => {});
+  document.getElementById("view").textContent = lanes
+    .map((lane) => `${lane.name}: ${lane.socket?.readyState === 1 ? "connected" : "not connected"}, ` +
+      `${lane.received.length / 2} received, ${lane.acks.length / 3} answered, ${lane.conns.length} connections`)
+    .join("\n");
+};
+setInterval(report, REPORT_EVERY);
+setTimeout(report, 1000);
+</script>
+</body>
+</html>

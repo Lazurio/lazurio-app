@@ -42,6 +42,12 @@ final class TailnetHelper {
     /** The helper ships as lib/<abi>/liblazurio_tailnet.so, which Android unpacks as a file. */
     static TailnetHelper start(File nativeLibraryDir, File cacheDir, String extraCertFile, Listener listener)
             throws IOException {
+        return start(nativeLibraryDir, cacheDir, extraCertFile, null, listener);
+    }
+
+    /** With a control socket the helper takes the connection trial's commands (proofs/phone-connection). */
+    static TailnetHelper start(File nativeLibraryDir, File cacheDir, String extraCertFile, File controlSocket,
+            Listener listener) throws IOException {
         File binary = new File(nativeLibraryDir, "liblazurio_tailnet.so");
         ProcessBuilder builder = new ProcessBuilder(binary.getAbsolutePath());
         builder.environment().put("TMPDIR", cacheDir.getAbsolutePath());
@@ -49,6 +55,9 @@ final class TailnetHelper {
         if (extraCertFile != null) {
             // Only the proof's test tailnet: Go reads this file besides the system's CA folder.
             builder.environment().put("SSL_CERT_FILE", extraCertFile);
+        }
+        if (controlSocket != null) {
+            builder.environment().put("LAZURIO_PROOF_CONTROL", controlSocket.getAbsolutePath());
         }
         Process process = builder.start();
         TailnetHelper helper = new TailnetHelper(process);
@@ -114,6 +123,11 @@ final class TailnetHelper {
                 .writeDelimitedTo(toHelper);
         toHelper.flush();
         return id;
+    }
+
+    /** Ends the helper at once, as the system does when it reclaims the process. */
+    void kill() {
+        process.destroyForcibly();
     }
 
     synchronized void shutdown() {

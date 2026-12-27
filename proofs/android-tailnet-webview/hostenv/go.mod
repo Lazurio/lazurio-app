@@ -2,7 +2,10 @@ module github.com/Lazurio/lazurio-app/proofs/android-tailnet-webview/hostenv
 
 go 1.27.4
 
-require tailscale.com v1.105.0-pre.0.20261029222943-96467f7d1642
+require (
+	github.com/coder/websocket v1.8.15
+	tailscale.com v1.105.0-pre.0.20261029222943-96467f7d1642
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -11,7 +14,6 @@ require (
 	github.com/axiomhq/hyperloglog v0.2.6 // indirect
 	github.com/benbjohnson/immutable v0.4.3 // indirect
 	github.com/bradfitz/reco v0.0.0-20260929154613-b883fbd17e3f // indirect
-	github.com/coder/websocket v1.8.15 // indirect
 	github.com/creachadair/msync v0.10.1 // indirect
 	github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca // indirect
 	github.com/dgryski/go-metro v0.0.0-20250106013310-edb8663e5e33 // indirect

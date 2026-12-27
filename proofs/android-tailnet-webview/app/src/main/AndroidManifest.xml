@@ -15,5 +15,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The connection trial (proofs/phone-connection), driven by its script over adb. -->
+        <activity android:name=".ConnectionActivity" android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 </manifest>
