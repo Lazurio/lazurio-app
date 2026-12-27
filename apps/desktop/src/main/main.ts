@@ -924,6 +924,7 @@ const program = Effect.gen(function* () {
     stateRoot,
     mark: path.join(Electron.app.getPath("userData"), "networks-to-remove"),
     owner: path.join(authFolder, AuthClient.LAST_ACCOUNT_FILE),
+    session: path.join(authFolder, "session.sealed"),
   };
   // Whether this run started the networks, and whether it has since removed them for good.
   let networksRun = false;
@@ -953,7 +954,7 @@ const program = Effect.gen(function* () {
           onSome: (millis) => ({ revocationWithin: Duration.millis(millis) }),
         }),
         keystore,
-        sessionPath: path.join(authFolder, "session.sealed"),
+        sessionPath: networkPaths.session,
         allowWithoutKeystore: !Electron.app.isPackaged,
         // The address of a sign-in under way, which the network bar may copy (SignInIpc).
         openBrowser: (address: string) => {
@@ -975,16 +976,10 @@ const program = Effect.gen(function* () {
   // A sign-out that a quit cut off: its session ends now, before the window or a network could use
   // it, also one that does not open at this start, as with a locked keystore.
   const removal = accountHoldsNetworks ? yield* SignedOutNetworks.readMark(networkPaths) : "none";
-  let sessionGone = true;
   if (removal === "sign-out") {
     yield* Effect.logInfo("auth: a quit cut the sign-out off, so it ends now");
-    sessionGone = yield* auth.signOut.pipe(
-      Effect.as(true),
-      Effect.catch((error) =>
-        Effect.logError("auth: the sign-out did not end whole", error).pipe(
-          Effect.as(error.reason !== "session-not-removed"),
-        ),
-      ),
+    yield* auth.signOut.pipe(
+      Effect.catch((error) => Effect.logError("auth: the sign-out did not end whole", error)),
     );
   }
   // The window's sign-in, taken over from the app's, in the partition of its pages.
@@ -1072,7 +1067,7 @@ const program = Effect.gen(function* () {
   );
   // A removal that a quit cut off comes before any network; while it cannot be finished, none
   // starts. A session that ended by itself left the networks, which wait for its account.
-  const networksMayStart = yield* SignedOutNetworks.finish(networkPaths, removal, sessionGone);
+  const networksMayStart = yield* SignedOutNetworks.finish(networkPaths, removal);
   const networksWaitForSignIn = accountHoldsNetworks && (yield* auth.state) === "signedOut";
   networksRun = networksMayStart && !networksWaitForSignIn;
   const joining = yield* tailnetsToJoin;

@@ -524,4 +524,54 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
     await untilStarted(before + 1);
     assert.deepStrictEqual([...new Set(nodesStarted())], [first]);
   });
+
+  it("ends a sign-out whose session could be neither removed nor emptied at the next start", async () => {
+    // Signed in, with its node running (the test before).
+    const mark = NodePath.join(userData, "networks-to-remove");
+    const session = NodePath.join(userData, "auth", "session.sealed");
+    const sealed = NodeFS.readFileSync(session);
+    NodeFS.rmSync(session);
+    NodeFS.mkdirSync(NodePath.join(session, "stays"), { recursive: true });
+    const strip = await localPage(app, "view=tabs");
+    const ended = exited();
+    void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
+    await ended;
+    assert.strictEqual(NodeFS.readFileSync(mark, "utf8"), "sign-out");
+    // The disk works again, and the session is there as before: the next start ends it.
+    NodeFS.rmSync(session, { recursive: true });
+    NodeFS.writeFileSync(session, sealed);
+    const before = nodesStarted().length;
+    await launch(withNode());
+    const later = await localPage(app, "view=tabs");
+    await later.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
+    assert.lengthOf(nodesStarted(), before);
+    assert.isFalse(NodeFS.existsSync(session));
+    assert.isFalse(NodeFS.existsSync(mark));
+    assert.isFalse(networksLeft());
+  });
+
+  it("refuses another account while running nodes' networks cannot be marked", async () => {
+    const mark = NodePath.join(userData, "networks-to-remove");
+    await signInThroughBrowser();
+    await app.close();
+    const before = nodesStarted().length;
+    await launch(withNode());
+    await untilStarted(before + 1);
+    NodeFS.mkdirSync(NodePath.join(mark, "stays"), { recursive: true });
+    person = "e2e-other-person";
+    await signInOnly();
+    await printed("the networks of the account before could not be removed");
+    // What the running node still writes after the removal.
+    leaveNetworks();
+    await app.close();
+    NodeFS.rmSync(mark, { recursive: true });
+    // Signed out, and no account matches them: the other account's sign-in removes them.
+    await launch(withNode());
+    assertNetworksKept();
+    assert.lengthOf(nodesStarted(), before + 1);
+    await signInOnly();
+    await printed("network directory not read");
+    assert.isFalse(networksLeft());
+    assert.lengthOf(nodesStarted(), before + 1);
+  });
 });

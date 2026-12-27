@@ -16,6 +16,8 @@ export interface NetworkPaths {
   readonly mark: string;
   // The note of the account the networks belong to (AuthClient, last-account).
   readonly owner: string;
+  // The account's sealed session (AuthClient), which a sign-out has to end too.
+  readonly session: string;
 }
 
 const SIGN_OUT = "sign-out";
@@ -78,6 +80,15 @@ export const readMark = Effect.fn("SignedOutNetworks.readMark")(function* (paths
   );
 });
 
+// Whether no sealed session is left: AuthClient removes its file, or empties one that stays.
+const sessionGone = Effect.fn("SignedOutNetworks.sessionGone")(function* (paths: NetworkPaths) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.readFileString(paths.session).pipe(
+    Effect.map((text) => text === ""),
+    Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+  );
+});
+
 // Whether the mark is gone.
 const unmark = Effect.fn("SignedOutNetworks.unmark")(function* (paths: NetworkPaths) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -92,17 +103,19 @@ const unmark = Effect.fn("SignedOutNetworks.unmark")(function* (paths: NetworkPa
 });
 
 // Removes the networks for good; whether none of them can start again: they are gone, or marked,
-// and the next start removes them before any starts. While their nodes run, the mark stays, since a
-// node may still write into its folder until the app's restart stops it.
+// and the next start removes them before any starts. While their nodes run, only the mark counts: a
+// node may still write into its folder until the app's restart stops it. While a sealed session is
+// left, the mark stays the sign-out's; another account's sign-in has removed it before.
 export const forget = Effect.fn("SignedOutNetworks.forget")(function* (
   paths: NetworkPaths,
   nodesRun: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const marked = yield* writeMark(paths, NETWORKS);
-  const cleared = yield* clear(paths);
-  if (cleared && !nodesRun) yield* unmark(paths);
-  if (marked || cleared) return true;
+  const ended = yield* sessionGone(paths);
+  const marked = yield* writeMark(paths, ended ? NETWORKS : SIGN_OUT);
+  const gone = (yield* clear(paths)) && !nodesRun;
+  if (gone && ended) yield* unmark(paths);
+  if (marked || gone) return true;
   // Without their owner they match no account: the next sign-in has to remove them first.
   yield* fileSystem.remove(paths.owner, { force: true }).pipe(Effect.ignore);
   return false;
@@ -114,10 +127,10 @@ export const forget = Effect.fn("SignedOutNetworks.forget")(function* (
 export const finish = Effect.fn("SignedOutNetworks.finish")(function* (
   paths: NetworkPaths,
   removal: Removal,
-  sessionGone: boolean,
 ) {
   if (removal === "none") return true;
   if (removal === "unreadable") return false;
   const cleared = yield* clear(paths);
-  return cleared && sessionGone && (yield* unmark(paths));
+  if (removal === "sign-out" && !(yield* sessionGone(paths))) return false;
+  return cleared && (yield* unmark(paths));
 });

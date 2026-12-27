@@ -27,6 +27,7 @@ const inTemp = <A, E>(
       stateRoot: path.join(folder, "tailnets"),
       mark: path.join(folder, "networks-to-remove"),
       owner: path.join(folder, "last-account"),
+      session: path.join(folder, "session.sealed"),
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -85,9 +86,9 @@ const failing = <A, E, R>(
     ),
   );
 
-// A start, whose signed-out session is gone from the disk unless told otherwise.
-const finishAt = (paths: NetworkPaths, sessionGone = true) =>
-  Effect.flatMap(readMark(paths), (removal) => finish(paths, removal, sessionGone));
+// A start.
+const finishAt = (paths: NetworkPaths) =>
+  Effect.flatMap(readMark(paths), (removal) => finish(paths, removal));
 
 describe("SignedOutNetworks.clear", () => {
   it.effect("removes the person's network list and every network's state and key", () =>
@@ -209,15 +210,41 @@ describe("SignedOutNetworks.forget and finish", () => {
     ),
   );
 
-  it.effect("keeps the mark while a sign-out's session stays on the disk", () =>
+  it.effect("keeps the sign-out's mark while its session stays on the disk", () =>
     inTemp((paths) =>
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
         yield* leaveNetworks(paths);
+        yield* fileSystem.writeFileString(paths.session, "sealed");
         yield* markSignOut(paths);
-        assert.isFalse(yield* finishAt(paths, false));
+        // The sign-out's own removal, whether or not nodes run, and then a start.
+        for (const nodesRun of [true, false]) {
+          assert.isTrue(yield* forget(paths, nodesRun));
+          assert.strictEqual(yield* readMark(paths), "sign-out");
+        }
+        assert.isFalse(yield* finishAt(paths));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: true });
-        assert.strictEqual(yield* readMark(paths), "sign-out");
+        // AuthClient empties a file that it cannot remove.
+        yield* fileSystem.writeFileString(paths.session, "");
         assert.isTrue(yield* finishAt(paths));
+        assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
+      }),
+    ),
+  );
+
+  it.effect("does not call running nodes' networks gone without a mark", () =>
+    inTemp((paths) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* leaveNetworks(paths);
+        yield* fileSystem.writeFileString(paths.owner, "somebody");
+        assert.isFalse(yield* failing(forget(paths, true), { write: true }));
+        // The node writes after the removal; no account matches what it leaves.
+        yield* leaveNetworks(paths);
+        assert.isFalse(yield* fileSystem.exists(paths.owner));
+        // Once the app has started again, no node runs, and the next sign-in removes them.
+        assert.isTrue(yield* finishAt(paths));
+        assert.isTrue(yield* failing(forget(paths, false), { write: true }));
         assert.deepStrictEqual(yield* left(paths), { networks: false, mark: false });
       }),
     ),
