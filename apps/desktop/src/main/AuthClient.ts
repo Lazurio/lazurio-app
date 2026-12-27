@@ -880,13 +880,12 @@ export const layer = (options: AuthClientOptions) =>
         yield* writeLastAccount(fingerprint.value);
         return Option.isSome(last);
       });
-      // A session from before the app noted accounts: its account from the refresh token, a JWT of
-      // Keycloak's, so that the same account keeps its networks once this session ends. Only a hint:
-      // without it the next sign-in counts as another account's.
+      // The networks are the opened session's account's, which its refresh token names, a JWT of
+      // Keycloak's. Its note may miss, from before the app noted accounts, or name another account,
+      // whose sign-in a quit cut off in 0.1.15 before its session was saved.
       const noteOpenedAccount = Effect.fn("AuthClient.noteOpenedAccount")(function* (
         opened: Session,
       ) {
-        if (Option.isSome(yield* lastAccount)) return;
         const subject = Option.flatMap(
           Result.getSuccess(
             Base64Url.decodeString(Redacted.value(opened.refreshToken).split(".")[1] ?? ""),
@@ -894,7 +893,12 @@ export const layer = (options: AuthClientOptions) =>
           decodeSubject,
         );
         if (Option.isNone(subject) || subject.value.sub === "") return;
-        yield* writeLastAccount(yield* fingerprintOf(subject.value.sub));
+        const fingerprint = yield* fingerprintOf(subject.value.sub);
+        const last = yield* lastAccount;
+        if (Option.isSome(last) && last.value === fingerprint) return;
+        // The wrong note goes first: were the right one not written, none is left to match.
+        yield* fileSystem.remove(lastAccountPath, { force: true }).pipe(Effect.ignore);
+        yield* writeLastAccount(fingerprint);
       });
 
       // Ends the session in memory and on disk. Callers hold `files`.

@@ -844,7 +844,7 @@ describe("AuthClient and the networks of the account before", () => {
     ),
   );
 
-  it.effect("notes the account of a session from before accounts were noted", () =>
+  it.effect("notes the account of the session it opens, whatever was noted before", () =>
     withHarness(({ fake, opened, sessionPath, client }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -868,6 +868,11 @@ describe("AuthClient and the networks of the account before", () => {
         fake.settings.refresh = "ok";
         yield* signInThroughBrowser(later, opened);
         assert.strictEqual(forgotten, 0);
+        // 0.1.15 noted another account before it saved that account's session, so a quit in between
+        // left the note with the session of the account before: the session says whose they are.
+        yield* fileSystem.writeFileString(lastAccount, "another account");
+        yield* client();
+        assert.strictEqual(yield* fileSystem.readFileString(lastAccount), fingerprint);
         // A refresh token that names nobody notes nobody.
         fake.settings.refreshTokenSubject = undefined;
         yield* signInThroughBrowser(later, opened);
