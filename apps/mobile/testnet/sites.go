@@ -269,13 +269,29 @@ func (s *Sites) Page(ctx context.Context, address string) (*Page, error) {
 	}
 }
 
+// errGone is a page whose connection ended: it left, or it only opened another one.
+var errGone = errors.New("the page is gone")
+
+// again finds the connection the very same page has now, which is another one after an outage. A
+// page that was loaded anew is another page.
+func (s *Sites) again(page *Page) *Page {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, candidate := range slices.Backward(s.pages) {
+		if candidate.ID == page.ID {
+			return candidate
+		}
+	}
+	return page
+}
+
 // Run runs the code in the page and gives what it returns, as a text.
 func (s *Sites) Run(ctx context.Context, page *Page, code string) (string, error) {
 	waiting := make(chan answer, 1)
 	s.mu.Lock()
 	if page.answers == nil {
 		s.mu.Unlock()
-		return "", errors.New("the page is gone")
+		return "", errGone
 	}
 	page.next++
 	run := page.next
@@ -293,7 +309,7 @@ func (s *Sites) Run(ctx context.Context, page *Page, code string) (string, error
 		return "", ctx.Err()
 	case got, ok := <-waiting:
 		if !ok {
-			return "", errors.New("the page is gone")
+			return "", errGone
 		}
 		if got.Error != "" {
 			return "", errors.New(got.Error)

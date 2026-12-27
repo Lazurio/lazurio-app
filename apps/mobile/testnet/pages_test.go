@@ -319,6 +319,12 @@ func TestFiles(t *testing.T) {
 	tap(t, "trial.bin")
 	eventually(t, 40*time.Second, "the file at the Environment", func() bool {
 		uploads := network.Sites.Uploads()
+		if len(uploads) == 0 {
+			// The picker loses a tap while it still opens.
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			_ = phone.Tap(ctx, "trial.bin")
+		}
 		return len(uploads) == 1 && uploads[0] == network.Sites.FileSum()
 	})
 
@@ -359,10 +365,11 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	runIn(t, page, "return 1")
 }
 
-// Pictures of the screens in Czech for a person's eyes: light and dark, large text, on its side.
+// Pictures of the screens in Czech for a person's eyes: light and dark, large text, on its side,
+// and as large as a tablet.
 func TestPicturesOfTheScreens(t *testing.T) {
 	inChat(t)
-	afterwards(t, "cmd locale set-app-locales "+appID+" --locales ''; cmd uimode night no; settings put system font_scale 1.0; cmd window user-rotation free; cmd connectivity airplane-mode disable")
+	afterwards(t, "cmd locale set-app-locales "+appID+" --locales ''; cmd uimode night no; settings put system font_scale 1.0; wm size reset; wm density reset; cmd window user-rotation free; cmd connectivity airplane-mode disable")
 	shell(t, "cmd locale set-app-locales "+appID+" --locales cs-CZ")
 	front(t)
 	for _, look := range []struct{ name, on, off string }{
@@ -370,6 +377,7 @@ func TestPicturesOfTheScreens(t *testing.T) {
 		{"dark", "cmd uimode night yes", "cmd uimode night no"},
 		{"large", "settings put system font_scale 1.5", "settings put system font_scale 1.0"},
 		{"side", "cmd window user-rotation lock 1", "cmd window user-rotation lock 0"},
+		{"tablet", "wm size 1600x2560; wm density 240", "wm size reset; wm density reset"},
 	} {
 		shell(t, look.on)
 		time.Sleep(3 * time.Second) // The window takes on its new look.

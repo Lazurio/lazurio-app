@@ -2,6 +2,7 @@ package testnet
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -118,9 +119,15 @@ func pageOf(t *testing.T, address string) *Page {
 	return page
 }
 
+// runIn runs the code in the very page the test got, also when its connection is a new one.
 func runIn(t *testing.T, page *Page, code string) string {
 	t.Helper()
-	value, err := network.Sites.Run(within(t, 15*time.Second), page, code)
+	ctx := within(t, 15*time.Second)
+	value, err := network.Sites.Run(ctx, network.Sites.again(page), code)
+	for errors.Is(err, errGone) && ctx.Err() == nil {
+		time.Sleep(200 * time.Millisecond)
+		value, err = network.Sites.Run(ctx, network.Sites.again(page), code)
+	}
 	if err != nil {
 		t.Fatalf("%s: %v", code, err)
 	}
