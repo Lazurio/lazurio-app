@@ -588,6 +588,9 @@ def main():
             except Exception as error:
                 broken = True
                 say(f"{word} round {number} broke: {error!r}")
+            if len(trial.results) == 1 and trial.results[0].get("note"):
+                say("the first page never came up; the rest would only wait in vain")
+                sys.exit(1)
     # Only a trial that could not measure is an error; what it measured is for people to judge.
     if broken or not trial.results or any(r.get("note") or r.get("measure_error") for r in trial.results):
         sys.exit(1)

@@ -52,6 +52,7 @@ wait "$emulator" || { cat "$out/emulator-up.log"; tail -50 "$out/emulator.log"; 
 adb install "$app/app/build/outputs/apk/debug/app-debug.apk"
 # The screen stays on, unless a case turns it off, and nothing covers the app.
 adb shell svc power stayon true
+adb shell settings put global hide_error_dialogs 1
 adb shell settings put system screen_off_timeout 1800000
 adb shell wm dismiss-keyguard
 adb shell svc data enable

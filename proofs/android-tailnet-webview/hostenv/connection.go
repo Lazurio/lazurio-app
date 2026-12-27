@@ -114,7 +114,10 @@ var safeName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,80}$`)
 func (t *trial) run(name string) *trialRun {
 	current, ok := t.runs[name]
 	if !ok {
-		current = &trialRun{Lanes: map[string]*laneView{}}
+		current = &trialRun{
+			Marks: []trialMark{}, Requests: []trialRequest{}, Files: []json.RawMessage{},
+			Lanes: map[string]*laneView{},
+		}
 		t.runs[name] = current
 	}
 	return current

@@ -27,7 +27,54 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: smoke, cases: "foreground:minutes=1 proxy-same proxy-other files:job=upload" }
+          - name: foreground
+            cases: >-
+              foreground:minutes=10
+          - name: foreground-again
+            cases: >-
+              foreground:minutes=10
+          - name: background-1
+            cases: >-
+              background:minutes=1,rounds=4
+          - name: background-5
+            cases: >-
+              background:minutes=5,rounds=3
+          - name: background-15
+            cases: >-
+              background:minutes=15,rounds=1
+          - name: background-15-again
+            cases: >-
+              background:minutes=15,rounds=1
+          - name: network
+            cases: >-
+              network:rounds=3
+              outage:rounds=2
+          - name: network-told
+            cases: >-
+              network:rounds=3,tell=1
+              outage:rounds=2,tell=1
+          - name: idle
+            cases: >-
+              idle:minutes=5,rounds=2
+          - name: freeze
+            cases: >-
+              freeze:minutes=1,rounds=3
+              freeze:minutes=5,rounds=2
+          - name: proxy
+            cases: >-
+              proxy-same:rounds=4
+              proxy-other:rounds=3
+              proxy-other:rounds=3,direct=1
+              helper-killed:rounds=4
+          - name: restart-files
+            cases: >-
+              restart:rounds=6
+              files:job=upload,handlers=0
+              files:job=link,handlers=0
+              files:job=blob,handlers=0
+              files:job=upload,rounds=2
+              files:job=link,rounds=2
+              files:job=blob,rounds=2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -59,11 +106,44 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {
-              name: smoke,
-              version: 26,
-              cases: "foreground:minutes=1 background:minutes=0.5 proxy-same proxy-other files:job=upload files:job=link files:job=blob",
-            }
+          - name: foreground
+            version: 26
+            cases: >-
+              foreground:minutes=10
+              proxy-same:rounds=3
+              proxy-other:rounds=3
+              proxy-other:rounds=3,direct=1
+          - name: background
+            version: 26
+            cases: >-
+              background:minutes=1,rounds=3
+              background:minutes=1,rounds=3,reopen=1
+              background:minutes=5,rounds=2
+          - name: background-15
+            version: 26
+            cases: >-
+              background:minutes=15,rounds=2
+          - name: restart-files
+            version: 26
+            cases: >-
+              restart:rounds=6
+              files:job=link,handlers=0
+              files:job=blob,handlers=0
+              files:job=upload,rounds=2
+              files:job=link,rounds=2
+              files:job=blob,rounds=2
+          - name: older
+            version: 18
+            cases: >-
+              foreground:minutes=10
+              proxy-same:rounds=3
+              proxy-other:rounds=3
+              proxy-other:rounds=3,direct=1
+              background:minutes=1,rounds=2
+              restart:rounds=3
+              files:job=upload,rounds=2
+              files:job=link,rounds=2
+              files:job=blob,rounds=2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

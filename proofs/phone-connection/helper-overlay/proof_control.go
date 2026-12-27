@@ -72,9 +72,9 @@ func takeProxy(proxy *Proxy, nodes *Nodes, logger *slog.Logger) (*proofProxy, er
 	taken := &proofProxy{
 		nodes: nodes, logger: logger, username: proxy.username, password: proxy.password, port: proxy.Port(),
 	}
-	if err := proxy.Close(); err != nil {
-		return nil, err
-	}
+	// The proxy may not serve yet, and then closing it leaves its listener open.
+	_ = proxy.Close()
+	_ = proxy.listener.Close()
 	return taken, taken.start(taken.port)
 }
 
