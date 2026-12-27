@@ -68,7 +68,9 @@ export class InvalidIssuerError extends Schema.TaggedError<InvalidIssuerError>()
 
 export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
   // in-progress: another sign-in runs; cancelled: a sign-out ended it; timed-out: the whole
-  // sign-in took too long; the others: the browser, the return or the tokens failed.
+  // sign-in took too long; networks-not-removed: another account signed in and the networks of the
+  // account before could be neither removed nor marked; the others: the browser, the return or the
+  // tokens failed.
   reason: Schema.Literals([
     "in-progress",
     "cancelled",
@@ -82,6 +84,7 @@ export class SignInError extends Schema.TaggedError<SignInError>()("SignInError"
     "invalid-tokens",
     "invalid-id-token",
     "nonce-mismatch",
+    "networks-not-removed",
   ]),
 }) {
   override get message(): string {
@@ -239,6 +242,9 @@ export interface AuthClientOptions {
   // nativeChatPairingToken may refresh single-scope pairing tokens.
   readonly nativeChatEnabled?: boolean;
   readonly signInTimeout?: Duration.Input;
+  // Removes the networks of the account before (SignedOutNetworks.forget), and whether none of them
+  // can start again. Called before a sign-in counts, unless it is the same account's as the last.
+  readonly forgetNetworks?: Effect.Effect<boolean>;
   // Tests only: how long a sign-out waits for Lazurio Auth's answer to its revocation.
   readonly revocationWithin?: Duration.Input;
 }
@@ -347,6 +353,9 @@ const IdTokenClaims = Schema.Struct({
   sub: Schema.optional(Schema.String),
 });
 const decodeIdTokenClaims = Schema.decodeUnknownOption(Schema.fromJsonString(IdTokenClaims));
+const decodeSubject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.String })),
+);
 
 const NetworkDirectoryResponse = Schema.Struct({
   schema: Schema.Literal(NETWORK_DIRECTORY_SCHEMA),
@@ -819,19 +828,61 @@ export const layer = (options: AuthClientOptions) =>
       // The last account signed in on this computer, kept only as a fingerprint of its subject at
       // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
       const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
-      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
-        subject: string | undefined,
-      ) {
-        if (subject === undefined || subject === "") return false;
-        const fingerprint = yield* s256(`${issuer}\n${subject}`);
-        const last = yield* fileSystem
-          .readFileString(lastAccountPath)
-          .pipe(Effect.option, Effect.map(Option.map((text) => text.trim())));
-        yield* fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
+      const lastAccount = fileSystem
+        .readFileString(lastAccountPath)
+        .pipe(
+          Effect.option,
+          Effect.map(Option.map((text) => text.trim())),
+          Effect.map(Option.filter((text) => text !== "")),
+        );
+      const fingerprintOf = (subject: string) => s256(`${issuer}\n${subject}`);
+      const writeLastAccount = (fingerprint: string) =>
+        fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
           Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
           Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
         );
-        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint;
+      // The networks on this computer belong to the last account. Unless the same one signs in, they
+      // go before the new account is noted, so whatever cuts this off, no account gets another's
+      // nodes. An account that cannot be compared counts as another.
+      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
+        subject: string | undefined,
+      ) {
+        const fingerprint =
+          subject === undefined || subject === ""
+            ? Option.none<string>()
+            : Option.some(yield* fingerprintOf(subject));
+        const last = yield* lastAccount;
+        if (Option.isSome(last) && Option.isSome(fingerprint) && last.value === fingerprint.value) {
+          return false;
+        }
+        // The old note goes too: were the new one not written, the account before would match it.
+        const unnoted = yield* fileSystem.remove(lastAccountPath, { force: true }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!unnoted || !(yield* options.forgetNetworks ?? Effect.succeed(true))) {
+          yield* Effect.logError("auth: the networks of the account before could not be removed");
+          return yield* new SignInError({ reason: "networks-not-removed" });
+        }
+        if (Option.isNone(fingerprint)) return false;
+        yield* writeLastAccount(fingerprint.value);
+        return Option.isSome(last);
+      });
+      // A session from before the app noted accounts: its account from the refresh token, a JWT of
+      // Keycloak's, so that the same account keeps its networks once this session ends. Only a hint:
+      // without it the next sign-in counts as another account's.
+      const noteOpenedAccount = Effect.fn("AuthClient.noteOpenedAccount")(function* (
+        opened: Session,
+      ) {
+        if (Option.isSome(yield* lastAccount)) return;
+        const subject = Option.flatMap(
+          Result.getSuccess(
+            Base64Url.decodeString(Redacted.value(opened.refreshToken).split(".")[1] ?? ""),
+          ),
+          decodeSubject,
+        );
+        if (Option.isNone(subject) || subject.value.sub === "") return;
+        yield* writeLastAccount(yield* fingerprintOf(subject.value.sub));
       });
 
       // Ends the session in memory and on disk. Callers hold `files`.
@@ -1111,7 +1162,9 @@ export const layer = (options: AuthClientOptions) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (generation !== started) return yield* new SignInError({ reason: "cancelled" });
-              const next: Session = (yield* noteAccount(subject))
+              const next: Session = (yield* noteAccount(subject).pipe(
+                Effect.tapError(() => leaveToRevoke(refreshToken)),
+              ))
                 ? { ...signedIn, otherAccount: true }
                 : signedIn;
               session = Option.some(next);
@@ -1230,6 +1283,7 @@ export const layer = (options: AuthClientOptions) =>
       const opened = yield* openSession;
       if (Option.isSome(opened)) {
         session = opened;
+        yield* noteOpenedAccount(opened.value);
         yield* SubscriptionRef.set(state, "signedIn");
       }
 

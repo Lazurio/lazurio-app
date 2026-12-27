@@ -187,6 +187,8 @@ describe.runIf(ENABLED)("AuthClient against Keycloak", () => {
             sessionPath: (yield* Path.Path).join(directory, "session.sealed"),
             allowWithoutKeystore: false,
             locale: "en",
+            // The only scope of the app's client in the fixture's realm.
+            scopes: [DEVICE_ENTRY_SCOPE],
             openBrowser: (address) => Queue.offer(opened, address).pipe(Effect.asVoid),
           }).pipe(Layer.provide(FetchHttpClient.layer)),
         ),
@@ -226,6 +228,12 @@ describe.runIf(ENABLED)("AuthClient against Keycloak", () => {
         DEVICE_ENTRY_SCOPE,
       );
       const renewed = JSON.parse(refreshed?.body ?? "{}");
+      // A session from before accounts were noted names its account only in its refresh token
+      // (noteOpenedAccount): the ID token's subject, also after a refresh of one scope.
+      const { sub } = claimsOf(tokens.id_token);
+      assert.isString(sub);
+      assert.strictEqual(claimsOf(tokens.refresh_token).sub, sub);
+      assert.strictEqual(claimsOf(renewed.refresh_token).sub, sub);
       const scoped = claimsOf(renewed.access_token);
       yield* Effect.logInfo(
         `Keycloak answers to a refresh with scope=${DEVICE_ENTRY_SCOPE}: ${renewed.scope}`,

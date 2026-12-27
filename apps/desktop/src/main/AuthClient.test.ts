@@ -163,8 +163,10 @@ interface FakeAuth {
     idTokenNames: {
       readonly name?: string;
       readonly preferred_username?: string;
-      readonly sub?: string;
+      readonly sub?: string | undefined;
     };
+    // The subject of a refresh token that is a JWT, as Keycloak's are; none for an opaque one.
+    refreshTokenSubject: string | undefined;
     // The ID token of a sign-in: a valid one, none, an expired one, one issued later than now,
     // or one whose authorized party is another client.
     idToken: "valid" | "missing" | "expired" | "issued-later" | "other-party";
@@ -237,6 +239,7 @@ const fakeAuth = Effect.acquireRelease(
         returnState: undefined,
         idTokenNonce: undefined,
         idTokenNames: {},
+        refreshTokenSubject: undefined,
         idToken: "valid",
         denyAuthorization: false,
         sessionHandover: "unknown",
@@ -293,7 +296,10 @@ const fakeAuth = Effect.acquireRelease(
           ? {}
           : { aud: audiences.length === 1 ? audiences[0] : audiences }),
       });
-      const refreshToken = next("refresh");
+      const refreshToken =
+        fake.settings.refreshTokenSubject === undefined
+          ? next("refresh")
+          : unsignedJwt({ jti: next("refresh"), sub: fake.settings.refreshTokenSubject });
       fake.secrets.push(accessToken, refreshToken);
       fake.accessTokens.set(accessToken, { scope, audiences });
       refreshTokens.set(refreshToken, granted);
@@ -670,6 +676,168 @@ const signInThroughBrowser = (client: AuthClientShape, opened: Queue.Queue<strin
     yield* Fiber.join(signingIn);
     return { address, page };
   });
+
+// The networks on this computer belong to the last account (SignedOutNetworks): forgetNetworks
+// removes them, and each test counts when it was asked to.
+describe("AuthClient and the networks of the account before", () => {
+  const PERSON = { name: "Bob Novák", sub: "person-1" };
+  const OTHER = { name: "Alena Dvořáková", sub: "person-2" };
+  const noted = (sessionPath: string) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      return path.join(path.dirname(sessionPath), "last-account");
+    });
+
+  it.effect("keeps them when the same account signs in after its session was refused", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        let forgotten = 0;
+        const forgetNetworks = Effect.sync(() => {
+          forgotten += 1;
+          return true;
+        });
+        const auth = yield* client({ forgetNetworks });
+        fake.settings.idTokenNames = PERSON;
+        // The first sign-in has no account to compare with.
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(forgotten, 1);
+        fake.settings.refresh = "reject";
+        yield* Effect.flip(auth.handOver(ENVIRONMENT_ORIGIN));
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.strictEqual(forgotten, 1);
+        fake.settings.refresh = "ok";
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(yield* auth.state, "signedIn");
+        assert.strictEqual(forgotten, 1);
+        // Also in a later run whose sealed session does not open.
+        const locked = yield* client({
+          forgetNetworks,
+          keystore: fakeKeystore({
+            open: () => {
+              throw new Error("locked");
+            },
+          }),
+        });
+        assert.strictEqual(yield* locked.state, "signedOut");
+        yield* signInThroughBrowser(locked, opened);
+        assert.strictEqual(forgotten, 1);
+      }),
+    ),
+  );
+
+  it.effect("removes them before another account's session counts", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lastAccount = yield* noted(sessionPath);
+        fake.settings.idTokenNames = PERSON;
+        const first = yield* client();
+        yield* signInThroughBrowser(first, opened);
+        fake.settings.refresh = "reject";
+        yield* Effect.flip(first.handOver(ENVIRONMENT_ORIGIN));
+        fake.settings.refresh = "ok";
+        const seen: Array<unknown> = [];
+        const later: AuthClientShape = yield* client({
+          forgetNetworks: Effect.gen(function* () {
+            seen.push({
+              state: yield* later.state,
+              session: yield* fileSystem.exists(sessionPath),
+              noted: yield* fileSystem.exists(lastAccount),
+            });
+            return true;
+          }).pipe(Effect.orDie),
+        });
+        fake.settings.idTokenNames = OTHER;
+        yield* signInThroughBrowser(later, opened);
+        // A stop at that moment leaves no session, and no account the networks would match.
+        assert.deepStrictEqual(seen, [{ state: "signedOut", session: false, noted: false }]);
+        assert.deepStrictEqual(yield* later.otherAccount, Option.some(OTHER.name));
+      }),
+    ),
+  );
+
+  it.effect("counts an account it cannot compare as another", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        let forgotten = 0;
+        const auth = yield* client({
+          forgetNetworks: Effect.sync(() => {
+            forgotten += 1;
+            return true;
+          }),
+        });
+        fake.settings.idTokenNames = PERSON;
+        yield* signInThroughBrowser(auth, opened);
+        // An ID token without a subject, then the first account again: neither may match.
+        fake.settings.idTokenNames = { name: PERSON.name, sub: undefined };
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.idTokenNames = PERSON;
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(forgotten, 3);
+      }),
+    ),
+  );
+
+  it.effect("refuses another account's sign-in while they can be neither removed nor marked", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        let removable = false;
+        const auth = yield* client({ forgetNetworks: Effect.sync(() => removable) });
+        fake.settings.idTokenNames = OTHER;
+        const signingIn = yield* Effect.forkChild(Effect.flip(auth.signIn));
+        yield* Effect.forkChild(browseOrRefused(yield* Queue.take(opened)));
+        const error = yield* Fiber.join(signingIn);
+        assert.strictEqual(
+          error._tag === "SignInError" ? error.reason : "",
+          "networks-not-removed",
+        );
+        assert.strictEqual(yield* auth.state, "signedOut");
+        assert.isFalse(yield* fileSystem.exists(sessionPath));
+        // Its tokens are not left behind at Lazurio Auth.
+        yield* auth.revokeLeftOver;
+        assert.lengthOf(fake.revoked, 1);
+        removable = true;
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(yield* auth.state, "signedIn");
+      }),
+    ),
+  );
+
+  it.effect("notes the account of a session from before accounts were noted", () =>
+    withHarness(({ fake, opened, sessionPath, client }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const lastAccount = yield* noted(sessionPath);
+        fake.settings.idTokenNames = PERSON;
+        fake.settings.refreshTokenSubject = PERSON.sub;
+        yield* signInThroughBrowser(yield* client(), opened);
+        const fingerprint = yield* fileSystem.readFileString(lastAccount);
+        yield* fileSystem.remove(lastAccount);
+        let forgotten = 0;
+        const later = yield* client({
+          forgetNetworks: Effect.sync(() => {
+            forgotten += 1;
+            return true;
+          }),
+        });
+        assert.strictEqual(yield* later.state, "signedIn");
+        assert.strictEqual(yield* fileSystem.readFileString(lastAccount), fingerprint);
+        fake.settings.refresh = "reject";
+        yield* Effect.flip(later.handOver(ENVIRONMENT_ORIGIN));
+        fake.settings.refresh = "ok";
+        yield* signInThroughBrowser(later, opened);
+        assert.strictEqual(forgotten, 0);
+        // A refresh token that names nobody notes nobody.
+        fake.settings.refreshTokenSubject = undefined;
+        yield* signInThroughBrowser(later, opened);
+        yield* fileSystem.remove(lastAccount);
+        yield* client();
+        assert.isFalse(yield* fileSystem.exists(lastAccount));
+      }),
+    ),
+  );
+});
 
 describe("AuthClient.otherAccount", () => {
   it.effect("says once another account than the last one on this computer signed in", () =>

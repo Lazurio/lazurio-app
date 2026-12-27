@@ -1,7 +1,9 @@
-// End-to-end: the networks belong to the signed-in account (SignedOutNetworks). A start while
-// signed out removes the saved network list and every network's state and opens no network's
-// sign-in; a sign-out removes them again, and starts the app again when its networks ran. A fake
-// Lazurio Auth on the loopback signs the person in, as network-sign-in.e2e.test.ts does.
+// End-to-end: the networks belong to an account (SignedOutNetworks). A session that ended by itself
+// and a start while signed out keep the network list and every network's key and state, and open no
+// network's sign-in; the same account's sign-in starts them again. The person's sign-out, also one a
+// quit cut off, and another account's sign-in remove them, and the app starts again when its
+// networks ran. A fake Lazurio Auth on the loopback signs the person in, as
+// network-sign-in.e2e.test.ts does.
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test writes and reads the app's data on disk.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A plain HTTP server plays Lazurio Auth.
@@ -12,6 +14,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import { _electron, type ElectronApplication } from "playwright-core";
 
+import { textOf } from "../src/main/NetworkDirectory.ts";
 import { localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
@@ -27,6 +30,11 @@ let app: ElectronApplication;
 let child: ReturnType<ElectronApplication["process"]>;
 const output: Array<string> = [];
 let signIns = 0;
+// The account that signs in, whether Lazurio Auth refuses every refresh, as once the session is
+// over, and the networks its directory names; none while it is out of reach.
+let person = "e2e-person";
+let refuseRefresh = false;
+let networks: ReadonlyArray<unknown> | undefined;
 // Each revoked refresh token, and the gate of the revocation's answer.
 const revocations: Array<string> = [];
 let revocationAsked = Promise.withResolvers<void>();
@@ -41,7 +49,7 @@ const idToken = (nonce: string) =>
       iss: issuer,
       aud: "lazurio-app",
       azp: "lazurio-app",
-      sub: "e2e-person",
+      sub: person,
       nonce,
       iat: 1_600_000_000,
       exp: 4_102_444_800,
@@ -55,7 +63,7 @@ const accessToken = (scope: string) =>
       iss: issuer,
       aud: scope.includes(" ") ? "account" : scope,
       azp: "lazurio-app",
-      sub: "e2e-person",
+      sub: person,
       scope,
       iat: 1_600_000_000,
       exp: 4_102_444_800,
@@ -102,6 +110,12 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
     }
     case "POST /protocol/openid-connect/token": {
       const form = new URLSearchParams(body);
+      if (refuseRefresh && form.get("grant_type") === "refresh_token") {
+        return json(response, 400, {
+          error: "invalid_grant",
+          error_description: "Session not active",
+        });
+      }
       const nonce = nonces.get(form.get("code") ?? "");
       const scope = form.get("scope") ?? "openid lazurio-device-entry lazurio-network-directory";
       return json(response, 200, {
@@ -124,9 +138,11 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
       response.writeHead(200);
       response.end();
       return;
-    // The directory is out of reach: the app stays signed in and keeps no new list.
+    // Out of reach, the app stays signed in and keeps no new list.
     case "GET /lazurio-network-directory/networks":
-      return json(response, 503, { error: "network_directory_unavailable" });
+      return networks === undefined
+        ? json(response, 503, { error: "network_directory_unavailable" })
+        : json(response, 200, { schema: "lazurio.network-directory.v1", networks });
     default:
       response.writeHead(404);
       response.end();
@@ -135,12 +151,27 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
 
 const directoryFile = () => NodePath.join(userData, "network-directory.json");
 const stateRoot = () => NodePath.join(userData, "tailnets");
+// The account's network, as Lazurio Auth names it.
+const NETWORK = {
+  tailnet: "example",
+  controlUrl: "https://headscale.example.lazurio.io",
+  organizations: [{ id: "4b6a8c1e-0000-4000-8000-000000000001" }],
+  domains: ["example.lazurio.io"],
+};
 // What a signed-in run leaves: the account's list and a network's node state with its key.
 const leaveNetworks = () => {
-  NodeFS.writeFileSync(directoryFile(), '{"tailnets":[]}');
+  NodeFS.writeFileSync(directoryFile(), textOf([NETWORK]));
   NodeFS.mkdirSync(NodePath.join(stateRoot(), "example"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(stateRoot(), "example", "tailscaled.state"), "state");
   NodeFS.writeFileSync(NodePath.join(stateRoot(), "example.key"), "sealed");
+};
+// The same nodes: the list, the key and the state exactly as leaveNetworks wrote them.
+const assertNetworksKept = () => {
+  assert.strictEqual(NodeFS.readFileSync(directoryFile(), "utf8"), textOf([NETWORK]));
+  const read = (...names: ReadonlyArray<string>) =>
+    NodeFS.readFileSync(NodePath.join(stateRoot(), ...names), "utf8");
+  assert.strictEqual(read("example", "tailscaled.state"), "state");
+  assert.strictEqual(read("example.key"), "sealed");
 };
 const networksLeft = () => NodeFS.existsSync(directoryFile()) || NodeFS.existsSync(stateRoot());
 
@@ -163,7 +194,8 @@ const restarts = () =>
     : 0;
 const restartsAtAnswer: Array<number> = [];
 
-const launch = async () => {
+// Starts the app; its window may never open when the app restarts at once (`exited`).
+const start = async () => {
   output.length = 0;
   NodeFS.rmSync(restartsFile(), { force: true });
   app = await _electron.launch({
@@ -182,8 +214,16 @@ const launch = async () => {
   });
   child = app.process();
   child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
+};
+const launch = async () => {
+  await start();
   await localPage(app, "view=tabs");
 };
+const exited = () =>
+  new Promise<void>((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) resolve();
+    else child.once("exit", () => resolve());
+  });
 
 // Resolves once the app's output has the line, after the mark.
 const printed = (line: string, from = 0): Promise<void> =>
@@ -197,16 +237,21 @@ const printed = (line: string, from = 0): Promise<void> =>
     check();
   });
 
-const signInThroughBrowser = async () => {
+const signInOnly = async () => {
   const strip = await localPage(app, "view=tabs");
   const from = output.join("").length;
-  void strip.evaluate(() => window.lazurio.signIn());
+  // The app may start again right after the sign-in, before the page hears of its end.
+  void strip.evaluate(() => window.lazurio.signIn()).catch(() => undefined);
   await printed("lazurio-app-e2e system-browser ", from);
   const address = /lazurio-app-e2e system-browser (\S+)/u.exec(output.join("").slice(from))?.[1];
   if (address === undefined) throw new Error("no sign-in address");
   // The person's browser signs in and comes back to the app's loopback.
   // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
   await fetch(address);
+};
+const signInThroughBrowser = async () => {
+  await signInOnly();
+  const strip = await localPage(app, "view=tabs");
   await strip.locator('[data-strip-label="network"][data-network-step="not-read"]').waitFor();
 };
 
@@ -234,17 +279,18 @@ afterAll(async () => {
 });
 
 describe("Lazurio App GEN4's networks without a signed-in account", () => {
-  it("removes the account's networks at a start while signed out, and opens no network's sign-in", async () => {
-    // The removal comes before the window opens, so the label's sign-in follows it.
+  it("keeps the networks at a start while signed out, and opens no network's sign-in", async () => {
     const strip = await localPage(app, "view=tabs");
     await strip.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
-    assert.isFalse(networksLeft());
+    assertNetworksKept();
     assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
     assert.strictEqual(signIns, 0);
   });
 
   it("removes them at a sign-out, without a restart while no network runs", async () => {
+    // No account was noted on this computer yet, so nobody can say whose the networks are.
     await signInThroughBrowser();
+    assert.isFalse(networksLeft());
     leaveNetworks();
     const strip = await localPage(app, "view=tabs");
     const from = output.join("").length;
@@ -294,5 +340,83 @@ describe("Lazurio App GEN4's networks without a signed-in account", () => {
       revocations.filter((token) => token.startsWith("refresh-")),
       2,
     );
+  });
+
+  it("finishes at the next start a sign-out that a quit cut off", async () => {
+    await launch();
+    await signInThroughBrowser();
+    await app.close();
+    leaveNetworks();
+    await launch();
+    revocationAsked = Promise.withResolvers<void>();
+    revocationAnswer = Promise.withResolvers<void>();
+    const strip = await localPage(app, "view=tabs");
+    void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
+    await revocationAsked.promise;
+    await printed("networks' list and states are gone");
+    // What a node still running writes after the removal.
+    leaveNetworks();
+    const ended = exited();
+    await app.evaluate(({ app: electron }) => electron.quit()).catch(() => undefined);
+    revocationAnswer.resolve();
+    await ended;
+    await launch();
+    const later = await localPage(app, "view=tabs");
+    await later.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
+    assert.isFalse(networksLeft());
+  });
+
+  it("keeps the networks when the session ends by itself, and starts them for the same account", async () => {
+    await signInThroughBrowser();
+    await app.close();
+    leaveNetworks();
+    // The session is over at Lazurio Auth: the first refresh of the start is refused.
+    refuseRefresh = true;
+    await start();
+    await exited();
+    // The app starts again so that the nodes stop.
+    assert.strictEqual(restarts(), 1);
+    assertNetworksKept();
+    refuseRefresh = false;
+    await launch();
+    const strip = await localPage(app, "view=tabs");
+    await strip.locator('[data-strip-label="network"][data-network-step="sign-in"]').waitFor();
+    assert.notInclude(output.join(""), "lazurio-app-e2e system-browser");
+    assertNetworksKept();
+    // The same account and the same list: the app starts again with its networks.
+    networks = [NETWORK];
+    const ended = exited();
+    await signInOnly();
+    await ended;
+    assert.strictEqual(restarts(), 1);
+    assertNetworksKept();
+  });
+
+  it("removes them when another account signs in after that", async () => {
+    networks = undefined;
+    refuseRefresh = true;
+    await start();
+    await exited();
+    assertNetworksKept();
+    refuseRefresh = false;
+    await launch();
+    person = "e2e-other-person";
+    await signInOnly();
+    // The label tells of the other account, so the log says when the sign-in's own read ended.
+    await printed("network directory not read");
+    assert.isFalse(networksLeft());
+  });
+
+  it("removes them and starts again when another account signs in over a running session", async () => {
+    await app.close();
+    leaveNetworks();
+    await launch();
+    assertNetworksKept();
+    person = "e2e-person";
+    const ended = exited();
+    await signInOnly();
+    await ended;
+    assert.isFalse(networksLeft());
+    assert.strictEqual(restarts(), 1);
   });
 });
