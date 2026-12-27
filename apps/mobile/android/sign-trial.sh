@@ -32,13 +32,11 @@ else
   missing+=("sha256sum or shasum")
 fi
 # macOS has a java and a keytool that only say that Java is not installed, so each has to run.
-java="java"
-keytool="keytool"
 if [ -n "${JAVA_HOME:-}" ]; then
-  java="$JAVA_HOME/bin/java"
-  keytool="$JAVA_HOME/bin/keytool"
+  # apksigner looks for java only in PATH.
+  export PATH="$JAVA_HOME/bin:$PATH"
 fi
-if ! "$java" -version > /dev/null 2>&1 || ! "$keytool" -help > /dev/null 2>&1; then
+if ! java -version > /dev/null 2>&1 || ! keytool -help > /dev/null 2>&1; then
   missing+=("a Java Development Kit 17 or newer (its bin in PATH, or JAVA_HOME)")
 fi
 tools=""
@@ -56,7 +54,6 @@ if [ ${#missing[@]} -gt 0 ]; then
   printf '  - %s\n' "${missing[@]}" >&2
   exit 1
 fi
-[ -z "${JAVA_HOME:-}" ] || export JAVA_HOME
 
 value() { sed -n "s/^$1=//p" "$info"; }
 expected="$(value sha256)"
@@ -73,7 +70,7 @@ if [ ! -e "$store" ] && [ ! -e "$password" ]; then
   mkdir -p "$keys"
   chmod 700 "$keys"
   od -An -N 24 -tx1 /dev/urandom | tr -d ' \n' > "$password.new"
-  "$keytool" -genkeypair -alias trial -keyalg EC -groupname secp256r1 -validity 3650 \
+  keytool -genkeypair -alias trial -keyalg EC -groupname secp256r1 -validity 3650 \
     -dname "CN=Lazurio App trial" -storetype PKCS12 -keystore "$store.new" \
     -storepass:file "$password.new" > /dev/null 2>&1 || fail "keytool could not make the key in $keys"
   mv "$password.new" "$password"
