@@ -204,7 +204,7 @@ class Trial:
 
     def begin(self, case, number, path="/connection", query="", **options):
         self.run = f"{self.prefix}-{case}-{number}"
-        self.case, self.number = case, number
+        self.case, self.number, self.path = case, number, path
         say(f"=== {self.run}")
         self.started = mark(self.run, "start")
         self.phone.start(f"{HOST}{path}?run={self.run}{query}", options)
@@ -275,9 +275,11 @@ class Trial:
                      seconds)
 
     def measure(self, moments=()):
+        if self.path != "/connection":
+            return {}  # The page of the files reports to the server, and files() saves that.
         reports = self.pages()
-        if not reports:
-            return {}
+        if not reports or {lane["name"] for lane in reports[-1]["lanes"]} != {"plain", "chat"}:
+            raise RuntimeError("no report of both connections from the page")
         report = reports[-1]
         offset = report["clock"].get("offset") or 0
         lanes = {key.split("/")[1]: lane for key, lane in api(f"/state?run={self.run}")["run"]["lanes"].items()
@@ -646,6 +648,11 @@ class Trial:
                        if re.search(r"download|upload|file chooser|file picker|DownloadManager|http ", line, re.I)])
 
 
+def measured(results):
+    """Whether every case was measured. A connection that did not come back is a measurement too."""
+    return bool(results) and not any(r.get("note") or r.get("measure_error") for r in results)
+
+
 def options_of(word):
     name, _, rest = word.partition(":")
     options = {}
@@ -679,7 +686,7 @@ def main():
                 say("the first page never came up; the rest would only wait in vain")
                 sys.exit(1)
     # Only a trial that could not measure is an error; what it measured is for people to judge.
-    if broken or not trial.results or any(r.get("note") or r.get("measure_error") for r in trial.results):
+    if broken or not measured(trial.results):
         sys.exit(1)
 
 
