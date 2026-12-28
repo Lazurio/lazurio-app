@@ -62,7 +62,7 @@ struct PagesTests {
         #expect(pageNameOf(address) == name)
     }
 
-    @Test func onlyLazurioGivesFiles() {
+    @MainActor @Test func onlyLazurioGivesFiles() {
         let page = "https://notes.bob.exampleorganization.lazurio.io/"
         let foreign = "https://attacker.example/"
         for address in [page, "blob:\(page)1", "data:text/plain,a"] {
