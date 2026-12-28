@@ -4,6 +4,10 @@
      App/Resources/InfoPlist.xcstrings. -->
 <plist version="1.0">
 <dict>
+	<!-- WireGuard is standard encryption beyond what iOS has. App Store Connect was answered so for the trial, with no
+	distribution in France; no document is needed then. Answer again before an app for the App Store. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>CFBundleDisplayName</key>
 	<string>Lazurio trial</string>
 	<key>LazurioVersion</key>
