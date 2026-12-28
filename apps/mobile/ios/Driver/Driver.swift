@@ -1,0 +1,113 @@
+import XCTest
+
+/// The hands and eyes of the tests in apps/mobile/testnet, which run on the Mac and know what
+/// should happen. It does what they say over one connection, a JSON object on a line each way, and
+/// ends when they close it.
+final class Driver: XCTestCase {
+    private struct Order: Decodable {
+        let act: String
+        var app: String?
+        var text: String?
+        var seconds: Double?
+    }
+
+    private struct Answer: Encodable {
+        var value: String?
+        var error: String?
+    }
+
+    private struct Failure: Error {
+        let text: String
+    }
+
+    @MainActor
+    func testDrive() throws {
+        continueAfterFailure = true
+        let port = UInt16(ProcessInfo.processInfo.environment["DRIVER_PORT"] ?? "") ?? 18090
+        let link = try connected(to: port)
+        var rest = Data()
+        while case let data = link.availableData, !data.isEmpty {
+            rest.append(data)
+            while let end = rest.firstIndex(of: UInt8(ascii: "\n")) {
+                let line = Data(rest[rest.startIndex..<end])
+                rest = Data(rest[rest.index(after: end)...])
+                var answer = Answer()
+                do {
+                    answer.value = try follow(JSONDecoder().decode(Order.self, from: line))
+                } catch let failure as Failure {
+                    answer.error = failure.text
+                }
+                try link.write(contentsOf: JSONEncoder().encode(answer) + Data("\n".utf8))
+            }
+        }
+    }
+
+    private func connected(to port: UInt16) throws -> FileHandle {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard result == 0 else { throw Failure(text: "nobody listens on \(port)") }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    @MainActor
+    private func follow(_ order: Order) throws -> String {
+        let app = XCUIApplication(bundleIdentifier: order.app ?? "io.lazurio.app.trial")
+        let text = order.text ?? ""
+        switch order.act {
+        case "find":
+            return try find(text, in: app, order.seconds ?? 0).label
+        case "tap":
+            let found = try find(text, in: app, order.seconds ?? 0)
+            // A tap on the middle also reaches what the system does not count as a button.
+            found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            return ""
+        case "texts":
+            return app.debugDescription
+        case "type":
+            app.typeText(text)
+            return ""
+        case "home":
+            XCUIDevice.shared.press(.home)
+            return ""
+        case "turn":
+            XCUIDevice.shared.orientation =
+                switch text {
+                case "left": .landscapeLeft
+                case "right": .landscapeRight
+                default: .portrait
+                }
+            return ""
+        case "state":
+            return String(app.state.rawValue)
+        default:
+            throw Failure(text: "unknown order \(order.act)")
+        }
+    }
+
+    /// What says exactly the text comes first.
+    @MainActor
+    private func find(_ text: String, in app: XCUIApplication, _ seconds: Double) throws -> XCUIElement {
+        let end = Date.now + seconds
+        repeat {
+            // Asking an app that does not run would fail this whole test.
+            if app.state == .runningForeground || app.state == .runningBackground {
+                for sign in ["==", "CONTAINS"] {
+                    let says = NSPredicate(format: "label \(sign) %@ OR title \(sign) %@ OR value \(sign) %@", text, text, text)
+                    let found = app.descendants(matching: .any).matching(says).allElementsBoundByIndex
+                        .last { $0.exists && !$0.frame.isEmpty }
+                    if let found { return found }
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        } while Date.now < end
+        throw Failure(text: "no \"\(text)\"")
+    }
+}

@@ -47,6 +47,9 @@ type phoneEvent struct {
 	Directory string `json:"directory"`
 	// How long the app was away, when it is back in front.
 	AwayMillis *int64 `json:"awayMillis"`
+	// The app's own attempt to reach an Environment failed after a return: end the nodes, so that
+	// the app starts them again. The proxy stays as it is.
+	DropNodes bool `json:"dropNodes"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -263,6 +266,9 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Out
 		if event.Networks != nil {
 			usePhoneNetworks(*event.Networks, event.DefaultInterface)
 			nodes.networkChanged()
+		}
+		if event.DropNodes {
+			nodes.drop(dropPatience)
 		}
 		if event.AwayMillis == nil {
 			continue

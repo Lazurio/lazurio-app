@@ -1,0 +1,404 @@
+import SwiftUI
+import WebKit
+
+/// The one web view of the app, with the rules of what it may show. Pages get no way to the app.
+@MainActor
+@Observable
+final class PageView: NSObject {
+    @MainActor
+    protocol Shell: AnyObject {
+        func openInBrowser(_ address: String)
+        func pageFailed(_ code: Int)
+        func pageProcessGone()
+        /// Whether only the Organization's network reaches the address.
+        func inNetwork(_ address: String) -> Bool
+        func say(_ notice: Notice)
+        /// A whole file waits for the person to choose its place.
+        func offer(_ file: URL)
+    }
+
+    @ObservationIgnored let web: WKWebView
+    @ObservationIgnored private weak var shell: Shell?
+    @ObservationIgnored private var navigation = NavigationGuard()
+    @ObservationIgnored private var addressFollower: NSKeyValueObservation?
+    /// The window a page asked for, until its first address is known.
+    @ObservationIgnored private var asked: AskedWindow?
+    /// The first page after the last sign-in. The way back never leads before it.
+    @ObservationIgnored private var historyStart: WKBackForwardListItem?
+    @ObservationIgnored private let downloads: Downloads
+
+    /// The address in the main frame, for its name; the page's own title is never used.
+    private(set) var address: String
+    /// The last page of Lazurio outside a sign-in, where the app comes back to.
+    private(set) var place: String
+    private(set) var state = PageState.loading
+    /// Whether the way back leads to a page or to the Overview.
+    private(set) var canGoBack = false
+
+    /// The store has its proxy already: a web view made before it could load without it.
+    init(store: WKWebsiteDataStore, version: String, start: String, shell: Shell) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        // Pages tell the app from a browser by the last word, for example the Overview, which then
+        // leaves out its advice about Tailscale (apps/desktop/src/main/UserAgent.ts).
+        configuration.applicationNameForUserAgent = "Mobile/15E148 LazurioApp/\(version)"
+        configuration.allowsInlineMediaPlayback = true
+        web = WKWebView(frame: .zero, configuration: configuration)
+        self.shell = shell
+        downloads = Downloads(shell: shell)
+        address = start
+        place = start
+        super.init()
+        #if DEBUG
+            web.isInspectable = true
+        #endif
+        web.isOpaque = false
+        web.backgroundColor = UIColor(resource: .surface)
+        web.underPageBackgroundColor = UIColor(resource: .surface)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        // Also a page that changes its address by itself, without a load.
+        addressFollower = web.observe(\.url) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.addressChanged() }
+        }
+    }
+
+    /// Opens a page of Lazurio. Anything else does not come from here, so it opens the Overview.
+    func open(_ address: String) {
+        let target = destinationOf(address) == .lazurio ? address : overviewAddress
+        if state != .shown { self.address = target }
+        guard let url = URL(string: target) else { return }
+        web.load(URLRequest(url: url))
+    }
+
+    func openPlace() { open(place) }
+
+    /// Loads the failed page again and leaves its screen on until the page is there.
+    func retryFailed() {
+        if case .failed = state { open(address) }
+    }
+
+    /// Leaves the screen of a refused sign-in for GitHub's page, which is still there.
+    func backToSignIn() { become(.shown) }
+
+    func goBack() {
+        if let item = wayBack {
+            web.go(to: item)
+        } else {
+            open(overviewAddress)
+        }
+    }
+
+    /// The last page before this one that is no part of a sign-in.
+    private var wayBack: WKBackForwardListItem? {
+        let list = web.backForwardList
+        if list.currentItem === historyStart { return nil }
+        for item in list.backList.reversed() {
+            let address = item.url.absoluteString
+            let isSignIn = if case .signIn = pageNameOf(address) { true } else { false }
+            if destinationOf(address) == .lazurio, !isSignIn { return item }
+            if item === historyStart { return nil }
+        }
+        return nil
+    }
+
+    /// Tells the page that its connection is worth another try now, by the events a browser itself
+    /// raises: the Chat then does not wait for its next attempt.
+    func wake() {
+        guard state == .shown, destinationOf(address) == .lazurio else { return }
+        web.evaluateJavaScript(
+            "window.dispatchEvent(new Event('online'));document.dispatchEvent(new Event('visibilitychange'));0")
+    }
+
+    private func become(_ next: PageState) {
+        state = next
+        canGoBack = next == .shown && (wayBack != nil || pageNameOf(address) != .overview)
+    }
+
+    private func addressChanged() {
+        // A load's own address counts once its page is there.
+        guard state == .shown, let address = web.url?.absoluteString,
+            destinationOf(address) == .lazurio, !navigation.awaits(address)
+        else { return }
+        at(address)
+        become(.shown)
+    }
+
+    private func at(_ address: String) {
+        self.address = address
+        if case .signIn = pageNameOf(address) { return }
+        if !navigation.signingIn { place = address }
+    }
+
+    private func refused(_ refusal: Refusal) {
+        let host = WebAddress(refusal.address)?.shownHost ?? ""
+        switch refusal.signIn {
+        case .provider: become(.signInAtProvider(host: host))
+        case .external: become(.signInElsewhere(host: host))
+        case nil:
+            if refusal.toBrowser {
+                shell?.openInBrowser(refusal.address)
+                if state != .shown { become(.inBrowser(host: host)) }
+            } else if state != .shown {
+                become(.failed(host: host, .other, inNetwork: false))
+            }
+        }
+    }
+
+    fileprivate func windowAsked(_ address: String) {
+        asked = nil
+        switch navigation.window(address) {
+        case .tab: open(address)
+        case .systemBrowser: shell?.openInBrowser(address)
+        case .signInProvider:
+            become(.signInAtProvider(host: WebAddress(address)?.shownHost ?? ""))
+        case .refused: break
+        }
+    }
+
+    /// The part of the address after `#`, on the page that is shown already.
+    private func staysOnPage(_ action: WKNavigationAction, _ address: String) -> Bool {
+        action.navigationType == .linkActivated && state == .shown && address.contains("#")
+            && withoutFragment(address) == withoutFragment(self.address)
+    }
+}
+
+extension PageView: WKNavigationDelegate {
+    func webView(
+        _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        let address = action.request.url?.absoluteString ?? ""
+        if action.shouldPerformDownload {
+            let page = action.sourceFrame.request.url?.absoluteString ?? ""
+            return decisionHandler(Downloads.may(address, askedBy: page) ? .download : .cancel)
+        }
+        // A window of its own: createWebViewWith gets the same question.
+        guard let frame = action.targetFrame else { return decisionHandler(.allow) }
+        if frame.isMainFrame, staysOnPage(action, address) { return decisionHandler(.allow) }
+        guard let refusal = navigation.asked(address, frame.isMainFrame ? .main : .sub) else {
+            return decisionHandler(.allow)
+        }
+        decisionHandler(.cancel)
+        if frame.isMainFrame { refused(refusal) }
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+    ) {
+        let disposition = (response.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        guard disposition.hasPrefix("attachment") || !response.canShowMIMEType else {
+            return decisionHandler(.allow)
+        }
+        decisionHandler(.download)
+        guard response.isForMainFrame else { return }
+        navigation.stopped()
+        // An address that turned out to be a file leaves no page to wait for.
+        if state == .loading { openPlace() }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+        self.navigation.started()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+        let address = webView.url?.absoluteString ?? ""
+        switch self.navigation.shown(address) {
+        case .foreign:
+            webView.stopLoading()
+            webView.load(URLRequest(url: URL(string: "about:blank")!))
+            become(.failed(host: WebAddress(address)?.shownHost ?? "", .other, inNetwork: false))
+            return
+        case .pageAfterSignIn:
+            historyStart = webView.backForwardList.currentItem
+        case .page:
+            if address == "about:blank" { return }
+        }
+        at(address)
+        become(.shown)
+    }
+
+    func webView(
+        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?,
+        withError error: any Error
+    ) {
+        failed(error as NSError)
+    }
+
+    private func failed(_ error: NSError) {
+        // A load that another one replaced, and one this app refused or took as a file.
+        if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
+        if error.domain == "WebKitErrorDomain", error.code == 102 { return navigation.stopped() }
+        let address = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? self.address
+        navigation.failed(address)
+        // The way back into a sign-in leads through its start: GitHub's page alone starts none.
+        self.address = destinationOf(address) == .lazurio ? address : place
+        shell?.pageFailed(error.code)
+        become(
+            .failed(
+                host: WebAddress(address)?.shownHost ?? "", pageFailureOf(error),
+                inNetwork: shell?.inNetwork(address) ?? false))
+    }
+
+    // The system takes the page's process away from an app that waits in the background.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        shell?.pageProcessGone()
+        asked = nil
+        navigation = NavigationGuard()
+        state = .loading
+        openPlace()
+    }
+
+    func webView(
+        _ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        // A server's certificate is the system's matter, and a bad one is never accepted by hand.
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            return (.performDefaultHandling, nil)
+        }
+        // No page gets a password from the app, whoever asks and under whatever name.
+        return (.rejectProtectionSpace, nil)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        downloads.follow(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        downloads.follow(download)
+    }
+}
+
+/// CFNetwork's numbers for a proxy that did not open the tunnel (CFNetworkErrors.h).
+private let proxyFailures = 306...311
+
+func pageFailureOf(_ error: NSError) -> PageFailure {
+    if error.domain == kCFErrorDomainCFNetwork as String, proxyFailures.contains(error.code) {
+        return .unreachable
+    }
+    switch error.code {
+    case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return .notFound
+    case NSURLErrorTimedOut: return .timeout
+    case NSURLErrorHTTPTooManyRedirects: return .redirects
+    case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet:
+        return .connection
+    case NSURLErrorClientCertificateRequired...NSURLErrorSecureConnectionFailed: return .certificate
+    default: return .other
+    }
+}
+
+extension PageView: WKUIDelegate {
+    // The phone shows one page, so a page's new window opens in its place. A page may open an empty
+    // window first and send it to its address later: a web view without a place on the screen then
+    // waits for that address and is thrown away.
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for action: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        let address = action.request.url?.absoluteString ?? ""
+        guard address.isEmpty || address == "about:blank" else {
+            windowAsked(address)
+            return nil
+        }
+        let waiting = AskedWindow(configuration) { [weak self] in self?.windowAsked($0) }
+        asked = waiting
+        return waiting.web
+    }
+
+    // The trial leaves the microphone and the camera out, as on Android.
+    func webView(
+        _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.deny)
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void
+    ) {
+        ask(message, from: frame) { _ in completionHandler() }
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void
+    ) {
+        ask(message, from: frame, cancels: true) { completionHandler($0 != nil) }
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor (String?) -> Void
+    ) {
+        ask(prompt, from: frame, cancels: true, field: defaultText ?? "", completionHandler)
+    }
+
+    /// The page's own question under the name of its host. WebKit needs exactly one answer.
+    private func ask(
+        _ message: String, from frame: WKFrameInfo, cancels: Bool = false, field: String? = nil,
+        _ answer: @escaping @MainActor (String?) -> Void
+    ) {
+        var top = web.window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        guard let top, !top.isBeingDismissed, !(top is UIAlertController) else { return answer(nil) }
+        let alert = UIAlertController(
+            title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
+        if let field { alert.addTextField { $0.text = field } }
+        if cancels {
+            alert.addAction(UIAlertAction(title: String(localized: "cancel"), style: .cancel) { _ in answer(nil) })
+        }
+        alert.addAction(
+            UIAlertAction(title: String(localized: "ok"), style: .default) { [weak alert] _ in
+                answer(alert?.textFields?.first?.text ?? "")
+            })
+        top.present(alert, animated: true)
+    }
+}
+
+/// An empty window a page opened, waiting for its first address.
+@MainActor
+private final class AskedWindow: NSObject, WKNavigationDelegate {
+    let web: WKWebView
+    private let asked: (String) -> Void
+
+    init(_ configuration: WKWebViewConfiguration, asked: @escaping (String) -> Void) {
+        web = WKWebView(frame: .zero, configuration: configuration)
+        self.asked = asked
+        super.init()
+        web.navigationDelegate = self
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        let address = action.request.url?.absoluteString ?? ""
+        let empty = address.isEmpty || address == "about:blank"
+        decisionHandler(empty ? .allow : .cancel)
+        // The answer comes first: it ends this window.
+        if !empty { Task { asked(address) } }
+    }
+}
+
+/// The page's place in the app's window.
+struct PagePlace: UIViewRepresentable {
+    let page: PageView
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    func makeUIView(context: Context) -> WKWebView { page.web }
+
+    func updateUIView(_ web: WKWebView, context: Context) {
+        // A web view does not follow the size of the system's text by itself. Larger steps than this
+        // would leave a page too little of a phone's width.
+        let ordinary = 17.0
+        let scale = UIFontMetrics(forTextStyle: .body).scaledValue(
+            for: ordinary,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: .init(textSize))) / ordinary
+        web.pageZoom = min(max(scale, 1), 1.5)
+    }
+}

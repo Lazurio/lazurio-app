@@ -1,0 +1,87 @@
+# The trial of the phone app on iPhone and iPad (apps/mobile/README.md): its build, its tests and
+# the tests in a simulator against a test tailnet. Nothing here is signed for a real device and no
+# key is here. Actions are pinned to commits.
+name: Phone (iOS)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/phone-ios.yml
+      - apps/desktop/tailnets/**
+      - apps/mobile/ios/**
+      - apps/mobile/testnet/**
+      - helpers/tailnet/**
+      - packages/shared/navigation/**
+      - proto/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The commit itself and not its merge with the base, so the app names a commit that exists.
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  library:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
+      - run: apps/mobile/ios/library/patch-tailscale-test.sh
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - name: The app and its tests for a simulator, with the test network's list
+        run: |
+          xcodebuild -version
+          xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile -quiet \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json"
+      - name: The tests without a network
+        run: |
+          mkdir -p pictures/en pictures/cs
+          for language in en cs; do
+            TEST_RUNNER_PICTURES="$PWD/pictures/$language" xcodebuild test-without-building \
+              -project LazurioApp.xcodeproj -scheme LazurioApp -derivedDataPath build \
+              -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+              -only-testing:Tests -testLanguage "$language" -resultBundlePath "results-$language"
+          done
+      - name: The app for a phone, unsigned
+        run: |
+          xcodebuild build -project LazurioApp.xcodeproj -scheme LazurioApp -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile -quiet \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: unit-tests
+          path: |
+            apps/mobile/ios/pictures
+            apps/mobile/ios/results-*
+          retention-days: 7

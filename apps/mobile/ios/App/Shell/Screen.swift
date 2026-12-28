@@ -1,0 +1,69 @@
+/// What the page's place in the window holds.
+enum PageState: Equatable {
+    case loading
+    case shown
+    /// `inNetwork` when only the Organization's network reaches the address.
+    case failed(host: String, PageFailure, inNetwork: Bool)
+    /// The page went on in the system's browser and nothing was here before it.
+    case inBrowser(host: String)
+    /// The sign-in wanted to go on at Google or Apple.
+    case signInAtProvider(host: String)
+    /// GitHub sent the sign-in to another host.
+    case signInElsewhere(host: String)
+}
+
+enum PageFailure: Equatable {
+    /// The proxy did not reach the host.
+    case unreachable
+    case certificate
+    case connection
+    case redirects
+    case notFound
+    case timeout
+    case other
+}
+
+/// What covers the page, or none when the page itself is to be seen.
+enum Screen: Equatable {
+    case none
+    case loading
+    case connecting
+    case signIn
+    case offline
+    /// The network runs and the Environment does not answer: the app cannot tell why.
+    case waitingForEnvironment
+    case networkFailed(NodeFailure)
+    case pageFailed(host: String, PageFailure)
+    case inBrowser(host: String)
+    case signInAtProvider(host: String)
+    case signInElsewhere(host: String)
+}
+
+func screenOf(_ page: PageState, _ node: NodeStatus, online: Bool, firstRun: Bool) -> Screen {
+    switch page {
+    case .inBrowser(let host): return .inBrowser(host: host)
+    case .signInAtProvider(let host): return .signInAtProvider(host: host)
+    case .signInElsewhere(let host): return .signInElsewhere(host: host)
+    default: break
+    }
+    // Without the network no Environment opens, so a missing sign-in comes before any page.
+    if case .needsSignIn = node { return online ? .signIn : .offline }
+    // The phone was never signed in: the sign-in is about to come, and a page would only flash.
+    if firstRun, node == .starting { return online ? .connecting : .offline }
+    if page == .shown { return .none }
+    if !online { return .offline }
+    if case .failed(let host, let reason, let inNetwork) = page {
+        return inNetwork ? inNetworkScreen(host, reason, node) : .pageFailed(host: host, reason)
+    }
+    // Without the library there is no proxy, and without the proxy no page starts to load.
+    if case .failed(let reason) = node { return .networkFailed(reason) }
+    return .loading
+}
+
+private func inNetworkScreen(_ host: String, _ reason: PageFailure, _ node: NodeStatus) -> Screen {
+    if case .failed(let failure) = node { return .networkFailed(failure) }
+    if node != .running { return .connecting }
+    // The web view names it one way or the other, by whether the proxy's answer came first.
+    if reason == .unreachable || reason == .timeout { return .waitingForEnvironment }
+    return .pageFailed(host: host, reason)
+}
