@@ -35,9 +35,9 @@ const (
 	// tryPatience is how long one attempt may take. A lost first packet is sent again only after 1, 3
 	// and 7 seconds, so another attempt is sooner there.
 	tryPatience = 4 * time.Second
-	// closePatience is how long the old node has to stop. One whose packet buffers ran out may never
-	// finish; what is left of it ends with the process.
-	closePatience = 3 * time.Second
+	// closePatience is how long the old node has to stop. One that works needs a few milliseconds. One
+	// whose packet buffers ran out never finishes; what is left of it ends with the process.
+	closePatience = time.Second
 	// tryAgainAfter is the pause after an attempt that failed at once.
 	tryAgainAfter = 300 * time.Millisecond
 )
