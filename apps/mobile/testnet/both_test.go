@@ -90,7 +90,14 @@ func TestWhereAPageMayGo(t *testing.T) {
 				return
 			}
 			find(t, "Bob · Chat")
+			// The very same page, and nothing loads it again a moment later.
+			time.Sleep(2 * time.Second)
 			runIn(t, page, "return location.href")
+			path := strings.TrimPrefix(page.Address, "https://"+chatHost)
+			loads := network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == path })
+			if len(loads) != 1 {
+				t.Errorf("the page was loaded %d times", len(loads))
+			}
 		})
 	}
 }
