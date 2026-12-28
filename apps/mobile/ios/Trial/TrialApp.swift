@@ -10,6 +10,9 @@ struct TrialApp: App {
     init() {
         // A library that writes to a pipe nobody reads any more gets an error, not a signal.
         signal(SIGPIPE, SIG_IGN)
+        #if DEBUG
+            LostSocket.follow()
+        #endif
         let data = Self.privateFolder()
         let trial = TrialMeasurement(TrialRecord(data.appending(path: "trial", directoryHint: .isDirectory)))
         let version = Bundle.main.object(forInfoDictionaryKey: "LazurioVersion") as? String ?? "0"

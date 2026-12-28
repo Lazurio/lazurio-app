@@ -13,6 +13,16 @@ import (
 
 var network *Network
 
+// pictured keeps the one picture of a failed test: it is asked for at every way into the app, and a
+// second one would show the screen after the app was ended for the next test.
+var pictured = map[*testing.T]bool{}
+
+func firstPicture(t *testing.T) bool {
+	first := !pictured[t]
+	pictured[t] = true
+	return first
+}
+
 // asked is how many times the node had a reason to ask for a sign-in: once at first, and again after
 // its access was taken away.
 var asked int64 = 1

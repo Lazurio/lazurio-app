@@ -30,14 +30,23 @@ type Simulator struct {
 	lines  *bufio.Reader
 }
 
+// run runs a command of the Mac and gives all it says, also when it leaves somebody behind who still
+// holds its output.
+func run(ctx context.Context, name string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, name, args...)
+	command.WaitDelay = 5 * time.Second
+	output, err := command.CombinedOutput()
+	return string(output), err
+}
+
 // Simctl runs one command of Xcode's simulator against this one.
 func (s *Simulator) Simctl(ctx context.Context, command string, args ...string) (string, error) {
 	all := append([]string{"simctl", command, s.UDID}, args...)
-	output, err := exec.CommandContext(ctx, "xcrun", all...).CombinedOutput()
+	output, err := run(ctx, "xcrun", all...)
 	if err != nil {
-		return string(output), fmt.Errorf("simctl %s %s: %w: %s", command, strings.Join(args, " "), err, output)
+		return output, fmt.Errorf("simctl %s %s: %w: %s", command, strings.Join(args, " "), err, output)
 	}
-	return string(output), nil
+	return output, nil
 }
 
 // WaitForDriver takes the connection of ios/Driver.
@@ -130,30 +139,14 @@ func (s *Simulator) Launch(ctx context.Context, args ...string) (int, error) {
 	return strconv.Atoi(found[1])
 }
 
-// proxySocket finds the port and the descriptor of the app's proxy. A simulator's app is a process
-// of the Mac.
-func proxySocket(ctx context.Context, pid int) (port, descriptor int, err error) {
-	output, err := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-p", strconv.Itoa(pid),
-		"-iTCP", "-sTCP:LISTEN", "-Ffn").CombinedOutput()
-	if err != nil {
-		return 0, 0, fmt.Errorf("lsof: %w: %s", err, output)
-	}
-	found := regexp.MustCompile(`(?m)^f(\d+)\nn127\.0\.0\.1:(\d+)$`).FindAllStringSubmatch(string(output), -1)
-	if len(found) != 1 {
-		return 0, 0, fmt.Errorf("not one listener: %s", output)
-	}
-	descriptor, _ = strconv.Atoi(found[0][1])
-	port, _ = strconv.Atoi(found[0][2])
-	return port, descriptor, nil
-}
+var errNoListener = errors.New("the app listens nowhere or in more places")
 
-// takeSocket puts another socket in the listener's place, as iOS takes sockets from an app that
-// sleeps: the app still holds the number and nobody hears a knock on it any more.
-func takeSocket(ctx context.Context, pid, descriptor int) error {
-	output, err := exec.CommandContext(ctx, "sudo", "lldb", "--batch", "-p", strconv.Itoa(pid),
-		"-o", fmt.Sprintf("expression (int)dup2((int)socket(2, 1, 0), %d)", descriptor)).CombinedOutput()
-	if err != nil || !strings.Contains(string(output), fmt.Sprintf("= %d", descriptor)) {
-		return fmt.Errorf("lldb: %w: %s", errors.Join(err, errors.New("the socket stayed")), output)
+// proxyPort finds the port of the app's proxy. A simulator's app is a process of the Mac.
+func proxyPort(ctx context.Context, pid int) (int, error) {
+	output, err := run(ctx, "lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-iTCP", "-sTCP:LISTEN", "-Fn")
+	found := regexp.MustCompile(`(?m)^n127\.0\.0\.1:(\d+)$`).FindAllStringSubmatch(output, -1)
+	if len(found) != 1 {
+		return 0, fmt.Errorf("not one listener: %w: %s", errors.Join(err, errNoListener), output)
 	}
-	return nil
+	return strconv.Atoi(found[0][1])
 }

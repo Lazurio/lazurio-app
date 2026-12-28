@@ -150,13 +150,16 @@ func saved(name string) string {
 	return ""
 }
 
+// place is the button that puts the file where the person chose.
+const place = "Move\nSave"
+
 func TestFiles(t *testing.T) {
 	TestWebSignIn(t) // The file is only for the page's own session.
 	page := inChat(t)
 	leave(t, page, "location.href = '/file.bin'")
-	find(t, "trial")
+	find(t, place)
 	phone.Picture(t.Context(), "file-place")
-	tap(t, "Move")
+	tap(t, place)
 	eventually(t, 40*time.Second, "the whole file in the phone", func() bool {
 		return saved("trial.bin") == network.Sites.FileSum()
 	})
@@ -166,7 +169,7 @@ func TestFiles(t *testing.T) {
 	page = inChat(t)
 	tapped(t, page, `const a = document.createElement('a');
 		a.href = URL.createObjectURL(new Blob(['made by the page'])); a.download = 'made.txt'; a.click();`)
-	tap(t, "Move")
+	tap(t, place)
 	eventually(t, 40*time.Second, "the page's own file in the phone", func() bool {
 		return saved("made.txt") == sumOf([]byte("made by the page"))
 	})

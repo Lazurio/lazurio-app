@@ -120,13 +120,15 @@ func TestWebSignIn(t *testing.T) {
 
 	sites.EndSession()
 	page := inChat(t)
+	before := len(sites.Seen(byApp(gitHubHost)))
+	opened := len(sites.Seen(byBrowser(gitHubHost, "/login")))
 	leave(t, page, "location.href = '"+gitHub+"/login'")
 	eventually(t, 40*time.Second, "GitHub without a sign-in in the browser", func() bool {
-		return len(sites.Seen(byBrowser(gitHubHost, "/login"))) > 0
+		return len(sites.Seen(byBrowser(gitHubHost, "/login"))) > opened
 	})
 	front(t)
-	if seen := sites.Seen(byApp(gitHubHost)); len(seen) > 0 {
-		t.Errorf("GitHub opened in the app without a sign-in: %+v", seen)
+	if seen := sites.Seen(byApp(gitHubHost)); len(seen) > before {
+		t.Errorf("GitHub opened in the app without a sign-in: %+v", seen[before:])
 	}
 
 	leave(t, page, "location.href = '/private'")
@@ -155,7 +157,9 @@ func TestWebSignIn(t *testing.T) {
 func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
 	page := inChat(t)
 	leave(t, page, "location.href = 'https://"+downHost+"/'")
+	began := time.Now()
 	find(t, "The Environment does not answer yet")
+	t.Logf("the app says so after %.1f s", time.Since(began).Seconds())
 	tap(t, "Back to the Overview")
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, "Overview")

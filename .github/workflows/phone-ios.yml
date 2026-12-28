@@ -89,7 +89,7 @@ jobs:
   app:
     if: github.event.action != 'labeled'
     runs-on: macos-26
-    timeout-minutes: 75
+    timeout-minutes: 110
     defaults:
       run:
         working-directory: apps/mobile/ios
@@ -124,6 +124,8 @@ jobs:
           find "$app" -type f | sort
           # Not the test network's list, and nothing of the driver or the tests.
           cmp "$app/directory.json" ../../desktop/tailnets/directory.json
+          strings "$app/LazurioApp" > strings.txt
+          if grep -q lose-socket strings.txt; then exit 1; fi
           [ "$(lipo -archs "$app/LazurioApp")" = arm64 ]
           [ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.lazurio.app.trial ]
           [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 17.0 ]

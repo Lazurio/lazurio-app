@@ -1,6 +1,7 @@
 package testnet
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"regexp"
@@ -68,13 +69,10 @@ func TestReturnAfterASleep(t *testing.T) {
 func TestReturnWithoutTheProxysSocket(t *testing.T) {
 	page := inChat(t)
 	pid := front(t)
-	before, _, err := proxySocket(t.Context(), pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	away(t, 15*time.Second, func(pid int) { loseProxy(t, pid) })
+	before := loseProxy(t, pid)
+	away(t, 15*time.Second, func(pid int) { proxyLost(t, pid) })
 	answers(t, page)
-	after, _, err := proxySocket(t.Context(), pid)
+	after, err := proxyPort(t.Context(), pid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,28 +82,35 @@ func TestReturnWithoutTheProxysSocket(t *testing.T) {
 	measured(t, "Návraty do App")
 }
 
+// loseProxy has the app put another socket in the place of its listener once it leaves the front
+// (ios/Trial/LostSocket.swift), and gives the port it had.
 func loseProxy(t *testing.T, pid int) int {
 	t.Helper()
-	time.Sleep(8 * time.Second)
-	port, descriptor, err := proxySocket(t.Context(), pid)
+	port, err := proxyPort(t.Context(), pid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := takeSocket(within(t, time.Minute), pid, descriptor); err != nil {
-		t.Fatal(err)
-	}
+	simctl(t, "spawn", "notifyutil", "-p", "io.lazurio.app.trial.lose-socket")
 	return port
+}
+
+func proxyLost(t *testing.T, pid int) {
+	t.Helper()
+	eventually(t, 10*time.Second, "nobody listens on the proxy's port", func() bool {
+		_, err := proxyPort(t.Context(), pid)
+		return errors.Is(err, errNoListener)
+	})
 }
 
 // Another app has the port by the time of the return. The proxy opens elsewhere with another
 // password, and the page finds its way there.
 func TestReturnWhenAnotherAppHasTheProxysPort(t *testing.T) {
 	page := inChat(t)
-	var port int
+	port := loseProxy(t, front(t))
 	var mu sync.Mutex
 	passwords := map[string]bool{}
 	away(t, 20*time.Second, func(pid int) {
-		port = loseProxy(t, pid)
+		proxyLost(t, pid)
 		listener, err := net.Listen("tcp", net.JoinHostPort(bindAddress, strconv.Itoa(port)))
 		if err != nil {
 			t.Fatal(err)
@@ -120,7 +125,7 @@ func TestReturnWhenAnotherAppHasTheProxysPort(t *testing.T) {
 		go func() { _ = server.Serve(listener) }()
 	})
 	answers(t, page)
-	after, _, err := proxySocket(t.Context(), front(t))
+	after, err := proxyPort(t.Context(), front(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,6 +63,9 @@ func run(m *testing.M) int {
 }
 
 func picture(t *testing.T) {
+	if !firstPicture(t) {
+		return
+	}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the pages lately:\n%s", network.Sites.Lately())

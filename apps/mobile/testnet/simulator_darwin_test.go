@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,10 +33,10 @@ func TestMain(m *testing.M) {
 		fmt.Println("no simulator: skipped")
 		os.Exit(0)
 	}
-	os.Exit(run(m))
+	os.Exit(runAll(m))
 }
 
-func run(m *testing.M) int {
+func runAll(m *testing.M) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "testnet")
@@ -64,6 +63,9 @@ func run(m *testing.M) int {
 }
 
 func picture(t *testing.T) {
+	if !firstPicture(t) {
+		return
+	}
 	t.Cleanup(func() {
 		if !t.Failed() {
 			return
@@ -103,7 +105,8 @@ func simctl(t *testing.T, command string, args ...string) string {
 
 func find(t *testing.T, text string) {
 	t.Helper()
-	if _, err := phone.Find(within(t, 40*time.Second), "", text); err != nil {
+	// WebKit takes its time before it gives up a page that does not answer.
+	if _, err := phone.Find(within(t, 90*time.Second), "", text); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -179,9 +182,9 @@ func result(t *testing.T) string {
 // command runs a command of the Mac.
 func command(t *testing.T, name string, args ...string) string {
 	t.Helper()
-	output, err := exec.CommandContext(within(t, 2*time.Minute), name, args...).CombinedOutput()
+	output, err := run(within(t, 2*time.Minute), name, args...)
 	if err != nil {
 		t.Fatalf("%s: %v: %s", name, err, output)
 	}
-	return string(output)
+	return output
 }

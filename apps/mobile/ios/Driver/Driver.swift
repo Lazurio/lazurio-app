@@ -61,6 +61,7 @@ final class Driver: XCTestCase {
     private func follow(_ order: Order) throws -> String {
         let app = XCUIApplication(bundleIdentifier: order.app ?? "io.lazurio.app.trial")
         let text = order.text ?? ""
+        notice(0.1)
         switch order.act {
         case "find":
             return try find(text, in: app, order.seconds ?? 0).label
@@ -104,6 +105,12 @@ final class Driver: XCTestCase {
         }
     }
 
+    /// The system tells this test that the app started or ended only while its run loop turns: after a
+    /// mere sleep an app started from outside stays unknown here.
+    private func notice(_ seconds: Double) {
+        RunLoop.current.run(until: .now + seconds)
+    }
+
     /// What says exactly the text comes first, and of those what is on top. One picture of the whole
     /// screen is asked for each time: a query for each element takes minutes on a busy Mac, and one
     /// that fails would end this test.
@@ -113,10 +120,15 @@ final class Driver: XCTestCase {
         repeat {
             if app.state == .runningForeground || app.state == .runningBackground, let screen = try? app.snapshot() {
                 let all = everything(in: screen).filter { !$0.frame.isEmpty }
-                let found = all.last { says($0).contains(text) } ?? all.last { says($0).contains { $0.contains(text) } }
-                if let found { return found }
+                // Several texts, a line each, are names the same thing has in different systems.
+                for text in text.split(separator: "\n") {
+                    let found =
+                        all.last { says($0).contains(String(text)) }
+                        ?? all.last { says($0).contains { $0.contains(text) } }
+                    if let found { return found }
+                }
             }
-            Thread.sleep(forTimeInterval: 0.3)
+            notice(0.3)
         } while Date.now < end
         throw Failure(text: "no \"\(text)\"")
     }
