@@ -23,6 +23,17 @@ module="$(go list -m -f '{{.Dir}}' tailscale.com)"
   echo
   cat "$module/wgengine/wgcfg/mem_ios.go"
 } > "$work/tailscale/wgengine/wgcfg/mem_notios.go"
+# Linux takes 128 packets at once, more than the limit, so nothing would ever get through. iOS takes
+# them one by one, which these four places decide by the name of the system.
+one_by_one() { # <file> <the line that names Linux>
+  local file="$work/tailscale/$1"
+  [ "$(grep -cxF "$2" "$file")" = 1 ] || { echo "error: $1 of this tailscale is another one" >&2; exit 1; }
+  LINE="$2" perl -i -pe 's/"linux"/"none"/ if $_ eq "$ENV{LINE}\n"' "$file"
+}
+one_by_one net/batching/conn_linux.go $'\tif runtime.GOOS != "linux" {'
+one_by_one net/tstun/wrap.go $'\tif runtime.GOOS == "linux" {'
+one_by_one wgengine/netstack/netstack.go $'\tif runtime.GOOS == "linux" && buildfeatures.HasGRO {'
+one_by_one wgengine/magicsock/magicsock.go $'\tcase "linux":'
 cp go.mod "$work/limited.mod"
 cp go.sum "$work/limited.sum"
 go mod edit -replace "tailscale.com=$work/tailscale" "$work/limited.mod"
