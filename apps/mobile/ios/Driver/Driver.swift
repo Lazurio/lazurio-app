@@ -67,7 +67,8 @@ final class Driver: XCTestCase {
         case "tap":
             let found = try find(text, in: app, order.seconds ?? 0)
             // A tap on the middle also reaches what the system does not count as a button.
-            found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: found.frame.midX, dy: found.frame.midY)).tap()
             return ""
         case "texts":
             return app.debugDescription
@@ -103,22 +104,31 @@ final class Driver: XCTestCase {
         }
     }
 
-    /// What says exactly the text comes first.
+    /// What says exactly the text comes first, and of those what is on top. One picture of the whole
+    /// screen is asked for each time: a query for each element takes minutes on a busy Mac, and one
+    /// that fails would end this test.
     @MainActor
-    private func find(_ text: String, in app: XCUIApplication, _ seconds: Double) throws -> XCUIElement {
+    private func find(_ text: String, in app: XCUIApplication, _ seconds: Double) throws -> any XCUIElementSnapshot {
         let end = Date.now + seconds
         repeat {
-            // Asking an app that does not run would fail this whole test.
-            if app.state == .runningForeground || app.state == .runningBackground {
-                for sign in ["==", "CONTAINS"] {
-                    let says = NSPredicate(format: "label \(sign) %@ OR title \(sign) %@ OR value \(sign) %@", text, text, text)
-                    let found = app.descendants(matching: .any).matching(says).allElementsBoundByIndex
-                        .last { $0.exists && !$0.frame.isEmpty }
-                    if let found { return found }
-                }
+            if app.state == .runningForeground || app.state == .runningBackground, let screen = try? app.snapshot() {
+                let all = everything(in: screen).filter { !$0.frame.isEmpty }
+                let found = all.last { says($0).contains(text) } ?? all.last { says($0).contains { $0.contains(text) } }
+                if let found { return found }
             }
             Thread.sleep(forTimeInterval: 0.3)
         } while Date.now < end
         throw Failure(text: "no \"\(text)\"")
+    }
+
+    @MainActor
+    private func everything(in element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+        [element] + element.children.flatMap { everything(in: $0) }
+    }
+
+    @MainActor
+    private func says(_ element: any XCUIElementSnapshot) -> [String] {
+        // A place to break a line is nothing a person reads.
+        [element.label, element.title, element.value as? String ?? ""].map { $0.replacing("\u{200B}", with: "") }
     }
 }

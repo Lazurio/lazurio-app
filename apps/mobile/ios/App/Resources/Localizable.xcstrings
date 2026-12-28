@@ -75,7 +75,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Připojuje se k síti Organizace"
+            "value": "Připojuje se k síti Organizace"
           }
         },
         "en": {
@@ -160,7 +160,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stránka pokračuje v prohlížeči"
+            "value": "Stránka pokračuje v prohlížeči"
           }
         },
         "en": {
@@ -194,7 +194,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aplikace nemohla v tomto zařízení otevřít klíč nebo uložený stav sítě. Když nepomůže zkusit to znovu, smažte aplikaci, nainstalujte ji znovu a přihlaste se."
+            "value": "Aplikace nemohla v tomto zařízení otevřít klíč nebo uložený stav sítě. Když nepomůže zkusit to znovu, smažte aplikaci, nainstalujte ji znovu a přihlaste se."
           }
         },
         "en": {
@@ -211,7 +211,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spojení se sítí skončilo. Když nepomůže zkusit to znovu, zavřete aplikaci a otevřete ji znovu."
+            "value": "Spojení se sítí skončilo. Když nepomůže zkusit to znovu, zavřete aplikaci a otevřete ji znovu."
           }
         },
         "en": {
@@ -245,7 +245,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zařízení není připojené k internetu. Až se připojí, stránka se načte sama."
+            "value": "Zařízení není připojené k internetu. Až se připojí, stránka se načte sama."
           }
         },
         "en": {
@@ -313,7 +313,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zabezpečené spojení s %@ se nepodařilo ověřit."
+            "value": "Zabezpečené spojení s %@ se nepodařilo ověřit."
           }
         },
         "en": {
@@ -330,7 +330,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spojení s %@ se přerušilo nebo nevzniklo."
+            "value": "Spojení s %@ se přerušilo nebo nevzniklo."
           }
         },
         "en": {
@@ -568,7 +568,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub při přihlášení přesměroval na %@ a tuto adresu aplikace neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a použijte e-mail a heslo. Jinak se obraťte na Admina své Organizace."
+            "value": "GitHub při přihlášení přesměroval na %@ a tuto adresu aplikace neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a použijte e-mail a heslo. Jinak se obraťte na Admina své Organizace."
           }
         },
         "en": {
@@ -585,7 +585,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Přihlášení se otevře v okně prohlížeče nad aplikací. Přihlaste se Lazurio účtem, se kterým vás Admin přidal do Organizace. Až to bude hotové, okno se zavře samo."
+            "value": "Přihlášení se otevře v okně prohlížeče nad aplikací. Přihlaste se Lazurio účtem, se kterým vás Admin přidal do Organizace. Až to bude hotové, okno se zavře samo."
           }
         },
         "en": {
@@ -619,7 +619,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nedovolí přihlásit se uvnitř jiné aplikace. Vraťte se na přihlášení GitHubu a použijte e-mail a heslo k GitHubu."
+            "value": "%@ nedovolí přihlásit se uvnitř jiné aplikace. Vraťte se na přihlášení GitHubu a použijte e-mail a heslo k GitHubu."
           }
         },
         "en": {
@@ -636,7 +636,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Přihlášení přes %@ v aplikaci nefunguje"
+            "value": "Přihlášení přes %@ v aplikaci nefunguje"
           }
         },
         "en": {
@@ -653,7 +653,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Přihlaste se k síti Organizace"
+            "value": "Přihlaste se k síti Organizace"
           }
         },
         "en": {
@@ -704,7 +704,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zařízení je v síti. Když čeká na schválení Adminem Organizace, Prostředí se po něm otevře samo."
+            "value": "Zařízení je v síti. Když čeká na schválení Adminem Organizace, Prostředí se po něm otevře samo."
           }
         },
         "en": {

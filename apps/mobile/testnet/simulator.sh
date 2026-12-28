@@ -14,6 +14,8 @@ shift 4
 cd "$(dirname "$0")"
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for GitHub Actions" >&2; exit 1; }
 
+# The Mac has no power for two of them.
+xcrun simctl shutdown all
 udid="$(xcrun simctl create trial "$device" "com.apple.CoreSimulator.SimRuntime.iOS-${system//./-}")"
 xcrun simctl boot "$udid" &
 # The names of the test world that are not in its tailnet. The simulator asks the Mac for names.
@@ -21,6 +23,14 @@ echo "127.0.0.1 headscale.exampleorganization.lazurio.io dashboard.lazurio.ai au
   sudo tee -a /etc/hosts > /dev/null
 go test -c -o "$out/phone.test" .
 xcrun simctl bootstatus "$udid" -b > /dev/null
+# A new simulator goes on with its own work for minutes after its start, and nothing it is asked for
+# meanwhile comes in time.
+for _ in $(seq 30); do
+  load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
+  [ "$load" -lt 6 ] && break
+  sleep 10
+done
+echo "the Mac's load is $load after $SECONDS s"
 # A person's keyboard is on the screen.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl install "$udid" "$products"/Debug-iphonesimulator/LazurioApp.app
@@ -41,4 +51,5 @@ if [ "$result" != 0 ]; then
 fi
 # The driver ends when the tests close its connection.
 wait "$driver" || true
+xcrun simctl delete "$udid" || true
 exit "$result"

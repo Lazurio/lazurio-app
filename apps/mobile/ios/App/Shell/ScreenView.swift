@@ -42,7 +42,8 @@ struct ScreenText: Equatable {
             title = "network_failed_title"
             lead = reason == .key ? "network_failed_key" : "network_failed_stopped"
             (first, second) = (.tryAgain, .overview)
-        case .pageFailed(let host, let reason):
+        case .pageFailed(let named, let reason):
+            let host = breakable(named)
             title = "page_failed_title"
             lead =
                 switch reason {
@@ -54,20 +55,29 @@ struct ScreenText: Equatable {
                 case .other: "page_failed_other \(host)"
                 }
             (first, second) = (.tryAgain, .overview)
-        case .inBrowser(let host):
+        case .inBrowser(let named):
+            let host = breakable(named)
             title = "in_browser_title"
             lead = "in_browser_lead \(host)"
             (first, second) = (.openPlace, .overview)
-        case .signInAtProvider(let host):
+        case .signInAtProvider(let named):
+            let host = breakable(named)
             title = "sign_in_provider_title \(host)"
             lead = "sign_in_provider_lead \(host)"
             first = .backToSignIn
-        case .signInElsewhere(let host):
+        case .signInElsewhere(let named):
+            let host = breakable(named)
             title = "sign_in_provider_title \(host)"
             lead = "sign_in_elsewhere_lead \(host)"
             first = .backToSignIn
         }
     }
+}
+
+/// The host with a place to break the line after each dot. Without one the system breaks it with a
+/// hyphen, which a reader takes for a part of the address.
+private func breakable(_ host: String) -> String {
+    host.replacing(".", with: ".\u{200B}")
 }
 
 extension ScreenText.Action {

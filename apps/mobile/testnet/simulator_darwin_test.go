@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 }
 
 func run(m *testing.M) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "testnet")
 	if err != nil {
@@ -122,7 +122,7 @@ var language = "en"
 // front brings the app to the front and gives its process.
 func front(t *testing.T) int {
 	t.Helper()
-	pid, err := phone.Launch(within(t, time.Minute), "-AppleLanguages", "("+language+")")
+	pid, err := phone.Launch(within(t, 3*time.Minute), "-AppleLanguages", "("+language+")")
 	if err != nil {
 		t.Fatal(err)
 	}
