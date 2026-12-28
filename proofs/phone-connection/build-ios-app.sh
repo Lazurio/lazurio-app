@@ -32,7 +32,10 @@ if [ -n "${BUFFERS:-}" ]; then
   limit="$build/tailscale/wgengine/wgcfg/mem_ios.go"
   # The copy is made for one original. When a new version of the library changes the file, the build
   # stops here, so nobody carries the change over a file nobody has read.
-  echo "27d33b063c12a316fed090ce77b9f445f8444c27a802461daa362fcb16e07c4f  $limit" | shasum -a 256 -c
+  echo "27d33b063c12a316fed090ce77b9f445f8444c27a802461daa362fcb16e07c4f  $limit" | shasum -a 256 -c --status || {
+    echo "mem_ios.go of tailscale.com has changed: read the change, then renew the patch and this checksum" >&2
+    exit 1
+  }
   sed "s/WithPreallocatedBuffersPerPool(64)/WithPreallocatedBuffersPerPool($BUFFERS)/" "$limit" > "$limit.new"
   mv "$limit.new" "$limit"
   grep "WithPreallocatedBuffersPerPool($BUFFERS)" "$limit"

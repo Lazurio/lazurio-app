@@ -135,6 +135,11 @@ class Ios:
         self.version = next(runtime.split("SimRuntime.")[1].replace("-", " ", 1).replace("-", ".")
                             for runtime, items in devices.items() if any(d["udid"] == udid for d in items))
         self.pid = None
+        # A simulator that says it has booted may leave every command waiting for minutes on a busy
+        # computer. The trial begins once it finds the app and has started one, Settings.
+        for command in (("get_app_container", udid, self.package, "data"), ("launch", udid, "com.apple.Preferences")):
+            if not until(lambda: re.search(r"^/|: \d+$", shell("xcrun", "simctl", *command)), 900, 5):
+                raise RuntimeError(f"the simulator does not answer: {command[0]}")
 
     @property
     def documents(self):
