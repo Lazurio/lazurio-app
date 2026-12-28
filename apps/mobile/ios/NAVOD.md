@@ -13,10 +13,16 @@ Nepotřebujete kabel ani počítač. Nikdo se k vašemu telefonu nepřipojuje.
 ## Instalace a přihlášení
 
 1. Nainstalujte si z App Storu aplikaci **TestFlight** od Applu.
-2. Otevřete na telefonu e-mail s pozvánkou a klepněte na odkaz. TestFlight nabídne **Lazurio zkouška**, zvolte **Instalovat**.
+2. Otevřete na telefonu e-mail s pozvánkou a klepněte na odkaz. TestFlight nabídne **Lazurio App zkouška**, zvolte **Instalovat**. Na ploše se jmenuje **Lazurio zkouška**.
 3. Otevřete App a klepněte na **Přihlásit se**. Telefon se zeptá, jestli App smí otevřít přihlášení, zvolte **Pokračovat**. Po přihlášení se okno zavře samo.
 4. Může se objevit „Prostředí zatím neodpovídá“. Znamená to, že váš telefon musí schválit Admin Organizace. Napište mu. Po schválení se stránka načte sama.
 5. Otevřete své Prostředí a v něm Chat. Podruhé se přihlásíte přímo na stránce. V této zkoušce jsou přihlášení dvě.
+
+## Na Macu
+
+App pro iPad jde zkusit i na Macu s čipem Apple (M1 a novější). Aplikaci **TestFlight** si nainstalujte z App Storu na Macu, přihlaste se v ní stejným účtem Apple, na který přišla pozvánka, a zvolte **Instalovat**. Přihlášení a schválení zařízení je stejné jako na telefonu, Mac se v síti objeví jako nové zařízení.
+
+Na Macu zkuste přihlášení, Chat, psaní, změnu velikosti okna a soubory. Uspání telefonu ani přechod mezi Wi-Fi a mobilními daty Mac neukáže. Jestli App na Macu poběží bez potíží, zatím nevíme, zkoušíte ji tam jako první.
 
 ## Co zkusit
 
