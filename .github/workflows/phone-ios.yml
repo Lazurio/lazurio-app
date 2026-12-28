@@ -59,9 +59,10 @@ jobs:
       - name: Generated code is committed
         run: git diff --exit-code -- apps/mobile/ios/App/Protocol
 
+  # One job, because Macs are few and each job waits for one.
   app:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: apps/mobile/ios
@@ -72,7 +73,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: helpers/tailnet/go.mod
-          cache-dependency-path: helpers/tailnet/go.sum
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
       - name: The app and its tests for a simulator, with the test network's list
         run: |
           xcodebuild -version
@@ -81,68 +84,37 @@ jobs:
             -onlyUsePackageVersionsFromResolvedFile -quiet \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json"
-      # A tar keeps what the runner's own upload loses: links and the right to run.
-      - run: tar -cf products.tar -C build/Build/Products .
-      - name: The tests without a network
-        run: |
-          mkdir -p pictures/en pictures/cs
-          for language in en cs; do
-            TEST_RUNNER_PICTURES="$PWD/pictures/$language" xcodebuild test-without-building \
-              -project LazurioApp.xcodeproj -scheme LazurioApp -derivedDataPath build \
-              -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
-              -only-testing:Tests -testLanguage "$language" -resultBundlePath "results-$language"
-          done
       - name: The app for a phone, unsigned
         run: |
           xcodebuild build -project LazurioApp.xcodeproj -scheme LazurioApp -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build \
             -onlyUsePackageVersionsFromResolvedFile -quiet \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO
+      - name: What is in the app for a phone
+        run: |
+          app=build/Build/Products/Release-iphoneos/LazurioApp.app
+          find "$app" -type f | sort
+          # Not the test network's list, and nothing of the driver or the tests.
+          cmp "$app/directory.json" ../../desktop/tailnets/directory.json
+          [ "$(lipo -archs "$app/LazurioApp")" = arm64 ]
+          [ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.lazurio.app.trial ]
+          [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 17.0 ]
+          plutil -extract LazurioVersion raw "$app/Info.plist"
+      - name: The tests without a network
+        run: |
+          for language in en cs; do
+            mkdir -p "out/screens-$language"
+            TEST_RUNNER_PICTURES="$PWD/out/screens-$language" xcodebuild test-without-building \
+              -project LazurioApp.xcodeproj -scheme LazurioApp -derivedDataPath build \
+              -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+              -only-testing:Tests -testLanguage "$language" -resultBundlePath "out/tests-$language.xcresult"
+          done
+      - name: The scenarios in a simulator
+        if: ${{ !cancelled() }}
+        run: ../testnet/simulator.sh build/Build/Products "iPhone 17" 26.5 out/iphone
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
         with:
-          name: unit-tests
-          path: |
-            apps/mobile/ios/pictures
-            apps/mobile/ios/results-*
-          retention-days: 7
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: simulator-app
-          path: apps/mobile/ios/products.tar
-          retention-days: 1
-          if-no-files-found: error
-
-  simulator:
-    name: simulator (${{ matrix.part }})
-    needs: app
-    runs-on: macos-26
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: pages
-            run: -test.run '^(TestSignInOfTheNode|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestWebSignIn|TestNoOtherAppGetsTheProxyPassword)$'
-          # Every other test, so a new one runs without being named here.
-          - part: rest
-            run: -test.skip '^(TestSignInOfTheNode|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestWebSignIn|TestNoOtherAppGetsTheProxyPassword)$'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.COMMIT }}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: apps/mobile/testnet/go.mod
-          cache-dependency-path: apps/mobile/testnet/go.sum
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: simulator-app
-      - run: mkdir products && tar -xf products.tar -C products
-      - run: apps/mobile/testnet/simulator.sh products "iPhone 17" 26.5 logs ${{ matrix.run }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        if: always()
-        with:
-          name: logs-${{ matrix.part }}
-          path: logs
+          name: phone-ios
+          path: apps/mobile/ios/out
           retention-days: 7
