@@ -141,6 +141,12 @@ func startReturning(t *testing.T, patience time.Duration) *returning {
 
 // next gives the next state the app hears of, or nil when none comes in time.
 func (r *returning) next(within time.Duration) *tailnetv1.NodeState {
+	// What is already here counts even with no time to wait: select alone takes either at random.
+	select {
+	case state := <-r.states:
+		return state
+	default:
+	}
 	select {
 	case state := <-r.states:
 		return state

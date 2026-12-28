@@ -65,6 +65,7 @@ func run(m *testing.M) int {
 func picture(t *testing.T) {
 	t.Cleanup(func() {
 		if t.Failed() {
+			t.Logf("the pages lately:\n%s", network.Sites.Lately())
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			phone.Picture(ctx, strings.ReplaceAll(t.Name(), "/", "-"))

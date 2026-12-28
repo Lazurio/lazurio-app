@@ -68,6 +68,7 @@ func picture(t *testing.T) {
 		if !t.Failed() {
 			return
 		}
+		t.Logf("the pages lately:\n%s", network.Sites.Lately())
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		name := strings.ReplaceAll(t.Name(), "/", "-")
