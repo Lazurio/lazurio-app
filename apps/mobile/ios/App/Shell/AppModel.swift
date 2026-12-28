@@ -14,10 +14,6 @@ enum Notice: Equatable {
 @MainActor
 @Observable
 final class AppModel {
-    /// A longer attempt means that the node does not come back by itself.
-    static let tryLimit = Duration.seconds(10)
-    /// How long the app then waits for the node it started again.
-    static let renewedLimit = Duration.seconds(30)
     private static let askAgainEvery = Duration.seconds(15)
 
     @ObservationIgnored let events: any AppEvents
@@ -30,7 +26,6 @@ final class AppModel {
     @ObservationIgnored private var start = overviewAddress
     @ObservationIgnored private var joined = false
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
-    @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var askAgain: Task<Void, Never>?
     @ObservationIgnored private var noticeEnd: Task<Void, Never>?
 
@@ -90,9 +85,9 @@ final class AppModel {
     private func left() {
         guard joined, leftAt == nil else { return }
         leftAt = .now
-        attempt?.cancel()
         askAgain?.cancel()
         events.leftFront(network.kind)
+        session.left()
     }
 
     private func returned() {
@@ -101,46 +96,15 @@ final class AppModel {
         let away = (ContinuousClock.now - leftAt).components
         let millis = away.seconds * 1000 + away.attoseconds / 1_000_000_000_000_000
         events.returnedToFront(awayMillis: millis, network.kind)
-        session.returned(awayMillis: millis)
+        session.returned(awayMillis: millis, to: hostOnScreen)
         page?.retryFailed()
         askAgainLater()
-        tryAfterReturn()
     }
 
-    /// The safety net of a return: one tunnel of the app's own to the Environment the person was
-    /// in. When it does not open, the node starts again behind the same proxy, once per return.
-    private func tryAfterReturn() {
-        attempt?.cancel()
-        guard let page, page.state == .shown, tailnet.serves(page.address),
-            let host = WebAddress(page.address)?.host, status == .running
-        else { return }
-        attempt = Task { [weak self] in
-            guard let model = self else { return }
-            if await model.reaches(host, within: Self.tryLimit) { return model.reachedAgain() }
-            // Without a network no node helps; the change of the network comes by itself.
-            guard !Task.isCancelled, model.network.online else { return }
-            model.events.nodeRenewed()
-            model.session.renewNode()
-            if await model.reaches(host, within: Self.renewedLimit) { model.reachedAgain() }
-        }
-    }
-
-    private func reaches(_ host: String, within limit: Duration) async -> Bool {
-        let end = ContinuousClock.now + limit
-        while !Task.isCancelled, ContinuousClock.now < end {
-            if let proxy = session.proxy,
-                await TunnelTry.reaches(host, through: proxy, within: end - .now)
-            {
-                return !Task.isCancelled
-            }
-            try? await Task.sleep(for: .milliseconds(300))
-        }
-        return false
-    }
-
-    private func reachedAgain() {
-        events.reachedAfterReturn()
-        page?.wake()
+    /// The Environment the person was in, whose way back the library looks after.
+    private var hostOnScreen: String? {
+        guard let page, tailnet.serves(page.address) else { return nil }
+        return WebAddress(page.address)?.host
     }
 
     func retry() {
@@ -186,7 +150,10 @@ extension AppModel: TailnetSession.Listener {
         // The person is done in the window when the node no longer waits for them.
         if case .needsSignIn = status {} else { signIn.close() }
         // Whatever the failed page waited for may be here now.
-        if status == .running, !wasRunning { page?.retryFailed() }
+        guard status == .running else { return }
+        if !wasRunning { page?.retryFailed() }
+        // The library says it once more when the way is open again after a return.
+        page?.wake()
     }
 
     func proxyChanged(_ proxy: ProxyAccess) {

@@ -105,13 +105,14 @@ struct TrialReportTests {
                 ["kind": "answer", "mark": ten, "ms": 12, "path": secret, "address": secret],
                 ["kind": secret],
                 ["kind": "dial_failed", "error": secret],
+                ["kind": "renewed", "mark": ten, "ms": 12, "host": secret],
             ] {
                 let data = try JSONSerialization.data(withJSONObject: object)
                 let line = try JSONDecoder().decode(LibraryLine.self, from: data)
                 if let entry = TrialEntry(library: line, at: ten) { entries.append(entry) }
             }
         }
-        #expect(entries.count == 11)
+        #expect(entries.count == 16)
         entries = entries.compactMap { TrialEntry(line: $0.line) }
         let text = text(entries, lastByte: ten)
         for secret in secrets { #expect(!text.contains(secret)) }

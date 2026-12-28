@@ -8,8 +8,6 @@ final class TrialMeasurement: AppEvents {
     private let writer = DispatchQueue(label: "trial")
     private let rest = Rest()
     private var launch: Int64 = 0
-    /// The return the app's own attempt belongs to.
-    private var lastReturn: Int64?
 
     init(_ record: TrialRecord) {
         self.record = record
@@ -46,7 +44,6 @@ final class TrialMeasurement: AppEvents {
         // First of all: the measurement starts at the return, not after the app's own work.
         let at = now()
         LazurioTrialMark(at)
-        lastReturn = at
         let (stood, slept) = rest.end()
         var numbers = state()
         numbers[.mark] = at
@@ -77,10 +74,6 @@ final class TrialMeasurement: AppEvents {
         note(.node, [:], [word])
     }
 
-    func reachedAfterReturn() { noteSinceReturn(.reached) }
-
-    func nodeRenewed() { noteSinceReturn(.renewed) }
-
     func pageFailed(_ code: Int) { note(.pageFailed, [.code: Int64(code)]) }
 
     func pageProcessGone() { note(.pageProcessGone) }
@@ -102,12 +95,6 @@ final class TrialMeasurement: AppEvents {
     ) {
         let entry = TrialEntry(at: at ?? now(), kind, numbers, words)
         writer.async { [record] in record.add(entry) }
-    }
-
-    private func noteSinceReturn(_ kind: TrialEntry.Kind) {
-        guard let lastReturn else { return }
-        let at = now()
-        note(kind, [.mark: lastReturn, .afterMillis: at - lastReturn], at: at)
     }
 
     private func observeLibrary() {

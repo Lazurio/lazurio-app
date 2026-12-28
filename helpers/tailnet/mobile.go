@@ -47,9 +47,11 @@ type phoneEvent struct {
 	Directory string `json:"directory"`
 	// How long the app was away, when it is back in front.
 	AwayMillis *int64 `json:"awayMillis"`
-	// The app's own attempt to reach an Environment failed after a return: end the nodes, so that
-	// the app starts them again. The proxy stays as it is.
-	DropNodes bool `json:"dropNodes"`
+	// The host of the Environment on the screen at that moment, or "" when none is there. The library
+	// makes sure that the way to it opens again (mobile_return.go).
+	Host string `json:"host"`
+	// The app left the front.
+	Left bool `json:"left"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -82,6 +84,7 @@ var (
 var phoneNetworks struct {
 	mu         sync.Mutex
 	interfaces []netmon.Interface
+	online     bool
 	register   sync.Once
 }
 
@@ -92,7 +95,7 @@ func usePhoneNetworks(networks []phoneInterface, defaultInterface string) {
 		interfaces = append(interfaces, network.forMonitor())
 	}
 	phoneNetworks.mu.Lock()
-	phoneNetworks.interfaces = interfaces
+	phoneNetworks.interfaces, phoneNetworks.online = interfaces, defaultInterface != ""
 	phoneNetworks.mu.Unlock()
 	setDefaultInterface(defaultInterface)
 	phoneNetworks.register.Do(func() {
@@ -102,6 +105,13 @@ func usePhoneNetworks(networks []phoneInterface, defaultInterface string) {
 			return slices.Clone(phoneNetworks.interfaces), nil
 		})
 	})
+}
+
+// phoneOnline tells whether the system routes the app through any network.
+func phoneOnline() bool {
+	phoneNetworks.mu.Lock()
+	defer phoneNetworks.mu.Unlock()
+	return phoneNetworks.online
 }
 
 // forMonitor describes the interface to the network monitor. An address the monitor could not read
@@ -254,7 +264,7 @@ func signInAgain(ctx context.Context, server *tsnet.Server, logger *slog.Logger)
 }
 
 // followPhone applies the phone's events until their pipe ends.
-func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Outbox, logger *slog.Logger) {
+func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
 	for {
 		var event phoneEvent
 		if err := events.Decode(&event); err != nil {
@@ -267,8 +277,8 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Out
 			usePhoneNetworks(*event.Networks, event.DefaultInterface)
 			nodes.networkChanged()
 		}
-		if event.DropNodes {
-			nodes.drop(dropPatience)
+		if event.Left {
+			back.left()
 		}
 		if event.AwayMillis == nil {
 			continue
@@ -282,6 +292,9 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Out
 			nodes.renewConnections()
 		} else {
 			nodes.networkChanged()
+		}
+		if event.Host != "" {
+			back.returned(event.Host)
 		}
 	}
 }
@@ -347,13 +360,15 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logge
 	}
 	proxy := &phoneProxy{proxy: started}
 	defer proxy.close()
+	back := &wayBack{nodes: nodes, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
+	defer back.close()
 	endpoint := &tailnetv1.ProxyEndpoint{
 		Host:     "127.0.0.1",
 		Port:     started.Port(),
 		Username: started.username,
 		Password: started.password,
 	}
-	go followPhone(events, nodes, proxy, outbox, logger)
+	go followPhone(events, nodes, proxy, back, outbox, logger)
 	return serve(bufio.NewReader(in), outbox, version, nodes, endpoint)
 }
 

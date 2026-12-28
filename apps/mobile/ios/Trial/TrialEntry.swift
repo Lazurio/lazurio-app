@@ -18,9 +18,9 @@ struct TrialEntry: Codable, Equatable, Sendable {
         case dialFailed
         /// A connection from before the moment closed.
         case oldClosed
-        /// The app's own attempt after a return reached the Environment.
+        /// The library's own attempt after a return reached the Environment.
         case reached
-        /// The safety net: the attempt failed and the app started the node again.
+        /// The safety net: the attempt failed and the library started the node again.
         case renewed
         case node
         case pageFailed
@@ -95,6 +95,8 @@ struct TrialEntry: Codable, Equatable, Sendable {
             }
         case "dial_failed": kind = .dialFailed
         case "closed": kind = .oldClosed
+        case "reached": kind = .reached
+        case "renewed": kind = .renewed
         default: return nil
         }
         var numbers: [Number: Int64] = [:]

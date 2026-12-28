@@ -202,3 +202,22 @@ func TestTheMeasurementHoldsNoAddress(t *testing.T) {
 		}
 	}
 }
+
+// What the safety net does counts from its own return, also when the network changes meanwhile.
+func TestTheSafetyNetCountsFromItsReturn(t *testing.T) {
+	b := newTrialBench(t)
+	b.observer.returned()("renewed") // No return, nothing to report.
+	b.observer.mark(1)
+	b.pass(10 * time.Millisecond)
+	note := b.observer.returned()
+	b.observer.mark(2)
+	b.pass(10 * time.Second)
+	note("renewed")
+	var event trialEvent
+	if err := json.NewDecoder(b.lines).Decode(&event); err != nil {
+		t.Fatal(err)
+	}
+	if want := (trialEvent{Kind: "renewed", Mark: 1, MS: 10_010}); event != want {
+		t.Fatalf("event = %+v", event)
+	}
+}

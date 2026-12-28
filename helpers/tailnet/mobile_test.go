@@ -279,7 +279,7 @@ func TestAppLearnsThatTheProxysPortIsTaken(t *testing.T) {
 	phoneRead, phoneWrite := io.Pipe()
 	defer func() { _ = phoneWrite.Close() }()
 	nodes := NewNodes(nil, slog.New(slog.DiscardHandler))
-	go followPhone(json.NewDecoder(phoneRead), nodes, p, NewOutbox(outWrite), slog.New(slog.DiscardHandler))
+	go followPhone(json.NewDecoder(phoneRead), nodes, p, &wayBack{}, NewOutbox(outWrite), slog.New(slog.DiscardHandler))
 	go func() { _, _ = io.WriteString(phoneWrite, `{"awayMillis":60000}`+"\n") }()
 	message := &helperv1.HelperMessage{}
 	if err := protodelim.UnmarshalFrom(bufio.NewReader(outRead), message); err != nil {

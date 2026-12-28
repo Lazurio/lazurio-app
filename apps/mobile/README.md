@@ -65,7 +65,17 @@ The scenarios in a simulator run only in the workflow **Phone (iOS)** (`testnet/
 
 For iOS the tailscale library holds 64 packets at once, a number for the small memory of a network extension. After a sleep of about 15 minutes that was too few for the connection to come back. The app has no such limit of memory, so `library/build-library.sh` builds a copy of the library in which one file says 4,096 (`library/mem_ios.go` says why). `library/patch-tailscale.sh` knows the checksum of the original, so **the build stops when a newer tailscale changes that file**: read what changed, change `mem_ios.go` to match, and write the new checksum into the script. A unit test reads the number back from the library inside the built app, and the result of the trial shows it.
 
-When the connection does not come back all the same, the app starts its node again: after each return it opens one tunnel of its own to the Environment on the screen, and has 10 seconds for it. The result says when that happened.
+### The safety net of a return
+
+After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
+
+An app takes part with two events in the third pipe and one habit:
+
+- `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
+- `{"left": true}` when it leaves the front, so that the time it stands still does not count.
+- It wakes the page at every `Running` of the node, also when the node ran before: the library says it once more when the way is open.
+
+The iPhone app does this. The Android app does not send `host` yet.
 
 ### What differs from Android
 

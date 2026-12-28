@@ -36,14 +36,12 @@ final class TailnetSession {
     private weak var listener: Listener?
     private var conversation: Conversation?
     private var restartWanted = false
-    /// The node was dropped and is to start again in the same conversation.
-    private var renewing = false
     private var network = PhoneNetwork.none
 
     private(set) var status = NodeStatus.starting
     private(set) var proxy: ProxyAccess?
     /// Whether this phone has never had a node, so a sign-in is about to be asked for.
-    let firstRun: Bool
+    private(set) var firstRun: Bool
 
     init(tailnet: Tailnet, directory: URL, hostname: String, key: StateKey, listener: Listener) {
         self.tailnet = tailnet
@@ -71,17 +69,14 @@ final class TailnetSession {
         conversation?.tell(PhoneEvent(network))
     }
 
-    /// The app is in front again: the library checks its proxy and renews its connections.
-    func returned(awayMillis: Int64) {
-        conversation?.tell(PhoneEvent(awayMillis: awayMillis))
+    func left() {
+        conversation?.tell(PhoneEvent(left: true))
     }
 
-    /// Ends the node and starts it again behind the same proxy, so the page keeps its way.
-    func renewNode() {
-        guard let conversation, !renewing, !restartWanted else { return }
-        renewing = true
-        report(.starting)
-        conversation.tell(PhoneEvent(dropNodes: true))
+    /// The app is in front again: the library checks its proxy, renews its connections and makes sure
+    /// that the way to the host opens, with a new node behind the same proxy when nothing else helps.
+    func returned(awayMillis: Int64, to host: String?) {
+        conversation?.tell(PhoneEvent(awayMillis: awayMillis, host: host))
     }
 
     /// Starts over with a new conversation, once the old one has let go of the node's state.
@@ -133,14 +128,7 @@ final class TailnetSession {
             listener?.proxyChanged(access)
             startNode()
         case .nodeState(let state):
-            if renewing {
-                // What the dropped node still says on its way out is not the next one's state.
-                guard case .stopped = state.state else { return }
-                renewing = false
-                startNode()
-            } else {
-                nodeChanged(state)
-            }
+            nodeChanged(state)
         case .failure(let failure):
             switch failure.code {
             case "proxy_lost": restart()
@@ -155,7 +143,10 @@ final class TailnetSession {
     private func nodeChanged(_ state: Lazurio_App_Tailnet_V1_NodeState) {
         switch state.state {
         case .starting: report(.starting)
-        case .running: report(.running)
+        case .running:
+            // A node that starts anew later on is no first sign-in.
+            firstRun = false
+            report(.running)
         case .needsLogin(let login):
             report(
                 tailnet.mayOpenSignIn(login.loginURL)
@@ -169,7 +160,6 @@ final class TailnetSession {
         guard sender === conversation else { return }
         conversation = nil
         proxy = nil
-        renewing = false
         if restartWanted {
             restartWanted = false
             start(network)
@@ -185,7 +175,8 @@ struct PhoneEvent: Encodable, Equatable {
     var defaultInterface: String?
     var directory: String?
     var awayMillis: Int64?
-    var dropNodes: Bool?
+    var host: String?
+    var left: Bool?
 
     init(_ network: PhoneNetwork, directory: String? = nil) {
         networks = network.interfaces
@@ -193,11 +184,12 @@ struct PhoneEvent: Encodable, Equatable {
         self.directory = directory
     }
 
-    init(awayMillis: Int64) {
+    init(awayMillis: Int64, host: String?) {
         self.awayMillis = awayMillis
+        self.host = host
     }
 
-    init(dropNodes: Bool) {
-        self.dropNodes = dropNodes
+    init(left: Bool) {
+        self.left = left
     }
 }

@@ -35,7 +35,8 @@ const (
 
 // trialEvent is one line of the measurement.
 type trialEvent struct {
-	// "answer", "dialed", "dial_failed", "closed" or "last_byte".
+	// "answer", "dialed", "dial_failed", "closed" or "last_byte", or what the safety net of a return
+	// did: "reached" or "renewed" (mobile_return.go).
 	Kind string `json:"kind"`
 	// The moment it belongs to, and how long after it, in milliseconds.
 	Mark int64 `json:"mark,omitempty"`
@@ -69,6 +70,7 @@ type trialObserver struct {
 var trial = &trialObserver{now: time.Now, pathTo: func(string) string { return "unknown" }}
 
 func init() {
+	afterReturn = trial.returned
 	routerOf = func(nodes *Nodes) Router {
 		trial.mu.Lock()
 		trial.pathTo = nodes.pathTo
@@ -133,6 +135,22 @@ func (o *trialObserver) dialed(err error) {
 	// A failure counts once, for the newest moment.
 	mark := recent[len(recent)-1]
 	o.send(trialEvent{Kind: kind, Mark: mark.id, MS: now.Sub(mark.at).Milliseconds()})
+}
+
+// returned notes what the safety net does after the last return.
+func (o *trialObserver) returned() func(kind string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	recent := o.recent(o.now())
+	if len(recent) == 0 {
+		return func(string) {}
+	}
+	mark := recent[len(recent)-1]
+	return func(kind string) {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.send(trialEvent{Kind: kind, Mark: mark.id, MS: o.now().Sub(mark.at).Milliseconds()})
+	}
 }
 
 // received notes data that came to a connection at the time, after a read that began at began.

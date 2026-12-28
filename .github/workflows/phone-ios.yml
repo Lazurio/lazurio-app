@@ -63,6 +63,28 @@ jobs:
       - name: Generated code is committed
         run: git diff --exit-code -- apps/mobile/ios/App/Protocol
 
+  # Whether a node that got stuck after a long sleep comes back when only the node starts anew. It
+  # needs no Mac, and runs for a pull request that gets the label.
+  stuck-node:
+    if: github.event.action == 'labeled' && github.event.label.name == 'phone-ios-stuck-node'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - run: apps/mobile/ios/library/stuck-node.sh "$RUNNER_TEMP/stuck"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: stuck-node
+          path: ${{ runner.temp }}/stuck/*.log
+          retention-days: 7
+
   # One job, because Macs are few and each job waits for one.
   app:
     if: github.event.action != 'labeled'

@@ -13,10 +13,6 @@ protocol AppEvents: AnyObject {
     func returnedToFront(awayMillis: Int64, _ kind: NetworkKind)
     func networkChanged(_ kind: NetworkKind, inFront: Bool)
     func nodeChanged(_ status: NodeStatus)
-    /// The app's own attempt after a return reached the Environment.
-    func reachedAfterReturn()
-    /// The attempt failed and the app starts the node again.
-    func nodeRenewed()
     /// `code` is NSURLError's or CFNetwork's number.
     func pageFailed(_ code: Int)
     func pageProcessGone()
