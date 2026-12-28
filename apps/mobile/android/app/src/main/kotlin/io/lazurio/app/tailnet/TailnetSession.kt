@@ -68,7 +68,8 @@ class TailnetSession(
         private set
 
     /** Whether this phone has never had a node, so a sign-in is about to be asked for. */
-    val firstRun: Boolean = !keys.exists
+    var firstRun: Boolean = !keys.exists
+        private set
 
     fun start(network: PhoneNetwork) {
         check(conversation == null) { "the session runs" }
@@ -81,9 +82,17 @@ class TailnetSession(
         conversation?.tell(network.toEvent())
     }
 
-    /** The app is in front again: the library checks its proxy and renews its connections. */
-    fun returned(awayMillis: Long) {
-        conversation?.tell(JSONObject().put("awayMillis", awayMillis))
+    /** The app is away: the time that passes from now on says nothing about the connection. */
+    fun left() {
+        conversation?.tell(JSONObject().put("left", true))
+    }
+
+    /**
+     * The app is in front again: the library checks its proxy, renews its connections and makes sure
+     * that the way to the host opens, with a new node behind the same proxy when nothing else helps.
+     */
+    fun returned(awayMillis: Long, host: String?) {
+        conversation?.tell(JSONObject().put("awayMillis", awayMillis).putOpt("host", host))
     }
 
     /** Starts over with a new conversation, once the old one has let go of the node's state. */
@@ -210,7 +219,11 @@ class TailnetSession(
         private fun nodeChanged(state: NodeState) {
             when (state.stateCase) {
                 NodeState.StateCase.STARTING -> report(NodeStatus.Starting)
-                NodeState.StateCase.RUNNING -> report(NodeStatus.Running)
+                NodeState.StateCase.RUNNING -> {
+                    // A node that starts anew later on is no first sign-in.
+                    firstRun = false
+                    report(NodeStatus.Running)
+                }
                 NodeState.StateCase.NEEDS_LOGIN -> {
                     val address = state.needsLogin.loginUrl
                     if (tailnet.mayOpenSignIn(address)) report(NodeStatus.NeedsSignIn(address))

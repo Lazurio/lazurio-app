@@ -24,6 +24,7 @@ import io.lazurio.app.R
 import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
 import io.lazurio.app.pages.Service
+import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
@@ -144,6 +145,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             val page = page ?: return@use
             if (opened) {
                 page.retryFailed()
+                page.wake(newProxy = true)
             } else {
                 opened = true
                 page.open(start)
@@ -154,6 +156,16 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun returned() {
         page?.retryFailed()
     }
+
+    override fun wayOpen() {
+        page?.wake()
+    }
+
+    override val host: String?
+        get() {
+            val address = page?.takeIf { opened }?.address ?: start
+            return if (app.tailnet.serves(address)) WebAddress.parse(address)?.host else null
+        }
 
     override fun changed() {
         val online = app.network.online
@@ -311,7 +323,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     // The Admin approves the phone, or somebody starts the Environment, without the app hearing of
     // it, so an Environment that does not answer is asked again while the person looks.
     private val askAgain = Runnable {
-        page?.retryFailed()
+        page?.askAgain()
         askAgainLater()
     }
 

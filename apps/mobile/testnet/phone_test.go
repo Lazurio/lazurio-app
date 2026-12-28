@@ -21,6 +21,7 @@ var (
 	bind    = flag.String("bind", "172.17.0.1", "this computer's address for the test network")
 	serial  = flag.String("serial", "emulator-5554", "the emulator")
 	outDir  = flag.String("out", "", "folder for pictures and logs")
+	oldFile = flag.String("old", "", "an earlier build with the same key, for TestUpdateKeepsTheSignIn")
 )
 
 var (
@@ -66,7 +67,11 @@ func picture(t *testing.T) {
 	if !firstPicture(t) {
 		return
 	}
+	before := crash()
 	t.Cleanup(func() {
+		if now := crash(); now != before && now != "" {
+			t.Errorf("the library ended the app:\n%s", strings.TrimPrefix(now, before))
+		}
 		if t.Failed() {
 			t.Logf("the pages lately:\n%s", network.Sites.Lately())
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -76,6 +81,19 @@ func picture(t *testing.T) {
 			_, _ = phone.Shell(ctx, "am force-stop "+appID)
 		}
 	})
+}
+
+const crashFile = "crash"
+
+// crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
+func crash() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	said, err := phone.Shell(ctx, "run-as "+appID+" cat no_backup/tailnet/library/"+crashFile)
+	if err != nil {
+		return "" // The app never ran, or everything was taken from it.
+	}
+	return said
 }
 
 func shell(t *testing.T, command string) string {
@@ -112,17 +130,36 @@ func signedIn(t *testing.T) {
 	t.Helper()
 	picture(t)
 	front(t)
-	if network.SignIns.Load() > 0 {
-		return
+	if network.SignIns.Load() == 0 {
+		signIn(t)
 	}
+}
+
+// anew takes everything from the app, as after its removal, and signs its node in again.
+func anew(t *testing.T) {
+	t.Helper()
+	picture(t)
+	if network.SignIns.Load() > 0 {
+		asked++
+	}
+	shell(t, "pm clear "+appID)
+	front(t)
+	signIn(t)
+}
+
+func signIn(t *testing.T) {
+	t.Helper()
+	before := network.SignIns.Load()
 	find(t, "Sign in to your Organization")
 	openSignIn(t)
 	eventually(t, time.Minute, "the sign-in's page in the browser", func() bool {
-		return network.SignIns.Load() == 1
+		return network.SignIns.Load() == before+1
 	})
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, "Overview")
+	// Otherwise crash would find nothing without a word.
+	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
 }
 
 func openSignIn(t *testing.T) {

@@ -23,7 +23,7 @@ cd apps/mobile/android
 
 The release build is unsigned. The workflow **Phone (Android)** keeps it as the artifact `lazurio-app-trial-unsigned`, and [`sign-trial.sh`](android/sign-trial.sh) signs it with a key of the computer that installs it. [`QA.md`](android/QA.md) leads through the trial on a real phone.
 
-The tests in the emulator run only in the workflow (`testnet/emulator.sh`).
+The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheSignIn` needs an earlier build signed with the same key (`-old`) and is skipped without one.
 
 The checksums of the libraries and plugins were written on Linux; a Mac needs a few more, for its own `protoc` and `aapt2`. After a change of a library or a plugin, write them again with an empty cache, because Gradle leaves out what an old one already holds, and read the difference:
 
@@ -65,43 +65,6 @@ The scenarios in a simulator run only in the workflow **Phone (iOS)** (`testnet/
 
 For iOS the tailscale library holds 64 packets at once, a number for the small memory of a network extension. After a sleep of about 15 minutes that was too few for the connection to come back. The app has no such limit of memory, so `library/build-library.sh` builds a copy of the library in which one file says 4,096 (`library/mem_ios.go` says why). `library/patch-tailscale.sh` knows the checksum of the original, so **the build stops when a newer tailscale changes that file**: read what changed, change `mem_ios.go` to match, and write the new checksum into the script. A unit test reads the number back from the library inside the built app, and the result of the trial shows it.
 
-### The safety net of a return
-
-After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
-
-A new start of the node alone is enough for one that got stuck. `ios/library/stuck-node.sh` measures it on Linux: a library with tailscale's own 64 packet buffers stands still for 200 seconds, then has to open many tunnels at once. Two runs with 20, 40, 80 and 120 tunnels, watched for 90 seconds after waking:
-
-| Library                                    | Got stuck | Came back                                                                                       |
-| ------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------- |
-| 64 buffers, safety net                     | 7 of 16   | 7 of 7, after 16.4 s; after 14.4 s since the stuck node has one second to stop instead of three |
-| 64 buffers, no safety net                  | 9 of 16   | none                                                                                            |
-| no limit, no safety net (120 tunnels only) | 0 of 4    | –                                                                                               |
-
-Of the 14.4 seconds, 10 are the attempt before it, 1 is the wait for the stuck node and 3 are the new one's start. The measurement runs for a pull request that gets the label `phone-ios-stuck-node`.
-
-An app takes part with two events in the third pipe and one habit:
-
-- `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
-- `{"left": true}` when it leaves the front, so that the time it stands still does not count.
-- It wakes the page at every `Running` of the node, also when the node ran before: the library says it once more when the way is open.
-
-The iPhone app does this. The Android app does not send `host` yet.
-
-### Lost packets
-
-This version of tailscale can need a minute for a few megabytes once a burst of packets was lost, because of an error in gVisor's RACK (tailscale/tailscale#21946). The phone library therefore uses tailscale's own switch and turns RACK off (`helpers/tailnet/mobile_recovery.go`). Two nodes on one Linux computer sent 3 MB to each other again and again, half of the time in each direction:
-
-| Setting            | Transfers | Took more than 1 s | Longest |
-| ------------------ | --------- | ------------------ | ------- |
-| RACK, as delivered | 3,179     | 19                 | 91 s    |
-| without RACK       | 4,447     | 0                  | 0.4 s   |
-
-A test asks the TCP of a running node whether RACK is really off. Turn it on again when `helpers/tailnet/go.mod` has google/gvisor#15432 and google/gvisor#16081.
-
-### When the library ends the app
-
-An error in the library ends the whole app, and the system's report then names only the thread that did it. So the library keeps what Go says about it in its own folder, in the file `crash` (`helpers/tailnet/mobile.go`). It stays on the phone. The scenarios on the simulator read it after each test and fail when something was added.
-
 ### What differs from Android
 
 - WebKit asks the app about every load before it sends it, also about a redirect of a form and of a frame. The gaps of Android's web view are closed here.
@@ -126,3 +89,44 @@ The workflow **Phone (iOS) to TestFlight** signs a build of the branch `phone-tr
 | The team's ID                                                                                                              | the repository's variable `APPLE_TEAM_ID`, already there                           |
 | The testers as users of the team in App Store Connect, in an internal group                                                | App Store Connect, TestFlight                                                      |
 | An answer about encryption: the app carries WireGuard, not only what iOS has                                               | App Store Connect asks at the first build; the answer then belongs in `Info.plist` |
+
+## What the library does for both phones
+
+### The safety net of a return
+
+After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
+
+A new start of the node alone is enough for one that got stuck. `ios/library/stuck-node.sh` measures it on Linux: a library with tailscale's own 64 packet buffers stands still for 200 seconds, then has to open many tunnels at once. Two runs with 20, 40, 80 and 120 tunnels, watched for 90 seconds after waking:
+
+| Library                                    | Got stuck | Came back                                                                                       |
+| ------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------- |
+| 64 buffers, safety net                     | 7 of 16   | 7 of 7, after 16.4 s; after 14.4 s since the stuck node has one second to stop instead of three |
+| 64 buffers, no safety net                  | 9 of 16   | none                                                                                            |
+| no limit, no safety net (120 tunnels only) | 0 of 4    | –                                                                                               |
+
+Of the 14.4 seconds, 10 are the attempt before it, 1 is the wait for the stuck node and 3 are the new one's start. The measurement runs for a pull request that gets the label `phone-ios-stuck-node`.
+
+An app takes part with two events in the third pipe and one habit:
+
+- `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
+- `{"left": true}` when it leaves the front, so that the time it stands still does not count.
+- It wakes the page at every `Running` of the node, also when the node ran before: the library says it once more when the way is open.
+
+Both apps do this.
+
+When another app took the proxy's port meanwhile, the library starts over on another port with another password. Android's web view asks the app for that password only for a page or its resource and never for a WebSocket, so the app then has the page ask for something small (`PageView.kt`, `wake`) before it wakes it.
+
+### Lost packets
+
+This version of tailscale can need a minute for a few megabytes once a burst of packets was lost, because of an error in gVisor's RACK (tailscale/tailscale#21946). The phone library therefore uses tailscale's own switch and turns RACK off (`helpers/tailnet/mobile_recovery.go`). Two nodes on one Linux computer sent 3 MB to each other again and again, half of the time in each direction:
+
+| Setting            | Transfers | Took more than 1 s | Longest |
+| ------------------ | --------- | ------------------ | ------- |
+| RACK, as delivered | 3,179     | 19                 | 91 s    |
+| without RACK       | 4,447     | 0                  | 0.4 s   |
+
+A test asks the TCP of a running node whether RACK is really off. Turn it on again when `helpers/tailnet/go.mod` has google/gvisor#15432 and google/gvisor#16081.
+
+### When the library ends the app
+
+An error in the library ends the whole app, and the system's report then names only the thread that did it. So the library keeps what Go says about it in its own folder, in the file `crash` (`helpers/tailnet/mobile.go`). It stays on the phone. The scenarios read it after each test and fail when something was added.

@@ -89,7 +89,7 @@ func TestNoOtherAppGetsTheProxyPassword(t *testing.T) {
 }
 
 // loopback runs the other app on the phone and gives what it has seen so far.
-func loopback(t *testing.T) func() []map[string]string {
+func loopback(t *testing.T, more ...string) func() []map[string]string {
 	t.Helper()
 	ctx := within(t, 5*time.Minute)
 	dir := t.TempDir()
@@ -125,7 +125,7 @@ func loopback(t *testing.T) func() []map[string]string {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, "adb", "-s", phone.Serial, "shell", "-tt",
-		"chmod 755 "+place+"/loopback; exec "+place+"/loopback -cert "+place+"/cert.pem -key "+place+"/key.pem")
+		"chmod 755 "+place+"/loopback; exec "+place+"/loopback -cert "+place+"/cert.pem -key "+place+"/key.pem "+strings.Join(more, " "))
 	output, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -154,6 +154,61 @@ func loopback(t *testing.T) func() []map[string]string {
 		defer mu.Unlock()
 		return append([]map[string]string(nil), seen...)
 	}
+}
+
+// The person sends a form that leads elsewhere and comes back to what they had written. The web view
+// reports the refused form as a page that failed, and that page is still there.
+func TestARefusedFormKeepsWhatWasWritten(t *testing.T) {
+	page := inChat(t)
+	runIn(t, page, `const f = Object.assign(document.createElement('form'), {method: 'POST', action: 'https://`+foreignHost+`/written'});
+		f.innerHTML = '<textarea name="text"></textarea>';
+		document.body.append(f);
+		f.elements.text.value = 'half a letter';
+		window.letter = f;`)
+	for range 2 {
+		before := len(network.Sites.Seen(byBrowser(foreignHost, "/written")))
+		leave(t, page, "letter.submit()")
+		eventually(t, time.Minute, "the address in the browser", func() bool {
+			return len(network.Sites.Seen(byBrowser(foreignHost, "/written"))) > before
+		})
+		time.Sleep(2 * time.Second)
+		front(t)
+		answers(t, page)
+		time.Sleep(3 * time.Second) // A page that loads anew is there by now.
+		find(t, "Bob · Chat")
+		if text := runIn(t, page, "return letter.elements.text.value"); text != "half a letter" {
+			t.Errorf("what is left of the text: %q", text)
+		}
+	}
+	path := strings.TrimPrefix(page.Address, "https://"+chatHost)
+	loads := network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == path })
+	if len(loads) != 1 {
+		t.Errorf("the page was loaded %d times", len(loads))
+	}
+}
+
+// The app asks an Environment that does not answer again every 15 seconds, but never while its
+// answer is still on the way.
+func TestASlowPageOpensAfterAll(t *testing.T) {
+	const slow = "/slow"
+	page := inChat(t)
+	leave(t, page, "setTimeout(() => { location.href = '"+slow+"' }, 3000)")
+	environmentStops(t)
+	find(t, "The Environment does not answer yet")
+	asked := func() int {
+		return len(network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == slow }))
+	}
+	network.Sites.Wait(chatHost+slow, 17*time.Second)
+	before, began := asked(), time.Now()
+	environmentStarts(t)
+	if _, err := network.Sites.Page(within(t, 90*time.Second), chat+strings.TrimPrefix(slow, "/")); err != nil {
+		t.Fatalf("asked %d times: %v", asked()-before, err)
+	}
+	t.Logf("a page that needs 17 s is there %.1f s after its Environment", time.Since(began).Seconds())
+	if again := asked() - before; again != 1 {
+		t.Errorf("the slow page was asked for %d times", again)
+	}
+	find(t, "Bob · Chat")
 }
 
 func TestFiles(t *testing.T) {

@@ -31,6 +31,12 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         fun proxyChanged(proxy: ProxyAccess)
 
         fun returned()
+
+        /** The node carries connections. The library says it once more after each return. */
+        fun wayOpen()
+
+        /** The Environment the person is in, if any, whose way back the library looks after. */
+        val host: String?
     }
 
     var window: Window? = null
@@ -79,6 +85,7 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
     override fun nodeChanged(status: NodeStatus) {
         events.nodeChanged(status)
         window?.changed()
+        if (status == NodeStatus.Running) window?.wayOpen()
     }
 
     override fun proxyChanged(proxy: ProxyAccess) {
@@ -101,7 +108,7 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
             val awake = SystemClock.uptimeMillis() - leftAwake
             leftAt = 0
             events.returnedToFront(Away(away, (away - awake).coerceAtLeast(0)))
-            session.returned(away)
+            session.returned(away, window?.host)
             window?.returned()
         }
 
@@ -111,6 +118,7 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
             leftAt = SystemClock.elapsedRealtime()
             leftAwake = SystemClock.uptimeMillis()
             events.leftFront()
+            session.left()
         }
 
         override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
