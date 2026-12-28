@@ -114,15 +114,15 @@ An error in the library ends the whole app, and the system's report then names o
 
 ### To TestFlight
 
-The workflow **Phone (iOS) to TestFlight** signs a build from `main` and uploads it for the team's own testers. It runs only by hand. It stops at once unless the GitHub Environment `lazurio-app-phone-trial` exists, has a required reviewer, cannot be bypassed by administrators and opens to `main` alone. It needs, all from one Apple Developer team:
+The workflow **Phone (iOS) to TestFlight** signs a build of the branch `phone-trial` and uploads it for the team's own testers. It runs only for a push to that branch, so the trial can go to phones before it is on `main`. It stops at once unless the GitHub Environment `lazurio-app-phone-trial` exists, has a required reviewer, cannot be bypassed by administrators and opens to `phone-trial` alone. It needs, all from one Apple Developer team:
 
-| What                                                                               | Where it goes                                                                                                      |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| App ID `io.lazurio.app.trial`, explicit, without extra capabilities                | Apple Developer, Identifiers                                                                                       |
-| The app's record in App Store Connect with that ID, named "Lazurio zkouška"        | App Store Connect, Apps                                                                                            |
-| Certificate _Apple Distribution_ with its private key, as a `.p12` with a password | secrets `APPLE_DISTRIBUTION_P12` (base64) and `APPLE_DISTRIBUTION_P12_PASSWORD`                                    |
-| Provisioning profile _App Store Connect_ for that ID and certificate               | secret `APPLE_TRIAL_PROFILE` (base64)                                                                              |
-| App Store Connect API key of the team, role _Developer_                            | secret `APP_STORE_CONNECT_KEY` (the `.p8`), variables `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID` |
-| The team's ID                                                                      | variable `APPLE_TEAM_ID`                                                                                           |
-| The testers as users of the team in App Store Connect, in an internal group        | App Store Connect, TestFlight                                                                                      |
-| An answer about encryption: the app carries WireGuard, not only what iOS has       | App Store Connect asks at the first build; the answer then belongs in `Info.plist`                                 |
+| What                                                                                                                       | Where it goes                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| App ID `io.lazurio.app.trial`, explicit, without extra capabilities                                                        | Apple Developer, Identifiers                                                       |
+| The app's record in App Store Connect with that ID, named "Lazurio App zkouška" (a number after it when the name is taken) | App Store Connect, Apps                                                            |
+| Certificate _Apple Distribution_ with its private key, as a `.p12` with a password                                         | secrets `IOS_DISTRIBUTION_P12` (base64) and `IOS_DISTRIBUTION_P12_PASSWORD`        |
+| Provisioning profile _App Store Connect_ for that ID and certificate                                                       | secret `IOS_TRIAL_PROFILE` (base64)                                                |
+| App Store Connect API key of the team, role _Developer_                                                                    | secrets `APPLE_API_KEY_P8` (the `.p8`), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`  |
+| The team's ID                                                                                                              | the repository's variable `APPLE_TEAM_ID`, already there                           |
+| The testers as users of the team in App Store Connect, in an internal group                                                | App Store Connect, TestFlight                                                      |
+| An answer about encryption: the app carries WireGuard, not only what iOS has                                               | App Store Connect asks at the first build; the answer then belongs in `Info.plist` |

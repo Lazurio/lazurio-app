@@ -1,11 +1,12 @@
 # A signed build of the trial for iPhone and iPad and its upload to TestFlight, for the team's own
-# testers. It runs only by hand and only from main. Without the Environment lazurio-app-phone-trial,
+# testers. It runs only for a push to the branch phone-trial. Without the Environment lazurio-app-phone-trial,
 # its reviewer's approval and its secrets it does nothing (docs/adr/0010-phone-app.md, point 7).
 # apps/mobile/README.md lists what it needs from Apple. Actions are pinned to commits.
 name: Phone (iOS) to TestFlight
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [phone-trial]
 
 permissions:
   contents: read
@@ -22,12 +23,12 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: The Environment exists, has a reviewer and opens to main alone
+      - name: The Environment exists, has a reviewer and opens to phone-trial alone
         env:
           GH_TOKEN: ${{ github.token }}
           ENVIRONMENT: repos/${{ github.repository }}/environments/lazurio-app-phone-trial
         run: |
-          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::only from main"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/phone-trial ] || { echo "::error::only from phone-trial"; exit 1; }
           gh api "$ENVIRONMENT" > environment.json || { echo "::error::the Environment lazurio-app-phone-trial does not exist"; exit 1; }
           jq -e '
             any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))
@@ -35,8 +36,8 @@ jobs:
             and .deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}
           ' environment.json > /dev/null || { echo "::error::the Environment is not protected"; exit 1; }
           gh api "$ENVIRONMENT/deployment-branch-policies" |
-            jq -e '[.branch_policies[] | {name, type}] == [{"name": "main", "type": "branch"}]' > /dev/null ||
-            { echo "::error::the Environment opens to more than main"; exit 1; }
+            jq -e '[.branch_policies[] | {name, type}] == [{"name": "phone-trial", "type": "branch"}]' > /dev/null ||
+            { echo "::error::the Environment opens to something else than phone-trial"; exit 1; }
 
   testflight:
     needs: guard
@@ -50,12 +51,12 @@ jobs:
       - name: Everything from Apple is here
         working-directory: .
         env:
-          CERTIFICATE: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
-          PROFILE: ${{ secrets.APPLE_TRIAL_PROFILE }}
-          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
-          KEY_ID: ${{ vars.APP_STORE_CONNECT_KEY_ID }}
-          ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+          CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_TRIAL_PROFILE }}
+          KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
           TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
           for name in CERTIFICATE CERTIFICATE_PASSWORD PROFILE KEY KEY_ID ISSUER_ID TEAM; do
@@ -69,9 +70,9 @@ jobs:
           cache: false
       - name: The certificate and the profile, in a keychain of this run
         env:
-          CERTIFICATE: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
-          PROFILE: ${{ secrets.APPLE_TRIAL_PROFILE }}
+          CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_TRIAL_PROFILE }}
         run: |
           umask 077
           keychain="$RUNNER_TEMP/trial.keychain-db"
@@ -102,9 +103,9 @@ jobs:
           cmp "$app/directory.json" ../../desktop/tailnets/directory.json
       - name: To TestFlight, for the team's own testers only
         env:
-          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
-          KEY_ID: ${{ vars.APP_STORE_CONNECT_KEY_ID }}
-          ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
           TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
           umask 077
