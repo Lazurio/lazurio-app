@@ -57,6 +57,7 @@ type Sites struct {
 	mu        sync.Mutex
 	requests  []Request
 	redirects map[string]redirect
+	waits     map[string]time.Duration // before the answer; less than nothing: no answer at all
 	pages     []*Page
 	uploads   []string
 	file      []byte
@@ -121,6 +122,16 @@ func (s *Sites) Uploads() []string {
 	return slices.Clone(s.uploads)
 }
 
+// Wait makes the address answer late. With less than nothing it ends the connection instead.
+func (s *Sites) Wait(address string, wait time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waits == nil {
+		s.waits = map[string]time.Duration{}
+	}
+	s.waits[address] = wait
+}
+
 func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/live" {
 		s.live(w, r)
@@ -140,8 +151,15 @@ func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.note("%s %s%s", last.Method, last.Host, last.Path)
 	}
 	target, moved := s.redirects[r.Host+r.URL.Path]
-	session := s.session
+	session, wait := s.session, s.waits[r.Host+r.URL.Path]
 	s.mu.Unlock()
+	if wait < 0 {
+		panic(http.ErrAbortHandler)
+	}
+	select {
+	case <-time.After(wait):
+	case <-r.Context().Done():
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	switch {
 	case moved:

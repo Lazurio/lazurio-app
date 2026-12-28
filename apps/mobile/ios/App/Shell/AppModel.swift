@@ -132,7 +132,7 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.askAgainEvery)
                 guard let self, !Task.isCancelled else { return }
-                if screen == .waitingForEnvironment { page?.retryFailed() }
+                if screen == .waitingForEnvironment { page?.askAgain() }
             }
         }
     }

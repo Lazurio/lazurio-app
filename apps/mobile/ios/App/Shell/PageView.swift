@@ -95,6 +95,12 @@ final class PageView: NSObject {
         open(address)
     }
 
+    /// Loads the failed page again, unless its answer is still on the way: a page that needs longer
+    /// than the time between two attempts would never open.
+    func askAgain() {
+        if underWay == nil { retryFailed() }
+    }
+
     /// The app leaves the front, where the time that passes is not the Environment's.
     func left() { limit?.cancel() }
 

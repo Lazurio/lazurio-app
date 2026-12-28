@@ -151,6 +151,23 @@ func saved(name string) string {
 	return ""
 }
 
+// The app asks a failed page again every 15 seconds, but never while its answer is still on the way.
+func TestASlowPageOpensAfterAll(t *testing.T) {
+	page := inChat(t)
+	network.Sites.Wait(chatHost+"/slow", -1)
+	leave(t, page, "location.href = '/slow'")
+	find(t, "The Environment does not answer yet")
+	asked := func() int {
+		return len(network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == "/slow" }))
+	}
+	network.Sites.Wait(chatHost+"/slow", 17*time.Second)
+	before := asked()
+	pageOf(t, chat+"slow")
+	if again := asked() - before; again != 1 {
+		t.Errorf("the slow page was asked for %d times", again)
+	}
+}
+
 // place is the button that puts the file where the person chose.
 const place = "Move\nSave"
 
