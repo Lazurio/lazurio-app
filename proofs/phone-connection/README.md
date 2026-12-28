@@ -64,7 +64,21 @@ Android is less exposed: this library's Android build allows 4,096 buffers and l
 
 ### On the current dependencies
 
-The short cases run on them with every change of the trial. Their first results will be written here.
+The short cases on 2026-12-28, with Go 1.27.5 and `golang.org/x` as in `helpers/tailnet`: two rounds on Android 16 ([1](https://github.com/Lazurio/lazurio-app/actions/runs/52191292335), [2](https://github.com/Lazurio/lazurio-app/actions/runs/52194830499)), one on iOS 26.2 with 4,096 packet buffers (in 2). Every page came back by itself or with the recipe. Two or fewer attempts of each say that nothing broke, not how often it holds.
+
+| Case                                                | Android 16                | iOS 26.2               |
+| --------------------------------------------------- | ------------------------- | ---------------------- |
+| Foreground, 2 min                                   | 2/2 held, 0 lost          | 1/1 held, 0 lost       |
+| Background, 1 min                                   | 2/2 in 0.5–0.6 s          | 2/2 in 0.7–1.0 s       |
+| No network for 30 s                                 | 2/2 in 1.8–2.4 s          | –                      |
+| Forced Doze, 1 min                                  | 2/2 in 0.5–2.0 s          | –                      |
+| Proxy ends and opens again, same port and password  | 2/2 in 3.3–3.4 s          | 1/1 in 1.0 s           |
+| Proxy opens on another port, with the recipe        | 2/2 in 0.2–0.3 s          | 1/1 in 0.4 s           |
+| The helper's process ends, the app starts another   | 2/2 in 9.3–12.0 s         | –                      |
+| App ended and started, no new sign-in               | 4/4 in 3.9–4.1 s          | 2/2 in 4.1–4.5 s       |
+| 50 MB up, by link and by `blob:`, with the handlers | hashes match, 2/2 of each | hashes match, 1/1 each |
+
+An earlier attempt on iOS measured nothing: the simulator did not answer for over three minutes after its start, so the app started after the script had stopped waiting. The script now waits until the simulator answers. The [first proof on iOS](../ios-tailnet-webview/README.md), with the library's own 64 buffers, passed on these dependencies too ([run](https://github.com/Lazurio/lazurio-app/actions/runs/52191292358)).
 
 ## What the real app has to do
 
