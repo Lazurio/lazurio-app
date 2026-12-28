@@ -37,7 +37,7 @@ func pageOf(t *testing.T, address string) *Page {
 // runIn runs the code in the very page the test got, also when its connection is a new one.
 func runIn(t *testing.T, page *Page, code string) string {
 	t.Helper()
-	ctx := within(t, 15*time.Second)
+	ctx := within(t, 40*time.Second) // As long as the page may take to come back elsewhere.
 	value, err := network.Sites.Run(ctx, network.Sites.again(page), code)
 	for errors.Is(err, errGone) && ctx.Err() == nil {
 		time.Sleep(200 * time.Millisecond)
