@@ -67,7 +67,11 @@ func picture(t *testing.T) {
 	if !firstPicture(t) {
 		return
 	}
+	before := crash()
 	t.Cleanup(func() {
+		if now := crash(); now != before && now != "" {
+			t.Errorf("the library ended the app:\n%s", strings.TrimPrefix(now, before))
+		}
 		if t.Failed() {
 			t.Logf("the pages lately:\n%s", network.Sites.Lately())
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -77,6 +81,19 @@ func picture(t *testing.T) {
 			_, _ = phone.Shell(ctx, "am force-stop "+appID)
 		}
 	})
+}
+
+const crashFile = "crash"
+
+// crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
+func crash() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	said, err := phone.Shell(ctx, "run-as "+appID+" cat no_backup/tailnet/library/"+crashFile)
+	if err != nil {
+		return "" // The app never ran, or everything was taken from it.
+	}
+	return said
 }
 
 func shell(t *testing.T, command string) string {
@@ -141,6 +158,8 @@ func signIn(t *testing.T) {
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, "Overview")
+	// Otherwise crash would find nothing without a word.
+	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
 }
 
 func openSignIn(t *testing.T) {

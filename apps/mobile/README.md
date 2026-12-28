@@ -23,7 +23,7 @@ cd apps/mobile/android
 
 The release build is unsigned. The workflow **Phone (Android)** keeps it as the artifact `lazurio-app-trial-unsigned`, and [`sign-trial.sh`](android/sign-trial.sh) signs it with a key of the computer that installs it. [`QA.md`](android/QA.md) leads through the trial on a real phone.
 
-The tests in the emulator run only in the workflow (`testnet/emulator.sh`).
+The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheSignIn` needs an earlier build signed with the same key (`-old`) and is skipped without one.
 
 The checksums of the libraries and plugins were written on Linux; a Mac needs a few more, for its own `protoc` and `aapt2`. After a change of a library or a plugin, write them again with an empty cache, because Gradle leaves out what an old one already holds, and read the difference:
 
@@ -38,3 +38,34 @@ Android tells an app about fewer loads than Electron does, so the guard stands i
 - **A server of Lazurio that redirects a POST with status 307 or 308** to another site. The request with its form reaches that site. The app then takes the page off the screen. A page alone cannot do this: its form is refused when it leads to another site directly.
 - **A server of Lazurio that redirects a frame inside its page** to another site. The frame shows that site. The site gets no more than any framed page: no password, no way to the app and no way to move the whole window.
 - **A `blob:` or `data:` file**, which a page made itself, cannot be saved. It would need a script in the page that hands the bytes to the app, and pages have no way to the app. The app says so.
+
+## What the library does for both phones
+
+### The safety net of a return
+
+After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
+
+A new start of the node alone is enough for one that got stuck: measured on Linux with the 64 packet buffers tailscale has on iOS, 7 of 7 stuck nodes came back, about 14 seconds after waking, and without the safety net none of 9 did.
+
+An app takes part with two events in the third pipe and one habit:
+
+- `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
+- `{"left": true}` when it leaves the front, so that the time it stands still does not count.
+- It wakes the page at every `Running` of the node, also when the node ran before: the library says it once more when the way is open.
+
+When another app took the proxy's port meanwhile, the library starts over on another port with another password. Android's web view asks the app for that password only for a page or its resource and never for a WebSocket, so the app then has the page ask for something small (`PageView.kt`, `wake`) before it wakes it.
+
+### Lost packets
+
+This version of tailscale can need a minute for a few megabytes once a burst of packets was lost, because of an error in gVisor's RACK (tailscale/tailscale#21946). The phone library therefore uses tailscale's own switch and turns RACK off (`helpers/tailnet/mobile_recovery.go`). Two nodes on one Linux computer sent 3 MB to each other again and again, half of the time in each direction:
+
+| Setting            | Transfers | Took more than 1 s | Longest |
+| ------------------ | --------- | ------------------ | ------- |
+| RACK, as delivered | 3,179     | 19                 | 91 s    |
+| without RACK       | 4,447     | 0                  | 0.4 s   |
+
+A test asks the TCP of a running node whether RACK is really off. Turn it on again when `helpers/tailnet/go.mod` has google/gvisor#15432 and google/gvisor#16081.
+
+### When the library ends the app
+
+An error in the library ends the whole app, and the system's report then names only the thread that did it. So the library keeps what Go says about it in its own folder, in the file `crash` (`helpers/tailnet/mobile.go`). It stays on the phone. The scenarios read it after each test and fail when something was added.

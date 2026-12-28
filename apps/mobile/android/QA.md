@@ -75,7 +75,7 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
 
    The unsigned SHA-256 it prints must be the one in the pull request. Write down both.
 
-3. Install it. The same command updates an earlier build.
+3. Install it. The same command updates an earlier build that was signed with the same key, and the sign-in stays. When the phone refuses it with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the keys differ: stop, and sign it with the key of the build that is there. Removing the app would remove the sign-in too.
 
    ```sh
    adb install -r trial/lazurio-app-trial-<run>.apk
@@ -102,6 +102,13 @@ apps/mobile/android/qa-result.sh
 ```
 
 A return counts as measured only when the line says "první data za". The Chat asks the Environment by itself, so wait a few seconds before you read it. "Staré spojení" means that a connection from before the test went on; "nové spojení" is the first one opened after it.
+
+After a return the app also makes one attempt of its own, and the line ends with what it found:
+
+- "vlastní pokus App: spojení za …": the way was open after that time.
+- "POJISTKA: uzel spuštěn znovu za …, spojení za …": there was no way for 10 seconds, so the app started its network part anew, and then it got through. The page comes back either way, so nobody would notice: **write down every line with this word.** The top of the result counts them ("Pojistka zasáhla").
+- "spojení ani potom": the new start did not help either. Write down what the phone was doing.
+- Neither: the last page was not one of an Environment, or the app was left again before it knew.
 
 Take the numbers from the line of each test, not from the summary at the top ("První data po návratu"). The summary counts every return, also the ones from the browser during the first sign-in, which wait for the person. "Pryč" starts when the window is gone from the screen.
 
@@ -141,7 +148,7 @@ adb shell wm dismiss-keyguard
 
 ### 3. A night
 
-The real thing, without a cable. Charge the phone above 60 % first and leave the Chat open.
+The real thing, without a cable, and the test the safety net was made for. The build must know it: its result has the line "Pojistka zasáhla" at the top. Builds up to 9 have not, and a night with one of them says nothing about this one. Charge the phone above 60 % first and leave the Chat open.
 
 <!-- emulator: night-before -->
 
@@ -162,7 +169,7 @@ adb shell dumpsys battery | grep level
 adb shell dumpsys batterystats --charged io.lazurio.app.trial | grep -m 5 -E 'Estimated power|Discharge|Uid u0a'
 ```
 
-The line of the return says how long the phone really slept ("z toho spánek telefonu").
+The line of the return says how long the phone really slept ("z toho spánek telefonu") and whether the safety net acted.
 
 ### 4. Wi-Fi and mobile data
 
@@ -294,9 +301,9 @@ Then ask the Admin to remove the phone from the Organization's network, and the 
 
 ## What the emulator already checked, and what it could not
 
-The workflow runs every marked block of this guide in an emulator, with short waits, against a test network. It cannot tell:
+The workflow runs every marked block of this guide in an emulator, with short waits, against a test network. There it also takes the proxy's port away from the app, keeps the Environment unreachable until the safety net acts, and lets a page answer only after 17 seconds. It cannot tell:
 
-- how a real phone sleeps through a night, and how its maker's own battery saver ends apps;
+- how a real phone sleeps through a night, whether its node gets stuck then, and how its maker's own battery saver ends apps;
 - how a mobile network behaves: its delays, its address translation, and whether the node finds a direct way there;
 - the battery used, and the memory on a phone with less of it;
 - the real sign-in, the Admin's approval and the real Chat, its files included;
