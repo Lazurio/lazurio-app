@@ -63,7 +63,10 @@ func screenOf(_ page: PageState, _ node: NodeStatus, online: Bool, firstRun: Boo
 private func inNetworkScreen(_ host: String, _ reason: PageFailure, _ node: NodeStatus) -> Screen {
     if case .failed(let failure) = node { return .networkFailed(failure) }
     if node != .running { return .connecting }
-    // The web view names it one way or the other, by whether the proxy's answer came first.
-    if reason == .unreachable || reason == .timeout { return .waitingForEnvironment }
-    return .pageFailed(host: host, reason)
+    switch reason {
+    // The way to it leads only through the proxy, and WebKit has all these names for a proxy that did
+    // not get there.
+    case .unreachable, .timeout, .connection: return .waitingForEnvironment
+    default: return .pageFailed(host: host, reason)
+    }
 }

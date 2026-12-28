@@ -29,11 +29,13 @@
         }
 
         private static func listensOnThePhone(_ descriptor: Int32) -> Bool {
-            var listens: Int32 = 0
-            var length = socklen_t(MemoryLayout<Int32>.size)
-            guard getsockopt(descriptor, SOL_SOCKET, SO_ACCEPTCONN, &listens, &length) == 0, listens != 0 else {
-                return false
+            // iOS does not say whether a socket listens; one that has nobody at its other end does.
+            var other = sockaddr_storage()
+            var otherSize = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let connected = withUnsafeMutablePointer(to: &other) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(descriptor, $0, &otherSize) }
             }
+            guard connected != 0, errno == ENOTCONN else { return false }
             var address = sockaddr_in()
             var size = socklen_t(MemoryLayout<sockaddr_in>.size)
             let known = withUnsafeMutablePointer(to: &address) {

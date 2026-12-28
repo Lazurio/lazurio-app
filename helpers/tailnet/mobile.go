@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -146,24 +147,23 @@ type phoneProxy struct {
 	proxy *Proxy
 }
 
-// listening asks the system whether the proxy's socket still accepts connections. http.Server
-// closes the socket when accepting fails, so a proxy that gave up shows here too.
+// listening knocks on the proxy's port and looks whether this proxy answers. The system would tell
+// about the socket itself on Android only: iOS knows no SO_ACCEPTCONN. The knock carries no password,
+// because another app may have the port by now.
 func (p *phoneProxy) listening() bool {
-	listener, ok := p.proxy.listener.(*net.TCPListener)
-	if !ok {
-		return false
-	}
-	raw, err := listener.SyscallConn()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", p.proxy.Port()), nil)
 	if err != nil {
 		return false
 	}
-	accepting := 0
-	if err := raw.Control(func(fd uintptr) {
-		accepting, err = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
-	}); err != nil {
+	response, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(request)
+	if err != nil {
 		return false
 	}
-	return err == nil && accepting != 0
+	_ = response.Body.Close()
+	return response.StatusCode == http.StatusProxyAuthRequired &&
+		strings.Contains(response.Header.Get("Proxy-Authenticate"), proxyRealm)
 }
 
 // keepListening opens the proxy again on its own port when it no longer listens. Another port

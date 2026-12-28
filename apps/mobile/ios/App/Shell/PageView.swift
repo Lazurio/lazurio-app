@@ -10,6 +10,10 @@ final class PageView: NSObject {
         func openInBrowser(_ address: String)
         func pageFailed(_ code: Int)
         func pageProcessGone()
+        /// Since when the node carries connections, or nil while it does not.
+        var nodeRunsSince: ContinuousClock.Instant? { get }
+        /// The person is on another page of Lazurio, where the app comes back to.
+        func placeChanged(_ address: String)
         /// Whether only the Organization's network reaches the address.
         func inNetwork(_ address: String) -> Bool
         func say(_ notice: Notice)
@@ -26,6 +30,13 @@ final class PageView: NSObject {
     /// The first page after the last sign-in. The way back never leads before it.
     @ObservationIgnored private var historyStart: WKBackForwardListItem?
     @ObservationIgnored private let downloads: Downloads
+    /// The main frame's load that has no answer yet, and when it began.
+    @ObservationIgnored private var underWay: (load: WKNavigation?, began: ContinuousClock.Instant)?
+    @ObservationIgnored private var limit: Task<Void, Never>?
+
+    /// The proxy gives an Environment 15 s. WebKit then asks it three more times before it says a
+    /// word, and a person would look at nothing for a minute.
+    private static let longEnough = Duration.seconds(20)
 
     /// The address in the main frame, for its name; the page's own title is never used.
     private(set) var address: String
@@ -73,9 +84,40 @@ final class PageView: NSObject {
 
     func openPlace() { open(place) }
 
-    /// Loads the failed page again and leaves its screen on until the page is there.
-    func retryFailed() {
-        if case .failed = state { open(address) }
+    /// Loads the failed page again. Its screen stays on until the page is there, unless what it says
+    /// is over.
+    func retryFailed(afresh: Bool = false) {
+        guard case .failed = state else { return }
+        if afresh { become(.loading) }
+        open(address)
+    }
+
+    /// The app leaves the front, where the time that passes is not the Environment's.
+    func left() { limit?.cancel() }
+
+    func returned() {
+        if underWay != nil { expectAnswer() }
+        retryFailed()
+    }
+
+    private func expectAnswer() {
+        limit?.cancel()
+        guard shell?.inNetwork(web.url?.absoluteString ?? "") == true else { return }
+        limit = Task { [weak self] in
+            try? await Task.sleep(for: Self.longEnough)
+            guard let self, !Task.isCancelled, let url = web.url else { return }
+            web.stopLoading()
+            failed(
+                NSError(
+                    domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                    userInfo: [NSURLErrorFailingURLErrorKey: url]))
+        }
+    }
+
+    private func answered(_ load: WKNavigation?) {
+        guard let underWay, underWay.load === load else { return }
+        limit?.cancel()
+        self.underWay = nil
     }
 
     /// Leaves the screen of a refused sign-in for GitHub's page, which is still there.
@@ -127,7 +169,9 @@ final class PageView: NSObject {
     private func at(_ address: String) {
         self.address = address
         if case .signIn = pageNameOf(address) { return }
-        if !navigation.signingIn { place = address }
+        guard !navigation.signingIn, place != address else { return }
+        place = address
+        shell?.placeChanged(address)
     }
 
     private func refused(_ refusal: Refusal) {
@@ -201,9 +245,18 @@ extension PageView: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
         self.navigation.started()
+        underWay = (navigation, .now)
+        expectAnswer()
+    }
+
+    func webView(
+        _ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation?
+    ) {
+        expectAnswer()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+        answered(navigation)
         let address = webView.url?.absoluteString ?? ""
         switch self.navigation.shown(address) {
         case .foreign:
@@ -224,10 +277,12 @@ extension PageView: WKNavigationDelegate {
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?,
         withError error: any Error
     ) {
-        failed(error as NSError)
+        let began = underWay?.began
+        answered(navigation)
+        failed(error as NSError, began: began)
     }
 
-    private func failed(_ error: NSError) {
+    private func failed(_ error: NSError, began: ContinuousClock.Instant? = nil) {
         // A load that another one replaced, and one this app refused or took as a file.
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
         if error.domain == "WebKitErrorDomain", error.code == 102 { return navigation.stopped() }
@@ -236,16 +291,19 @@ extension PageView: WKNavigationDelegate {
         // The way back into a sign-in leads through its start: GitHub's page alone starts none.
         self.address = destinationOf(address) == .lazurio ? address : place
         shell?.pageFailed(error.code)
+        let inNetwork = shell?.inNetwork(address) ?? false
         become(
-            .failed(
-                host: WebAddress(address)?.shownHost ?? "", pageFailureOf(error),
-                inNetwork: shell?.inNetwork(address) ?? false))
+            .failed(host: WebAddress(address)?.shownHost ?? "", pageFailureOf(error), inNetwork: inNetwork))
+        // It set out before the node could carry it, so it says nothing about the Environment.
+        if inNetwork, let began, let since = shell?.nodeRunsSince, began < since { retryFailed(afresh: true) }
     }
 
     // The system takes the page's process away from an app that waits in the background.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         shell?.pageProcessGone()
         asked = nil
+        underWay = nil
+        limit?.cancel()
         navigation = NavigationGuard()
         state = .loading
         openPlace()

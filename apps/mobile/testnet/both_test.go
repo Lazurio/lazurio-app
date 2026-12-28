@@ -63,7 +63,7 @@ func TestWhereAPageMayGo(t *testing.T) {
 				leave(t, page, c.code)
 			}
 			if c.browser {
-				eventually(t, 40*time.Second, "the address in the browser", func() bool {
+				eventually(t, 90*time.Second, "the address in the browser", func() bool {
 					return opened() > before
 				})
 				front(t)
@@ -166,7 +166,11 @@ func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
 	leave(t, page, "location.href = 'https://"+downHost+"/'")
 	began := time.Now()
 	find(t, "The Environment does not answer yet")
-	t.Logf("the app says so after %.1f s", time.Since(began).Seconds())
+	waited := time.Since(began)
+	t.Logf("the app says so after %.1f s", waited.Seconds())
+	if waited > 40*time.Second {
+		t.Error("a person looks at nothing for too long")
+	}
 	tap(t, "Back to the Overview")
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, "Overview")

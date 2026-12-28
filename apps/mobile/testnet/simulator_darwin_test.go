@@ -59,6 +59,16 @@ func runAll(m *testing.M) int {
 		log.Print(err)
 		return 1
 	}
+	// The browser's first start takes a busy Mac longer than any test waits for a page.
+	if _, err := phone.Simctl(ctx, "openurl", "https://"+foreignHost+"/first"); err != nil {
+		log.Print(err)
+	}
+	for began := time.Now(); len(network.Sites.Seen(byBrowser(foreignHost, "/first"))) == 0; time.Sleep(time.Second) {
+		if time.Since(began) > 3*time.Minute {
+			log.Print("the browser opens no page")
+			break
+		}
+	}
 	return m.Run()
 }
 

@@ -37,7 +37,7 @@ struct TrialApp: App {
         #endif
     }
 
-    /// The node's sealed state and the record, which no backup takes along (docs/adr/0010, point 3).
+    /// The node's sealed state, the last page and the record, which no backup takes along (docs/adr/0010, point 3).
     private static func privateFolder() -> URL {
         var folder = URL.applicationSupportDirectory.appending(path: "private", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -51,10 +51,13 @@ struct TrialApp: App {
 private struct TrialWindow: View {
     let model: AppModel
     let trial: TrialMeasurement
-    /// The system keeps it when it ends the app itself, and forgets it when the person does.
-    @SceneStorage("place") private var place: String?
     @Environment(\.scenePhase) private var phase
     @State private var result: String?
+
+    /// The system's own name of the app's one window.
+    private static var window: String {
+        UIApplication.shared.connectedScenes.first?.session.persistentIdentifier ?? ""
+    }
 
     var body: some View {
         MainView(model: model) {
@@ -66,10 +69,7 @@ private struct TrialWindow: View {
             TrialView(text: result ?? "")
         }
         .onChange(of: phase, initial: true) {
-            if phase == .active { model.join(at: place) }
-        }
-        .onChange(of: model.page?.place) { _, next in
-            if let next { place = next }
+            if phase == .active { model.join(in: Self.window) }
         }
     }
 }

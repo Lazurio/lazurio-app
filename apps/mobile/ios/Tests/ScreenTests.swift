@@ -39,6 +39,7 @@ struct ScreenTests {
         check(.connecting, unreachable(), .starting)
         check(.waitingForEnvironment, unreachable(), .running)
         check(.waitingForEnvironment, unreachable(.timeout), .running)
+        check(.waitingForEnvironment, unreachable(.connection), .running)
         check(.networkFailed(.stopped), unreachable(), stopped)
         check(.pageFailed(host: "t3code.example", .certificate), unreachable(.certificate), .running)
     }
@@ -47,6 +48,9 @@ struct ScreenTests {
         check(
             .pageFailed(host: "dashboard.example", .timeout),
             .failed(host: "dashboard.example", .timeout, inNetwork: false), .starting)
+        check(
+            .pageFailed(host: "dashboard.example", .connection),
+            .failed(host: "dashboard.example", .connection, inNetwork: false), .running)
     }
 
     @Test func aLibraryThatNeverStartedIsNoEndlessLoading() {
@@ -58,6 +62,21 @@ struct ScreenTests {
         check(
             .signInAtProvider(host: "accounts.example"), .signInAtProvider(host: "accounts.example"),
             signIn)
+    }
+}
+
+struct LastPlaceTests {
+    @Test func thePlaceIsForTheSameWindowOnly() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let last = LastPlace(file: file)
+        #expect(last.read(of: "one") == nil)
+        last.keep("https://t3code.example/a", of: "one")
+        last.keep("https://t3code.example/b", of: "one")
+        #expect(last.read(of: "one") == "https://t3code.example/b")
+        #expect(last.read(of: "another") == nil)
+        try Data("no entry".utf8).write(to: file)
+        #expect(last.read(of: "one") == nil)
     }
 }
 

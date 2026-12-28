@@ -85,9 +85,14 @@ final class Driver: XCTestCase {
             let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             func at(_ y: Double) -> XCUICoordinate { screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
             at(0.999).press(forDuration: 0.1, thenDragTo: at(0.5), withVelocity: .default, thenHoldForDuration: 1)
-            Thread.sleep(forTimeInterval: 1)
-            at(0.5).press(forDuration: 0.05, thenDragTo: at(0.02), withVelocity: .fast, thenHoldForDuration: 0)
-            guard app.wait(for: .notRunning, timeout: 10) else { throw Failure(text: "the app still runs") }
+            // A card that is moved slowly falls back into its place.
+            let throwing = XCUIGestureVelocity(3000)
+            for _ in 0..<3 where app.state != .notRunning {
+                notice(1)
+                at(0.6).press(forDuration: 0.02, thenDragTo: at(0.05), withVelocity: throwing, thenHoldForDuration: 0)
+                _ = app.wait(for: .notRunning, timeout: 5)
+            }
+            guard app.state == .notRunning else { throw Failure(text: "the app still runs") }
             XCUIDevice.shared.press(.home)
             return ""
         case "turn":
@@ -117,8 +122,14 @@ final class Driver: XCTestCase {
     @MainActor
     private func find(_ text: String, in app: XCUIApplication, _ seconds: Double) throws -> any XCUIElementSnapshot {
         let end = Date.now + seconds
+        var trouble = ""
         repeat {
-            if app.state == .runningForeground || app.state == .runningBackground, let screen = try? app.snapshot() {
+            do {
+                guard app.state == .runningForeground || app.state == .runningBackground else {
+                    throw Failure(text: "the app does not run")
+                }
+                let screen = try app.snapshot()
+                trouble = ""
                 let all = everything(in: screen).filter { !$0.frame.isEmpty }
                 // Several texts, a line each, are names the same thing has in different systems.
                 for text in text.split(separator: "\n") {
@@ -127,10 +138,17 @@ final class Driver: XCTestCase {
                         ?? all.last { says($0).contains { $0.contains(text) } }
                     if let found { return found }
                 }
+                // A window another process draws, such as the one of Files, may be missing in the picture.
+                for text in text.split(separator: "\n") {
+                    let found = app.descendants(matching: .any)[String(text)].firstMatch
+                    if found.exists { return try found.snapshot() }
+                }
+            } catch {
+                trouble = " (\((error as? Failure)?.text ?? error.localizedDescription))"
             }
             notice(0.3)
         } while Date.now < end
-        throw Failure(text: "no \"\(text)\"")
+        throw Failure(text: "no \"\(text)\"\(trouble)")
     }
 
     @MainActor

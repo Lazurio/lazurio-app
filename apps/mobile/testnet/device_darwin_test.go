@@ -203,8 +203,9 @@ func TestNothingLeaksOut(t *testing.T) {
 	if found := private.FindString(report); found != "" {
 		t.Errorf("the shared result holds %q", found)
 	}
+	// Xcode's own part that watches the app under a test writes links of its makers.
 	logs := simctl(t, "spawn", "log", "show", "--last", "10m", "--style", "compact",
-		"--predicate", "processIdentifier == "+strconv.Itoa(pid))
+		"--predicate", "processIdentifier == "+strconv.Itoa(pid)+` AND subsystem != "com.apple.dt.xctest"`)
 	if strings.Count(logs, "\n") < 10 {
 		t.Errorf("no log to look at: %s", logs)
 	}

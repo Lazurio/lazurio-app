@@ -23,9 +23,12 @@ final class AppModel {
     @ObservationIgnored private let networks = PhoneNetworks()
     @ObservationIgnored private let signIn = SignInWindow()
     @ObservationIgnored private var session: TailnetSession!
+    @ObservationIgnored private let lastPlace: LastPlace
+    @ObservationIgnored private var window = ""
     @ObservationIgnored private var start = overviewAddress
     @ObservationIgnored private var joined = false
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
+    @ObservationIgnored private(set) var nodeRunsSince: ContinuousClock.Instant?
     @ObservationIgnored private var askAgain: Task<Void, Never>?
     @ObservationIgnored private var noticeEnd: Task<Void, Never>?
 
@@ -40,6 +43,7 @@ final class AppModel {
     init(events: any AppEvents, data: URL, keyService: String, version: String) {
         self.events = events
         self.version = version
+        lastPlace = LastPlace(file: data.appending(path: "last-place", directoryHint: .notDirectory))
         tailnet = Tailnet.ofApp()
         session = TailnetSession(
             tailnet: tailnet, directory: data.appending(path: "tailnet", directoryHint: .isDirectory),
@@ -60,11 +64,12 @@ final class AppModel {
         screenOf(page?.state ?? .loading, status, online: network.online, firstRun: session.firstRun)
     }
 
-    /// Joins the network once the person opens the app, at the page they left it on, if any.
-    func join(at place: String?) {
+    /// Joins the network once the person opens the app, at the page this window was left on, if any.
+    func join(in window: String) {
         guard !joined else { return }
         joined = true
-        if let place, destinationOf(place) == .lazurio { start = place }
+        self.window = window
+        if let place = lastPlace.read(of: window), destinationOf(place) == .lazurio { start = place }
         events.launching()
         var first = true
         networks.follow { [weak self] network in
@@ -86,6 +91,7 @@ final class AppModel {
         guard joined, leftAt == nil else { return }
         leftAt = .now
         askAgain?.cancel()
+        page?.left()
         events.leftFront(network.kind)
         session.left()
     }
@@ -97,7 +103,7 @@ final class AppModel {
         let millis = away.seconds * 1000 + away.attoseconds / 1_000_000_000_000_000
         events.returnedToFront(awayMillis: millis, network.kind)
         session.returned(awayMillis: millis, to: hostOnScreen)
-        page?.retryFailed()
+        page?.returned()
         askAgainLater()
     }
 
@@ -150,8 +156,11 @@ extension AppModel: TailnetSession.Listener {
         // The person is done in the window when the node no longer waits for them.
         if case .needsSignIn = status {} else { signIn.close() }
         // Whatever the failed page waited for may be here now.
-        guard status == .running else { return }
-        if !wasRunning { page?.retryFailed() }
+        guard status == .running else { return nodeRunsSince = nil }
+        if !wasRunning {
+            nodeRunsSince = .now
+            page?.retryFailed(afresh: true)
+        }
         // The library says it once more when the way is open again after a return.
         page?.wake()
     }
@@ -182,6 +191,8 @@ extension AppModel: PageView.Shell {
     func pageFailed(_ code: Int) { events.pageFailed(code) }
 
     func pageProcessGone() { events.pageProcessGone() }
+
+    func placeChanged(_ address: String) { lastPlace.keep(address, of: window) }
 
     func inNetwork(_ address: String) -> Bool { tailnet.serves(address) }
 
