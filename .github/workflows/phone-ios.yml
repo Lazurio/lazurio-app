@@ -107,6 +107,8 @@ jobs:
         id: build
         run: |
           xcodebuild -version
+          # A Mac that has just started knows no simulators for a while.
+          for _ in $(seq 20); do xcrun simctl list devices available | grep -q 'iPhone 17 (' && break; sleep 6; done
           xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -derivedDataPath build \
             -onlyUsePackageVersionsFromResolvedFile -quiet \
@@ -204,6 +206,8 @@ jobs:
             helpers/tailnet/go.sum
             apps/mobile/testnet/go.sum
       - run: |
+          # A Mac that has just started knows no simulators for a while.
+          for _ in $(seq 20); do xcrun simctl list devices available | grep -q '${{ matrix.device }} (' && break; sleep 6; done
           xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
             -destination 'platform=iOS Simulator,name=${{ matrix.device }},OS=${{ matrix.system }}' \
             -derivedDataPath build -onlyUsePackageVersionsFromResolvedFile -quiet \

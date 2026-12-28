@@ -33,6 +33,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 	"tailscale.com/derp/derpserver"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
 	"tailscale.com/net/stun"
@@ -265,6 +266,9 @@ func (n *Network) serveEnvironment(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A real Environment sends with its system's TCP. This one has the TCP of the phone's node, so it
+	// needs the same switch (helpers/tailnet/mobile_recovery.go).
+	envknob.Setenv("TS_NETSTACK_ENABLE_RACK", "false")
 	n.envNode = &tsnet.Server{
 		Dir:        filepath.Join(n.Dir, "environment"),
 		ControlURL: "https://" + n.bind.String(),

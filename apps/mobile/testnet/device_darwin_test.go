@@ -177,6 +177,8 @@ func TestFiles(t *testing.T) {
 
 	page = inChat(t)
 	tapped(t, page, `const i = Object.assign(document.createElement('input'), {type: 'file', multiple: true});
+		i.hidden = true;
+		document.body.append(i);
 		i.onchange = async () => {
 			const form = new FormData();
 			for (const file of i.files) form.append('file', file);

@@ -87,6 +87,17 @@ An app takes part with two events in the third pipe and one habit:
 
 The iPhone app does this. The Android app does not send `host` yet.
 
+### Lost packets
+
+This version of tailscale can need a minute for a few megabytes once a burst of packets was lost, because of an error in gVisor's RACK (tailscale/tailscale#21946). The phone library therefore uses tailscale's own switch and turns RACK off (`helpers/tailnet/mobile_recovery.go`). Two nodes on one Linux computer sent 3 MB to each other again and again, half of the time in each direction:
+
+| Setting            | Transfers | Took more than 1 s | Longest |
+| ------------------ | --------- | ------------------ | ------- |
+| RACK, as delivered | 3,179     | 19                 | 91 s    |
+| without RACK       | 4,447     | 0                  | 0.4 s   |
+
+A test asks the TCP of a running node whether RACK is really off. Turn it on again when `helpers/tailnet/go.mod` has google/gvisor#15432 and google/gvisor#16081.
+
 ### When the library ends the app
 
 An error in the library ends the whole app, and the system's report then names only the thread that did it. So the library keeps what Go says about it in its own folder, in the file `crash` (`helpers/tailnet/mobile.go`). It stays on the phone. The scenarios on the simulator read it after each test and fail when something was added.
