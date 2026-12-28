@@ -59,7 +59,8 @@ class TrialReport(
                     "nejdéle ${seconds(sorted.last())}"
             }
         val byte = lastByte?.let { STAMP_MILLIS.format(Instant.ofEpochMilli(it)) } ?: "zatím žádný"
-        return "$measured\nPoslední přijatý bajt z Prostředí: $byte"
+        val renewed = entries.count { it.kind == Kind.Renewed }
+        return "$measured\nPojistka zasáhla: $renewed×\nPoslední přijatý bajt z Prostředí: $byte"
     }
 
     private fun section(title: String, lines: List<String>): String? {
@@ -107,7 +108,23 @@ class TrialReport(
     private fun returned(entry: TrialEntry): String {
         val away = duration(entry.numbers[Number.AwayMillis] ?: 0)
         val slept = duration(entry.numbers[Number.SleptMillis] ?: 0)
-        return "${stamp(entry)}, pryč $away, z toho spánek telefonu $slept, ${networkOf(entry)}: ${answers(entry)}"
+        return "${stamp(entry)}, pryč $away, z toho spánek telefonu $slept, ${networkOf(entry)}: " +
+            answers(entry) + safetyNet(entry)
+    }
+
+    /** What the app's own attempt after the return found. */
+    private fun safetyNet(moment: TrialEntry): String {
+        fun after(kind: Kind) =
+            of(moment, kind).firstOrNull()?.let { seconds(it.numbers[Number.AfterMillis] ?: 0) }
+        val reached = after(Kind.Reached)
+        val renewed = after(Kind.Renewed)
+        return when {
+            renewed != null ->
+                "; POJISTKA: uzel spuštěn znovu za $renewed, " +
+                    if (reached != null) "spojení za $reached" else "spojení ani potom"
+            reached != null -> "; vlastní pokus App: spojení za $reached"
+            else -> ""
+        }
     }
 
     private fun launched(entry: TrialEntry): String {

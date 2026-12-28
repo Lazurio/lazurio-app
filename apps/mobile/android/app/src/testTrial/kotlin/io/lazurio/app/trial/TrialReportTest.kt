@@ -88,6 +88,33 @@ class TrialReportTest {
     }
 
     @Test
+    fun `a return says what the app's own attempt found and when the safety net acted`() {
+        fun library(kind: String, after: Long) =
+            JSONObject().put("kind", kind).put("mark", ten).put("ms", after).let {
+                TrialEntry.ofLibrary(it, ten + after)
+            }
+        fun report(vararg found: TrialEntry?) =
+            TrialReport(
+                    device,
+                    listOf(TrialEntry(ten, Kind.Returned, mapOf(Number.Mark to ten))) +
+                        found.filterNotNull(),
+                    lastByte = null,
+                )
+                .text()
+        report(library("reached", 640)).let {
+            assertTrue(it, "bez nových dat; vlastní pokus App: spojení za 0,6 s" in it)
+            assertTrue(it, "Pojistka zasáhla: 0×" in it)
+        }
+        report(library("renewed", 10_050), library("reached", 14_400)).let {
+            assertTrue(it, "; POJISTKA: uzel spuštěn znovu za 10,1 s, spojení za 14,4 s" in it)
+            assertTrue(it, "Pojistka zasáhla: 1×" in it)
+        }
+        report(library("renewed", 10_050)).let {
+            assertTrue(it, "; POJISTKA: uzel spuštěn znovu za 10,1 s, spojení ani potom" in it)
+        }
+    }
+
+    @Test
     fun `an entry survives its line`() {
         val entry =
             TrialEntry(ten, Kind.Left, mapOf(Number.BatteryPercent to 5), setOf(Word.Wifi, Word.Charging))

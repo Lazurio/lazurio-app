@@ -57,10 +57,27 @@ type Sites struct {
 	mu        sync.Mutex
 	requests  []Request
 	redirects map[string]redirect
+	waits     map[string]time.Duration // before the answer; less than nothing: no answer at all
 	pages     []*Page
 	uploads   []string
 	file      []byte
 	session   int // the one session the Environment knows; an older cookie is no session
+	lately    []string
+}
+
+// note keeps what the app's pages did, for a test that failed. The caller holds the lock.
+func (s *Sites) note(format string, values ...any) {
+	const kept = 60
+	s.lately = append(s.lately, time.Now().UTC().Format("15:04:05.000 ")+fmt.Sprintf(format, values...))
+	s.lately = s.lately[max(0, len(s.lately)-kept):]
+}
+
+// Lately is what the app's pages did last: what they asked for and when their connections began
+// and ended.
+func (s *Sites) Lately() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.lately, "\n")
 }
 
 type redirect struct {
@@ -105,6 +122,16 @@ func (s *Sites) Uploads() []string {
 	return slices.Clone(s.uploads)
 }
 
+// Wait makes the address answer late. With less than nothing it ends the connection instead.
+func (s *Sites) Wait(address string, wait time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waits == nil {
+		s.waits = map[string]time.Duration{}
+	}
+	s.waits[address] = wait
+}
+
 func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/live" {
 		s.live(w, r)
@@ -120,9 +147,19 @@ func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		App:      strings.Contains(r.UserAgent(), "LazurioApp/"),
 		Document: strings.HasPrefix(r.Header.Get("Accept"), "text/html"),
 	})
+	if last := s.requests[len(s.requests)-1]; last.App {
+		s.note("%s %s%s", last.Method, last.Host, last.Path)
+	}
 	target, moved := s.redirects[r.Host+r.URL.Path]
-	session := s.session
+	session, wait := s.session, s.waits[r.Host+r.URL.Path]
 	s.mu.Unlock()
+	if wait < 0 {
+		panic(http.ErrAbortHandler)
+	}
+	select {
+	case <-time.After(wait):
+	case <-r.Context().Done():
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	switch {
 	case moved:
@@ -214,6 +251,7 @@ func (s *Sites) live(w http.ResponseWriter, r *http.Request) {
 			close(waiting)
 		}
 		page.answers = nil
+		s.note("connection of page %.8s ended", page.ID)
 		s.mu.Unlock()
 	}()
 	for {
@@ -237,6 +275,7 @@ func (s *Sites) live(w http.ResponseWriter, r *http.Request) {
 			}
 		case message.ID != "":
 			page.ID, page.Address = message.ID, message.Address
+			s.note("connection of page %.8s began: %s", page.ID, page.Address)
 			if message.Top {
 				s.pages = append(s.pages, page)
 			}

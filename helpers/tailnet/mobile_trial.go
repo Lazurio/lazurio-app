@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -35,7 +36,8 @@ const (
 
 // trialEvent is one line of the measurement.
 type trialEvent struct {
-	// "answer", "dialed", "dial_failed", "closed" or "last_byte".
+	// "answer", "dialed", "dial_failed", "closed" or "last_byte", or what the safety net of a return
+	// did: "reached" or "renewed" (mobile_return.go).
 	Kind string `json:"kind"`
 	// The moment it belongs to, and how long after it, in milliseconds.
 	Mark int64 `json:"mark,omitempty"`
@@ -69,6 +71,8 @@ type trialObserver struct {
 var trial = &trialObserver{now: time.Now, pathTo: func(string) string { return "unknown" }}
 
 func init() {
+	debug.SetTraceback("all") // A crash of the trial says what every part was doing.
+	afterReturn = trial.returned
 	routerOf = func(nodes *Nodes) Router {
 		trial.mu.Lock()
 		trial.pathTo = nodes.pathTo
@@ -135,6 +139,22 @@ func (o *trialObserver) dialed(err error) {
 	o.send(trialEvent{Kind: kind, Mark: mark.id, MS: now.Sub(mark.at).Milliseconds()})
 }
 
+// returned notes what the safety net does after the last return.
+func (o *trialObserver) returned() func(kind string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	recent := o.recent(o.now())
+	if len(recent) == 0 {
+		return func(string) {}
+	}
+	mark := recent[len(recent)-1]
+	return func(kind string) {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.send(trialEvent{Kind: kind, Mark: mark.id, MS: o.now().Sub(mark.at).Milliseconds()})
+	}
+}
+
 // received notes data that came to a connection at the time, after a read that began at began.
 func (o *trialObserver) received(conn *trialConn, began, at time.Time) {
 	o.mu.Lock()
@@ -161,7 +181,7 @@ func (o *trialObserver) received(conn *trialConn, began, at time.Time) {
 	}
 	// The node's status takes a moment, which must hold up neither the data nor the measurement.
 	go func() {
-		path := pathTo(conn.RemoteAddr().String())
+		path := pathTo(conn.remote)
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		for _, answer := range answers {
@@ -212,16 +232,22 @@ func (r *trialRouter) DialerFor(hostname string) (DialFunc, bool) {
 		if err != nil {
 			return nil, err
 		}
-		return &trialConn{Conn: conn, observer: r.observer, opened: r.observer.now()}, nil
+		opened := &trialConn{Conn: conn, observer: r.observer, opened: r.observer.now()}
+		// A connection that ended has no address any more, and this one may have ended by now.
+		if remote := conn.RemoteAddr(); remote != nil {
+			opened.remote = remote.String()
+		}
+		return opened, nil
 	}, true
 }
 
-// trialConn is one tunnel's connection to an Environment. opened never changes; observer.mu
-// guards sent.
+// trialConn is one tunnel's connection to an Environment. opened and remote never change;
+// observer.mu guards sent.
 type trialConn struct {
 	net.Conn
 	observer *trialObserver
 	opened   time.Time
+	remote   string
 	sent     time.Time
 	once     sync.Once
 }

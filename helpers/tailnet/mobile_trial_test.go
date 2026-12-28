@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -83,6 +84,7 @@ func (b *trialBench) next(t *testing.T) trialEvent {
 type scriptedConn struct {
 	net.Conn
 	reads chan func()
+	ended atomic.Bool
 }
 
 func (c *scriptedConn) Read(buffer []byte) (int, error) {
@@ -95,8 +97,13 @@ func (c *scriptedConn) Read(buffer []byte) (int, error) {
 }
 
 func (c *scriptedConn) Write(data []byte) (int, error) { return len(data), nil }
-func (c *scriptedConn) Close() error                   { return nil }
+func (c *scriptedConn) Close() error                   { c.ended.Store(true); return nil }
+
+// RemoteAddr knows no address once the connection ended, like the node's own connections.
 func (c *scriptedConn) RemoteAddr() net.Addr {
+	if c.ended.Load() {
+		return nil
+	}
 	return &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 443}
 }
 
@@ -166,6 +173,34 @@ func TestOnlyAnAnswerToSomethingNewCounts(t *testing.T) {
 	}
 }
 
+// A page often ends a connection right after its answer. The way it went is looked up only then.
+func TestAnAnswerOfAConnectionThatEndedAtOnce(t *testing.T) {
+	b := newTrialBench(t)
+	asked := make(chan string, 1)
+	b.observer.pathTo = func(address string) string {
+		asked <- address
+		return "relay"
+	}
+	conn, reads := b.dial(t)
+	b.pass(time.Second)
+	b.observer.mark(1)
+	b.pass(time.Second)
+	_, _ = conn.Write([]byte("question"))
+	reads <- func() {
+		b.pass(time.Second)
+		_ = conn.(*trialConn).Conn.Close()
+	}
+	if _, err := conn.Read(make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if event := b.next(t); event != (trialEvent{Kind: "answer", Mark: 1, MS: 2000, Old: true, Path: "relay"}) {
+		t.Errorf("event = %+v", event)
+	}
+	if address := <-asked; address != "192.0.2.1:443" {
+		t.Errorf("asked for the way to %q", address)
+	}
+}
+
 func TestAFailedDialCountsForTheNewestMoment(t *testing.T) {
 	b := newTrialBench(t)
 	b.observer.mark(1)
@@ -200,5 +235,24 @@ func TestTheMeasurementHoldsNoAddress(t *testing.T) {
 		if path := nodes.pathTo(address); !regexp.MustCompile(`^(direct|relay|peer_relay|unknown)$`).MatchString(path) {
 			t.Fatalf("path = %q", path)
 		}
+	}
+}
+
+// What the safety net does counts from its own return, also when the network changes meanwhile.
+func TestTheSafetyNetCountsFromItsReturn(t *testing.T) {
+	b := newTrialBench(t)
+	b.observer.returned()("renewed") // No return, nothing to report.
+	b.observer.mark(1)
+	b.pass(10 * time.Millisecond)
+	note := b.observer.returned()
+	b.observer.mark(2)
+	b.pass(10 * time.Second)
+	note("renewed")
+	var event trialEvent
+	if err := json.NewDecoder(b.lines).Decode(&event); err != nil {
+		t.Fatal(err)
+	}
+	if want := (trialEvent{Kind: "renewed", Mark: 1, MS: 10_010}); event != want {
+		t.Fatalf("event = %+v", event)
 	}
 }

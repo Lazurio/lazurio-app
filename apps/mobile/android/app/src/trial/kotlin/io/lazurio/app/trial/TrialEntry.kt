@@ -30,6 +30,10 @@ data class TrialEntry(
         DialFailed,
         /** A connection from before the moment closed. */
         OldClosed,
+        /** The library's own attempt after a return reached the Environment. */
+        Reached,
+        /** The safety net: the attempt failed and the library started the node again. */
+        Renewed,
         Node,
         PageFailed,
         PageProcessGone,
@@ -107,6 +111,8 @@ data class TrialEntry(
                     "answer" -> Kind.Answered
                     "dial_failed" -> Kind.DialFailed
                     "closed" -> Kind.OldClosed
+                    "reached" -> Kind.Reached
+                    "renewed" -> Kind.Renewed
                     else -> return null
                 }
             val numbers = buildMap {

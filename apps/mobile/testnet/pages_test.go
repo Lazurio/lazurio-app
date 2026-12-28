@@ -1,3 +1,5 @@
+//go:build !darwin
+
 package testnet
 
 import (
@@ -9,7 +11,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,103 +19,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestSignInOfTheNode(t *testing.T) {
-	signedIn(t)
-	inChat(t)
-	if got := network.SignIns.Load(); got != 1 {
-		t.Errorf("%d sign-ins, want 1", got)
-	}
-}
-
-// What a page of Lazurio tries to open, and where it ends. The app itself must never ask the other
-// site for anything, unless the case says that it is a known gap.
-func TestWhereAPageMayGo(t *testing.T) {
-	const foreign = "https://" + foreignHost
-	form := func(method, action, target string) string {
-		return `const f = document.createElement('form');
-			f.method = '` + method + `'; f.action = '` + action + `'; f.target = '` + target + `';
-			f.innerHTML = '<input name="written" value="by-the-person">';
-			document.body.append(f); f.submit();`
-	}
-	for name, status := range map[string]int{
-		"redirect": http.StatusFound, "post302": http.StatusFound, "post303": http.StatusSeeOther,
-		"post307": http.StatusTemporaryRedirect, "post308": http.StatusPermanentRedirect,
-		"frame302": http.StatusFound,
-	} {
-		network.Sites.Redirect(chat+name, status, foreign+"/"+name)
-	}
-	cases := []struct {
-		name, code string
-		tap        bool
-		browser    bool   // the phone's browser opens the address
-		reaches    string // the known gap: the app's request reaches the site by this method
-	}{
-		{name: "link", code: "location.href = '" + foreign + "/link'", browser: true},
-		{name: "post", code: form("POST", foreign+"/post", ""), browser: true},
-		{name: "redirect", code: "location.href = '/redirect'", browser: true},
-		{name: "post302", code: form("POST", "/post302", ""), browser: true},
-		{name: "post303", code: form("POST", "/post303", ""), browser: true},
-		{name: "post307", code: form("POST", "/post307", ""), reaches: http.MethodPost},
-		{name: "post308", code: form("POST", "/post308", ""), reaches: http.MethodPost},
-		{name: "frame", code: "document.body.append(Object.assign(document.createElement('iframe'), {src: '" + foreign + "/frame'}))"},
-		{name: "frame302", code: "document.body.append(Object.assign(document.createElement('iframe'), {src: '/frame302'}))", reaches: http.MethodGet},
-		{name: "framepost", code: "document.body.append(Object.assign(document.createElement('iframe'), {name: 'inside'}));" + form("POST", foreign+"/framepost", "inside")},
-		{name: "window", code: "window.open('" + foreign + "/window')", tap: true, browser: true},
-		{name: "windowpost", code: form("POST", foreign+"/windowpost", "_blank"), tap: true, browser: true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			page := inChat(t)
-			if c.tap {
-				tapped(t, page, c.code)
-			} else {
-				leave(t, page, c.code)
-			}
-			if c.browser {
-				eventually(t, 40*time.Second, "the address in the browser", func() bool {
-					return len(network.Sites.Seen(byBrowser(foreignHost, "/"+c.name))) > 0
-				})
-				front(t)
-			} else {
-				time.Sleep(3 * time.Second)
-			}
-			seen := network.Sites.Seen(func(r Request) bool {
-				return byApp(foreignHost)(r) && strings.HasPrefix(r.Path, "/"+c.name) &&
-					(len(r.Path) == len(c.name)+1 || r.Path[len(c.name)+1] == '?')
-			})
-			switch {
-			case c.reaches == "" && len(seen) > 0:
-				t.Errorf("the app asked another site: %+v", seen)
-			case c.reaches != "" && len(seen) == 0:
-				t.Errorf("the known gap is closed; say so in the README and here")
-			case c.reaches != "" && seen[0].Method != c.reaches:
-				t.Errorf("the gap is another one: %+v", seen)
-			}
-			if c.reaches == http.MethodPost {
-				// The other site's page is taken off the screen, and the way back works.
-				find(t, "The page did not load")
-				tap(t, "Back to the Overview")
-				pageOf(t, "https://"+overviewHost+"/")
-				return
-			}
-			find(t, "Bob · Chat")
-			runIn(t, page, "return location.href")
-		})
-	}
-}
-
-func TestWindowsOfLazurioOpenInPlace(t *testing.T) {
-	page := inChat(t)
-	tapped(t, page, "window.open('/second')")
-	pageOf(t, chat+"second")
-
-	// The Launchpad opens an empty window first and sends it to the application later.
-	page = pageOf(t, chat+"second")
-	tapped(t, page, "const w = window.open('about:blank'); setTimeout(() => { w.location = 'https://"+appsHost+"/third' }, 1500)")
-	pageOf(t, "https://"+appsHost+"/third")
-	find(t, "Bob · Apps")
-}
 
 func TestOtherSchemesOpenNothing(t *testing.T) {
 	page := inChat(t)
@@ -131,51 +35,6 @@ func TestOtherSchemesOpenNothing(t *testing.T) {
 	runIn(t, page, "return 1")
 	for _, seen := range network.Sites.Seen(func(r Request) bool { return r.Path == "/credentials" }) {
 		t.Errorf("an address with credentials was opened: %+v", seen)
-	}
-}
-
-// A page's sign-in through Lazurio Auth and GitHub, what the app refuses inside it, and that
-// nothing of it stays in the history.
-func TestWebSignIn(t *testing.T) {
-	const gitHub = "https://" + gitHubHost
-	sites := network.Sites
-	sites.Redirect(envHost+"/oauth2/start", http.StatusFound, "https://"+authHost+"/realms/workspace/auth")
-	sites.Redirect(authHost+"/realms/workspace/auth", http.StatusFound, gitHub+"/login")
-	sites.Redirect(gitHubHost+"/session", http.StatusFound, "https://"+authHost+"/broker")
-	sites.Redirect(authHost+"/broker", http.StatusFound, "https://"+envHost+"/oauth2/callback")
-	sites.Redirect(envHost+"/oauth2/callback", http.StatusFound, chat+"private")
-
-	sites.EndSession()
-	page := inChat(t)
-	leave(t, page, "location.href = '"+gitHub+"/login'")
-	eventually(t, 40*time.Second, "GitHub without a sign-in in the browser", func() bool {
-		return len(sites.Seen(byBrowser(gitHubHost, "/login"))) > 0
-	})
-	front(t)
-	if seen := sites.Seen(byApp(gitHubHost)); len(seen) > 0 {
-		t.Errorf("GitHub opened in the app without a sign-in: %+v", seen)
-	}
-
-	leave(t, page, "location.href = '/private'")
-	page = pageOf(t, gitHub+"/login")
-	find(t, "Signing in at "+gitHubHost)
-	leave(t, page, "location.href = 'https://"+googleHost+"/o/oauth2/auth'")
-	find(t, "Signing in through "+googleHost)
-	if seen := sites.Seen(byApp(googleHost)); len(seen) > 0 {
-		t.Errorf("the app asked Google: %+v", seen)
-	}
-	tap(t, "Back to GitHub")
-	leave(t, page, `const f = document.createElement('form'); f.method = 'POST'; f.action = '/session';
-		document.body.append(f); f.submit();`)
-	pageOf(t, chat+"private")
-	find(t, "Bob · Chat")
-	shell(t, "input keyevent BACK")
-	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Overview")
-	for _, page := range sites.addresses() {
-		if strings.HasPrefix(page, gitHub) {
-			t.Error("the way back led into the sign-in")
-		}
 	}
 }
 
@@ -230,7 +89,7 @@ func TestNoOtherAppGetsTheProxyPassword(t *testing.T) {
 }
 
 // loopback runs the other app on the phone and gives what it has seen so far.
-func loopback(t *testing.T) func() []map[string]string {
+func loopback(t *testing.T, more ...string) func() []map[string]string {
 	t.Helper()
 	ctx := within(t, 5*time.Minute)
 	dir := t.TempDir()
@@ -266,7 +125,7 @@ func loopback(t *testing.T) func() []map[string]string {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, "adb", "-s", phone.Serial, "shell", "-tt",
-		"chmod 755 "+place+"/loopback; exec "+place+"/loopback -cert "+place+"/cert.pem -key "+place+"/key.pem")
+		"chmod 755 "+place+"/loopback; exec "+place+"/loopback -cert "+place+"/cert.pem -key "+place+"/key.pem "+strings.Join(more, " "))
 	output, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -297,15 +156,82 @@ func loopback(t *testing.T) func() []map[string]string {
 	}
 }
 
+// The person sends a form that leads elsewhere and comes back to what they had written. The web view
+// reports the refused form as a page that failed, and that page is still there.
+func TestARefusedFormKeepsWhatWasWritten(t *testing.T) {
+	page := inChat(t)
+	runIn(t, page, `const f = Object.assign(document.createElement('form'), {method: 'POST', action: 'https://`+foreignHost+`/written'});
+		f.innerHTML = '<textarea name="text"></textarea>';
+		document.body.append(f);
+		f.elements.text.value = 'half a letter';
+		window.letter = f;`)
+	for range 2 {
+		before := len(network.Sites.Seen(byBrowser(foreignHost, "/written")))
+		leave(t, page, "letter.submit()")
+		eventually(t, time.Minute, "the address in the browser", func() bool {
+			return len(network.Sites.Seen(byBrowser(foreignHost, "/written"))) > before
+		})
+		time.Sleep(2 * time.Second)
+		front(t)
+		answers(t, page)
+		time.Sleep(3 * time.Second) // A page that loads anew is there by now.
+		find(t, "Bob · Chat")
+		if text := runIn(t, page, "return letter.elements.text.value"); text != "half a letter" {
+			t.Errorf("what is left of the text: %q", text)
+		}
+	}
+	path := strings.TrimPrefix(page.Address, "https://"+chatHost)
+	loads := network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == path })
+	if len(loads) != 1 {
+		t.Errorf("the page was loaded %d times", len(loads))
+	}
+}
+
+// The app asks an Environment that does not answer again every 15 seconds, but never while its
+// answer is still on the way.
+func TestASlowPageOpensAfterAll(t *testing.T) {
+	const slow = "/slow"
+	page := inChat(t)
+	leave(t, page, "setTimeout(() => { location.href = '"+slow+"' }, 3000)")
+	environmentStops(t)
+	find(t, "The Environment does not answer yet")
+	asked := func() int {
+		return len(network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == slow }))
+	}
+	network.Sites.Wait(chatHost+slow, 17*time.Second)
+	before, began := asked(), time.Now()
+	environmentStarts(t)
+	if _, err := network.Sites.Page(within(t, 90*time.Second), chat+strings.TrimPrefix(slow, "/")); err != nil {
+		t.Fatalf("asked %d times: %v", asked()-before, err)
+	}
+	t.Logf("a page that needs 17 s is there %.1f s after its Environment", time.Since(began).Seconds())
+	if again := asked() - before; again != 1 {
+		t.Errorf("the slow page was asked for %d times", again)
+	}
+	find(t, "Bob · Chat")
+}
+
 func TestFiles(t *testing.T) {
 	TestWebSignIn(t) // The file is only for the page's own session.
 	page := inChat(t)
 	shell(t, "rm -f /sdcard/Download/trial*.bin")
 	leave(t, page, "location.href = '/file.bin'")
 	tap(t, "SAVE")
+	// The phone names the file "trial (1).bin" while it still remembers one that is gone.
+	name, last := "", ""
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("files in the phone, wanted %s:\n%s", network.Sites.FileSum(), last)
+		}
+	})
 	eventually(t, 40*time.Second, "the whole file in the phone", func() bool {
-		sum, err := phone.Shell(within(t, 10*time.Second), "sha256sum /sdcard/Download/trial.bin")
-		return err == nil && strings.HasPrefix(sum, network.Sites.FileSum())
+		last, _ = phone.Shell(within(t, 10*time.Second), "ls -l /sdcard/Download; sha256sum /sdcard/Download/trial*.bin")
+		for _, line := range strings.Split(last, "\n") {
+			if sum, path, ok := strings.Cut(strings.TrimSpace(line), "  "); ok && sum == network.Sites.FileSum() {
+				name = filepath.Base(path)
+			}
+		}
+		return name != ""
 	})
 
 	page = inChat(t)
@@ -316,14 +242,14 @@ func TestFiles(t *testing.T) {
 			await fetch('/upload', {method: 'POST', body: form});
 		};
 		i.click();`)
-	tap(t, "trial.bin")
+	tap(t, name)
 	eventually(t, 40*time.Second, "the file at the Environment", func() bool {
 		uploads := network.Sites.Uploads()
 		if len(uploads) == 0 {
 			// The picker loses a tap while it still opens.
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
-			_ = phone.Tap(ctx, "trial.bin")
+			_ = phone.Tap(ctx, name)
 		}
 		return len(uploads) == 1 && uploads[0] == network.Sites.FileSum()
 	})

@@ -1,3 +1,5 @@
+//go:build !darwin
+
 package testnet
 
 import (
@@ -16,46 +18,6 @@ func afterwards(t *testing.T, command string) {
 	})
 }
 
-// answers checks that the page works again on its own: it is the same page, and it hears the
-// Environment.
-func answers(t *testing.T, page *Page) {
-	t.Helper()
-	began := time.Now()
-	eventually(t, 40*time.Second, "the same page hears the Environment again", func() bool {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		again, err := network.Sites.Page(ctx, page.Address)
-		if err != nil || again.ID != page.ID {
-			return false
-		}
-		_, err = network.Sites.Run(ctx, again, "return (await fetch('/again')).status")
-		return err == nil
-	})
-	t.Logf("the page works again after %.1f s", time.Since(began).Seconds())
-}
-
-// measured reads the trial's screen until the section's last line tells of first data.
-func measured(t *testing.T, section string) string {
-	t.Helper()
-	var line string
-	eventually(t, 40*time.Second, "a first answer under "+section, func() bool {
-		line = lastLine(result(t), section)
-		return strings.Contains(line, "první data za")
-	})
-	t.Logf("%s: %s", section, line)
-	return line
-}
-
-func lastLine(report, section string) string {
-	_, rest, found := strings.Cut(report, "\n"+section+"\n")
-	if !found {
-		return ""
-	}
-	lines, _, _ := strings.Cut(rest, "\n\n")
-	all := strings.Split(lines, "\n")
-	return all[len(all)-1]
-}
-
 func TestReturnAfterTheSystemFrozeTheApp(t *testing.T) {
 	page := inChat(t)
 	shell(t, "input keyevent HOME")
@@ -66,6 +28,7 @@ func TestReturnAfterTheSystemFrozeTheApp(t *testing.T) {
 	shell(t, "am unfreeze --sticky "+appID)
 	front(t)
 	answers(t, page)
+	ownAttempt(t)
 	// The app is away from the moment its window is gone, and a busy emulator takes seconds to go home.
 	if line := measured(t, "Návraty do App"); !regexp.MustCompile(`pryč (2[5-9]|3\d|4\d|5\d) s|pryč 1 min`).MatchString(line) {
 		t.Errorf("the time away is wrong: %s", line)
@@ -85,6 +48,7 @@ func TestReturnAfterDoze(t *testing.T) {
 	front(t)
 	answers(t, page)
 	measured(t, "Návraty do App")
+	ownAttempt(t)
 }
 
 func TestOutage(t *testing.T) {
@@ -159,22 +123,6 @@ func TestStartAfterForceStop(t *testing.T) {
 	stillSignedIn(t)
 }
 
-func stillSignedIn(t *testing.T) {
-	t.Helper()
-	if got := network.SignIns.Load(); got != 1 {
-		t.Errorf("%d sign-ins of the node, want the first one only", got)
-	}
-}
-
-func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
-	page := inChat(t)
-	leave(t, page, "location.href = 'https://"+downHost+"/'")
-	find(t, "The Environment does not answer yet")
-	tap(t, "Back to the Overview")
-	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Overview")
-}
-
 // Nothing the app writes where others read it names a host, an address or a link.
 func TestNothingLeaksOut(t *testing.T) {
 	inChat(t)
@@ -212,26 +160,4 @@ func TestMemory(t *testing.T) {
 	for _, line := range strings.Split(shell(t, "dumpsys meminfo | grep -i 'webview.*sandboxed' | head -3"), "\n") {
 		t.Log(strings.TrimSpace(line))
 	}
-}
-
-// The Organization takes the phone's access away: the last byte's time stays in the record, the app
-// asks for a new sign-in by itself, and after it the same app works again.
-func TestAccessTakenAwayAndGivenBack(t *testing.T) {
-	inChat(t)
-	before := network.SignIns.Load()
-	network.ExpirePhone()
-	find(t, "Sign in to your Organization")
-	phone.Picture(t.Context(), "sign-in")
-	report := result(t)
-	if !regexp.MustCompile(`Poslední přijatý bajt z Prostředí: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}`).MatchString(report) {
-		t.Errorf("no time of the last byte: %s", report)
-	}
-	if !strings.Contains(lastLine(report, "Uzel v síti"), "čeká na přihlášení") {
-		t.Errorf("the node's state is not in the record: %s", report)
-	}
-	tap(t, "Sign in with the browser")
-	eventually(t, time.Minute, "the new sign-in's page in the browser", func() bool {
-		return network.SignIns.Load() == before+1
-	})
-	inChat(t)
 }

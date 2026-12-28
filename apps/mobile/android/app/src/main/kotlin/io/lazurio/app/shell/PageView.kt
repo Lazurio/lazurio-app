@@ -103,6 +103,25 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
         if (failure != null) open(address)
     }
 
+    /**
+     * Loads the failed page again, unless its answer is still on the way: a page that needs longer
+     * than the time between two attempts would never open.
+     */
+    fun askAgain() {
+        if (web.progress == LOADED) retryFailed()
+    }
+
+    /**
+     * Tells the page that its connection is worth another try now, by the events a browser itself
+     * raises: the Chat then does not wait for its next attempt. The web view asks the app for the
+     * password of a new proxy only for a page or its resource and never for a WebSocket, so the page
+     * asks for something small first.
+     */
+    fun wake(newProxy: Boolean = false) {
+        if (state != PageState.Shown || destinationOf(address) != Destination.Lazurio) return
+        web.evaluateJavascript(if (newProxy) "$ASK.finally(() => { $WAKE });0" else "$WAKE;0", null)
+    }
+
     /** Leaves the screen of a refused sign-in for GitHub's page, which is still there. */
     fun backToSignIn() = become(PageState.Shown)
 
@@ -187,7 +206,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
     }
 
     private fun failed(address: String, reason: PageFailure, code: Int) {
-        guard.failed(address)
+        if (!guard.failed(address)) return
         // The way back into a sign-in leads through its start: GitHub's page alone starts none.
         this.address =
             if (destinationOf(address) == Destination.Lazurio) address else place
@@ -385,6 +404,17 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
     }
 
     private companion object {
+        /** The web view's progress when nothing loads. */
+        const val LOADED = 100
+
+        const val WAKE =
+            "window.dispatchEvent(new Event('online'));" +
+                "document.dispatchEvent(new Event('visibilitychange'))"
+
+        const val ASK =
+            "fetch('/favicon.ico', {method: 'HEAD', cache: 'no-store', redirect: 'manual'})" +
+                ".catch(() => {})"
+
         /** A frame's document, by what the web view asks for: only a document asks for HTML first. */
         val WebResourceRequest.asksForDocument: Boolean
             get() =

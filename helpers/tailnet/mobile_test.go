@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -279,7 +281,7 @@ func TestAppLearnsThatTheProxysPortIsTaken(t *testing.T) {
 	phoneRead, phoneWrite := io.Pipe()
 	defer func() { _ = phoneWrite.Close() }()
 	nodes := NewNodes(nil, slog.New(slog.DiscardHandler))
-	go followPhone(json.NewDecoder(phoneRead), nodes, p, NewOutbox(outWrite), slog.New(slog.DiscardHandler))
+	go followPhone(json.NewDecoder(phoneRead), nodes, p, &wayBack{}, NewOutbox(outWrite), slog.New(slog.DiscardHandler))
 	go func() { _, _ = io.WriteString(phoneWrite, `{"awayMillis":60000}`+"\n") }()
 	message := &helperv1.HelperMessage{}
 	if err := protodelim.UnmarshalFrom(bufio.NewReader(outRead), message); err != nil {
@@ -326,4 +328,37 @@ func TestLibraryTakesDescriptorsAndClosesThem(t *testing.T) {
 		t.Fatalf("the pipe of the phone's events is still open: %v", err)
 	}
 	_ = syscall.Close(phone[1])
+}
+
+// What Go says when an error ends the app is kept in the library's folder.
+func TestACrashIsKept(t *testing.T) {
+	if os.Getenv("CRASH_CHILD") != "" {
+		if err := useDirectory("."); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan struct{})
+		go func() {
+			var nothing *node
+			_ = nothing.domains // A goroutine of the library's, which nothing recovers.
+			close(ended)
+		}()
+		<-ended
+		return
+	}
+	folder := t.TempDir()
+	for range 2 {
+		child := exec.Command(os.Args[0], "-test.run=^TestACrashIsKept$") //nolint:gosec // This very test.
+		child.Env = append(os.Environ(), "CRASH_CHILD=1")
+		child.Dir = folder
+		if err := child.Run(); err == nil {
+			t.Fatal("the process did not crash")
+		}
+	}
+	said, err := os.ReadFile(filepath.Join(folder, crashFile)) //nolint:gosec // The test's own folder.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(said), "nil pointer") != 2 || !strings.Contains(string(said), "TestACrashIsKept.func1") {
+		t.Errorf("the crash's own report: %s", said)
+	}
 }

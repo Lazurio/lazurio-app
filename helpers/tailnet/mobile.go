@@ -14,7 +14,10 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -47,6 +50,11 @@ type phoneEvent struct {
 	Directory string `json:"directory"`
 	// How long the app was away, when it is back in front.
 	AwayMillis *int64 `json:"awayMillis"`
+	// The host of the Environment on the screen at that moment, or "" when none is there. The library
+	// makes sure that the way to it opens again (mobile_return.go).
+	Host string `json:"host"`
+	// The app left the front.
+	Left bool `json:"left"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -79,6 +87,7 @@ var (
 var phoneNetworks struct {
 	mu         sync.Mutex
 	interfaces []netmon.Interface
+	online     bool
 	register   sync.Once
 }
 
@@ -89,7 +98,7 @@ func usePhoneNetworks(networks []phoneInterface, defaultInterface string) {
 		interfaces = append(interfaces, network.forMonitor())
 	}
 	phoneNetworks.mu.Lock()
-	phoneNetworks.interfaces = interfaces
+	phoneNetworks.interfaces, phoneNetworks.online = interfaces, defaultInterface != ""
 	phoneNetworks.mu.Unlock()
 	setDefaultInterface(defaultInterface)
 	phoneNetworks.register.Do(func() {
@@ -99,6 +108,13 @@ func usePhoneNetworks(networks []phoneInterface, defaultInterface string) {
 			return slices.Clone(phoneNetworks.interfaces), nil
 		})
 	})
+}
+
+// phoneOnline tells whether the system routes the app through any network.
+func phoneOnline() bool {
+	phoneNetworks.mu.Lock()
+	defer phoneNetworks.mu.Unlock()
+	return phoneNetworks.online
 }
 
 // forMonitor describes the interface to the network monitor. An address the monitor could not read
@@ -133,24 +149,23 @@ type phoneProxy struct {
 	proxy *Proxy
 }
 
-// listening asks the system whether the proxy's socket still accepts connections. http.Server
-// closes the socket when accepting fails, so a proxy that gave up shows here too.
+// listening knocks on the proxy's port and looks whether this proxy answers. The system would tell
+// about the socket itself on Android only: iOS knows no SO_ACCEPTCONN. The knock carries no password,
+// because another app may have the port by now.
 func (p *phoneProxy) listening() bool {
-	listener, ok := p.proxy.listener.(*net.TCPListener)
-	if !ok {
-		return false
-	}
-	raw, err := listener.SyscallConn()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", p.proxy.Port()), nil)
 	if err != nil {
 		return false
 	}
-	accepting := 0
-	if err := raw.Control(func(fd uintptr) {
-		accepting, err = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
-	}); err != nil {
+	response, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(request)
+	if err != nil {
 		return false
 	}
-	return err == nil && accepting != 0
+	_ = response.Body.Close()
+	return response.StatusCode == http.StatusProxyAuthRequired &&
+		strings.Contains(response.Header.Get("Proxy-Authenticate"), proxyRealm)
 }
 
 // keepListening opens the proxy again on its own port when it no longer listens. Another port
@@ -251,7 +266,7 @@ func signInAgain(ctx context.Context, server *tsnet.Server, logger *slog.Logger)
 }
 
 // followPhone applies the phone's events until their pipe ends.
-func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Outbox, logger *slog.Logger) {
+func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
 	for {
 		var event phoneEvent
 		if err := events.Decode(&event); err != nil {
@@ -263,6 +278,9 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Out
 		if event.Networks != nil {
 			usePhoneNetworks(*event.Networks, event.DefaultInterface)
 			nodes.networkChanged()
+		}
+		if event.Left {
+			back.left()
 		}
 		if event.AwayMillis == nil {
 			continue
@@ -277,6 +295,9 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, out *Out
 		} else {
 			nodes.networkChanged()
 		}
+		if event.Host != "" {
+			back.returned(event.Host)
+		}
 	}
 }
 
@@ -290,7 +311,29 @@ func useDirectory(directory string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("make the library's folder: %w", err)
 	}
+	if err := keepCrash(filepath.Join(directory, crashFile)); err != nil {
+		return err
+	}
 	return os.Setenv("TS_LOGS_DIR", directory)
+}
+
+// crashFile holds what Go says when an error in the library ends the whole app. The system's own
+// report names only the thread that ended it, and a phone throws standard error away. It stays on
+// the phone.
+const crashFile = "crash"
+
+func keepCrash(path string) error {
+	// A few reports are enough.
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if found, err := os.Stat(path); err == nil && found.Size() > 1<<20 {
+		flags |= os.O_TRUNC
+	}
+	file, err := os.OpenFile(path, flags, 0o600) //nolint:gosec // The app's own folder.
+	if err != nil {
+		return fmt.Errorf("open the file for a crash: %w", err)
+	}
+	defer func() { _ = file.Close() }() // The runtime has a descriptor of its own.
+	return debug.SetCrashOutput(file, debug.CrashOptions{})
 }
 
 // runLibrary has one whole conversation with the app: it starts nothing in a build without the
@@ -341,13 +384,15 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logge
 	}
 	proxy := &phoneProxy{proxy: started}
 	defer proxy.close()
+	back := &wayBack{nodes: nodes, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
+	defer back.close()
 	endpoint := &tailnetv1.ProxyEndpoint{
 		Host:     "127.0.0.1",
 		Port:     started.Port(),
 		Username: started.username,
 		Password: started.password,
 	}
-	go followPhone(events, nodes, proxy, outbox, logger)
+	go followPhone(events, nodes, proxy, back, outbox, logger)
 	return serve(bufio.NewReader(in), outbox, version, nodes, endpoint)
 }
 
