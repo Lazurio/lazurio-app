@@ -13,9 +13,7 @@ import (
 func TestSignInOfTheNode(t *testing.T) {
 	signedIn(t)
 	inChat(t)
-	if got := network.SignIns.Load(); got != 1 {
-		t.Errorf("%d sign-ins, want 1", got)
-	}
+	stillSignedIn(t)
 }
 
 // What a page of Lazurio tries to open, and where it ends. The app itself must never ask the other
@@ -167,6 +165,7 @@ func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	inChat(t)
 	before := network.SignIns.Load()
 	network.ExpirePhone()
+	asked++
 	find(t, "Sign in to your Organization")
 	phone.Picture(t.Context(), "sign-in")
 	report := result(t)

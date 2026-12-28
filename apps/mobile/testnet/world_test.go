@@ -13,6 +13,10 @@ import (
 
 var network *Network
 
+// asked is how many times the node had a reason to ask for a sign-in: once at first, and again after
+// its access was taken away.
+var asked int64 = 1
+
 // within gives a test's step its time and keeps a picture of the screen when the test fails.
 func within(t *testing.T, limit time.Duration) context.Context {
 	t.Helper()
@@ -147,7 +151,7 @@ func lastLine(report, section string) string {
 
 func stillSignedIn(t *testing.T) {
 	t.Helper()
-	if got := network.SignIns.Load(); got != 1 {
-		t.Errorf("%d sign-ins of the node, want the first one only", got)
+	if got := network.SignIns.Load(); got != asked {
+		t.Errorf("%d sign-ins of the node, want %d", got, asked)
 	}
 }
