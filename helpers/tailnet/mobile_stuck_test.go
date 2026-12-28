@@ -83,6 +83,12 @@ func TestReturnOfAStuckNode(t *testing.T) {
 		}
 		ends[i] = [2]*os.File{read, write}
 	}
+	// A pipe nobody holds any more is closed, which ends the conversation.
+	defer func() {
+		for _, end := range ends {
+			_, _ = end[0].Close(), end[1].Close()
+		}
+	}()
 	requests, answers, phone := ends[0], ends[1], ends[2]
 	process := exec.Command(binary, "-test.run=^TestLibraryProcess$") //nolint:gosec // The binary the script built.
 	process.Env = append(os.Environ(), "STUCK_CHILD=1", "SSL_CERT_FILE="+authority)
@@ -92,7 +98,6 @@ func TestReturnOfAStuckNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = process.Process.Kill(); _ = process.Wait() }()
-	_ = answers[1].Close()
 
 	type heard struct {
 		at      time.Time
