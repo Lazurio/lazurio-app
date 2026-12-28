@@ -69,6 +69,16 @@ For iOS the tailscale library holds 64 packets at once, a number for the small m
 
 After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
 
+A new start of the node alone is enough for one that got stuck. `ios/library/stuck-node.sh` measures it on Linux: a library with tailscale's own 64 packet buffers stands still for 200 seconds, then has to open many tunnels at once. Two runs with 20, 40, 80 and 120 tunnels, watched for 90 seconds after waking:
+
+| Library                                    | Got stuck | Came back                                                                                       |
+| ------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------- |
+| 64 buffers, safety net                     | 7 of 16   | 7 of 7, after 16.4 s; after 14.4 s since the stuck node has one second to stop instead of three |
+| 64 buffers, no safety net                  | 9 of 16   | none                                                                                            |
+| no limit, no safety net (120 tunnels only) | 0 of 4    | –                                                                                               |
+
+Of the 14.4 seconds, 10 are the attempt before it, 1 is the wait for the stuck node and 3 are the new one's start. The measurement runs for a pull request that gets the label `phone-ios-stuck-node`.
+
 An app takes part with two events in the third pipe and one habit:
 
 - `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
