@@ -3,8 +3,10 @@
 // from this side alone, through adb and through what its pages do, so the app holds nothing for
 // them.
 //
-// Everything listens on one address of the computer that no other machine reaches: the bridge of
-// Docker, which a GitHub runner has. The emulator is told to ask this package for names.
+// For the emulator everything listens on one address of the computer that no other machine reaches:
+// the bridge of Docker, which a GitHub runner has. The emulator is told to ask this package for
+// names. A simulator of an iPhone is a part of its Mac: it uses the Mac's own loopback address and
+// asks the Mac for names, whose list simulator.sh fills in.
 package testnet
 
 import (
@@ -24,6 +26,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -71,6 +74,8 @@ type Network struct {
 	caKey   *ecdsa.PrivateKey
 	closers []func()
 	envNode *tsnet.Server
+	env     *http.Server
+	envCert tls.Certificate
 }
 
 // Start brings the test world up on the address. Its ports 443 and 53 need the right to listen on
@@ -102,8 +107,10 @@ func (n *Network) start(ctx context.Context) error {
 	if err := os.Setenv("SSL_CERT_FILE", caFile); err != nil {
 		return err
 	}
-	if err := n.serveNames(); err != nil {
-		return err
+	if runtime.GOOS != "darwin" {
+		if err := n.serveNames(); err != nil {
+			return err
+		}
 	}
 	relays, err := n.serveRelay()
 	if err != nil {
@@ -207,7 +214,11 @@ func (n *Network) serveInternet() error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(n.bind.String(), "443"))
+	address := n.bind.String()
+	if runtime.GOOS == "darwin" {
+		address = "" // A Mac gives its low ports to anybody who listens on every address.
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(address, "443"))
 	if err != nil {
 		return fmt.Errorf("serve the internet: %w", err)
 	}
@@ -278,15 +289,30 @@ func (n *Network) serveEnvironment(ctx context.Context) error {
 	records = append(records, tailcfg.DNSRecord{Name: downHost, Value: "100.99.99.99"})
 	n.Control.SetDNSConfig(&tailcfg.DNSConfig{Proxied: true, ExtraRecords: records})
 
+	n.envCert = certificate
+	n.closers = append(n.closers, n.StopEnvironment)
+	return n.StartEnvironment()
+}
+
+// StartEnvironment makes the Environment answer.
+func (n *Network) StartEnvironment() error {
 	listener, err := n.envNode.Listen("tcp", ":443")
 	if err != nil {
 		return err
 	}
 	server := &http.Server{Handler: n.Sites, ReadHeaderTimeout: 10 * time.Second}
-	n.closers = append(n.closers, func() { _ = server.Close() })
-	config := &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	n.env = server
+	config := &tls.Config{Certificates: []tls.Certificate{n.envCert}, MinVersion: tls.VersionTLS12}
 	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
 	return nil
+}
+
+// StopEnvironment ends its services while its node stays in the network, so every new connection
+// is refused.
+func (n *Network) StopEnvironment() {
+	if n.env != nil {
+		_ = n.env.Close()
+	}
 }
 
 func (n *Network) signInEnvironment(ctx context.Context, up <-chan error) error {

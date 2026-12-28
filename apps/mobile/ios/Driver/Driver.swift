@@ -77,6 +77,17 @@ final class Driver: XCTestCase {
         case "home":
             XCUIDevice.shared.press(.home)
             return ""
+        case "quit":
+            // Up from the bottom edge and a rest in the middle opens the switcher; the app's card is
+            // the first one in it.
+            let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            func at(_ y: Double) -> XCUICoordinate { screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
+            at(0.999).press(forDuration: 0.1, thenDragTo: at(0.5), withVelocity: .default, thenHoldForDuration: 1)
+            Thread.sleep(forTimeInterval: 1)
+            at(0.5).press(forDuration: 0.05, thenDragTo: at(0.02), withVelocity: .fast, thenHoldForDuration: 0)
+            guard app.wait(for: .notRunning, timeout: 10) else { throw Failure(text: "the app still runs") }
+            XCUIDevice.shared.press(.home)
+            return ""
         case "turn":
             XCUIDevice.shared.orientation =
                 switch text {

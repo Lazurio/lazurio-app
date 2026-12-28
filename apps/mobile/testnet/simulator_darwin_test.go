@@ -1,0 +1,185 @@
+package testnet
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The tests need a running simulator with the app in it and ios/Driver at its side
+// (simulator.sh, .github/workflows/phone-ios.yml).
+var (
+	udid       = flag.String("udid", "", "the simulator; without it every test is skipped")
+	driverPort = flag.String("driver", "127.0.0.1:18090", "where the driver comes")
+	outDir     = flag.String("out", "", "folder for pictures and logs")
+	sleepFor   = flag.Duration("sleep", time.Minute, "how long the app is away in TestReturnAfterASleep")
+	sleeps     = flag.Int("sleeps", 1, "how many times")
+)
+
+const bindAddress = "127.0.0.1"
+
+var phone *Simulator
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if *udid == "" {
+		fmt.Println("no simulator: skipped")
+		os.Exit(0)
+	}
+	os.Exit(run(m))
+}
+
+func run(m *testing.M) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "testnet")
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if network, err = Start(ctx, bindAddress, dir); err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer network.Close()
+	phone = &Simulator{UDID: *udid, Out: *outDir}
+	if _, err := phone.Simctl(ctx, "keychain", "add-root-cert", filepath.Join(dir, "ca.pem")); err != nil {
+		log.Print(err)
+		return 1
+	}
+	if err := phone.WaitForDriver(ctx, *driverPort); err != nil {
+		log.Print(err)
+		return 1
+	}
+	return m.Run()
+}
+
+func picture(t *testing.T) {
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		name := strings.ReplaceAll(t.Name(), "/", "-")
+		phone.Picture(ctx, name)
+		for _, app := range []string{appID, springboard} {
+			if texts, err := phone.Do(ctx, order{Act: "texts", App: app}); err == nil {
+				_ = os.WriteFile(filepath.Join(*outDir, name+"-"+app+".txt"), []byte(texts), 0o600)
+			}
+		}
+		// The next test starts from the first page, wherever this one got stuck.
+		_, _ = phone.Simctl(ctx, "terminate", appID)
+	})
+}
+
+func do(t *testing.T, act, text string) string {
+	t.Helper()
+	value, err := phone.Do(within(t, 3*time.Minute), order{Act: act, Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func simctl(t *testing.T, command string, args ...string) string {
+	t.Helper()
+	output, err := phone.Simctl(within(t, 2*time.Minute), command, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+func find(t *testing.T, text string) {
+	t.Helper()
+	if _, err := phone.Find(within(t, 40*time.Second), "", text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tap(t *testing.T, text string) { t.Helper(); tapIn(t, "", text) }
+
+func tapIn(t *testing.T, app, text string) {
+	t.Helper()
+	if err := phone.Tap(within(t, 40*time.Second), app, text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// language is what the app starts in; one that runs keeps its own.
+var language = "en"
+
+// front brings the app to the front and gives its process.
+func front(t *testing.T) int {
+	t.Helper()
+	pid, err := phone.Launch(within(t, time.Minute), "-AppleLanguages", "("+language+")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// signedIn opens the app and signs its node in when it asks, the way a person does.
+func signedIn(t *testing.T) {
+	t.Helper()
+	picture(t)
+	front(t)
+	if network.SignIns.Load() > 0 {
+		return
+	}
+	find(t, "Sign in to your Organization")
+	phone.Picture(t.Context(), "sign-in")
+	openSignIn(t)
+	eventually(t, time.Minute, "the sign-in's page in the window", func() bool {
+		return network.SignIns.Load() == 1
+	})
+	// Nobody closes the window: the app does, once the node is in the network.
+	pageOf(t, "https://"+overviewHost+"/")
+	find(t, "Overview")
+}
+
+// openSignIn also answers the system, which asks whether the app may open a sign-in.
+func openSignIn(t *testing.T) {
+	t.Helper()
+	tap(t, "Sign in")
+	tapIn(t, springboard, "Continue")
+}
+
+func goBack(t *testing.T) {
+	t.Helper()
+	tap(t, "Back")
+}
+
+// gaps is empty: WebKit asks the app about every one of these requests before it sends it.
+var gaps = map[string]string{}
+
+// result reads the trial's screen.
+func result(t *testing.T) string {
+	t.Helper()
+	tap(t, "Výsledek zkoušky")
+	report, err := phone.Find(within(t, 30*time.Second), "", "Všechny časy jsou v UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tap(t, "Zavřít")
+	return report
+}
+
+// command runs a command of the Mac.
+func command(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	output, err := exec.CommandContext(within(t, 2*time.Minute), name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v: %s", name, err, output)
+	}
+	return string(output)
+}
