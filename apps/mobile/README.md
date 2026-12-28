@@ -87,6 +87,10 @@ An app takes part with two events in the third pipe and one habit:
 
 The iPhone app does this. The Android app does not send `host` yet.
 
+### When the library ends the app
+
+An error in the library ends the whole app, and the system's report then names only the thread that did it. So the library keeps what Go says about it in its own folder, in the file `crash` (`helpers/tailnet/mobile.go`). It stays on the phone. The scenarios on the simulator read it after each test and fail when something was added.
+
 ### What differs from Android
 
 - WebKit asks the app about every load before it sends it, also about a redirect of a form and of a frame. The gaps of Android's web view are closed here.

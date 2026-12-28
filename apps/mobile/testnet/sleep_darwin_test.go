@@ -64,6 +64,19 @@ func TestReturnAfterASleep(t *testing.T) {
 	}
 }
 
+// A person reads something in the browser and comes back, again and again. The app stands still in
+// between, and its node has to live through every wake.
+func TestReturnFromAnotherApp(t *testing.T) {
+	page := inChat(t)
+	for round := range *returns {
+		away(t, time.Duration(14+round%3*6)*time.Second, func(int) {
+			simctl(t, "openurl", "https://"+foreignHost+"/read")
+		})
+		answers(t, page)
+		time.Sleep(4 * time.Second) // What the wake began in the node ends only now.
+	}
+}
+
 // iOS takes the proxy's socket from an app that sleeps. The proxy comes back on the same port, so
 // the page works on without a new load.
 func TestReturnWithoutTheProxysSocket(t *testing.T) {

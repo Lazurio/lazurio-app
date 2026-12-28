@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -70,6 +71,7 @@ type trialObserver struct {
 var trial = &trialObserver{now: time.Now, pathTo: func(string) string { return "unknown" }}
 
 func init() {
+	debug.SetTraceback("all") // A crash of the trial says what every part was doing.
 	afterReturn = trial.returned
 	routerOf = func(nodes *Nodes) Router {
 		trial.mu.Lock()
@@ -179,7 +181,7 @@ func (o *trialObserver) received(conn *trialConn, began, at time.Time) {
 	}
 	// The node's status takes a moment, which must hold up neither the data nor the measurement.
 	go func() {
-		path := pathTo(conn.RemoteAddr().String())
+		path := pathTo(conn.remote)
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		for _, answer := range answers {
@@ -230,16 +232,22 @@ func (r *trialRouter) DialerFor(hostname string) (DialFunc, bool) {
 		if err != nil {
 			return nil, err
 		}
-		return &trialConn{Conn: conn, observer: r.observer, opened: r.observer.now()}, nil
+		opened := &trialConn{Conn: conn, observer: r.observer, opened: r.observer.now()}
+		// A connection that ended has no address any more, and this one may have ended by now.
+		if remote := conn.RemoteAddr(); remote != nil {
+			opened.remote = remote.String()
+		}
+		return opened, nil
 	}, true
 }
 
-// trialConn is one tunnel's connection to an Environment. opened never changes; observer.mu
-// guards sent.
+// trialConn is one tunnel's connection to an Environment. opened and remote never change;
+// observer.mu guards sent.
 type trialConn struct {
 	net.Conn
 	observer *trialObserver
 	opened   time.Time
+	remote   string
 	sent     time.Time
 	once     sync.Once
 }

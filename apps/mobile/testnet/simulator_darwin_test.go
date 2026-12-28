@@ -20,6 +20,7 @@ var (
 	outDir     = flag.String("out", "", "folder for pictures and logs")
 	sleepFor   = flag.Duration("sleep", time.Minute, "how long the app is away in TestReturnAfterASleep")
 	sleeps     = flag.Int("sleeps", 1, "how many times")
+	returns    = flag.Int("returns", 3, "how many times TestReturnFromAnotherApp comes back")
 	stuck      = flag.Bool("stuck", false, "the app has the 64 packet buffers its node gets stuck with, so the safety net may act")
 )
 
@@ -76,7 +77,11 @@ func picture(t *testing.T) {
 	if !firstPicture(t) {
 		return
 	}
+	before := crash()
 	t.Cleanup(func() {
+		if now := crash(); now != before {
+			t.Errorf("the library ended the app:\n%s", strings.TrimPrefix(now, before))
+		}
 		if !t.Failed() {
 			return
 		}
@@ -93,6 +98,19 @@ func picture(t *testing.T) {
 		// The next test starts from the first page, wherever this one got stuck.
 		_, _ = phone.Simctl(ctx, "terminate", appID)
 	})
+}
+
+// crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
+func crash() string {
+	home, _ := os.UserHomeDir()
+	found, _ := filepath.Glob(filepath.Join(home, "Library/Developer/CoreSimulator/Devices", *udid,
+		"data/Containers/Data/Application/*/Library/Application Support/private/tailnet/library/crash"))
+	said := ""
+	for _, file := range found {
+		data, _ := os.ReadFile(file)
+		said += string(data)
+	}
+	return said
 }
 
 // atEnd runs what a test leaves in order after itself, when the test's own context is over.

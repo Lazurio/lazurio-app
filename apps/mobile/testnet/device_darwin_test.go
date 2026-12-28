@@ -185,6 +185,15 @@ func TestFiles(t *testing.T) {
 		i.click();`)
 	tap(t, "Choose File")
 	time.Sleep(2 * time.Second)
+	// The system offers what was saved lately, but not always; then a person looks for it.
+	for _, step := range []string{"", "Browse", "On My iPhone"} {
+		if step != "" {
+			tap(t, step)
+		}
+		if _, err := phone.Find(within(t, 15*time.Second), "", "trial.bin"); err == nil {
+			break
+		}
+	}
 	tap(t, "trial.bin")
 	tap(t, "Open\nDone")
 	eventually(t, 40*time.Second, "the file at the Environment", func() bool {

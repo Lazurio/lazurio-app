@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -309,7 +311,29 @@ func useDirectory(directory string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("make the library's folder: %w", err)
 	}
+	if err := keepCrash(filepath.Join(directory, crashFile)); err != nil {
+		return err
+	}
 	return os.Setenv("TS_LOGS_DIR", directory)
+}
+
+// crashFile holds what Go says when an error in the library ends the whole app. The system's own
+// report names only the thread that ended it, and a phone throws standard error away. It stays on
+// the phone.
+const crashFile = "crash"
+
+func keepCrash(path string) error {
+	// A few reports are enough.
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if found, err := os.Stat(path); err == nil && found.Size() > 1<<20 {
+		flags |= os.O_TRUNC
+	}
+	file, err := os.OpenFile(path, flags, 0o600) //nolint:gosec // The app's own folder.
+	if err != nil {
+		return fmt.Errorf("open the file for a crash: %w", err)
+	}
+	defer func() { _ = file.Close() }() // The runtime has a descriptor of its own.
+	return debug.SetCrashOutput(file, debug.CrashOptions{})
 }
 
 // runLibrary has one whole conversation with the app: it starts nothing in a build without the
