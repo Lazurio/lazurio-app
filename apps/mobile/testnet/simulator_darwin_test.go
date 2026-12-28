@@ -95,6 +95,16 @@ func picture(t *testing.T) {
 	})
 }
 
+// atEnd runs what a test leaves in order after itself, when the test's own context is over.
+func atEnd(t *testing.T, tidy func(context.Context)) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		tidy(ctx)
+	})
+}
+
 func do(t *testing.T, act, text string) string {
 	t.Helper()
 	value, err := phone.Do(within(t, 3*time.Minute), order{Act: act, Text: text})

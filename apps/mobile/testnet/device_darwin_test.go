@@ -2,6 +2,7 @@ package testnet
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -184,8 +185,8 @@ func TestFiles(t *testing.T) {
 		i.click();`)
 	tap(t, "Choose File")
 	time.Sleep(2 * time.Second)
-	tap(t, "trial")
-	tap(t, "Open")
+	tap(t, "trial.bin")
+	tap(t, "Open\nDone")
 	eventually(t, 40*time.Second, "the file at the Environment", func() bool {
 		uploads := network.Sites.Uploads()
 		return len(uploads) == 1 && uploads[0] == network.Sites.FileSum()
@@ -229,9 +230,9 @@ func TestMemory(t *testing.T) {
 func TestThePageSurvivesTheScreen(t *testing.T) {
 	page := inChat(t)
 	full := runIn(t, page, "return visualViewport.height")
-	t.Cleanup(func() {
-		_, _ = phone.Do(t.Context(), order{Act: "turn", Text: "up"})
-		_, _ = phone.Simctl(t.Context(), "ui", "appearance", "light")
+	atEnd(t, func(ctx context.Context) {
+		_, _ = phone.Do(ctx, order{Act: "turn", Text: "up"})
+		_, _ = phone.Simctl(ctx, "ui", "appearance", "light")
 	})
 	do(t, "turn", "left")
 	simctl(t, "ui", "appearance", "dark")
@@ -253,19 +254,30 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	runIn(t, page, "document.activeElement.blur(); return 1")
 }
 
+func textWidth(t *testing.T, page *Page) float64 {
+	t.Helper()
+	width, err := strconv.ParseFloat(runIn(t, page, `const r = document.createRange();
+		r.selectNodeContents(document.querySelector('button')); return r.getBoundingClientRect().width`), 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return width
+}
+
 // Pictures of the app in Czech for a person's eyes: light and dark, large text and on its side.
 func TestPicturesOfTheScreens(t *testing.T) {
 	inChat(t)
 	simctl(t, "terminate", appID)
 	language = "cs"
-	t.Cleanup(func() {
+	atEnd(t, func(ctx context.Context) {
 		language = "en"
 		for _, args := range [][]string{{"appearance", "light"}, {"content_size", "large"}} {
-			_, _ = phone.Simctl(t.Context(), "ui", args...)
+			_, _ = phone.Simctl(ctx, "ui", args...)
 		}
-		_, _ = phone.Do(t.Context(), order{Act: "turn", Text: "up"})
-		_, _ = phone.Simctl(t.Context(), "terminate", appID)
+		_, _ = phone.Do(ctx, order{Act: "turn", Text: "up"})
+		_, _ = phone.Simctl(ctx, "terminate", appID)
 	})
+	var ordinary float64
 	for _, look := range []struct {
 		name    string
 		on, off func()
@@ -278,6 +290,17 @@ func TestPicturesOfTheScreens(t *testing.T) {
 		look.on()
 		page := inChat(t)
 		time.Sleep(time.Second) // The window takes on its new look.
+		if runIn(t, page, "const r = document.documentElement; return r.scrollWidth <= r.clientWidth && r.clientWidth < visualViewport.width + 2") != "true" {
+			t.Errorf("%s: the page is wider than the screen", look.name)
+		}
+		switch width := textWidth(t, page); look.name {
+		case "light":
+			ordinary = width
+		case "large":
+			if width < ordinary*1.3 {
+				t.Errorf("the page's text is %.0f wide after %.0f", width, ordinary)
+			}
+		}
 		phone.Picture(t.Context(), "chat-"+look.name)
 		leave(t, page, "location.href = 'https://"+downHost+"/'")
 		find(t, "Prostředí zatím neodpovídá")

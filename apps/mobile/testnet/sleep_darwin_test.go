@@ -197,13 +197,20 @@ func TestReturnAfterTheSystemEndedTheApp(t *testing.T) {
 	stillSignedIn(t)
 }
 
-// The person throws the app out of the switcher and opens it again.
+// The person throws the app out of the switcher and opens it again, once right from the app and once
+// after it slept, when nobody can tell it.
 func TestStartAfterThePersonEndedTheApp(t *testing.T) {
-	inChat(t)
-	do(t, "quit", "")
-	front(t)
-	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Overview")
+	for _, slept := range []bool{false, true} {
+		inChat(t)
+		if slept {
+			do(t, "home", "")
+			time.Sleep(8 * time.Second)
+		}
+		do(t, "quit", "")
+		front(t)
+		pageOf(t, "https://"+overviewHost+"/")
+		find(t, "Overview")
+	}
 	inChat(t)
 	stillSignedIn(t)
 }

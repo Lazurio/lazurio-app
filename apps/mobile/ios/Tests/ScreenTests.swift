@@ -66,17 +66,16 @@ struct ScreenTests {
 }
 
 struct LastPlaceTests {
-    @Test func thePlaceIsForTheSameWindowOnly() throws {
+    @Test func thePlaceStaysUntilItIsForgotten() {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         let last = LastPlace(file: file)
-        #expect(last.read(of: "one") == nil)
-        last.keep("https://t3code.example/a", of: "one")
-        last.keep("https://t3code.example/b", of: "one")
-        #expect(last.read(of: "one") == "https://t3code.example/b")
-        #expect(last.read(of: "another") == nil)
-        try Data("no entry".utf8).write(to: file)
-        #expect(last.read(of: "one") == nil)
+        #expect(last.read() == nil)
+        last.keep("https://t3code.example/a")
+        last.keep("https://t3code.example/b")
+        #expect(last.read() == "https://t3code.example/b")
+        last.forget()
+        #expect(last.read() == nil)
     }
 }
 

@@ -4,6 +4,7 @@ import SwiftUI
 /// helpers/tailnet/mobile_trial*.go; the real app will have an entry of its own.
 @main
 struct TrialApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var trial: TrialMeasurement
     @State private var model: AppModel
 
@@ -16,10 +17,11 @@ struct TrialApp: App {
         let data = Self.privateFolder()
         let trial = TrialMeasurement(TrialRecord(data.appending(path: "trial", directoryHint: .isDirectory)))
         let version = Bundle.main.object(forInfoDictionaryKey: "LazurioVersion") as? String ?? "0"
+        let model = AppModel(
+            events: trial, data: data, keyService: "io.lazurio.app.trial.tailnet", version: version)
         _trial = State(initialValue: trial)
-        _model = State(
-            initialValue: AppModel(
-                events: trial, data: data, keyService: "io.lazurio.app.trial.tailnet", version: version))
+        _model = State(initialValue: model)
+        delegate.windowThrownAway = { model.personEnded() }
     }
 
     var body: some Scene {
@@ -54,11 +56,6 @@ private struct TrialWindow: View {
     @Environment(\.scenePhase) private var phase
     @State private var result: String?
 
-    /// The system's own name of the app's one window.
-    private static var window: String {
-        UIApplication.shared.connectedScenes.first?.session.persistentIdentifier ?? ""
-    }
-
     var body: some View {
         MainView(model: model) {
             StripButton(label: "Výsledek zkoušky", symbol: "chart.bar.xaxis") {
@@ -69,7 +66,7 @@ private struct TrialWindow: View {
             TrialView(text: result ?? "")
         }
         .onChange(of: phase, initial: true) {
-            if phase == .active { model.join(in: Self.window) }
+            if phase == .active { model.join() }
         }
     }
 }

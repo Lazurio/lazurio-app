@@ -1,25 +1,27 @@
-import Foundation
+import UIKit
 
-/// The page a window was left on, for the next process after the system ended this one. The system
-/// gives a window another name once the person threw it away, and the app then begins at the Overview.
-/// What the system would restore by itself did not come back after a killed process.
+/// The page the app was left on, for the next process after the system ended this one. It is forgotten
+/// once the person ends the app. What the system would restore by itself did not come back after a
+/// killed process.
 struct LastPlace {
-    private struct Entry: Codable {
-        let window: String
-        let address: String
-    }
-
     let file: URL
 
-    func read(of window: String) -> String? {
-        guard let data = try? Data(contentsOf: file), let entry = try? JSONDecoder().decode(Entry.self, from: data),
-            entry.window == window
-        else { return nil }
-        return entry.address
-    }
+    func read() -> String? { try? String(contentsOf: file, encoding: .utf8) }
 
     /// Without it the app only starts at the Overview, so a full disk is no failure.
-    func keep(_ address: String, of window: String) {
-        try? JSONEncoder().encode(Entry(window: window, address: address)).write(to: file, options: .atomic)
+    func keep(_ address: String) {
+        try? Data(address.utf8).write(to: file, options: .atomic)
+    }
+
+    func forget() { try? FileManager.default.removeItem(at: file) }
+}
+
+/// Hears from the system that the person threw the app out of the switcher. An app that slept
+/// meanwhile hears it at its next start.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    var windowThrownAway: () -> Void = {}
+
+    func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
+        windowThrownAway()
     }
 }

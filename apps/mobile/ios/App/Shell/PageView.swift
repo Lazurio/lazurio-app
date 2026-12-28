@@ -33,6 +33,7 @@ final class PageView: NSObject {
     /// The main frame's load that has no answer yet, and when it began.
     @ObservationIgnored private var underWay: (load: WKNavigation?, began: ContinuousClock.Instant)?
     @ObservationIgnored private var limit: Task<Void, Never>?
+    @ObservationIgnored private var textScale = 1.0
 
     /// The proxy gives an Environment 15 s. WebKit then asks it three more times before it says a
     /// word, and a person would look at nothing for a minute.
@@ -150,6 +151,23 @@ final class PageView: NSObject {
         guard state == .shown, destinationOf(address) == .lazurio else { return }
         web.evaluateJavaScript(
             "window.dispatchEvent(new Event('online'));document.dispatchEvent(new Event('visibilitychange'));0")
+    }
+
+    /// Makes the text of pages larger and nothing else, as Android's web view does: a zoom of the whole
+    /// page would make it wider than the screen. A web view does not follow the system's text by itself.
+    func enlargeText(_ scale: Double) {
+        guard scale != textScale else { return }
+        textScale = scale
+        let text =
+            "document.documentElement.style.setProperty('-webkit-text-size-adjust', '\(Int(scale * 100))%', 'important');0"
+        let scripts = web.configuration.userContentController
+        scripts.removeAllUserScripts()
+        if scale > 1 {
+            // In a world of its own: a page sees neither the script nor any way to the app.
+            scripts.addUserScript(
+                WKUserScript(source: text, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        }
+        web.evaluateJavaScript(text, in: nil, in: .defaultClient)
     }
 
     private func become(_ next: PageState) {
@@ -451,12 +469,11 @@ struct PagePlace: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView { page.web }
 
     func updateUIView(_ web: WKWebView, context: Context) {
-        // A web view does not follow the size of the system's text by itself. Larger steps than this
-        // would leave a page too little of a phone's width.
+        // Larger steps than this would leave a page too little of a phone's width.
         let ordinary = 17.0
         let scale = UIFontMetrics(forTextStyle: .body).scaledValue(
             for: ordinary,
             compatibleWith: UITraitCollection(preferredContentSizeCategory: .init(textSize))) / ordinary
-        web.pageZoom = min(max(scale, 1), 1.5)
+        page.enlargeText(min(max(scale, 1), 1.5))
     }
 }

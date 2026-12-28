@@ -24,7 +24,6 @@ final class AppModel {
     @ObservationIgnored private let signIn = SignInWindow()
     @ObservationIgnored private var session: TailnetSession!
     @ObservationIgnored private let lastPlace: LastPlace
-    @ObservationIgnored private var window = ""
     @ObservationIgnored private var start = overviewAddress
     @ObservationIgnored private var joined = false
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
@@ -56,6 +55,10 @@ final class AppModel {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) {
             [weak self] _ in MainActor.assumeIsolated { self?.returned() }
         }
+        // The person ends an app that still runs; the system says nothing to one it ends itself.
+        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.personEnded() }
+        }
     }
 
     private var inFront: Bool { leftAt == nil }
@@ -64,12 +67,11 @@ final class AppModel {
         screenOf(page?.state ?? .loading, status, online: network.online, firstRun: session.firstRun)
     }
 
-    /// Joins the network once the person opens the app, at the page this window was left on, if any.
-    func join(in window: String) {
+    /// Joins the network once the person opens the app, at the page they left it on, if any.
+    func join() {
         guard !joined else { return }
         joined = true
-        self.window = window
-        if let place = lastPlace.read(of: window), destinationOf(place) == .lazurio { start = place }
+        if let place = lastPlace.read(), destinationOf(place) == .lazurio { start = place }
         events.launching()
         var first = true
         networks.follow { [weak self] network in
@@ -86,6 +88,9 @@ final class AppModel {
             }
         }
     }
+
+    /// The person ended the app: it starts at the Overview again.
+    func personEnded() { lastPlace.forget() }
 
     private func left() {
         guard joined, leftAt == nil else { return }
@@ -192,7 +197,7 @@ extension AppModel: PageView.Shell {
 
     func pageProcessGone() { events.pageProcessGone() }
 
-    func placeChanged(_ address: String) { lastPlace.keep(address, of: window) }
+    func placeChanged(_ address: String) { lastPlace.keep(address) }
 
     func inNetwork(_ address: String) -> Bool { tailnet.serves(address) }
 

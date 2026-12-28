@@ -92,6 +92,8 @@ The iPhone app does this. The Android app does not send `host` yet.
 - WebKit asks the app about every load before it sends it, also about a redirect of a form and of a frame. The gaps of Android's web view are closed here.
 - A `blob:` or `data:` file can be saved, because WebKit hands it to the app without a script in the page.
 - The web view keeps the proxy's password to itself and never asks the app for it.
+- WebKit says only after a minute that an Environment does not answer, so the app gives up after 20 seconds itself.
+- iOS brings no page back after it ended the app, so the app keeps the last one and forgets it when the person ends the app.
 - iOS does not tell an app why its earlier process ended, and has no counter of the battery's charge. The result leaves both out.
 
 ### To TestFlight
@@ -101,7 +103,7 @@ The workflow **Phone (iOS) to TestFlight** signs a build from `main` and uploads
 | What                                                                               | Where it goes                                                                                                      |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | App ID `io.lazurio.app.trial`, explicit, without extra capabilities                | Apple Developer, Identifiers                                                                                       |
-| The app's record in App Store Connect with that ID                                 | App Store Connect, Apps                                                                                            |
+| The app's record in App Store Connect with that ID, named "Lazurio zkouška"        | App Store Connect, Apps                                                                                            |
 | Certificate _Apple Distribution_ with its private key, as a `.p12` with a password | secrets `APPLE_DISTRIBUTION_P12` (base64) and `APPLE_DISTRIBUTION_P12_PASSWORD`                                    |
 | Provisioning profile _App Store Connect_ for that ID and certificate               | secret `APPLE_TRIAL_PROFILE` (base64)                                                                              |
 | App Store Connect API key of the team, role _Developer_                            | secret `APP_STORE_CONNECT_KEY` (the `.p8`), variables `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID` |
