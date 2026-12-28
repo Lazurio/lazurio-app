@@ -104,6 +104,7 @@ jobs:
             helpers/tailnet/go.sum
             apps/mobile/testnet/go.sum
       - name: The app and its tests for a simulator, with the test network's list
+        id: build
         run: |
           xcodebuild -version
           xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
@@ -137,10 +138,10 @@ jobs:
               -only-testing:Tests -testLanguage "$language" -resultBundlePath "out/tests-$language.xcresult"
           done
       - name: The scenarios in a simulator
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ../testnet/simulator.sh build/Build/Products "iPhone 17" 26.5 out/iphone
       - name: The scenarios of the screen on an iPad
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-
           ../testnet/simulator.sh build/Build/Products "iPad Pro 11-inch (M5)" 26.5 out/ipad
           -test.run '^(TestSignInOfTheNode|TestThePageSurvivesTheScreen|TestPicturesOfTheScreens)$'

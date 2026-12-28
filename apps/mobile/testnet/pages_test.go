@@ -162,9 +162,21 @@ func TestFiles(t *testing.T) {
 	shell(t, "rm -f /sdcard/Download/trial*.bin")
 	leave(t, page, "location.href = '/file.bin'")
 	tap(t, "SAVE")
+	// The phone names the file "trial (1).bin" while it still remembers one that is gone.
+	name, last := "", ""
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("files in the phone, wanted %s:\n%s", network.Sites.FileSum(), last)
+		}
+	})
 	eventually(t, 40*time.Second, "the whole file in the phone", func() bool {
-		sum, err := phone.Shell(within(t, 10*time.Second), "sha256sum /sdcard/Download/trial.bin")
-		return err == nil && strings.HasPrefix(sum, network.Sites.FileSum())
+		last, _ = phone.Shell(within(t, 10*time.Second), "ls -l /sdcard/Download; sha256sum /sdcard/Download/trial*.bin")
+		for _, line := range strings.Split(last, "\n") {
+			if sum, path, ok := strings.Cut(strings.TrimSpace(line), "  "); ok && sum == network.Sites.FileSum() {
+				name = filepath.Base(path)
+			}
+		}
+		return name != ""
 	})
 
 	page = inChat(t)
@@ -175,14 +187,14 @@ func TestFiles(t *testing.T) {
 			await fetch('/upload', {method: 'POST', body: form});
 		};
 		i.click();`)
-	tap(t, "trial.bin")
+	tap(t, name)
 	eventually(t, 40*time.Second, "the file at the Environment", func() bool {
 		uploads := network.Sites.Uploads()
 		if len(uploads) == 0 {
 			// The picker loses a tap while it still opens.
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
-			_ = phone.Tap(ctx, "trial.bin")
+			_ = phone.Tap(ctx, name)
 		}
 		return len(uploads) == 1 && uploads[0] == network.Sites.FileSum()
 	})
