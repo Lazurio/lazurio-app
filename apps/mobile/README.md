@@ -86,7 +86,7 @@ The workflow **Phone (iOS) to TestFlight** signs a build of the branch `phone-tr
 | Certificate _Apple Distribution_ with its private key, as a `.p12` with a password                                         | secrets `IOS_DISTRIBUTION_P12` (base64) and `IOS_DISTRIBUTION_P12_PASSWORD`        |
 | Provisioning profile _App Store Connect_ for that ID and certificate                                                       | secret `IOS_TRIAL_PROFILE` (base64)                                                |
 | App Store Connect API key of the team, role _Developer_                                                                    | secrets `APPLE_API_KEY_P8` (the `.p8`), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`  |
-| The team's ID                                                                                                              | the repository's variable `APPLE_TEAM_ID`, already there                           |
+| The team's ID                                                                                                              | the variable `APPLE_TEAM_ID`                                                       |
 | The testers as users of the team in App Store Connect, in an internal group                                                | App Store Connect, TestFlight                                                      |
 | An answer about encryption: the app carries WireGuard, not only what iOS has                                               | App Store Connect asks at the first build; the answer then belongs in `Info.plist` |
 
