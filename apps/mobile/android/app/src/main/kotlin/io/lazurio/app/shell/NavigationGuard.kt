@@ -32,6 +32,7 @@ data class Refusal(val address: String, val signIn: SignInRefusal?, val toBrowse
 class NavigationGuard {
     private var tracked = Tracked()
     private var failed: String? = null
+    private var refused: String? = null
 
     val signingIn: Boolean
         @Synchronized get() = tracked.signingIn
@@ -56,7 +57,9 @@ class NavigationGuard {
     private fun navigates(address: String, frame: Frame): Refusal? {
         if (frame == Frame.Main) failed = null
         take(NavigationStep.Start(address, frame))
-        return refusalOf(address, take(NavigationStep.Navigate(address, frame)))
+        val refusal = refusalOf(address, take(NavigationStep.Navigate(address, frame)))
+        if (frame == Frame.Main) refused = refusal?.address
+        return refusal
     }
 
     private fun refusalOf(address: String, outcome: StepOutcome): Refusal? =
@@ -96,12 +99,17 @@ class NavigationGuard {
         return if (ended) Shown.PageAfterSignIn else Shown.Page
     }
 
-    /** The main frame could not show the address. */
+    /**
+     * The main frame could not show the address. False for one that was refused: the web view may
+     * report its end as an error, but the page before it is still there and must not load again.
+     */
     @Synchronized
-    fun failed(address: String) {
+    fun failed(address: String): Boolean {
         val plain = withoutFragment(address)
+        if (plain == refused) return false
         failed = plain
         take(NavigationStep.ShowError(plain))
+        return true
     }
 
     /** Whether the main frame's load that is under way is for this address. */

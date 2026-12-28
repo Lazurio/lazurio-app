@@ -187,7 +187,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
     }
 
     private fun failed(address: String, reason: PageFailure, code: Int) {
-        guard.failed(address)
+        if (!guard.failed(address)) return
         // The way back into a sign-in leads through its start: GitHub's page alone starts none.
         this.address =
             if (destinationOf(address) == Destination.Lazurio) address else place

@@ -88,6 +88,17 @@ class NavigationGuardTest {
     }
 
     @Test
+    fun `the end of a refused load is no failure of the page`() {
+        open(environment)
+        assertEquals(foreign, guard.requested(foreign, Frame.Main)?.address)
+        assertFalse(guard.failed(foreign))
+        assertEquals(NavigationGuard.Shown.Page, guard.shown(environment))
+        // An allowed load of the page may still fail.
+        assertNull(guard.requested(environment, Frame.Main))
+        assertTrue(guard.failed(environment))
+    }
+
+    @Test
     fun `a frame stays on Lazurio`() {
         open(environment)
         assertNull(guard.requested("${environment}frame", Frame.Sub))

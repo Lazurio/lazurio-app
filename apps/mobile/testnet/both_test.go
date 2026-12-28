@@ -55,6 +55,8 @@ func TestWhereAPageMayGo(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			reaches := gaps[c.name] // the app's request reaches the site by this method
 			page := inChat(t)
+			opened := func() int { return len(network.Sites.Seen(byBrowser(foreignHost, "/"+c.name))) }
+			before := opened()
 			if c.tap {
 				tapped(t, page, c.code)
 			} else {
@@ -62,7 +64,7 @@ func TestWhereAPageMayGo(t *testing.T) {
 			}
 			if c.browser {
 				eventually(t, 40*time.Second, "the address in the browser", func() bool {
-					return len(network.Sites.Seen(byBrowser(foreignHost, "/"+c.name))) > 0
+					return opened() > before
 				})
 				front(t)
 			} else {
