@@ -21,10 +21,13 @@ cd "$helper"
 sdk="$SDKROOT"
 unset SDKROOT
 go mod download tailscale.com
-"$here/patch-tailscale.sh" "$(go list -m -f '{{.Dir}}' tailscale.com)" "$out/tailscale"
 cp go.mod "$out/helper.mod"
 cp go.sum "$out/helper.sum"
-go mod edit -replace "tailscale.com=$out/tailscale" "$out/helper.mod"
+# Only the measurement of a node that gets stuck asks for the original limit (phone-ios.yml).
+if [ "${LAZURIO_ORIGINAL_BUFFERS:-NO}" != YES ]; then
+  "$here/patch-tailscale.sh" "$(go list -m -f '{{.Dir}}' tailscale.com)" "$out/tailscale"
+  go mod edit -replace "tailscale.com=$out/tailscale" "$out/helper.mod"
+fi
 
 flags="-isysroot $sdk -target $target"
 GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$(xcrun --sdk "$PLATFORM_NAME" -f clang)" \

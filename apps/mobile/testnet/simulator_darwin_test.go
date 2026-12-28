@@ -21,6 +21,7 @@ var (
 	outDir     = flag.String("out", "", "folder for pictures and logs")
 	sleepFor   = flag.Duration("sleep", time.Minute, "how long the app is away in TestReturnAfterASleep")
 	sleeps     = flag.Int("sleeps", 1, "how many times")
+	stuck      = flag.Bool("stuck", false, "the app has the 64 packet buffers its node gets stuck with, so the safety net may act")
 )
 
 const bindAddress = "127.0.0.1"

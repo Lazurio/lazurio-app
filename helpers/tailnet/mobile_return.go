@@ -168,8 +168,9 @@ func openTunnel(ctx context.Context, port uint32, username, password, host strin
 	if err != nil {
 		return nil, err
 	}
-	_ = response.Body.Close()
+	// What follows a 200 is the tunnel and not a body, so there is nothing to close.
 	if response.StatusCode != http.StatusOK {
+		_ = response.Body.Close()
 		return nil, errors.New(response.Status)
 	}
 	return conn, nil

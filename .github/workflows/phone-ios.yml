@@ -169,6 +169,15 @@ jobs:
             device: iPhone 17
             system: "26.5"
             run: -test.run '^TestReturnAfterASleep$' -sleep 15m -sleeps 5
+          # The same with tailscale's own 64 packet buffers: a stuck node has to come back by the
+          # safety net alone.
+          - name: long sleep, 64 packet buffers
+            runner: macos-26
+            xcode: /Applications/Xcode_26.6.app
+            device: iPhone 17
+            system: "26.5"
+            settings: LAZURIO_ORIGINAL_BUFFERS=YES
+            run: -test.run '^TestReturnAfterASleep$' -sleep 15m -sleeps 4 -stuck
           # The oldest system a runner has.
           - name: older iOS
             runner: macos-15
@@ -196,7 +205,7 @@ jobs:
             -destination 'platform=iOS Simulator,name=${{ matrix.device }},OS=${{ matrix.system }}' \
             -derivedDataPath build -onlyUsePackageVersionsFromResolvedFile -quiet \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json"
+            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json" ${{ matrix.settings }}
       - run: ../testnet/simulator.sh build/Build/Products "${{ matrix.device }}" ${{ matrix.system }} out ${{ matrix.run }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()

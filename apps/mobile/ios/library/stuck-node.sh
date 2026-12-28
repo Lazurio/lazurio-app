@@ -7,7 +7,7 @@
 #   stuck-node.sh <work folder> [seconds asleep] [seconds watched]
 #
 # Prints one line for each case: with the limit and the safety net, with the limit alone, and
-# without the limit.
+# without the limit. Fails when a case could not be measured.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$1"
@@ -44,3 +44,4 @@ for round in 1 2; do
   run plain 120 0 "$round" &
 done
 wait
+! grep -L '^RESULT' "$work"/*.log | grep .

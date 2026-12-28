@@ -30,6 +30,7 @@ func away(t *testing.T, limit time.Duration, meanwhile func(pid int)) {
 // The long sleep with a glance at the app half a minute after leaving is the case in which the
 // connection did not come back while the library held 64 packets (proofs/phone-connection).
 func TestReturnAfterASleep(t *testing.T) {
+	saved := 0
 	for round := range *sleeps {
 		page := inChat(t)
 		time.Sleep(10 * time.Second)
@@ -41,7 +42,9 @@ func TestReturnAfterASleep(t *testing.T) {
 		answers(t, page)
 		line := measured(t, "Návraty do App")
 		t.Logf("round %d: %s", round+1, line)
-		if !strings.Contains(line, "vlastní pokus App: spojení za") {
+		if *stuck && strings.Contains(line, "POJISTKA") {
+			saved++
+		} else if !strings.Contains(line, "vlastní pokus App: spojení za") {
 			t.Errorf("the app's own attempt is missing or the safety net was needed: %s", line)
 		}
 		// Otherwise the simulator did not put the app to sleep and the round proves nothing.
@@ -54,6 +57,9 @@ func TestReturnAfterASleep(t *testing.T) {
 		if slept := time.Duration(minutes*60+seconds) * time.Second; slept < *sleepFor-40*time.Second {
 			t.Errorf("the app stood still only for %s of %s", slept, *sleepFor)
 		}
+	}
+	if *stuck {
+		t.Logf("a new node brought the page back after %d of %d sleeps", saved, *sleeps)
 	}
 }
 

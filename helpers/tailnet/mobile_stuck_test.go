@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -35,7 +36,11 @@ func TestLibraryProcess(t *testing.T) {
 		t.Skip("a process of TestReturnOfAStuckNode")
 	}
 	netns.SetEnabled(false) // The test tailnet is on this computer's own address.
-	os.Exit(runLibraryOn(3, 4, 5))
+	err := runLibrary(os.NewFile(3, "requests"), os.NewFile(4, "answers"), os.NewFile(5, "phone"),
+		slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func numberFrom(t *testing.T, name string) int {
@@ -129,7 +134,10 @@ func TestReturnOfAStuckNode(t *testing.T) {
 	// opened waits for a tunnel as a page does: a new attempt every now and then.
 	opened := func(from time.Time, patience time.Duration) (time.Duration, bool) {
 		for time.Since(from) < patience {
-			if conn, err := open(5 * time.Second); err == nil {
+			conn, err := open(5 * time.Second)
+			if err != nil {
+				t.Logf("%.1f s: %v", time.Since(from).Seconds(), err)
+			} else {
 				defer func() { _ = conn.Close() }()
 				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 				if _, err := conn.Write([]byte("?")); err == nil {
