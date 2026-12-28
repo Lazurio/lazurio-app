@@ -106,12 +106,15 @@ struct ScreenView: View {
                     Text(text.title)
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Color(.ink))
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if let lead = text.lead {
                         Text(lead)
                             .font(.body)
                             .lineSpacing(3)
                             .foregroundStyle(Color(.muted))
+                            // Otherwise a text just over one line ends in an ellipsis.
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 12)
                     }
                     if let first = text.first {
