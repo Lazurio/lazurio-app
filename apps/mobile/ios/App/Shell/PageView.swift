@@ -55,6 +55,8 @@ final class PageView: NSObject {
         // leaves out its advice about Tailscale (apps/desktop/src/main/UserAgent.ts).
         configuration.applicationNameForUserAgent = "Mobile/15E148 LazurioApp/\(version)"
         configuration.allowsInlineMediaPlayback = true
+        // Two fingers enlarge every page, also one that forbids it.
+        configuration.ignoresViewportScaleLimits = true
         web = WKWebView(frame: .zero, configuration: configuration)
         self.shell = shell
         downloads = Downloads(shell: shell)
@@ -154,7 +156,8 @@ final class PageView: NSObject {
     }
 
     /// Makes the text of pages larger and nothing else, as Android's web view does: a zoom of the whole
-    /// page would make it wider than the screen. A web view does not follow the system's text by itself.
+    /// page would make it wider than the screen. A web view does not follow the system's text by itself,
+    /// and on an iPad it has no such size at all: two fingers remain.
     func enlargeText(_ scale: Double) {
         guard scale != textScale else { return }
         textScale = scale

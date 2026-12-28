@@ -4,7 +4,6 @@ import SwiftUI
 /// helpers/tailnet/mobile_trial*.go; the real app will have an entry of its own.
 @main
 struct TrialApp: App {
-    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var trial: TrialMeasurement
     @State private var model: AppModel
 
@@ -17,11 +16,10 @@ struct TrialApp: App {
         let data = Self.privateFolder()
         let trial = TrialMeasurement(TrialRecord(data.appending(path: "trial", directoryHint: .isDirectory)))
         let version = Bundle.main.object(forInfoDictionaryKey: "LazurioVersion") as? String ?? "0"
-        let model = AppModel(
-            events: trial, data: data, keyService: "io.lazurio.app.trial.tailnet", version: version)
         _trial = State(initialValue: trial)
-        _model = State(initialValue: model)
-        delegate.windowThrownAway = { model.personEnded() }
+        _model = State(
+            initialValue: AppModel(
+                events: trial, data: data, keyService: "io.lazurio.app.trial.tailnet", version: version))
     }
 
     var body: some Scene {

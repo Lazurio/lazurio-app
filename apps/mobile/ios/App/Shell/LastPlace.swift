@@ -1,8 +1,8 @@
-import UIKit
+import Foundation
 
-/// The page the app was left on, for the next process after the system ended this one. It is forgotten
-/// once the person ends the app. What the system would restore by itself did not come back after a
-/// killed process.
+/// The page the app was left on, for the next process after the system ended this one. What the system
+/// would restore by itself did not come back after a killed process. It is forgotten when the person
+/// ends an app that runs. One that slept is told nothing, so it starts at its last page all the same.
 struct LastPlace {
     let file: URL
 
@@ -14,14 +14,4 @@ struct LastPlace {
     }
 
     func forget() { try? FileManager.default.removeItem(at: file) }
-}
-
-/// Hears from the system that the person threw the app out of the switcher. An app that slept
-/// meanwhile hears it at its next start.
-final class AppDelegate: NSObject, UIApplicationDelegate {
-    var windowThrownAway: () -> Void = {}
-
-    func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
-        windowThrownAway()
-    }
 }

@@ -93,7 +93,8 @@ The iPhone app does this. The Android app does not send `host` yet.
 - A `blob:` or `data:` file can be saved, because WebKit hands it to the app without a script in the page.
 - The web view keeps the proxy's password to itself and never asks the app for it.
 - WebKit says only after a minute that an Environment does not answer, so the app gives up after 20 seconds itself.
-- iOS brings no page back after it ended the app, so the app keeps the last one and forgets it when the person ends the app.
+- iOS brings no page back after it ended the app, so the app keeps the last one itself. It forgets it when the person ends the app, but iOS tells that only to an app that still runs: one that slept starts at its last page.
+- The text of pages follows the system's size on an iPhone, up to 1.5 times. The web view of an iPad cannot do that; two fingers enlarge a page on both.
 - iOS does not tell an app why its earlier process ended, and has no counter of the battery's charge. The result leaves both out.
 
 ### To TestFlight

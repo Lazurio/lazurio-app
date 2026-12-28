@@ -55,9 +55,9 @@ final class AppModel {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) {
             [weak self] _ in MainActor.assumeIsolated { self?.returned() }
         }
-        // The person ends an app that still runs; the system says nothing to one it ends itself.
+        // The person ends the app and it is to start at the Overview; the system ends it without a word.
         center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) {
-            [weak self] _ in MainActor.assumeIsolated { self?.personEnded() }
+            [weak self] _ in MainActor.assumeIsolated { self?.lastPlace.forget() }
         }
     }
 
@@ -88,9 +88,6 @@ final class AppModel {
             }
         }
     }
-
-    /// The person ended the app: it starts at the Overview again.
-    func personEnded() { lastPlace.forget() }
 
     private func left() {
         guard joined, leftAt == nil else { return }
