@@ -370,7 +370,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = "$(LAZURIO_TEAM)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -382,6 +384,7 @@
 				OTHER_LDFLAGS = "$(inherited) -llazurio_tailnet -lresolv -framework CoreFoundation -framework Security";
 				PRODUCT_BUNDLE_IDENTIFIER = io.lazurio.app.trial;
 				PRODUCT_NAME = LazurioApp;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "$(LAZURIO_PROFILE)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "App/LazurioApp-Bridging-Header.h";
 			};

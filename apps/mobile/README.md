@@ -1,6 +1,6 @@
 # Lazurio App on phones
 
-The phone apps are small native apps around the web Lazurio, with the Organization's network inside them. Android is here; [ADR 0010](../../docs/adr/0010-phone-app.md) sets their limits. What is here now is a **trial** for a few phones: it must show that the web Chat comes back after the phone slept, changed its network or ended the app. Nothing here is a release.
+The phone apps are small native apps around the web Lazurio, with the Organization's network inside them. Android and iPhone with iPad are here; [ADR 0010](../../docs/adr/0010-phone-app.md) sets their limits. What is here now is a **trial** for a few phones: it must show that the web Chat comes back after the phone slept, changed its network or ended the app. Nothing here is a release.
 
 ## Android
 
@@ -38,3 +38,53 @@ Android tells an app about fewer loads than Electron does, so the guard stands i
 - **A server of Lazurio that redirects a POST with status 307 or 308** to another site. The request with its form reaches that site. The app then takes the page off the screen. A page alone cannot do this: its form is refused when it leads to another site directly.
 - **A server of Lazurio that redirects a frame inside its page** to another site. The frame shows that site. The site gets no more than any framed page: no password, no way to the app and no way to move the whole window.
 - **A `blob:` or `data:` file**, which a page made itself, cannot be saved. It would need a script in the page that hands the bytes to the app, and pages have no way to the app. The app says so.
+
+## iPhone and iPad
+
+The app is the counterpart of the one for Android, in Swift and for iOS 17 or later. It does the same things in the same order, and its folders have the same names:
+
+- `ios/App` is the app: `Pages`, `Tailnet` and `Shell` as on Android, `Protocol` made from `proto/` by [`protocol.sh`](ios/protocol.sh), and `Resources` with its words and colours.
+- `ios/Trial` is the measurement and its screen "Výsledek zkoušky". Without the folder, and with an entry of its own, the app stays whole.
+- `ios/library` builds `helpers/tailnet` for the app. Xcode runs it before it compiles the app.
+- `ios/Tests` are the tests without a network, `ios/Driver` is the hand that taps for the scenarios of `testnet`.
+- [`ios/NAVOD.md`](ios/NAVOD.md) leads a person through the trial on their own iPhone, in Czech.
+
+### Build and test
+
+The build needs Xcode 26 and Go.
+
+```sh
+cd apps/mobile/ios
+xcodebuild test -project LazurioApp.xcodeproj -scheme LazurioApp -only-testing:Tests \
+  -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+The scenarios in a simulator run only in the workflow **Phone (iOS)** (`testnet/simulator.sh`), because they give the Mac's own names to the test network for a while.
+
+### Packet buffers
+
+For iOS the tailscale library holds 64 packets at once, a number for the small memory of a network extension. After a sleep of about 15 minutes that was too few for the connection to come back. The app has no such limit of memory, so `library/build-library.sh` builds a copy of the library in which one file says 4,096 (`library/mem_ios.go` says why). `library/patch-tailscale.sh` knows the checksum of the original, so **the build stops when a newer tailscale changes that file**: read what changed, change `mem_ios.go` to match, and write the new checksum into the script. A unit test reads the number back from the library inside the built app, and the result of the trial shows it.
+
+When the connection does not come back all the same, the app starts its node again: after each return it opens one tunnel of its own to the Environment on the screen, and has 10 seconds for it. The result says when that happened.
+
+### What differs from Android
+
+- WebKit asks the app about every load before it sends it, also about a redirect of a form and of a frame. The gaps of Android's web view are closed here.
+- A `blob:` or `data:` file can be saved, because WebKit hands it to the app without a script in the page.
+- The web view keeps the proxy's password to itself and never asks the app for it.
+- iOS does not tell an app why its earlier process ended, and has no counter of the battery's charge. The result leaves both out.
+
+### To TestFlight
+
+The workflow **Phone (iOS) to TestFlight** signs a build from `main` and uploads it for the team's own testers. It runs only by hand. It stops at once unless the GitHub Environment `lazurio-app-phone-trial` exists, has a required reviewer, cannot be bypassed by administrators and opens to `main` alone. It needs, all from one Apple Developer team:
+
+| What                                                                               | Where it goes                                                                                                      |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| App ID `io.lazurio.app.trial`, explicit, without extra capabilities                | Apple Developer, Identifiers                                                                                       |
+| The app's record in App Store Connect with that ID                                 | App Store Connect, Apps                                                                                            |
+| Certificate _Apple Distribution_ with its private key, as a `.p12` with a password | secrets `APPLE_DISTRIBUTION_P12` (base64) and `APPLE_DISTRIBUTION_P12_PASSWORD`                                    |
+| Provisioning profile _App Store Connect_ for that ID and certificate               | secret `APPLE_TRIAL_PROFILE` (base64)                                                                              |
+| App Store Connect API key of the team, role _Developer_                            | secret `APP_STORE_CONNECT_KEY` (the `.p8`), variables `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID` |
+| The team's ID                                                                      | variable `APPLE_TEAM_ID`                                                                                           |
+| The testers as users of the team in App Store Connect, in an internal group        | App Store Connect, TestFlight                                                                                      |
+| An answer about encryption: the app carries WireGuard, not only what iOS has       | App Store Connect asks at the first build; the answer then belongs in `Info.plist`                                 |
