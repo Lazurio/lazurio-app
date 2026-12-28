@@ -90,6 +90,8 @@ The workflow **Phone (iOS) to TestFlight** signs a build of the branch `phone-tr
 | The testers as users of the team in App Store Connect, in an internal group                                                | App Store Connect, TestFlight                                                      |
 | An answer about encryption: the app carries WireGuard, not only what iOS has                                               | App Store Connect asks at the first build; the answer then belongs in `Info.plist` |
 
+Testers can also run the iPad app on a Mac with Apple silicon: the group in TestFlight has a setting of its own for it, "Test iPhone and iPad apps on Apple silicon Macs". It has not been tried yet. A Mac shows the sign-in, the pages and files, but not how the connection returns after an iPhone's sleep or a change of network.
+
 ## What the library does for both phones
 
 ### The safety net of a return
