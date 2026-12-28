@@ -130,21 +130,22 @@ struct TunnelTryTests {
         private let descriptor: Int32
 
         init(answer: String?, heard: @escaping @Sendable (String) -> Void = { _ in }) throws {
-            descriptor = socket(AF_INET, SOCK_STREAM, 0)
+            let listener = socket(AF_INET, SOCK_STREAM, 0)
+            descriptor = listener
             var address = sockaddr_in()
             address.sin_family = sa_family_t(AF_INET)
             address.sin_addr.s_addr = inet_addr("127.0.0.1")
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let descriptor = descriptor
-            let port: UInt16? = withUnsafeMutablePointer(to: &address) {
+            let listens = withUnsafeMutablePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    bind(descriptor, $0, length) == 0 && listen(descriptor, 5) == 0
-                        && getsockname(descriptor, $0, &length) == 0
+                    bind(listener, $0, length) == 0 && listen(listener, 5) == 0
+                        && getsockname(listener, $0, &length) == 0
                 }
-            } ? UInt16(bigEndian: address.sin_port) : nil
-            access = ProxyAccess(port: try #require(port), username: "app", password: "secret")
+            }
+            try #require(listens)
+            access = ProxyAccess(port: UInt16(bigEndian: address.sin_port), username: "app", password: "secret")
             Thread.detachNewThread {
-                while case let client = accept(descriptor, nil, nil), client >= 0 {
+                while case let client = accept(listener, nil, nil), client >= 0 {
                     var bytes = [UInt8](repeating: 0, count: 2048)
                     let size = read(client, &bytes, bytes.count)
                     heard(String(decoding: bytes.prefix(max(0, size)), as: UTF8.self))
@@ -162,7 +163,7 @@ struct TunnelTryTests {
     private func timed(_ work: () async -> Bool) async -> (Bool, Duration) {
         let began = ContinuousClock.now
         let result = await work()
-        return (result, .now - began)
+        return (result, ContinuousClock.now - began)
     }
 
     @Test func aTunnelThatOpensReachesTheHost() async throws {
