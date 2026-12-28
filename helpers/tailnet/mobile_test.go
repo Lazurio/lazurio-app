@@ -332,8 +332,8 @@ func TestLibraryTakesDescriptorsAndClosesThem(t *testing.T) {
 
 // What Go says when an error ends the app is kept in the library's folder.
 func TestACrashIsKept(t *testing.T) {
-	if folder := os.Getenv("CRASH_CHILD"); folder != "" {
-		if err := useDirectory(folder); err != nil {
+	if os.Getenv("CRASH_CHILD") != "" {
+		if err := useDirectory("."); err != nil {
 			t.Fatal(err)
 		}
 		ended := make(chan struct{})
@@ -348,7 +348,8 @@ func TestACrashIsKept(t *testing.T) {
 	folder := t.TempDir()
 	for range 2 {
 		child := exec.Command(os.Args[0], "-test.run=^TestACrashIsKept$") //nolint:gosec // This very test.
-		child.Env = append(os.Environ(), "CRASH_CHILD="+folder)
+		child.Env = append(os.Environ(), "CRASH_CHILD=1")
+		child.Dir = folder
 		if err := child.Run(); err == nil {
 			t.Fatal("the process did not crash")
 		}
