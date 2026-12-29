@@ -205,7 +205,7 @@ func TestReturnAfterTheSystemEndedTheApp(t *testing.T) {
 	eventually(t, 40*time.Second, "the same page again", func() bool {
 		return len(network.Sites.Seen(byApp(chatHost))) > seen
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 	measured(t, "Spuštění App")
 	stillSignedIn(t)
 }
@@ -216,7 +216,7 @@ func TestStartAfterThePersonEndedTheApp(t *testing.T) {
 	do(t, "quit", "")
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	inChat(t)
 	stillSignedIn(t)
 }

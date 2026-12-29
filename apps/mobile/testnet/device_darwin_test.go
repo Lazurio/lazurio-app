@@ -32,7 +32,7 @@ func TestOtherSchemesOpenNothing(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 	}
 	time.Sleep(2 * time.Second)
-	find(t, "Test page")
+	find(t, pageShown)
 	runIn(t, page, "return 1")
 	for _, seen := range network.Sites.Seen(func(r Request) bool { return r.Path == "/credentials" }) {
 		t.Errorf("an address with credentials was opened: %+v", seen)
@@ -181,7 +181,7 @@ func TestFiles(t *testing.T) {
 	eventually(t, 40*time.Second, "the whole file in the phone", func() bool {
 		return saved("trial.bin") == network.Sites.FileSum()
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 
 	// A file the page made itself.
 	page = inChat(t)
@@ -268,7 +268,7 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	eventually(t, 20*time.Second, "the page lies on its side", func() bool {
 		return runIn(t, page, "return innerWidth > innerHeight && matchMedia('(prefers-color-scheme: dark)').matches") == "true"
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 	do(t, "turn", "up")
 	eventually(t, 20*time.Second, "the page stands", func() bool {
 		return runIn(t, page, "return visualViewport.height") == full
@@ -277,7 +277,7 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	eventually(t, 20*time.Second, "the keyboard takes its place from the page", func() bool {
 		return runIn(t, page, "return visualViewport.height < "+full+" * 0.8") == "true"
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 	phone.Picture(t.Context(), "keyboard")
 	// The same page all the time: nothing loaded it again.
 	runIn(t, page, "document.activeElement.blur(); return 1")

@@ -24,6 +24,9 @@ var (
 	stuck      = flag.Bool("stuck", false, "the app has the 64 packet buffers its node gets stuck with, so the safety net may act")
 )
 
+// pageShown is on the screen while no screen of the app's own covers the page.
+const pageShown = "Test page"
+
 const bindAddress = "127.0.0.1"
 
 var phone *Simulator
@@ -187,7 +190,7 @@ func signedIn(t *testing.T) {
 	})
 	// Nobody closes the window: the app does, once the node is in the network.
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 }
 
 // openSignIn also answers the system, which asks whether the app may open a sign-in.
@@ -208,6 +211,7 @@ var gaps = map[string]string{}
 // openResult rests a finger at the app's top edge (ios/Trial/HiddenResult.swift).
 func openResult(t *testing.T) {
 	t.Helper()
+	find(t, pageShown)
 	do(t, "hold at the top", "")
 }
 

@@ -3,7 +3,8 @@ import UIKit
 
 /// Opens „Výsledek zkoušky“ when a finger, or a Mac's pointer, rests at the top edge of the app for
 /// three seconds. Nothing on the screen tells of it: most people who get the trial should see the app
-/// as it will be. The page below gets the touch as well.
+/// as it will be. Until then the page below
+/// gets the touch as well.
 struct HiddenResult: UIViewRepresentable {
     let open: @MainActor () -> Void
 
@@ -38,7 +39,6 @@ struct HiddenResult: UIViewRepresentable {
             super.init()
             press.minimumPressDuration = 3
             press.allowableMovement = 20
-            press.cancelsTouchesInView = false
             press.delegate = self
             press.addTarget(self, action: #selector(held))
         }
