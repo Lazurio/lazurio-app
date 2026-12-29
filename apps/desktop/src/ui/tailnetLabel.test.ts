@@ -84,15 +84,28 @@ describe("tailnetLabel", () => {
   it("shows a running node's addresses and the other states by name", () => {
     assert.deepStrictEqual(
       tailnetLabel(
-        { tailnet: "example", state: "running", addresses: ["100.64.0.9"] },
+        { tailnet: "example", state: "running", addresses: ["100.64.0.9"], approval: "open" },
         messages.en,
       ),
       { state: "Connected", addresses: ["100.64.0.9"] },
     );
+    // Never "connected" before something of the network answered this device (#337).
+    for (const text of [messages.cs, messages.en]) {
+      for (const approval of ["waiting", "unknown"] as const) {
+        const { state } = tailnetLabel(
+          { tailnet: "example", state: "running", addresses: [], approval },
+          text,
+        );
+        assert.notMatch(state, /připojen|connected/iu);
+      }
+    }
     assert.deepStrictEqual(
-      tailnetLabel({ tailnet: "example", state: "needs-login", canCopySignIn: true }, messages.cs),
+      tailnetLabel(
+        { tailnet: "example", state: "needs-login", canCopySignIn: true, step: "click" },
+        messages.cs,
+      ),
       {
-        state: "Čeká na přihlášení",
+        state: "Nepřipojeno",
       },
     );
   });

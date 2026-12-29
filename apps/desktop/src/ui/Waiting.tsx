@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { AppStatus } from "../shared/bridge.ts";
+import type { AppStatus, TailnetStatus } from "../shared/bridge.ts";
 import { offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
 import {
   pageKindOf,
@@ -14,10 +14,12 @@ import { waitingStepFor, waitsWithoutAction, type WaitingStep } from "../shared/
 import { localeOf, messages, type Text } from "./messages.ts";
 import { notReadSentence, skippedSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
+import { ConnectNetworks, DeviceIdentity } from "./Registration.tsx";
 
 // What the window shows in the remote page's place while it cannot show (MainWindow.ts): why its
 // load failed, or, waiting for the tailnet that serves the page, the step the person is at with it
-// (shared/waitingStep.ts), and a button that opens its sign-in again. Retry loads the page again.
+// (shared/waitingStep.ts), with the click that connects this device and, while it waits for its
+// approval, what its Admin sees of it. Retry loads the page again.
 // Without the Organization's network it offers the sign-in with the Lazurio account first.
 export function Waiting() {
   const text = messages[localeOf(navigator.language)];
@@ -34,6 +36,7 @@ export function Waiting() {
   }
   const step =
     waitsForTailnet && tailnets !== undefined ? waitingStepFor(tailnets, served) : undefined;
+  const own = tailnets?.find((tailnet) => tailnet.tailnet === served);
   const signs =
     problem?.kind === "network" && network.step !== undefined && offersSignIn(network.step);
   const retry = () => {
@@ -54,7 +57,7 @@ export function Waiting() {
           networkLead(network.status, network.step, text),
           hideMissingNetworkCode,
         )
-      : stepWords(step, text);
+      : stepWords(step, text, own);
   return (
     <main
       className="waiting"
@@ -62,7 +65,19 @@ export function Waiting() {
       {...(step === undefined ? {} : { "data-waiting-step": step })}
     >
       <h1>{words.title}</h1>
-      <p>{words.lead}</p>
+      {words.lead === undefined ? null : <p>{words.lead}</p>}
+      {step === "connect" && tailnets !== undefined ? (
+        <ConnectNetworks
+          tailnets={tailnets}
+          text={text}
+          signIn={network.signIn}
+          signingIn={network.signingIn}
+          styles={{ primary: "", secondary: "waiting__secondary" }}
+        />
+      ) : null}
+      {(step === "approval" || step === "unreachable") && own?.state === "running" ? (
+        <DeviceIdentity status={own} text={text} />
+      ) : null}
       {problem === undefined ||
       problem.kind === "waiting" ||
       problem.kind === "browser" ||
@@ -90,15 +105,6 @@ export function Waiting() {
         </div>
       ) : (
         <div className="waiting__actions">
-          {step === "sign-in" && served !== undefined ? (
-            <button
-              type="button"
-              data-action="tailnet-sign-in-again"
-              onClick={() => void window.lazurio.openTailnetSignIn(served)}
-            >
-              {text.waiting.signInAgain}
-            </button>
-          ) : null}
           {signs ? (
             <button
               type="button"
@@ -114,7 +120,7 @@ export function Waiting() {
           {problem?.kind === "sign-in-external" && !problem.canReturn ? null : (
             <button
               type="button"
-              className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
+              className={step === "connect" || signs ? "waiting__secondary" : undefined}
               data-action="page-retry"
               disabled={retrying}
               onClick={retry}
@@ -158,15 +164,24 @@ export function Waiting() {
 const stepWords = (
   step: WaitingStep,
   text: Text,
-): { readonly title: string; readonly lead: string; readonly code?: string } => {
+  own: TailnetStatus | undefined,
+): { readonly title: string; readonly lead?: string; readonly code?: string } => {
   const words = text.waiting;
   switch (step) {
     case "key-unopened":
       return { title: words.keyTitle, lead: words.keyUnopenedLead };
     case "key":
       return { title: words.keyTitle, lead: words.keyLead };
-    case "sign-in":
-      return { title: words.signInTitle, lead: words.signInLead };
+    case "connect":
+      return { title: words.connectTitle };
+    case "approval":
+      return {
+        title:
+          own?.state === "running" && own.personal === true
+            ? words.approvalPersonalTitle
+            : words.approvalTitle,
+        lead: words.approvalLead,
+      };
     case "connecting":
       return { title: words.connectingTitle, lead: words.connectingLead };
     case "unreachable":

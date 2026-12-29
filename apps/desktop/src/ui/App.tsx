@@ -11,6 +11,7 @@ import {
   signOutUnfinishedSentence,
   skippedSentence,
 } from "./networkSentences.ts";
+import { ConnectNetworks, DeviceIdentity } from "./Registration.tsx";
 import { tailnetLabel } from "./tailnetLabel.ts";
 import { UpdatesSection } from "./UpdatesSection.tsx";
 import { followState } from "./followState.ts";
@@ -280,6 +281,8 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
                   data-tailnet={tailnet.tailnet}
                   data-state={tailnet.state}
                   data-reason={tailnet.state === "stopped" ? tailnet.reason : undefined}
+                  data-step={tailnet.state === "needs-login" ? tailnet.step : undefined}
+                  data-approval={tailnet.state === "running" ? tailnet.approval : undefined}
                 >
                   <span>{tailnet.tailnet}</span>
                   <span className="shell__state">{label.state}</span>
@@ -294,9 +297,14 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
                       {label.detail.after === undefined ? null : <p>{label.detail.after}</p>}
                     </div>
                   )}
-                  {/* The sign-in address, for a person who finishes the sign-in elsewhere: it
-                      reaches only the clipboard, never this window. */}
-                  {tailnet.state === "needs-login" && tailnet.canCopySignIn ? (
+                  {tailnet.state === "running" ? (
+                    <DeviceIdentity status={tailnet} text={text} />
+                  ) : null}
+                  {/* The sign-in address, for a person who finishes the sign-in elsewhere after a
+                      try that failed: it reaches only the clipboard, never this window. */}
+                  {tailnet.state === "needs-login" &&
+                  tailnet.problem !== undefined &&
+                  tailnet.canCopySignIn ? (
                     <div className="shell__copy shell__sign-in">
                       <button
                         type="button"
@@ -312,6 +320,13 @@ export function App({ status }: { readonly status: Promise<AppStatus> }) {
             })}
           </ul>
         )}
+        <ConnectNetworks
+          tailnets={current.tailnets}
+          text={text}
+          signIn={signIn}
+          signingIn={isSigningIn}
+          styles={{ primary: "connect__primary", secondary: "connect__secondary" }}
+        />
       </section>
       <UpdatesSection
         updates={current.updates}

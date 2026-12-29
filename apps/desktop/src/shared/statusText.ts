@@ -1,9 +1,24 @@
-import type { AppStatus, DeviceStatus } from "./bridge.ts";
+import type { AppStatus, DeviceStatus, TailnetStatus } from "./bridge.ts";
 
 // The app's status as plain text to paste into a message for support or an agent ("Copy status"
 // in the status column). It carries no secret and no address: names, states, versions and codes
 // only. No problem text (a helper's, the updater's or a node's may name a path, a host or a feed),
 // no Environment's host and nothing a person typed or Lazurio Auth issued.
+
+// Why a network is not in use yet, as codes: never an address, a name or the comparison code.
+const tailnetDetail = (tailnet: TailnetStatus): string => {
+  switch (tailnet.state) {
+    case "stopped":
+      return tailnet.reason ?? "problem";
+    case "needs-login":
+      return tailnet.problem === undefined ? tailnet.step : `${tailnet.step}, ${tailnet.problem}`;
+    case "running":
+      return `approval ${tailnet.approval}${tailnet.joined?.by === "unknown" ? ", account unknown" : ""}`;
+    case "starting":
+      return "";
+  }
+};
+
 export const statusText = (options: {
   readonly appName: string;
   readonly platform: string;
@@ -22,12 +37,10 @@ export const statusText = (options: {
     "Networks:",
     ...(status.tailnets.length === 0
       ? ["  none"]
-      : status.tailnets.map(
-          (tailnet) =>
-            `  ${tailnet.tailnet}: ${tailnet.state}${
-              tailnet.state === "stopped" ? ` (${tailnet.reason ?? "problem"})` : ""
-            }`,
-        )),
+      : status.tailnets.map((tailnet) => {
+          const detail = tailnetDetail(tailnet);
+          return `  ${tailnet.tailnet}: ${tailnet.state}${detail === "" ? "" : ` (${detail})`}`;
+        })),
     `Network list: ${networkListLine(status)}`,
     ...(status.networksByControlServer.length === 0
       ? []

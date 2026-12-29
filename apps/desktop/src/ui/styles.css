@@ -1934,3 +1934,104 @@ body:has(.tabs) {
     transform: none;
   }
 }
+
+/* The networks this device is not in (Registration.tsx), in the status column, the waiting page and
+   the strip's bubble alike. */
+.connect {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.connect p {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--muted);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.connect strong {
+  color: var(--text);
+}
+
+.connect__networks {
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.connect__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.waiting .connect,
+.waiting .device {
+  font-size: inherit;
+}
+
+.connect__primary,
+.connect__secondary,
+.device button {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.connect__primary {
+  background: var(--text);
+  color: var(--surface);
+}
+
+/* This device as its Admin sees it: the code is compared letter by letter. */
+.device {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.device p {
+  margin: 0 0 6px;
+  max-width: 72ch;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.device__facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0 0 6px;
+}
+
+.device__facts dt {
+  color: var(--muted);
+}
+
+.device__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.device__code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.shell__helpers li[data-state="running"]:not([data-approval="open"]) .shell__state {
+  color: var(--muted);
+}

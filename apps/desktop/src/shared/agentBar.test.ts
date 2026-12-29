@@ -14,6 +14,7 @@ const status = (agent: DeviceStatus["agent"], state: DeviceStatus["state"] = "re
   }) satisfies DeviceStatus;
 
 const quiet = {
+  tailnets: [],
   networkMissing: false,
   account: "signed-in",
   networksProblem: null,

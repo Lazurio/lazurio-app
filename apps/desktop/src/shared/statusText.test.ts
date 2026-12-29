@@ -11,7 +11,12 @@ const STATUS: AppStatus = {
     { name: "lazurio-device", state: "failed", problem: "the helper did not answer" },
   ],
   tailnets: [
-    { tailnet: "example-org", state: "running", addresses: ["100.64.0.7", "fd7a:115c:a1e0::7"] },
+    {
+      tailnet: "example-org",
+      state: "running",
+      addresses: ["100.64.0.7", "fd7a:115c:a1e0::7"],
+      approval: "unknown",
+    },
     {
       tailnet: "other-org",
       state: "stopped",
@@ -67,7 +72,7 @@ describe("statusText", () => {
         "Copied: 2026-11-18T23:00:00.000Z",
         "Update channel: latest; update: ready 0.1.1",
         "Networks:",
-        "  example-org: running",
+        "  example-org: running (approval unknown)",
         "  other-org: stopped (no-keystore)",
         "Network list: policy",
         "Helper programs:",

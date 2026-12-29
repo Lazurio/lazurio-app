@@ -327,7 +327,7 @@ describe("Lazurio App GEN4", () => {
       appVersion: "0.0.0",
       generation: "GEN4",
       helpers: [],
-      tailnets: [{ tailnet: "e2e", state: "running", addresses: ["100.64.0.1"] }],
+      tailnets: [{ tailnet: "e2e", state: "running", addresses: ["100.64.0.1"], approval: "open" }],
       networkMissing: false,
       tailnetSource: "development",
       account: "signed-out",

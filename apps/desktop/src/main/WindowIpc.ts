@@ -6,7 +6,9 @@ import * as Electron from "electron";
 
 import {
   COPY_STATUS_CHANNEL,
+  CONNECT_TAILNETS_CHANNEL,
   COPY_TAILNET_SIGN_IN_CHANNEL,
+  START_TAILNET_OVER_CHANNEL,
   OPEN_TAILNET_SIGN_IN_CHANNEL,
   FIRST_PAGE_CHANNEL,
   NETWORK_HELP_CHANNEL,
@@ -38,7 +40,7 @@ class WindowIpcRefused extends Schema.TaggedError<WindowIpcRefused>()("WindowIpc
 // The tailnet waits for no sign-in, or its address was not one the app keeps (Tailnet.ts).
 class NoSignInAddress extends Schema.TaggedError<NoSignInAddress>()("NoSignInAddress", {}) {
   override get message(): string {
-    return "no sign-in address to copy";
+    return "no sign-in address of the network";
   }
 }
 
@@ -46,10 +48,15 @@ export interface WindowControls {
   readonly setStatusShown: (shown: boolean) => void;
   // The app's status as text without secrets (statusText.ts).
   readonly statusText: Effect.Effect<string>;
-  // The sign-in address of a tailnet that waits for sign-in (Tailnets.signInAddress).
-  readonly signInAddress: (tailnet: string) => Option.Option<string>;
-  // Opens again, in the system's browser, the sign-in of the tailnet, if it waits for one.
-  readonly openSignIn: (tailnet: string) => Effect.Effect<void>;
+  // The person's click for every network that waits for one (DeviceRegistration.connect).
+  readonly connectTailnets: Effect.Effect<void>;
+  // Drops the node of a network whose confirming account the app cannot tell, and restarts.
+  readonly startTailnetOver: (tailnet: string) => Effect.Effect<void>;
+  // The sign-in address of a tailnet that waits for sign-in (DeviceRegistration.leaveApp): asking
+  // for it ends the app's own permission to register the device.
+  readonly signInAddress: (tailnet: string) => Effect.Effect<Option.Option<string>>;
+  // Opens such an address in the system's browser.
+  readonly openInBrowser: (address: string) => Effect.Effect<void>;
   // Loads the Environment's page again, until the attempt has shown or failed.
   readonly retryPage: Effect.Effect<void>;
   // Loads the window's first page instead, until the attempt has shown or failed.
@@ -75,6 +82,14 @@ export const serve = Effect.fn("WindowIpc.serve")(function* (controls: WindowCon
       ),
       () => Effect.sync(() => Electron.ipcMain.removeHandler(channel)),
     );
+  const withSignInAddress = (tailnet: string, use: (address: string) => Effect.Effect<void>) =>
+    controls
+      .signInAddress(tailnet)
+      .pipe(
+        Effect.flatMap(
+          Option.match({ onNone: () => Effect.fail(new NoSignInAddress()), onSome: use }),
+        ),
+      );
   yield* handle(STATUS_PANEL_CHANNEL, (argument) =>
     decodeShown(argument).pipe(Effect.map(controls.setStatusShown)),
   );
@@ -86,15 +101,20 @@ export const serve = Effect.fn("WindowIpc.serve")(function* (controls: WindowCon
   yield* handle(COPY_TAILNET_SIGN_IN_CHANNEL, (argument) =>
     decodeTailnet(argument).pipe(
       Effect.flatMap((tailnet) =>
-        Option.match(controls.signInAddress(tailnet), {
-          onNone: () => Effect.fail(new NoSignInAddress()),
-          onSome: (address) => Effect.promise(async () => Electron.clipboard.writeText(address)),
-        }),
+        withSignInAddress(tailnet, (address) =>
+          Effect.promise(async () => Electron.clipboard.writeText(address)),
+        ),
       ),
     ),
   );
   yield* handle(OPEN_TAILNET_SIGN_IN_CHANNEL, (argument) =>
-    decodeTailnet(argument).pipe(Effect.flatMap(controls.openSignIn)),
+    decodeTailnet(argument).pipe(
+      Effect.flatMap((tailnet) => withSignInAddress(tailnet, controls.openInBrowser)),
+    ),
+  );
+  yield* handle(CONNECT_TAILNETS_CHANNEL, () => controls.connectTailnets);
+  yield* handle(START_TAILNET_OVER_CHANNEL, (argument) =>
+    decodeTailnet(argument).pipe(Effect.flatMap(controls.startTailnetOver)),
   );
   yield* handle(RETRY_PAGE_CHANNEL, () => controls.retryPage);
   yield* handle(FIRST_PAGE_CHANNEL, () => controls.firstPage);

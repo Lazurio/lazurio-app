@@ -112,6 +112,7 @@ const fakeAuth = (
       authorizationEndpoint: Effect.succeedNone,
       sessionHandoverGranted: Effect.succeed(false),
       accountName: Effect.succeedNone,
+      registrationDirectory: Effect.die("not used"),
       networks: Effect.suspend(() => {
         reads += 1;
         return answer();
@@ -272,7 +273,9 @@ describe("NetworkDirectory.follow", () => {
             [],
           );
           assert.strictEqual(changes(), 1);
-          assert.deepStrictEqual(outcomes, [{ kind: "read", byControlServer: [], skipped: [] }]);
+          assert.deepStrictEqual(outcomes, [
+            { kind: "read", byControlServer: [], skipped: [], personal: [] },
+          ]);
         }),
     ),
   );
@@ -315,7 +318,7 @@ describe("NetworkDirectory.follow", () => {
           assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(routedText));
           assert.strictEqual(changes(), 1);
           assert.deepStrictEqual(outcomes, [
-            { kind: "read", byControlServer: ["zoneless"], skipped: [] },
+            { kind: "read", byControlServer: ["zoneless"], skipped: [], personal: [] },
           ]);
           const directory = yield* TailnetDirectory.fromText(routedText, "Desktop-1");
           assert.deepStrictEqual(
@@ -349,7 +352,12 @@ describe("NetworkDirectory.follow", () => {
           assert.deepStrictEqual(yield* readSaved(savedPath), Option.some(textOf([EXAMPLE])));
           assert.strictEqual(changes(), 0);
           assert.deepStrictEqual(outcomes, [
-            { kind: "read", byControlServer: [], skipped: ["odd", "personal-net"] },
+            {
+              kind: "read",
+              byControlServer: [],
+              skipped: ["odd", "personal-net"],
+              personal: ["personal-net"],
+            },
           ]);
         }),
     ),
