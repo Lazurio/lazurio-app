@@ -8,7 +8,7 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if case .signIn(let host) = pageNameOf(model.page?.address ?? overviewAddress) {
+            if screen != .signIn, case .signIn(let host) = pageNameOf(model.page?.address ?? overviewAddress) {
                 strip(host)
                 Color(.line).frame(height: 1)
             }

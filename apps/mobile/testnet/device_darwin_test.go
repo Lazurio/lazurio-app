@@ -172,8 +172,7 @@ func TestASlowPageOpensAfterAll(t *testing.T) {
 const place = "Move\nSave"
 
 func TestFiles(t *testing.T) {
-	TestWebSignIn(t) // The file is only for the page's own session.
-	page := inChat(t)
+	page := privatePage(t) // The file is only for the page's own session.
 	leave(t, page, "location.href = '/file.bin'")
 	find(t, place)
 	phone.Picture(t.Context(), "file-place")

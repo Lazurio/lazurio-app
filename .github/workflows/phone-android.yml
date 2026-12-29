@@ -143,13 +143,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - part: sign-in
+            run: -test.run '^TestSignIn'
           - part: pages
-            run: -test.run '^(TestSignInOfTheNode|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestWebSignIn|TestNoOtherAppGetsTheProxyPassword)$'
+            run: -test.run '^(TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword)$'
           - part: connection
             run: -test.run '^(TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
           # Every other test, so a new one runs without being named here.
           - part: rest
-            run: -test.skip '^(TestSignInOfTheNode|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestWebSignIn|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+            run: -test.skip '^(TestSignIn.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

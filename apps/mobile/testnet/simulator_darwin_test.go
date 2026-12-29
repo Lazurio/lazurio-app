@@ -182,15 +182,20 @@ func signedIn(t *testing.T) {
 	if network.SignIns.Load() > 0 {
 		return
 	}
-	find(t, "Sign in to your Organization")
+	find(t, "Sign in to Lazurio")
 	phone.Picture(t.Context(), "sign-in")
 	openSignIn(t)
-	eventually(t, time.Minute, "the sign-in's page in the window", func() bool {
+	eventually(t, 2*time.Minute, "the sign-in's page in the window", func() bool {
 		return network.SignIns.Load() == 1
 	})
 	// Nobody closes the window: the app does, once the node is in the network.
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)
+}
+
+func endApp(t *testing.T) {
+	t.Helper()
+	simctl(t, "terminate", appID)
 }
 
 // openSignIn also answers the system, which asks whether the app may open a sign-in.

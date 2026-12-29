@@ -22,11 +22,11 @@ func init() {
 }
 
 // The library's entry on an iPhone and an iPad (App/LazurioApp-Bridging-Header.h). It takes the
-// three descriptors over and returns when the conversation ends, 0 after an orderly one.
+// four descriptors over and returns when the conversation ends, 0 after an orderly one.
 //
 //export LazurioTailnetServe
-func LazurioTailnetServe(in, out, phone C.int) C.int {
-	return C.int(runLibraryOn(int(in), int(out), int(phone))) //nolint:gosec // 0 or 1.
+func LazurioTailnetServe(in, out, phone, said C.int) C.int {
+	return C.int(runLibraryOn(int(in), int(out), int(phone), int(said))) //nolint:gosec // 0 or 1.
 }
 
 // How many packets this library may hold at once, asked of a device made the way the node makes

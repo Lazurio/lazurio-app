@@ -9,8 +9,8 @@
     <string name="loading_title">Loading…</string>
     <string name="connecting_title">Connecting to your Organization’s network</string>
     <string name="connecting_lead">This takes a moment. The page loads by itself once the network is connected.</string>
-    <string name="sign_in_title">Sign in to your Organization’s network</string>
-    <string name="sign_in_lead">The sign-in opens in your browser. Sign in with the Lazurio account your Admin added to the Organization, then come back here.</string>
+    <string name="sign_in_title">Sign in to Lazurio</string>
+    <string name="sign_in_lead">The sign-in opens in a browser window. Sign in with the Lazurio account your Admin added to the Organization. Once you are done, come back here if the window does not close by itself.</string>
     <string name="sign_in_action">Sign in with the browser</string>
     <string name="offline_title">You are offline</string>
     <string name="offline_lead">The phone has no connection to the internet. The page loads by itself once the phone is back online.</string>

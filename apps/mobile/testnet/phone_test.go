@@ -150,16 +150,22 @@ func anew(t *testing.T) {
 func signIn(t *testing.T) {
 	t.Helper()
 	before := network.SignIns.Load()
-	find(t, "Sign in to your Organization")
+	find(t, "Sign in to Lazurio")
 	openSignIn(t)
-	eventually(t, time.Minute, "the sign-in's page in the browser", func() bool {
+	eventually(t, 2*time.Minute, "the sign-in's page in the browser", func() bool {
 		return network.SignIns.Load() == before+1
 	})
-	front(t)
+	// Nobody leaves the window: the app comes back over it, once the node is in the network.
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)
 	// Otherwise crash would find nothing without a word.
 	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
+}
+
+// endApp ends the app as the system's settings do.
+func endApp(t *testing.T) {
+	t.Helper()
+	shell(t, "am force-stop "+appID)
 }
 
 func openSignIn(t *testing.T) {

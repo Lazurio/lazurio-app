@@ -17,20 +17,26 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
 import io.lazurio.app.BuildConfig
 import io.lazurio.app.R
 import io.lazurio.app.pages.Destination
 import io.lazurio.app.pages.Frame
+import io.lazurio.app.pages.LAZURIO_AUTH_HOST
 import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
+import io.lazurio.app.pages.PageSignIn
 import io.lazurio.app.pages.SignInRefusal
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.WindowOpen
 import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.pages.pageNameOf
+import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.ProxyAccess
 import kotlin.math.roundToInt
 
@@ -47,6 +53,9 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
 
         fun pageProcessGone(crashed: Boolean)
 
+        /** Asks for the person's session at Lazurio Auth, which comes as [handedOver]. */
+        fun handOver()
+
         /** Whether only the Organization's network reaches the address. */
         fun inNetwork(address: String): Boolean
 
@@ -60,6 +69,10 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
     // Read by the web view's own threads too.
     @Volatile private var guard = NavigationGuard()
     private var web: WebView = newWebView()
+    private val signIn = PageSignIn(OVERVIEW_ADDRESS)
+
+    /** The last page a server answered with an error. */
+    private var refusedPage: String? = null
 
     /** The window a page asked for, until its first address is known. */
     private var asked: WebView? = null
@@ -93,14 +106,54 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
         val target =
             address.takeIf { destinationOf(it) == Destination.Lazurio } ?: OVERVIEW_ADDRESS
         if (state != PageState.Shown) this.address = target
-        web.loadUrl(target)
+        // The web view does not ask about an address the app itself gives it.
+        if (!answered(target)) web.loadUrl(target)
     }
 
     fun openPlace() = open(place)
 
     /** Loads the failed page again and leaves its screen on until the page is there. */
     fun retryFailed() {
-        if (failure != null) open(address)
+        if (failure != null || state == PageState.SignIn) open(address)
+    }
+
+    /** The person signed in, so the page that waited for it sets out again. */
+    fun signedIn() {
+        if (state == PageState.SignIn) become(PageState.Loading) else if (failure == null) return
+        open(address)
+    }
+
+    /** Whether the app answers the main frame's next address instead of letting it load. */
+    private fun answered(address: String): Boolean {
+        when (signIn.asked(address)) {
+            PageSignIn.Step.Load -> return false
+            PageSignIn.Step.Ask -> shell.handOver()
+            PageSignIn.Step.SignIn -> waitForSignIn()
+        }
+        return true
+    }
+
+    /** The library's answer to a page that asked for the session. */
+    fun handedOver(answer: HandOver) {
+        when (answer) {
+            is HandOver.Cookies -> {
+                val cookies = CookieManager.getInstance()
+                answer.lines.forEach { cookies.setCookie("https://$LAZURIO_AUTH_HOST/", it) }
+                goOn(withForms = false)
+            }
+            HandOver.Forms -> goOn(withForms = true)
+            HandOver.SignIn -> if (signIn.stopped()) waitForSignIn()
+        }
+    }
+
+    private fun goOn(withForms: Boolean) {
+        val waited = signIn.goesOn(withForms)
+        if (waited != null) web.loadUrl(waited) else retryFailed()
+    }
+
+    private fun waitForSignIn() {
+        address = signIn.began
+        become(PageState.SignIn)
     }
 
     /**
@@ -122,7 +175,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
         web.evaluateJavascript(if (newProxy) "$ASK.finally(() => { $WAKE });0" else "$WAKE;0", null)
     }
 
-    /** Leaves the screen of a refused sign-in for GitHub's page, which is still there. */
+    /** Only where a page shows its own form. Leaves the screen of a refused sign-in for GitHub's page, which is still there. */
     fun backToSignIn() = become(PageState.Shown)
 
     /** Whether there was anything to go back to. */
@@ -132,6 +185,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
                 backToSignIn()
                 true
             }
+            state == PageState.SignIn -> false
             web.canGoBack() -> {
                 web.goBack()
                 true
@@ -149,6 +203,18 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
     }
 
     fun returned() = web.onResume()
+
+    /** Takes everything out of the web view that pages left in it: cookies, storage and the cache. */
+    @SuppressLint("RequiresFeature") // Lint does not see through the variable.
+    fun empty(done: () -> Unit) {
+        val storage = WebStorage.getInstance()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            return WebStorageCompat.deleteBrowsingData(storage, context.mainExecutor, done)
+        }
+        storage.deleteAllData()
+        web.clearCache(true)
+        CookieManager.getInstance().removeAllCookies { done() }
+    }
 
     fun close() {
         forgetAsked()
@@ -207,6 +273,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
 
     private fun failed(address: String, reason: PageFailure, code: Int) {
         if (!guard.failed(address)) return
+        signIn.ended()
         // The way back into a sign-in leads through its start: GitHub's page alone starts none.
         this.address =
             if (destinationOf(address) == Destination.Lazurio) address else place
@@ -223,6 +290,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
     private inner class Pages : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val frame = if (request.isForMainFrame) Frame.Main else Frame.Sub
+            if (frame == Frame.Main && answered(request.url.toString())) return true
             val refusal =
                 guard.asked(request.url.toString(), frame, request.isRedirect) ?: return false
             if (frame == Frame.Main) refused(refusal)
@@ -246,6 +314,15 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
             return noPage()
         }
 
+        // Comes before the page itself.
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            response: WebResourceResponse,
+        ) {
+            if (request.isForMainFrame) refusedPage = request.url.toString()
+        }
+
         override fun onPageStarted(view: WebView, address: String, icon: Bitmap?) {
             when (guard.shown(address)) {
                 NavigationGuard.Shown.ErrorPage -> return
@@ -258,6 +335,11 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
                 }
                 NavigationGuard.Shown.PageAfterSignIn -> view.clearHistory()
                 NavigationGuard.Shown.Page -> if (address == "about:blank") return
+            }
+            signIn.ended()
+            if (signIn.isForm(address) && address != refusedPage) {
+                view.stopLoading()
+                return waitForSignIn()
             }
             at(address)
             become(PageState.Shown)
@@ -320,6 +402,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
             guard = NavigationGuard()
             web = newWebView()
             addView(web, LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            signIn.stopped()
             state = PageState.Loading
             openPlace()
             shell.pageChanged()

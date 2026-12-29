@@ -10,12 +10,6 @@ import (
 
 // The scenarios both phones go through. What a phone does its own way is in its own files.
 
-func TestSignInOfTheNode(t *testing.T) {
-	signedIn(t)
-	inChat(t)
-	stillSignedIn(t)
-}
-
 // What a page of Lazurio tries to open, and where it ends. The app itself must never ask the other
 // site for anything, unless the case says that it is a known gap.
 func TestWhereAPageMayGo(t *testing.T) {
@@ -126,53 +120,6 @@ func TestWindowsOfLazurioOpenInPlace(t *testing.T) {
 	find(t, pageShown)
 }
 
-// A page's sign-in through Lazurio Auth and GitHub, what the app refuses inside it, and that
-// nothing of it stays in the history.
-func TestWebSignIn(t *testing.T) {
-	const gitHub = "https://" + gitHubHost
-	sites := network.Sites
-	sites.Redirect(envHost+"/oauth2/start", http.StatusFound, "https://"+authHost+"/realms/workspace/auth")
-	sites.Redirect(authHost+"/realms/workspace/auth", http.StatusFound, gitHub+"/login")
-	sites.Redirect(gitHubHost+"/session", http.StatusFound, "https://"+authHost+"/broker")
-	sites.Redirect(authHost+"/broker", http.StatusFound, "https://"+envHost+"/oauth2/callback")
-	sites.Redirect(envHost+"/oauth2/callback", http.StatusFound, chat+"private")
-
-	sites.EndSession()
-	page := inChat(t)
-	before := len(sites.Seen(byApp(gitHubHost)))
-	opened := len(sites.Seen(byBrowser(gitHubHost, "/login")))
-	leave(t, page, "location.href = '"+gitHub+"/login'")
-	eventually(t, 40*time.Second, "GitHub without a sign-in in the browser", func() bool {
-		return len(sites.Seen(byBrowser(gitHubHost, "/login"))) > opened
-	})
-	front(t)
-	if seen := sites.Seen(byApp(gitHubHost)); len(seen) > before {
-		t.Errorf("GitHub opened in the app without a sign-in: %+v", seen[before:])
-	}
-
-	leave(t, page, "location.href = '/private'")
-	page = pageOf(t, gitHub+"/login")
-	find(t, "Signing in at "+gitHubHost)
-	leave(t, page, "location.href = 'https://"+googleHost+"/o/oauth2/auth'")
-	find(t, "Signing in through "+googleHost)
-	if seen := sites.Seen(byApp(googleHost)); len(seen) > 0 {
-		t.Errorf("the app asked Google: %+v", seen)
-	}
-	tap(t, "Back to GitHub")
-	leave(t, page, `const f = document.createElement('form'); f.method = 'POST'; f.action = '/session';
-		document.body.append(f); f.submit();`)
-	pageOf(t, chat+"private")
-	find(t, pageShown)
-	goBack(t)
-	pageOf(t, "https://"+overviewHost+"/")
-	find(t, pageShown)
-	for _, page := range sites.addresses() {
-		if strings.HasPrefix(page, gitHub) {
-			t.Error("the way back led into the sign-in")
-		}
-	}
-}
-
 func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
 	page := inChat(t)
 	leave(t, page, "location.href = 'https://"+downHost+"/'")
@@ -195,7 +142,7 @@ func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	before := network.SignIns.Load()
 	network.ExpirePhone()
 	asked++
-	find(t, "Sign in to your Organization")
+	find(t, "Sign in to Lazurio")
 	phone.Picture(t.Context(), "sign-in")
 	report := result(t)
 	if !regexp.MustCompile(`Poslední přijatý bajt z Prostředí: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}`).MatchString(report) {
@@ -205,7 +152,7 @@ func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 		t.Errorf("the node's state is not in the record: %s", report)
 	}
 	openSignIn(t)
-	eventually(t, time.Minute, "the new sign-in's page in the browser", func() bool {
+	eventually(t, 2*time.Minute, "the new sign-in's page in the browser", func() bool {
 		return network.SignIns.Load() == before+1
 	})
 	inChat(t)

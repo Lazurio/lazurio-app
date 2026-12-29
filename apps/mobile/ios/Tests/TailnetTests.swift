@@ -19,7 +19,9 @@ struct TailnetTests {
 
     @Test func theSignInOpensOnlyOnTheNetworksControlServer() {
         #expect(tailnet.mayOpenSignIn("https://headscale.example.lazurio.io/register/abc"))
+        #expect(tailnet.mayOpenSignIn("https://auth.lazurio.ai/realms/workspace/protocol?a=b"))
         for address in [
+            "http://auth.lazurio.ai/",
             "http://headscale.example.lazurio.io/register/abc",
             "https://headscale.example.lazurio.io:8443/register/abc",
             "https://user@headscale.example.lazurio.io/register/abc",
@@ -62,6 +64,33 @@ struct TailnetTests {
             try line(PhoneEvent(awayMillis: 60_000, host: "chat.example.lazurio.io"))
                 == #"{"awayMillis":60000,"host":"chat.example.lazurio.io"}"#)
         #expect(try line(PhoneEvent(left: true)) == #"{"left":true}"#)
+        #expect(try line(PhoneEvent(signIn: true)) == #"{"signIn":true}"#)
+        #expect(try line(PhoneEvent(handOver: true)) == #"{"handOver":true}"#)
+    }
+
+    /// The fields of helpers/tailnet/mobile_sign_in.go, libraryEvent.
+    @Test func theLibrarySaysWhatBecomesOfTheSignIn() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        let write = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
+        try write.write(
+            contentsOf: Data(
+                #"""
+                {"open":"https://auth.example/"}
+                {"signedIn":true}
+                {"handOver":"cookies","cookies":["a=b; Path=/","c=d"]}
+
+                """#.utf8))
+        try write.close()
+        var events: [LibraryEvent] = []
+        eachLine(of: ends[0]) { line in
+            if let event = try? JSONDecoder().decode(LibraryEvent.self, from: line) { events.append(event) }
+        }
+        #expect(
+            events == [
+                LibraryEvent(open: "https://auth.example/"), LibraryEvent(signedIn: true),
+                LibraryEvent(handOver: "cookies", cookies: ["a=b; Path=/", "c=d"]),
+            ])
     }
 
     @Test(arguments: [0, 1, 127, 128, 300, 70_000])

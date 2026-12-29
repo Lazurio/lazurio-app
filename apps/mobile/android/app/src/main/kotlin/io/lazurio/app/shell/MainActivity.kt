@@ -24,6 +24,7 @@ import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.pageNameOf
+import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.ProxyAccess
@@ -137,11 +138,63 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 page.retryFailed()
                 page.wake(newProxy = true)
             } else {
-                opened = true
-                page.open(start)
+                openFirst()
             }
         }
     }
+
+    /** Opens the first page, once nothing is left in the web view of an account before this one. */
+    private fun openFirst() {
+        if (app.session.emptyPages.exists()) return emptyPages()
+        opened = true
+        page?.open(start)
+    }
+
+    private fun emptyPages() {
+        start = OVERVIEW_ADDRESS
+        page?.close()
+        val next = PageView(this, this)
+        page = next
+        dress()
+        next.empty {
+            // While it stays, no page opens: the one before could still be there.
+            if (app.session.emptyPages.delete() && !isDestroyed) openFirst()
+        }
+    }
+
+    override fun nodeSignedIn() = closeSignIn()
+
+    override fun signInOpens(address: String) {
+        if (!app.tailnet.mayOpenSignIn(address)) return
+        // In a window of the person's own browser over the app (RFC 8252). The app sees neither its
+        // pages nor what the person writes there, and Google, Apple and passkeys work there. It is a
+        // Custom Tab, which needs no more than this extra; a browser that knows none opens as usual.
+        openInBrowser(address) {
+            putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        }
+    }
+
+    override fun signedIn() {
+        // Otherwise the window goes on to the network's sign-in.
+        if (app.session.status !is NodeStatus.NeedsSignIn) closeSignIn()
+        if (app.session.emptyPages.exists()) {
+            opened = false
+            openFirst()
+        } else {
+            page?.signedIn()
+        }
+    }
+
+    /** This window over the sign-in's closes that one, as long as both are in one task. */
+    private fun closeSignIn() {
+        if (!inFront) startActivity(Intent(this, MainActivity::class.java))
+    }
+
+    override fun handedOver(answer: HandOver) {
+        page?.handedOver(answer)
+    }
+
+    override fun handOver() = app.session.handOver()
 
     override fun returned() {
         page?.retryFailed()
@@ -175,7 +228,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             if (page == null) Screen.UpdateWebView
             else screenOf(page.state, app.session.status, app.network.online, app.session.firstRun)
         val name = pageNameOf(page?.address ?: OVERVIEW_ADDRESS)
-        val signIn = (name as? PageName.SignIn)?.host
+        val signIn = (name as? PageName.SignIn)?.host?.takeIf { screen != Screen.SignIn }
         findViewById<View>(R.id.strip).visibility = if (signIn == null) View.GONE else View.VISIBLE
         if (signIn != null) {
             findViewById<TextView>(R.id.strip_name).apply {
@@ -276,7 +329,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             Screen.None,
             Screen.Loading,
             Screen.Connecting -> null to null
-            Screen.SignIn -> Action(R.string.sign_in_action, ::openSignIn) to null
+            Screen.SignIn -> Action(R.string.sign_in_action) { app.session.signIn() } to null
             Screen.Offline -> again to null
             Screen.WaitingForEnvironment -> again to overview
             is Screen.PageFailed -> again to overview
@@ -288,10 +341,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 Action(R.string.sign_in_provider_back) { page?.backToSignIn() } to null
             Screen.UpdateWebView -> Action(R.string.try_again) { recreate() } to null
         }
-    }
-
-    private fun openSignIn() {
-        (app.session.status as? NodeStatus.NeedsSignIn)?.let { openInBrowser(it.address) }
     }
 
     // The Admin approves the phone, or somebody starts the Environment, without the app hearing of
@@ -314,13 +363,15 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
 
     override fun inNetwork(address: String): Boolean = app.tailnet.serves(address)
 
-    override fun openInBrowser(address: String) {
+    override fun openInBrowser(address: String) = openInBrowser(address) {}
+
+    private fun openInBrowser(address: String, how: Intent.() -> Unit) {
         // A page in the background opens nothing.
         if (!inFront) return
         val intent =
             Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE)
         try {
-            startActivity(intent)
+            startActivity(intent.apply(how))
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, R.string.browser_missing, Toast.LENGTH_LONG).show()
         }

@@ -10,9 +10,10 @@ object TailnetLibrary {
     }
 
     /**
-     * Has one whole conversation over three pipes and returns when it ends, 0 after an orderly end.
+     * Has one whole conversation over four pipes and returns when it ends, 0 after an orderly end.
      * The library takes the descriptors over and closes them. [phone] carries the phone's own
-     * events, a JSON object each: its networks first, then every change and every return.
+     * events, a JSON object each: its networks first, then every change and every return. [said]
+     * carries what only a phone hears from the library, in the same form: the person's sign-in.
      */
-    @JvmStatic external fun serve(input: Int, output: Int, phone: Int): Int
+    @JvmStatic external fun serve(input: Int, output: Int, phone: Int, said: Int): Int
 }

@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
 import io.lazurio.app.BuildConfig
+import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.PhoneNetwork
 import io.lazurio.app.tailnet.PhoneNetworks
@@ -31,6 +32,17 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
 
         /** The node carries connections. The library says it once more after each return. */
         fun wayOpen()
+
+        /** The node no longer waits for a sign-in: the person is done in the system's window. */
+        fun nodeSignedIn()
+
+        /** The person's sign-in is to open in the system's window. */
+        fun signInOpens(address: String)
+
+        /** Lazurio Auth signed the person in. */
+        fun signedIn()
+
+        fun handedOver(answer: HandOver)
 
         /** The Environment the person is in, if any, whose way back the library looks after. */
         val host: String?
@@ -79,14 +91,32 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         session.start(networks.current)
     }
 
+    private var waited = false
+
     override fun nodeChanged(status: NodeStatus) {
         events.nodeChanged(status)
         window?.changed()
+        // Not each time a node says that it runs: the person may be in another app for a code.
+        val waits = status is NodeStatus.NeedsSignIn
+        if (waited && !waits) window?.nodeSignedIn()
+        waited = waits
         if (status == NodeStatus.Running) window?.wayOpen()
     }
 
     override fun proxyChanged(proxy: ProxyAccess) {
         window?.proxyChanged(proxy)
+    }
+
+    override fun signInOpens(address: String) {
+        window?.signInOpens(address)
+    }
+
+    override fun signedIn() {
+        window?.signedIn()
+    }
+
+    override fun handedOver(answer: HandOver) {
+        window?.handedOver(answer)
     }
 
     /** Counts the app's windows in front, so one of its windows over another is no departure. */

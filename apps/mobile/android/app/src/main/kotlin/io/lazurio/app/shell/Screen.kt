@@ -16,7 +16,13 @@ sealed interface PageState {
     /** The page went on in the system's browser and nothing was here before it. */
     data class InBrowser(val host: String) : PageState
 
-    /** The sign-in wanted to go on at Google or Apple. */
+    /** The page goes on after the person signed in, in the system's window. */
+    data object SignIn : PageState
+
+    /**
+     * Only where Lazurio Auth offers no hand-over and a page shows its own form (pages/PageSignIn.kt),
+     * as the state after this one: the sign-in wanted to go on at Google or Apple.
+     */
     data class SignInAtProvider(val host: String) : PageState
 
     /** GitHub sent the sign-in to another host. */
@@ -74,6 +80,8 @@ fun screenOf(page: PageState, node: NodeStatus, online: Boolean, firstRun: Boole
             if (online) Screen.Connecting else Screen.Offline
         page == PageState.Shown -> Screen.None
         !online -> Screen.Offline
+        // It is the library that signs the person in.
+        page == PageState.SignIn && node !is NodeStatus.Failed -> Screen.SignIn
         page is PageState.Failed && page.inNetwork -> inNetwork(page, node)
         page is PageState.Failed -> Screen.PageFailed(page.host, page.reason)
         // Without the library there is no proxy, and without the proxy no page starts to load.

@@ -12,6 +12,8 @@ final class PageView: NSObject {
         func pageProcessGone()
         /// Since when the node carries connections, or nil while it does not.
         var nodeRunsSince: ContinuousClock.Instant? { get }
+        /// Asks for the person's session at Lazurio Auth, which comes as `handedOver`.
+        func handOver()
         /// The person is on another page of Lazurio, where the app comes back to.
         func placeChanged(_ address: String)
         /// Whether only the Organization's network reaches the address.
@@ -24,6 +26,7 @@ final class PageView: NSObject {
     @ObservationIgnored let web: WKWebView
     @ObservationIgnored private weak var shell: Shell?
     @ObservationIgnored private var navigation = NavigationGuard()
+    @ObservationIgnored private var signIn: PageSignIn
     @ObservationIgnored private var addressFollower: NSKeyValueObservation?
     /// The window a page asked for, until its first address is known.
     @ObservationIgnored private var asked: AskedWindow?
@@ -62,6 +65,7 @@ final class PageView: NSObject {
         downloads = Downloads(shell: shell)
         address = start
         place = start
+        signIn = PageSignIn(began: start)
         super.init()
         #if DEBUG
             web.isInspectable = true
@@ -91,9 +95,63 @@ final class PageView: NSObject {
     /// Loads the failed page again. Its screen stays on until the page is there, unless what it says
     /// is over.
     func retryFailed(afresh: Bool = false) {
-        guard case .failed = state else { return }
-        if afresh { become(.loading) }
+        if case .failed = state {
+            if afresh { become(.loading) }
+        } else if state != .signIn {
+            return
+        }
         open(address)
+    }
+
+    /// The person signed in, so the page that waited for it sets out again.
+    func signedIn() {
+        if state == .signIn { become(.loading) } else if case .failed = state {} else { return }
+        open(address)
+    }
+
+    /// The library's answer to a page that asked for the session.
+    func handedOver(_ answer: HandOver) {
+        switch answer {
+        case .cookies(let lines):
+            Task { [weak self] in
+                await self?.keep(lines)
+                self?.goOn(withForms: false)
+            }
+        case .forms: goOn(withForms: true)
+        case .signIn: if signIn.stopped() { waitForSignIn() }
+        }
+    }
+
+    private func keep(_ lines: [String]) async {
+        guard let auth = URL(string: "https://\(lazurioAuthHost)/") else { return }
+        for line in lines {
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: auth) {
+                await web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            }
+        }
+    }
+
+    private func goOn(withForms: Bool) {
+        if let waited = signIn.goesOn(withForms: withForms), let url = URL(string: waited) {
+            web.load(URLRequest(url: url))
+        } else {
+            retryFailed()
+        }
+    }
+
+    private func waitForSignIn() {
+        address = signIn.began
+        become(.signIn)
+    }
+
+    /// Nothing of this page goes on: the web view is about to be emptied.
+    func close() {
+        limit?.cancel()
+        addressFollower = nil
+        shell = nil
+        web.navigationDelegate = nil
+        web.uiDelegate = nil
+        web.stopLoading()
     }
 
     /// Loads the failed page again, unless its answer is still on the way: a page that needs longer
@@ -130,7 +188,8 @@ final class PageView: NSObject {
         self.underWay = nil
     }
 
-    /// Leaves the screen of a refused sign-in for GitHub's page, which is still there.
+    /// Only where a page shows its own form. Leaves the screen of a refused sign-in for GitHub's page,
+    /// which is still there.
     func backToSignIn() { become(.shown) }
 
     func goBack() {
@@ -248,6 +307,14 @@ extension PageView: WKNavigationDelegate {
         // A window of its own: createWebViewWith gets the same question.
         guard let frame = action.targetFrame else { return decisionHandler(.allow) }
         if frame.isMainFrame, staysOnPage(action, address) { return decisionHandler(.allow) }
+        if frame.isMainFrame {
+            let step = signIn.asked(address, byGet: action.request.httpMethod == "GET")
+            if step != .load {
+                decisionHandler(.cancel)
+                navigation.stopped()
+                return step == .ask ? shell?.handOver() ?? () : waitForSignIn()
+            }
+        }
         guard let refusal = navigation.asked(address, frame.isMainFrame ? .main : .sub) else {
             return decisionHandler(.allow)
         }
@@ -259,6 +326,12 @@ extension PageView: WKNavigationDelegate {
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
+        let status = (response.response as? HTTPURLResponse)?.statusCode
+        if response.isForMainFrame, status == 200, signIn.isForm(response.response.url?.absoluteString ?? "") {
+            decisionHandler(.cancel)
+            navigation.stopped()
+            return waitForSignIn()
+        }
         let disposition = (response.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
         guard disposition.hasPrefix("attachment") || !response.canShowMIMEType else {
@@ -285,6 +358,7 @@ extension PageView: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
         answered(navigation)
+        signIn.ended()
         let address = webView.url?.absoluteString ?? ""
         switch self.navigation.shown(address) {
         case .foreign:
@@ -316,6 +390,7 @@ extension PageView: WKNavigationDelegate {
         if error.domain == "WebKitErrorDomain", error.code == 102 { return navigation.stopped() }
         let address = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? self.address
         navigation.failed(address)
+        signIn.ended()
         // The way back into a sign-in leads through its start: GitHub's page alone starts none.
         self.address = destinationOf(address) == .lazurio ? address : place
         shell?.pageFailed(error.code)
@@ -333,6 +408,7 @@ extension PageView: WKNavigationDelegate {
         underWay = nil
         limit?.cancel()
         navigation = NavigationGuard()
+        _ = signIn.stopped()
         state = .loading
         openPlace()
     }

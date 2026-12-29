@@ -257,7 +257,7 @@ Do this last, because the phone has to sign in again afterwards. Keep the Chat o
    adb shell date -u +%H:%M:%S
    ```
 
-2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should ask for a new sign-in by itself ("Přihlaste se k síti Organizace").
+2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should ask for a new sign-in by itself ("Přihlaste se do Lazuria").
 
 ### 10. Memory and battery
 
