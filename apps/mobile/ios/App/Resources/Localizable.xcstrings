@@ -466,13 +466,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub při přihlášení přesměroval na %@ a tuto adresu aplikace neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a použijte e-mail a heslo. Jinak se obraťte na Admina své Organizace."
+            "value": "GitHub při přihlášení přesměroval na %@. Tuto adresu aplikace neotevírá a okno prohlížeče teď tato stránka použít nemůže. Máte-li heslo ke GitHubu, vraťte se a přihlaste se jím. Jinak to zkuste později nebo se obraťte na Admina své Organizace."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub sent the sign-in to %@, which the app does not open. If your account allows it, go back to GitHub and use your e-mail and password. Otherwise turn to your Organization’s Admin."
+            "value": "GitHub sent the sign-in to %@. The app does not open that address, and this page cannot use the browser window right now. If you have a GitHub password, go back and sign in with it. Otherwise try again later or turn to your Organization’s Admin."
           }
         }
       }
@@ -517,13 +517,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nedovolí přihlásit se uvnitř jiné aplikace. Vraťte se na přihlášení GitHubu a použijte e-mail a heslo k GitHubu."
+            "value": "%@ nedovolí přihlásit se uvnitř aplikace a okno prohlížeče teď tato stránka použít nemůže. Máte-li heslo ke GitHubu, vraťte se a přihlaste se jím. Jinak to zkuste později nebo se obraťte na Admina své Organizace."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ does not let people sign in inside another app. Go back to GitHub’s sign-in and use your GitHub e-mail and password."
+            "value": "%@ does not let people sign in inside an app, and this page cannot use the browser window right now. If you have a GitHub password, go back and sign in with it. Otherwise try again later or turn to your Organization’s Admin."
           }
         }
       }

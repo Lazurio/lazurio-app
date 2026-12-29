@@ -138,13 +138,20 @@ func signedIn(t *testing.T) {
 // anew takes everything from the app, as after its removal, and signs its node in again.
 func anew(t *testing.T) {
 	t.Helper()
+	emptied(t)
+	signIn(t)
+}
+
+// emptied leaves the app at its first screen.
+func emptied(t *testing.T) {
+	t.Helper()
 	picture(t)
 	if network.SignIns.Load() > 0 {
 		asked++
 	}
 	shell(t, "pm clear "+appID)
 	front(t)
-	signIn(t)
+	find(t, "Sign in to Lazurio")
 }
 
 func signIn(t *testing.T) {

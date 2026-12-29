@@ -47,8 +47,11 @@ class SignInWindow(private val activity: Activity) {
     @Throws(ActivityNotFoundException::class)
     fun open(address: String) {
         if (browser == null || session != null) return show(address)
-        // A browser that only just starts does not hold on to the app before it answered.
+        // A browser holds on to the app only after it answered: one that just starts needs a moment, and
+        // one that was updated meanwhile has to be asked anew.
         waiting = address
+        activity.unbindService(connection)
+        prepare()
         activity.window.decorView.postDelayed({ waiting?.let(::show) }, PATIENCE_MILLIS)
     }
 
@@ -66,7 +69,7 @@ class SignInWindow(private val activity: Activity) {
     }
 
     private companion object {
-        const val PATIENCE_MILLIS = 3000L
+        const val PATIENCE_MILLIS = 5000L
 
         /** Chromium's CustomTabsConnection, which binds to the service for as long as the window is open. */
         const val KEEP_ALIVE = "android.support.customtabs.extra.KEEP_ALIVE"

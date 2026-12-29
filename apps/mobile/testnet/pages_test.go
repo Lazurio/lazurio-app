@@ -212,6 +212,18 @@ func TestASlowPageOpensAfterAll(t *testing.T) {
 	find(t, pageShown)
 }
 
+// Five seconds after the browser's window covered the app, the system takes the network from an app
+// that nobody needs. The first sign-in then ends without the app: not even the node hears of it. Here
+// the browser has to start for it, too.
+func TestSignInBehindTheBrowser(t *testing.T) {
+	auth(t, func(a *Auth) { a.thinks = 15 * time.Second })
+	network.Sites.Auth.EndSessions()
+	emptied(t)
+	shell(t, "am force-stop com.android.chrome")
+	signIn(t)
+	privatePage(t)
+}
+
 // A person looks for a password and a code while the app is behind the browser's window, where the
 // system stops an app that nobody needs. The return of the sign-in still finds it.
 func TestSignInThatTakesLong(t *testing.T) {
