@@ -94,6 +94,15 @@ Testers can also run the iPad app on a Mac with Apple silicon: the group in Test
 
 ## What the library does for both phones
 
+### The way to an Environment
+
+A page's connection to an Environment goes through the app's own node or nowhere (`helpers/tailnet/mobile_own_way.go`). tsnet's own way differs in two points, and both looked like a working app on a device with another VPN in the same tailnet:
+
+- An address that is no peer of the node goes to the device's system, and so through the other VPN. A device the Admin has not approved yet has no peers.
+- On an iPhone and an iPad tsnet refuses the tailnet's whole DNS configuration ("getting OS base config is not supported"), because its library expects the system's VPN around it. It then asks the system for the Environment's name. So the app asks the tailnet's resolver itself.
+
+The test network (`testnet/network.go`) leads the Environments' names to a resolver inside the tailnet, as a real control server does. A list of names from the control server hides the second point.
+
 ### The safety net of a return
 
 After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
