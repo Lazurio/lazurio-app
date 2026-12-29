@@ -12,7 +12,10 @@ import (
 	"strings"
 	"sync"
 
+	"google.golang.org/protobuf/proto"
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 
 	"github.com/Lazurio/lazurio-app/helpers/tailnet/internal/nodepolicy"
@@ -34,6 +37,31 @@ type node struct {
 	domains []string
 	server  *tsnet.Server
 	cancel  context.CancelFunc
+	reports *reports
+}
+
+// reports remembers what a node last said of itself, so that each change is said once.
+type reports struct {
+	mu   sync.Mutex
+	last *tailnetv1.NodeState
+}
+
+// news tells whether state differs from the last one said, and remembers it.
+func (r *reports) news(state *tailnetv1.NodeState) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if proto.Equal(r.last, state) {
+		return false
+	}
+	r.last = state
+	return true
+}
+
+// forget lets the node say its state again, though nothing of it changed.
+func (r *reports) forget() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.last = nil
 }
 
 // NewNodes makes an empty set of nodes that reports each change of state through emit.
@@ -121,6 +149,11 @@ func (n *Nodes) Start(request *tailnetv1.StartNode) (*tailnetv1.NodeState, func(
 			}
 		}
 	}
+	return n.start(request, domains)
+}
+
+// start starts the node of a checked request. Callers hold mu.
+func (n *Nodes) start(request *tailnetv1.StartNode, domains []string) (*tailnetv1.NodeState, func(), error) {
 	logger := n.logger.With("tailnet", request.GetTailnet())
 	if err := os.MkdirAll(request.GetStateDirectory(), 0o700); err != nil {
 		return nil, nil, fmt.Errorf("make the state directory: %w", err)
@@ -147,22 +180,55 @@ func (n *Nodes) Start(request *tailnetv1.StartNode) (*tailnetv1.NodeState, func(
 		cancel()
 		return nil, nil, err
 	}
-	n.nodes[request.GetTailnet()] = &node{
+	started := &node{
 		tailnet: request.GetTailnet(),
 		domains: domains,
 		server:  server,
 		cancel:  cancel,
+		reports: &reports{},
 	}
-	begin := func() { go n.watch(ctx, request.GetTailnet(), server, logger) }
+	n.nodes[request.GetTailnet()] = started
+	begin := func() { go n.watch(ctx, started, logger) }
 	return &tailnetv1.NodeState{
 		Tailnet: request.GetTailnet(),
-		State:   &tailnetv1.NodeState_Starting{Starting: &tailnetv1.Starting{}},
+		State:   &tailnetv1.NodeState_Starting{Starting: &tailnetv1.Starting{HadNoState: store.hadNone}},
 	}, begin, nil
 }
 
-// watch reports the node's login address and its state for as long as the node runs.
-func (n *Nodes) watch(ctx context.Context, tailnet string, server *tsnet.Server, logger *slog.Logger) {
-	client, err := server.LocalClient()
+// errNoSignInWaits answers a request for the sign-in of a node that waits for none.
+var errNoSignInWaits = errors.New("the node waits for no sign-in")
+
+// RequestLogin asks the control server for a sign-in of a node that waits for one, without starting
+// the node again. The node then reports its address, also one it reported before. No error carries an
+// address. A node that runs keeps its registration: it is never asked to sign in again.
+func (n *Nodes) RequestLogin(ctx context.Context, tailnet string) error {
+	n.mu.Lock()
+	waiting, ok := n.nodes[tailnet]
+	n.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no node of %s runs", tailnet)
+	}
+	client, err := waiting.server.LocalClient()
+	if err != nil {
+		return errors.New(redactAddresses(err.Error()))
+	}
+	status, err := client.StatusWithoutPeers(ctx)
+	if err != nil {
+		return errors.New(redactAddresses(err.Error()))
+	}
+	if status.BackendState != ipn.NeedsLogin.String() {
+		return errNoSignInWaits
+	}
+	waiting.reports.forget()
+	if err := client.StartLoginInteractive(ctx); err != nil {
+		return errors.New(redactAddresses(err.Error()))
+	}
+	return nil
+}
+
+// watch reports the node's sign-in and its state for as long as the node runs.
+func (n *Nodes) watch(ctx context.Context, watched *node, logger *slog.Logger) {
+	client, err := watched.server.LocalClient()
 	if err != nil {
 		logger.Error("no local client for the node", "error", err)
 		return
@@ -173,55 +239,82 @@ func (n *Nodes) watch(ctx context.Context, tailnet string, server *tsnet.Server,
 		return
 	}
 	defer func() { _ = watcher.Close() }()
-	// tsnet asks for an interactive login while it starts, and the address it gets (BrowseToURL)
-	// may come before this watcher exists. The status keeps it, so a node that needs a login
-	// reports the address from there; each address is reported once.
-	reported := ""
-	reportLogin := func(loginURL string) {
-		if loginURL == "" || loginURL == reported {
-			return
+	report := func(state *tailnetv1.NodeState) {
+		state.Tailnet = watched.tailnet
+		if watched.reports.news(state) {
+			n.emit(state)
 		}
-		reported = loginURL
-		n.emit(&tailnetv1.NodeState{
-			Tailnet: tailnet,
-			State:   &tailnetv1.NodeState_NeedsLogin{NeedsLogin: &tailnetv1.NeedsLogin{LoginUrl: loginURL}},
-		})
 	}
 	for {
 		notification, err := watcher.Next()
 		if err != nil {
 			if ctx.Err() == nil {
-				n.emit(&tailnetv1.NodeState{
-					Tailnet: tailnet,
-					State:   &tailnetv1.NodeState_Stopped{Stopped: &tailnetv1.Stopped{Reason: err.Error()}},
+				report(&tailnetv1.NodeState{
+					State: &tailnetv1.NodeState_Stopped{Stopped: &tailnetv1.Stopped{Reason: redactAddresses(err.Error())}},
 				})
 			}
 			return
 		}
-		if notification.BrowseToURL != nil {
-			reportLogin(*notification.BrowseToURL)
+		// Only a cue: what the node is at comes from its status. tsnet asks for an interactive login
+		// while it starts, and the address it gets may come before this watcher exists, but the status
+		// keeps it. A page a control server asks a running node to show (BrowseToURL too) is no sign-in.
+		if notification.State == nil && notification.SelfChange == nil && notification.BrowseToURL == nil {
+			continue
 		}
-		if notification.State != nil && *notification.State == ipn.NeedsLogin {
-			if status, err := client.Status(ctx); err == nil {
-				reportLogin(status.AuthURL)
-			}
+		state, err := n.stateOf(ctx, client)
+		if err != nil {
+			logger.Error("cannot read the node's status", "error", redactAddresses(err.Error()))
+			continue
 		}
-		if notification.State != nil && *notification.State == ipn.Running {
-			status, err := client.Status(ctx)
-			if err != nil {
-				logger.Error("cannot read the node's status", "error", err)
-				continue
-			}
-			addresses := make([]string, 0, len(status.TailscaleIPs))
-			for _, address := range status.TailscaleIPs {
-				addresses = append(addresses, address.String())
-			}
-			n.emit(&tailnetv1.NodeState{
-				Tailnet: tailnet,
-				State:   &tailnetv1.NodeState_Running{Running: &tailnetv1.Running{Addresses: addresses}},
-			})
+		if state != nil {
+			report(state)
 		}
 	}
+}
+
+func needsLogin(loginURL string) *tailnetv1.NodeState {
+	return &tailnetv1.NodeState{
+		State: &tailnetv1.NodeState_NeedsLogin{NeedsLogin: &tailnetv1.NeedsLogin{LoginUrl: loginURL}},
+	}
+}
+
+// stateOf reads what the node is at now, or nil for a state that says nothing new to the app. A node
+// that lost its registration waits for a sign-in without an address, and says so: the app would
+// otherwise go on showing it as running.
+func (n *Nodes) stateOf(ctx context.Context, client *local.Client) (*tailnetv1.NodeState, error) {
+	status, err := client.StatusWithoutPeers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch status.BackendState {
+	case ipn.NeedsLogin.String():
+		return needsLogin(status.AuthURL), nil
+	case ipn.Running.String():
+		return &tailnetv1.NodeState{State: &tailnetv1.NodeState_Running{Running: runningOf(status)}}, nil
+	default:
+		return nil, nil
+	}
+}
+
+// runningOf says how the control server and an Admin know the node: its addresses, its name in the
+// tailnet and its current node key.
+func runningOf(status *ipnstate.Status) *tailnetv1.Running {
+	running := &tailnetv1.Running{}
+	for _, address := range status.TailscaleIPs {
+		running.Addresses = append(running.Addresses, address.String())
+	}
+	if self := status.Self; self != nil {
+		// The control server's name for the node, which differs from the asked one when another node
+		// has it; the first label of its full name.
+		running.Name, _, _ = strings.Cut(self.DNSName, ".")
+		if running.Name == "" {
+			running.Name = self.HostName
+		}
+		if !self.PublicKey.IsZero() {
+			running.NodeKey = self.PublicKey.String()
+		}
+	}
+	return running
 }
 
 // DialerFor gives the dialer of the node whose domains the host name belongs to.

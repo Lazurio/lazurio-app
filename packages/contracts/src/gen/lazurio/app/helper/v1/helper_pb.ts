@@ -15,7 +15,7 @@ import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { ChannelState, ConfigureDevice, DeviceReady, DeviceStopped, HistoryPage, HoldForUpdate, ListHistory, LockState, StartChannel, StopAgent, StopChannel } from "../../device/v1/device_pb.ts";
 import { file_lazurio_app_device_v1_device } from "../../device/v1/device_pb.ts";
-import type { NodeState, ProxyEndpoint, StartNode } from "../../tailnet/v1/tailnet_pb.ts";
+import type { LoginRequested, NodeState, ProxyEndpoint, RequestLogin, StartNode } from "../../tailnet/v1/tailnet_pb.ts";
 import { file_lazurio_app_tailnet_v1_tailnet } from "../../tailnet/v1/tailnet_pb.ts";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -23,7 +23,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file lazurio/app/helper/v1/helper.proto.
  */
 export const file_lazurio_app_helper_v1_helper: GenFile = /*@__PURE__*/
-  fileDesc("CiJsYXp1cmlvL2FwcC9oZWxwZXIvdjEvaGVscGVyLnByb3RvEhVsYXp1cmlvLmFwcC5oZWxwZXIudjEitgQKCkFwcE1lc3NhZ2USEgoKcmVxdWVzdF9pZBgBIAEoBBIrCgRwaW5nGAIgASgLMhsubGF6dXJpby5hcHAuaGVscGVyLnYxLlBpbmdIABIzCghzaHV0ZG93bhgDIAEoCzIfLmxhenVyaW8uYXBwLmhlbHBlci52MS5TaHV0ZG93bkgAEjcKCnN0YXJ0X25vZGUYCiABKAsyIS5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlN0YXJ0Tm9kZUgAEkIKEGNvbmZpZ3VyZV9kZXZpY2UYFCABKAsyJi5sYXp1cmlvLmFwcC5kZXZpY2UudjEuQ29uZmlndXJlRGV2aWNlSAASPAoNc3RhcnRfY2hhbm5lbBgVIAEoCzIjLmxhenVyaW8uYXBwLmRldmljZS52MS5TdGFydENoYW5uZWxIABI6CgxzdG9wX2NoYW5uZWwYFiABKAsyIi5sYXp1cmlvLmFwcC5kZXZpY2UudjEuU3RvcENoYW5uZWxIABI2CgpzdG9wX2FnZW50GBcgASgLMiAubGF6dXJpby5hcHAuZGV2aWNlLnYxLlN0b3BBZ2VudEgAEj8KD2hvbGRfZm9yX3VwZGF0ZRgYIAEoCzIkLmxhenVyaW8uYXBwLmRldmljZS52MS5Ib2xkRm9yVXBkYXRlSAASOgoMbGlzdF9oaXN0b3J5GBkgASgLMiIubGF6dXJpby5hcHAuZGV2aWNlLnYxLkxpc3RIaXN0b3J5SABCBgoEa2luZCLiBAoNSGVscGVyTWVzc2FnZRISCgpyZXF1ZXN0X2lkGAEgASgEEi0KBWhlbGxvGAIgASgLMhwubGF6dXJpby5hcHAuaGVscGVyLnYxLkhlbGxvSAASKwoEcG9uZxgDIAEoCzIbLmxhenVyaW8uYXBwLmhlbHBlci52MS5Qb25nSAASMQoHZmFpbHVyZRgEIAEoCzIeLmxhenVyaW8uYXBwLmhlbHBlci52MS5GYWlsdXJlSAASNwoKbm9kZV9zdGF0ZRgKIAEoCzIhLmxhenVyaW8uYXBwLnRhaWxuZXQudjEuTm9kZVN0YXRlSAASPwoOcHJveHlfZW5kcG9pbnQYCyABKAsyJS5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlByb3h5RW5kcG9pbnRIABI6CgxkZXZpY2VfcmVhZHkYFCABKAsyIi5sYXp1cmlvLmFwcC5kZXZpY2UudjEuRGV2aWNlUmVhZHlIABI8Cg1jaGFubmVsX3N0YXRlGBUgASgLMiMubGF6dXJpby5hcHAuZGV2aWNlLnYxLkNoYW5uZWxTdGF0ZUgAEjYKCmxvY2tfc3RhdGUYFiABKAsyIC5sYXp1cmlvLmFwcC5kZXZpY2UudjEuTG9ja1N0YXRlSAASOgoMaGlzdG9yeV9wYWdlGBcgASgLMiIubGF6dXJpby5hcHAuZGV2aWNlLnYxLkhpc3RvcnlQYWdlSAASPgoOZGV2aWNlX3N0b3BwZWQYGCABKAsyJC5sYXp1cmlvLmFwcC5kZXZpY2UudjEuRGV2aWNlU3RvcHBlZEgAQgYKBGtpbmQiTgoFSGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRITCgtoZWxwZXJfbmFtZRgCIAEoCRIWCg5oZWxwZXJfdmVyc2lvbhgDIAEoCSIVCgRQaW5nEg0KBW5vbmNlGAEgASgMIhUKBFBvbmcSDQoFbm9uY2UYASABKAwiCgoIU2h1dGRvd24iKAoHRmFpbHVyZRIMCgRjb2RlGAEgASgJEg8KB21lc3NhZ2UYAiABKAlCU1pRZ2l0aHViLmNvbS9MYXp1cmlvL2xhenVyaW8tYXBwL2hlbHBlcnMvdGFpbG5ldC9nZW4vbGF6dXJpby9hcHAvaGVscGVyL3YxO2hlbHBlcnYxYgZwcm90bzM", [file_lazurio_app_device_v1_device, file_lazurio_app_tailnet_v1_tailnet]);
+  fileDesc("CiJsYXp1cmlvL2FwcC9oZWxwZXIvdjEvaGVscGVyLnByb3RvEhVsYXp1cmlvLmFwcC5oZWxwZXIudjEi9QQKCkFwcE1lc3NhZ2USEgoKcmVxdWVzdF9pZBgBIAEoBBIrCgRwaW5nGAIgASgLMhsubGF6dXJpby5hcHAuaGVscGVyLnYxLlBpbmdIABIzCghzaHV0ZG93bhgDIAEoCzIfLmxhenVyaW8uYXBwLmhlbHBlci52MS5TaHV0ZG93bkgAEjcKCnN0YXJ0X25vZGUYCiABKAsyIS5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlN0YXJ0Tm9kZUgAEj0KDXJlcXVlc3RfbG9naW4YCyABKAsyJC5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlJlcXVlc3RMb2dpbkgAEkIKEGNvbmZpZ3VyZV9kZXZpY2UYFCABKAsyJi5sYXp1cmlvLmFwcC5kZXZpY2UudjEuQ29uZmlndXJlRGV2aWNlSAASPAoNc3RhcnRfY2hhbm5lbBgVIAEoCzIjLmxhenVyaW8uYXBwLmRldmljZS52MS5TdGFydENoYW5uZWxIABI6CgxzdG9wX2NoYW5uZWwYFiABKAsyIi5sYXp1cmlvLmFwcC5kZXZpY2UudjEuU3RvcENoYW5uZWxIABI2CgpzdG9wX2FnZW50GBcgASgLMiAubGF6dXJpby5hcHAuZGV2aWNlLnYxLlN0b3BBZ2VudEgAEj8KD2hvbGRfZm9yX3VwZGF0ZRgYIAEoCzIkLmxhenVyaW8uYXBwLmRldmljZS52MS5Ib2xkRm9yVXBkYXRlSAASOgoMbGlzdF9oaXN0b3J5GBkgASgLMiIubGF6dXJpby5hcHAuZGV2aWNlLnYxLkxpc3RIaXN0b3J5SABCBgoEa2luZCKlBQoNSGVscGVyTWVzc2FnZRISCgpyZXF1ZXN0X2lkGAEgASgEEi0KBWhlbGxvGAIgASgLMhwubGF6dXJpby5hcHAuaGVscGVyLnYxLkhlbGxvSAASKwoEcG9uZxgDIAEoCzIbLmxhenVyaW8uYXBwLmhlbHBlci52MS5Qb25nSAASMQoHZmFpbHVyZRgEIAEoCzIeLmxhenVyaW8uYXBwLmhlbHBlci52MS5GYWlsdXJlSAASNwoKbm9kZV9zdGF0ZRgKIAEoCzIhLmxhenVyaW8uYXBwLnRhaWxuZXQudjEuTm9kZVN0YXRlSAASPwoOcHJveHlfZW5kcG9pbnQYCyABKAsyJS5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlByb3h5RW5kcG9pbnRIABJBCg9sb2dpbl9yZXF1ZXN0ZWQYDCABKAsyJi5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLkxvZ2luUmVxdWVzdGVkSAASOgoMZGV2aWNlX3JlYWR5GBQgASgLMiIubGF6dXJpby5hcHAuZGV2aWNlLnYxLkRldmljZVJlYWR5SAASPAoNY2hhbm5lbF9zdGF0ZRgVIAEoCzIjLmxhenVyaW8uYXBwLmRldmljZS52MS5DaGFubmVsU3RhdGVIABI2Cgpsb2NrX3N0YXRlGBYgASgLMiAubGF6dXJpby5hcHAuZGV2aWNlLnYxLkxvY2tTdGF0ZUgAEjoKDGhpc3RvcnlfcGFnZRgXIAEoCzIiLmxhenVyaW8uYXBwLmRldmljZS52MS5IaXN0b3J5UGFnZUgAEj4KDmRldmljZV9zdG9wcGVkGBggASgLMiQubGF6dXJpby5hcHAuZGV2aWNlLnYxLkRldmljZVN0b3BwZWRIAEIGCgRraW5kIk4KBUhlbGxvEhgKEHByb3RvY29sX3ZlcnNpb24YASABKA0SEwoLaGVscGVyX25hbWUYAiABKAkSFgoOaGVscGVyX3ZlcnNpb24YAyABKAkiFQoEUGluZxINCgVub25jZRgBIAEoDCIVCgRQb25nEg0KBW5vbmNlGAEgASgMIgoKCFNodXRkb3duIigKB0ZhaWx1cmUSDAoEY29kZRgBIAEoCRIPCgdtZXNzYWdlGAIgASgJQlNaUWdpdGh1Yi5jb20vTGF6dXJpby9sYXp1cmlvLWFwcC9oZWxwZXJzL3RhaWxuZXQvZ2VuL2xhenVyaW8vYXBwL2hlbHBlci92MTtoZWxwZXJ2MWIGcHJvdG8z", [file_lazurio_app_device_v1_device, file_lazurio_app_tailnet_v1_tailnet]);
 
 /**
  * A message from the app's main process to a helper.
@@ -62,6 +62,12 @@ export type AppMessage = Message<"lazurio.app.helper.v1.AppMessage"> & {
      */
     value: StartNode;
     case: "startNode";
+  } | {
+    /**
+     * @generated from field: lazurio.app.tailnet.v1.RequestLogin request_login = 11;
+     */
+    value: RequestLogin;
+    case: "requestLogin";
   } | {
     /**
      * The Device helper (lazurio.app.device.v1).
@@ -158,6 +164,12 @@ export type HelperMessage = Message<"lazurio.app.helper.v1.HelperMessage"> & {
      */
     value: ProxyEndpoint;
     case: "proxyEndpoint";
+  } | {
+    /**
+     * @generated from field: lazurio.app.tailnet.v1.LoginRequested login_requested = 12;
+     */
+    value: LoginRequested;
+    case: "loginRequested";
   } | {
     /**
      * The Device helper (lazurio.app.device.v1).
