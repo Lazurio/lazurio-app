@@ -20,6 +20,16 @@ Nepotřebujete kabel ani počítač. Nikdo se k vašemu telefonu nepřipojuje.
 
 Zpět se vrátíte tahem prstu od levého okraje obrazovky, na Macu nebo s klávesnicí zkratkou ⌘[.
 
+### Přihlášení přístupovým klíčem
+
+Zkuste ho jen tehdy, když na svém účtu GitHub už přístupový klíč máte. Uložený je v Heslech od Applu nebo na jiném telefonu.
+
+1. V okně přihlášení zvolte na stránce GitHubu **Sign in with a passkey**.
+2. Telefon nabídne uložený klíč. Potvrďte ho pomocí Face ID, Touch ID nebo kódu telefonu. Klíč z jiného telefonu nabídne přes QR kód, který tím druhým telefonem načtete. Oba telefony k tomu potřebují zapnutý Bluetooth.
+3. Okno se má samo zavřít a Přehled se má otevřít bez dalšího přihlášení.
+
+Když telefon klíč nenabídne, zapište si, co se na obrazovce objevilo, a přihlaste se jinak.
+
 ## Na Macu
 
 App pro iPad jde zkusit i na Macu s čipem Apple (M1 a novější). Aplikaci **TestFlight** si nainstalujte z App Storu na Macu, přihlaste se v ní stejným účtem Apple, na který přišla pozvánka, a zvolte **Instalovat**. Přihlášení a schválení zařízení je stejné jako na telefonu, Mac se v síti objeví jako nové zařízení.

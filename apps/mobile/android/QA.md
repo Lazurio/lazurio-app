@@ -83,7 +83,15 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
 
 4. Open the app and let the person sign in and the Admin approve the phone. While the phone waits for the approval, the app says "Prostředí zatím neodpovídá" and opens the Environment by itself afterwards.
 
-   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether the network asked if this device is meant, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not. A passkey needs a phone with a screen lock and one that was saved for GitHub before, on this phone or on another one near it.
+   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether the network asked if this device is meant, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
+
+   No test can try a passkey, so a person with one saved for GitHub does, on a phone with a screen lock:
+
+   1. In the sign-in's window, choose **Sign in with a passkey** on GitHub's page.
+   2. The phone offers the passkey. Confirm it with a finger, the face or the screen lock. One saved on another phone comes with a QR code, which that phone scans; both need Bluetooth on.
+   3. The window closes by itself and the Overview opens without another sign-in.
+
+   When the phone offers no passkey, write down what it showed and which browser is its default one.
 
    <!-- emulator: open -->
 
