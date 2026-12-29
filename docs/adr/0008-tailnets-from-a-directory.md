@@ -2,7 +2,7 @@
 
 - **Status:** proposed
 - **Proposed:** 2026-11-17, for the proof of concept of plan LZD-0017 (task 640)
-- **Amended:** 2026-11-17, with Matěj's decisions on the source of a person's tailnets, on the IT policy for Lazurio App (Alpha) at a client and on two sign-ins in the first version (points 6 and 7, open questions 1 and 2), and the issuer of the app's own client (consequences); 2026-11-18, with Matěj's decision on the person's own setting without an administrator (point 6)
+- **Amended:** 2026-11-17, with Matěj's decisions on the source of a person's tailnets, on the IT policy for Lazurio App (Alpha) at a client and on two sign-ins in the first version (points 6 and 7, open questions 1 and 2), and the issuer of the app's own client (consequences); 2026-11-18, with Matěj's decision on the person's own setting without an administrator (point 6); 2026-12-29 by [ADR 0011](0011-app-registers-its-device.md): the app registers its node itself, which replaces the browser's part of points 2 and 7
 - **Related:** decision 0248 of the [Lazurio decision register](https://github.com/Lazurio/LazurioPlatform/blob/main/docs/decision-register.md), [ADR 0002](0002-sign-in-pages.md) (pages of a remote view), [ADR 0003](0003-node-state-sealed.md) (sealed node state), [ADR 0005](0005-installers-updates-and-channels.md) (updates)
 
 ## Context
@@ -28,7 +28,7 @@ What exists:
    - **Whatever the source, the app takes only control servers and DNS suffixes below Lazurio's own domains** (`lazurio.io`, `lazurio.ai`), never at the domain itself (Matěj, 2026-11-17). An entry with a control server that is no plain `https://` address below them, or with a suffix outside them, is refused and logged, and the app joins the rest.
 2. **Access is the account's, decided by the tailnet, not by the directory.**
    - A packaged app starts a node for each tailnet in its directory.
-   - A node that needs a sign-in opens its control server's login page in the system's browser. The person signs in there with their Lazurio account, and only a member of the Organization gets in.
+   - A node that needs a sign-in opens its control server's login page in the system's browser. The person signs in there with their Lazurio account, and only a member of the Organization gets in. (Replaced by [ADR 0011](0011-app-registers-its-device.md): the app finishes that page itself with the account's sign-in, and the browser is the last way out.)
    - The Device then waits for an Owner's approval by the Organization's rules, and the window shows that.
    - Being listed in the directory grants nothing. A person who is not a member never gets past Lazurio Auth's check.
 3. **The node's name** is `lazurio-app-<computer>`: the operating system's host name, lower case, letters, digits and hyphens. An empty name becomes `lazurio-app-device`. An Owner thus sees a readable name when approving the Device. The node keeps its identity in its sealed state (ADR 0003) whatever the name later becomes.
@@ -62,7 +62,7 @@ What exists:
      - **The same shape, checks and limits** as on Windows, and it ends with task 644 like them. How the person writes it: [Tailnets of Lazurio App on a Mac](../it/tailnet-policy-macos.md).
 
 7. **Two sign-ins in the first version** (Matěj, 2026-11-17, 17:44–17:47Z):
-   - **The app's own public client signs in in the system's browser**, with a redirect to the loopback (RFC 8252). It does so for the directory and for the Device's permission. The node's sign-in stays there too (point 2).
+   - **The app's own public client signs in in the system's browser**, with a redirect to the loopback (RFC 8252). It does so for the directory and for the Device's permission. The node's sign-in stays there too (point 2), until [ADR 0011](0011-app-registers-its-device.md).
    - **One browser session:** both sign-ins share the person's session at the issuer in the browser. The app's window, with the Dashboard and the Environments, keeps its own.
    - **Twice in all:** the person signs in once in the browser and once in the window.
    - **No change to ADR 0002:** the window does not catch the redirect of the app's own client.
