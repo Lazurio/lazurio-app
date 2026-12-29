@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"tailscale.com/net/netns"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tailcfg/nodecap"
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/logger"
 
@@ -176,6 +178,65 @@ func TestANodeThatLostItsRegistrationWaitsWithoutAnAddressUntilAsked(t *testing.
 	if after := node.until(t, "that it runs again", isRunning).GetRunning().GetNodeKey(); after == before || after == "" {
 		t.Errorf("the node key after a new sign-in is %q, before it was %q", after, before)
 	}
+}
+
+// A node starts from the network map it kept on disk. That map says nothing of what the operator did
+// while the app was closed: a node the operator removed waits for a sign-in, though it has a map.
+func TestANodeRemovedWhileClosedWaitsThoughItKeptItsMap(t *testing.T) {
+	control := startSignInControl(t)
+	directory := filepath.Join(t.TempDir(), "example")
+	node := startSignInNode(t, control, directory)
+	if !control.CompleteAuth(node.until(t, "an address", withAddress).GetNeedsLogin().GetLoginUrl()) {
+		t.Fatal("the control server does not know the address")
+	}
+	node.until(t, "that it runs", isRunning)
+	control.SetNodeCapMap(control.AllNodes()[0].Key, tailcfg.NodeCapMap{nodecap.CacheNetworkMaps: nil})
+	kept := filepath.Join(directory, "profile-data", "*", "netmap-cache", "*")
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if files, _ := filepath.Glob(kept); len(files) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the node kept no map")
+		}
+	}
+	node.nodes.Close()
+
+	// The same control server, which no longer knows the node.
+	removed := &testcontrol.Server{
+		DERPMap:        control.DERPMap,
+		DNSConfig:      control.DNSConfig,
+		MagicDNSDomain: control.MagicDNSDomain,
+		RequireAuth:    true,
+		Logf:           logger.Discard,
+	}
+	removed.HTTPTestServer = httptest.NewUnstartedServer(removed)
+	if err := removed.HTTPTestServer.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	address := control.HTTPTestServer.Listener.Addr().String()
+	control.HTTPTestServer.Close()
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed.HTTPTestServer.Listener = listener
+	removed.HTTPTestServer.Start()
+	t.Cleanup(removed.HTTPTestServer.Close)
+
+	again := startSignInNode(t, removed, directory)
+	if again.first.GetStarting().GetHadNoState() {
+		t.Error("a removed node says that it had no state")
+	}
+	waiting := again.until(t, "that it waits for a sign-in", withAddress)
+	if err := again.requestLogin(t); err != nil {
+		t.Fatalf("request a sign-in: %v", err)
+	}
+	newest := again.until(t, "the address again", withAddress)
+	if waiting.GetNeedsLogin().GetLoginUrl() == "" || !removed.CompleteAuth(newest.GetNeedsLogin().GetLoginUrl()) {
+		t.Fatal("the control server does not know the newest address")
+	}
+	again.until(t, "that it runs again", isRunning)
 }
 
 func TestRequestLoginRefusesANodeThatDoesNotRun(t *testing.T) {

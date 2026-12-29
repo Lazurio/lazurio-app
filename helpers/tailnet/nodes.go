@@ -216,7 +216,7 @@ func (n *Nodes) RequestLogin(ctx context.Context, tailnet string) error {
 	if err != nil {
 		return errors.New(redactAddresses(err.Error()))
 	}
-	if status.BackendState != ipn.NeedsLogin.String() {
+	if !waitsForSignIn(status) {
 		return errNoSignInWaits
 	}
 	waiting.reports.forget()
@@ -258,7 +258,9 @@ func (n *Nodes) watch(ctx context.Context, watched *node, logger *slog.Logger) {
 		// Only a cue: what the node is at comes from its status. tsnet asks for an interactive login
 		// while it starts, and the address it gets may come before this watcher exists, but the status
 		// keeps it. A page a control server asks a running node to show (BrowseToURL too) is no sign-in.
-		if notification.State == nil && notification.SelfChange == nil && notification.BrowseToURL == nil {
+		// A node that waited while it ran from its kept map changes no state once it is let in again.
+		if notification.State == nil && notification.SelfChange == nil && notification.BrowseToURL == nil &&
+			notification.LoginFinished == nil {
 			continue
 		}
 		state, err := n.stateOf(ctx, client)
@@ -278,6 +280,14 @@ func needsLogin(loginURL string) *tailnetv1.NodeState {
 	}
 }
 
+// waitsForSignIn says whether the control server lets the node in only after a sign-in. A node also
+// starts from the network map it kept on disk, and then runs before the control server has said
+// anything, also when that server has meanwhile removed it. The sign-in address is what the server
+// answers to a node it does not let in, and the status keeps it only until the sign-in is done.
+func waitsForSignIn(status *ipnstate.Status) bool {
+	return status.BackendState == ipn.NeedsLogin.String() || status.AuthURL != ""
+}
+
 // stateOf reads what the node is at now, or nil for a state that says nothing new to the app. A node
 // that lost its registration waits for a sign-in without an address, and says so: the app would
 // otherwise go on showing it as running.
@@ -286,10 +296,10 @@ func (n *Nodes) stateOf(ctx context.Context, client *local.Client) (*tailnetv1.N
 	if err != nil {
 		return nil, err
 	}
-	switch status.BackendState {
-	case ipn.NeedsLogin.String():
+	switch {
+	case waitsForSignIn(status):
 		return needsLogin(status.AuthURL), nil
-	case ipn.Running.String():
+	case status.BackendState == ipn.Running.String():
 		return &tailnetv1.NodeState{State: &tailnetv1.NodeState_Running{Running: runningOf(status)}}, nil
 	default:
 		return nil, nil
