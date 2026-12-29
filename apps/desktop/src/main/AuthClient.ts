@@ -40,6 +40,11 @@ export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
 // The optional scope whose access token Lazurio Auth issues for native Chat pairing with an
 // Environment's Launchpad. Requested only when nativeChatEnabled is true; kept in main process.
 export const NATIVE_CHAT_PAIRING_SCOPE = "lazurio-native-chat-pairing";
+// The optional scope whose access token Lazurio Auth takes to sign the app's window in to the same
+// session (Auth, docs/session-handover.md). A refresh never adds it, so a sign-in asks, and only an
+// issuer that names it in its discovery: Keycloak refuses the whole sign-in for a scope it does not
+// know (`invalid_scope`).
+export const SESSION_HANDOVER_SCOPE = "lazurio-session-handover";
 const NETWORK_DIRECTORY_SCHEMA = "lazurio.network-directory.v1";
 
 const DEFAULT_SIGN_IN_TIMEOUT = Duration.minutes(5);
@@ -61,9 +66,14 @@ export class InvalidIssuerError extends Schema.TaggedError<InvalidIssuerError>()
   }
 }
 
+// The last account's note, beside the sealed session.
+export const LAST_ACCOUNT_FILE = "last-account";
+
 export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
   // in-progress: another sign-in runs; cancelled: a sign-out ended it; timed-out: the whole
-  // sign-in took too long; the others: the browser, the return or the tokens failed.
+  // sign-in took too long; networks-not-removed: another account signed in and what the
+  // account before left could be neither removed nor marked; the others: the browser, the return or the
+  // tokens failed.
   reason: Schema.Literals([
     "in-progress",
     "cancelled",
@@ -77,6 +87,7 @@ export class SignInError extends Schema.TaggedError<SignInError>()("SignInError"
     "invalid-tokens",
     "invalid-id-token",
     "nonce-mismatch",
+    "networks-not-removed",
   ]),
 }) {
   override get message(): string {
@@ -227,12 +238,16 @@ export interface AuthClientOptions {
   // The language of the page the browser shows after the return.
   readonly locale: Locale;
   // Optional scopes a sign-in asks for besides `openid`; by default lazurio-device-entry and
-  // lazurio-network-directory (plus lazurio-native-chat-pairing only when nativeChatEnabled is true).
+  // lazurio-network-directory (plus lazurio-native-chat-pairing only when nativeChatEnabled is true)
+  // and lazurio-session-handover, which goes out only to an issuer that names it.
   readonly scopes?: ReadonlyArray<string>;
   // Off by default: when true, sign-in also requests lazurio-native-chat-pairing and
   // nativeChatPairingToken may refresh single-scope pairing tokens.
   readonly nativeChatEnabled?: boolean;
   readonly signInTimeout?: Duration.Input;
+  // Removes the networks of the account before (SignedOutNetworks.forget), and whether none of them
+  // can start again. Called before a sign-in counts, unless it is the same account's as the last.
+  readonly forgetNetworks?: Effect.Effect<boolean>;
   // Tests only: how long a sign-out waits for Lazurio Auth's answer to its revocation.
   readonly revocationWithin?: Duration.Input;
 }
@@ -286,6 +301,22 @@ export interface AuthClientShape {
     Redacted.Redacted<string>,
     NativeChatPairingAuthError | SignedOutError | AuthUnreachableError
   >;
+  // Whether the sign-in was granted the window's hand-over; not one from before Auth offered it.
+  readonly sessionHandoverGranted: Effect.Effect<boolean>;
+  // Lazurio Auth's authorization endpoint from its discovery, where a page of the window would meet
+  // Auth's sign-in (WindowSignIn.isSignInVisit); none while Auth cannot be reached.
+  readonly authorizationEndpoint: Effect.Effect<Option.Option<string>>;
+  // The window's sign-in from the app's: Lazurio Auth's address and a token of exactly its scope,
+  // for one POST in the window's partition (WindowSignIn.ts). None without the grant.
+  readonly sessionHandover: Effect.Effect<
+    Option.Option<SessionHandover>,
+    SignedOutError | AuthUnreachableError
+  >;
+}
+
+export interface SessionHandover {
+  readonly url: string;
+  readonly token: Redacted.Redacted<string>;
 }
 
 export class AuthClient extends Context.Service<AuthClient, AuthClientShape>()(
@@ -297,6 +328,7 @@ const Discovery = Schema.Struct({
   authorization_endpoint: Schema.String,
   token_endpoint: Schema.String,
   revocation_endpoint: Schema.optional(Schema.String),
+  scopes_supported: Schema.optional(Schema.Array(Schema.String)),
 });
 const decodeDiscovery = Schema.decodeUnknownOption(Discovery);
 
@@ -324,6 +356,9 @@ const IdTokenClaims = Schema.Struct({
   sub: Schema.optional(Schema.String),
 });
 const decodeIdTokenClaims = Schema.decodeUnknownOption(Schema.fromJsonString(IdTokenClaims));
+const decodeSubject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.String })),
+);
 
 const NetworkDirectoryResponse = Schema.Struct({
   schema: Schema.Literal(NETWORK_DIRECTORY_SCHEMA),
@@ -449,6 +484,8 @@ interface Endpoints {
   readonly authorization: string;
   readonly token: string;
   readonly revocation: string | undefined;
+  // Whether Lazurio Auth names the window's hand-over among its scopes.
+  readonly sessionHandover: boolean;
 }
 
 interface Session {
@@ -545,10 +582,16 @@ export const layer = (options: AuthClientOptions) =>
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const nativeChatEnabled = options.nativeChatEnabled === true;
-      const defaultScopes = nativeChatEnabled
-        ? [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE, NATIVE_CHAT_PAIRING_SCOPE]
-        : [DEVICE_ENTRY_SCOPE, NETWORK_DIRECTORY_SCOPE];
+      const defaultScopes = [
+        DEVICE_ENTRY_SCOPE,
+        NETWORK_DIRECTORY_SCOPE,
+        ...(nativeChatEnabled ? [NATIVE_CHAT_PAIRING_SCOPE] : []),
+        SESSION_HANDOVER_SCOPE,
+      ];
       const requestedScopes = options.scopes ?? defaultScopes;
+      // Lazurio Auth names the hand-over's scope but refused it to this client, as between creating
+      // the scope and adding it to the client: this run then signs in without it.
+      let sessionHandoverRefused = false;
       const revocationWithin = Duration.fromInputUnsafe(
         options.revocationWithin ?? REVOCATION_WITHIN,
       );
@@ -606,6 +649,7 @@ export const layer = (options: AuthClientOptions) =>
           authorization: document.value.authorization_endpoint,
           token: document.value.token_endpoint,
           revocation: document.value.revocation_endpoint,
+          sessionHandover: (document.value.scopes_supported ?? []).includes(SESSION_HANDOVER_SCOPE),
         };
         endpoints = Option.some(found);
         return found;
@@ -731,8 +775,10 @@ export const layer = (options: AuthClientOptions) =>
         return Option.some<Session>(restored);
       });
 
-      // Whether no sealed session is left on disk.
+      // Whether no sealed session is left on disk. One that cannot be removed is emptied, so that no
+      // later start opens it again.
       const removeSession = fileSystem.remove(options.sessionPath, { force: true }).pipe(
+        Effect.catch(() => fileSystem.writeFileString(options.sessionPath, "")),
         Effect.as(true),
         Effect.catch(() =>
           Effect.logWarning("auth: the sealed session could not be removed").pipe(Effect.as(false)),
@@ -786,20 +832,73 @@ export const layer = (options: AuthClientOptions) =>
 
       // The last account signed in on this computer, kept only as a fingerprint of its subject at
       // this issuer, and kept at a sign-out: a sign-in of another account says so (otherAccount).
-      const lastAccountPath = path.join(path.dirname(options.sessionPath), "last-account");
-      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
-        subject: string | undefined,
-      ) {
-        if (subject === undefined || subject === "") return false;
-        const fingerprint = yield* s256(`${issuer}\n${subject}`);
-        const last = yield* fileSystem
-          .readFileString(lastAccountPath)
-          .pipe(Effect.option, Effect.map(Option.map((text) => text.trim())));
-        yield* fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
+      const lastAccountPath = path.join(path.dirname(options.sessionPath), LAST_ACCOUNT_FILE);
+      const lastAccount = fileSystem
+        .readFileString(lastAccountPath)
+        .pipe(
+          Effect.option,
+          Effect.map(Option.map((text) => text.trim())),
+          Effect.map(Option.filter((text) => text !== "")),
+        );
+      const fingerprintOf = (subject: string) => s256(`${issuer}\n${subject}`);
+      const writeLastAccount = (fingerprint: string) =>
+        fileSystem.makeDirectory(path.dirname(lastAccountPath), { recursive: true }).pipe(
           Effect.andThen(fileSystem.writeFileString(lastAccountPath, fingerprint)),
           Effect.catch(() => Effect.logWarning("auth: the last account could not be noted")),
         );
-        return Option.isSome(last) && last.value !== "" && last.value !== fingerprint;
+      // The networks on this computer belong to the last account. Unless the same one signs in, its
+      // note, its sealed session and they go, in this order, before the new account is noted: cut
+      // off anywhere, no account gets another's nodes. One that cannot be compared is another.
+      const noteAccount = Effect.fn("AuthClient.noteAccount")(function* (
+        subject: string | undefined,
+      ) {
+        const fingerprint =
+          subject === undefined || subject === ""
+            ? Option.none<string>()
+            : Option.some(yield* fingerprintOf(subject));
+        const last = yield* lastAccount;
+        if (Option.isSome(last) && Option.isSome(fingerprint) && last.value === fingerprint.value) {
+          return false;
+        }
+        // The old note goes too: were the new one not written, the account before would match it.
+        const unnoted = yield* fileSystem.remove(lastAccountPath, { force: true }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        const sealed = yield* fileSystem
+          .exists(options.sessionPath)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (
+          !unnoted ||
+          (sealed && !(yield* removeSession)) ||
+          !(yield* options.forgetNetworks ?? Effect.succeed(true))
+        ) {
+          yield* Effect.logError("auth: the networks of the account before could not be removed");
+          return yield* new SignInError({ reason: "networks-not-removed" });
+        }
+        if (Option.isNone(fingerprint)) return false;
+        yield* writeLastAccount(fingerprint.value);
+        return Option.isSome(last);
+      });
+      // The networks are the opened session's account's, which its refresh token names, a JWT of
+      // Keycloak's. Its note may miss, from before the app noted accounts, or name another account,
+      // whose sign-in a quit cut off in 0.1.15 before its session was saved.
+      const noteOpenedAccount = Effect.fn("AuthClient.noteOpenedAccount")(function* (
+        opened: Session,
+      ) {
+        const subject = Option.flatMap(
+          Result.getSuccess(
+            Base64Url.decodeString(Redacted.value(opened.refreshToken).split(".")[1] ?? ""),
+          ),
+          decodeSubject,
+        );
+        if (Option.isNone(subject) || subject.value.sub === "") return;
+        const fingerprint = yield* fingerprintOf(subject.value.sub);
+        const last = yield* lastAccount;
+        if (Option.isSome(last) && last.value === fingerprint) return;
+        // The wrong note goes first: were the right one not written, none is left to match.
+        yield* fileSystem.remove(lastAccountPath, { force: true }).pipe(Effect.ignore);
+        yield* writeLastAccount(fingerprint);
       });
 
       // Ends the session in memory and on disk. Callers hold `files`.
@@ -1010,12 +1109,16 @@ export const layer = (options: AuthClientOptions) =>
         const listener = yield* loopback(returnPath, options.locale);
         const redirectUri = `http://127.0.0.1:${listener.port}${returnPath}`;
 
+        const scopes = requestedScopes.filter(
+          (scope) =>
+            scope !== SESSION_HANDOVER_SCOPE || (found.sessionHandover && !sessionHandoverRefused),
+        );
         const authorize = new URL(found.authorization);
         for (const [name, value] of Object.entries({
           response_type: "code",
           client_id: CLIENT_ID,
           redirect_uri: redirectUri,
-          scope: ["openid", ...requestedScopes].join(" "),
+          scope: ["openid", ...scopes].join(" "),
           state: expectedState,
           nonce,
           code_challenge: yield* s256(verifier),
@@ -1044,6 +1147,12 @@ export const layer = (options: AuthClientOptions) =>
         if (query.has("iss") && query.get("iss") !== issuer) {
           return yield* new SignInError({ reason: "invalid-callback" });
         }
+        if (query.get("error") === "invalid_scope" && scopes.includes(SESSION_HANDOVER_SCOPE)) {
+          sessionHandoverRefused = true;
+          yield* Effect.logWarning(
+            "auth: Lazurio Auth refused the window's hand-over, so the next sign-in goes without it",
+          );
+        }
         if (query.has("error")) return yield* new SignInError({ reason: "denied" });
         const code = query.get("code");
         if (code === null || code === "") {
@@ -1060,7 +1169,7 @@ export const layer = (options: AuthClientOptions) =>
         // The sign-in's own access token is not kept: each call asks for a token of its scope.
         const signedIn: Session = {
           refreshToken: Redacted.make(refreshToken),
-          scope: tokens.scope ?? ["openid", ...requestedScopes].join(" "),
+          scope: tokens.scope ?? ["openid", ...scopes].join(" "),
           sessionId: randomToken(),
           ...(name === undefined || name.trim() === "" ? {} : { name: name.trim() }),
         };
@@ -1069,7 +1178,9 @@ export const layer = (options: AuthClientOptions) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (generation !== started) return yield* new SignInError({ reason: "cancelled" });
-              const next: Session = (yield* noteAccount(subject))
+              const next: Session = (yield* noteAccount(subject).pipe(
+                Effect.tapError(() => leaveToRevoke(refreshToken)),
+              ))
                 ? { ...signedIn, otherAccount: true }
                 : signedIn;
               session = Option.some(next);
@@ -1188,6 +1299,7 @@ export const layer = (options: AuthClientOptions) =>
       const opened = yield* openSession;
       if (Option.isSome(opened)) {
         session = opened;
+        yield* noteOpenedAccount(opened.value);
         yield* SubscriptionRef.set(state, "signedIn");
       }
 
@@ -1203,6 +1315,9 @@ export const layer = (options: AuthClientOptions) =>
         ).pipe(Effect.mapError(() => new AuthUnreachableError({ operation: "hand-over" })));
         return response;
       });
+
+      const sessionHandoverGranted = () =>
+        Option.isSome(session) && scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE);
 
       return AuthClient.of({
         state: SubscriptionRef.get(state),
@@ -1359,6 +1474,20 @@ export const layer = (options: AuthClientOptions) =>
             expiresIn: Duration.seconds(answer.value.expiresIn),
           } satisfies HandOver;
         }),
+        sessionHandoverGranted: Effect.sync(sessionHandoverGranted),
+        authorizationEndpoint: discover().pipe(
+          Effect.map((found) => Option.some(found.authorization)),
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
+        sessionHandover: Effect.gen(function* () {
+          if (Option.isNone(session)) return yield* new SignedOutError();
+          if (!sessionHandoverGranted()) return Option.none();
+          const token = yield* scopedToken(SESSION_HANDOVER_SCOPE);
+          return Option.map(token, (value): SessionHandover => ({
+            url: `${issuer}/lazurio-session-handover/session`,
+            token: value,
+          }));
+        }).pipe(Effect.withSpan("AuthClient.sessionHandover")),
         networks: Effect.gen(function* () {
           if (Option.isNone(session)) return yield* new SignedOutError();
           if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {

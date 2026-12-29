@@ -22,6 +22,7 @@ export const stripLabelOf = (
         | "account"
         | "networksProblem"
         | "networksSkipped"
+        | "windowSignInRefused"
         | "updateWaits"
         | "updates"
       >
