@@ -19,9 +19,9 @@ const (
 	appStart = appID + "/io.lazurio.app.shell.MainActivity"
 )
 
-// pageShown is on the screen while no screen of the app's own covers the page: the title of page.html,
+// pageTitle is on the screen while no screen of the app's own covers the page: the title of page.html,
 // which only the web view tells the system. The text inside the page comes there late or not at all.
-const pageShown = "A title of the page's own"
+const pageTitle = "A title of the page's own"
 
 // Phone is the emulator, driven as a person or a script would drive a phone. It refuses to touch
 // anything that is not an emulator.
@@ -207,7 +207,7 @@ func (p Phone) root(ctx context.Context, how, user string) error {
 // (android/app/src/trial, HiddenResult.kt). It waits for the page to be there: right after BACK the
 // touch would still go to the screen that is leaving.
 func (p Phone) HoldAtTheTop(ctx context.Context) error {
-	page, err := p.Find(ctx, pageShown)
+	page, err := p.Find(ctx, pageTitle)
 	if err != nil {
 		return err
 	}
