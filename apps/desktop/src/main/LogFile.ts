@@ -18,8 +18,8 @@ const KEYS =
 
 // What looks like a secret or a sign-in's return: a bearer or DPoP authorization token, a JWT, the
 // code, state, token, hand-over, password, secret, WebSocket ticket, DPoP proof or bootstrap
-// credential of a query or a JSON or quoted field (its whole value), and any value of 40 or more
-// base64url characters.
+// credential of a query or a JSON or quoted field (its whole value), a control server's registration
+// or key, and any value of 40 or more base64url characters.
 const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer <redacted>"],
   [/\b(Authorization["']?\s*:\s*["']?DPoP\s+)[A-Za-z0-9._~+/=-]+/giu, "$1<redacted>"],
@@ -36,6 +36,8 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
     '$1$2"<redacted>',
   ],
   [new RegExp(`\\b(${KEYS})(["']?\\s*[=:]\\s*)(?!["'<])[^\\s&"',}\\]]+`, "giu"), "$1$2<redacted>"],
+  // A network's registration or key: whoever has it can take the node or join.
+  [/\bhskey-[A-Za-z0-9_-]+/gu, "<redacted>"],
   [/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])/gu, "<redacted>"],
 ];
 

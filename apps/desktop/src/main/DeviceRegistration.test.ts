@@ -364,11 +364,13 @@ describe("what waits for a click", () => {
           test.registration.endAll();
         });
         if (step === undefined) yield* signOut;
-        else test.at.set(step, signOut.pipe(Effect.as(undefined)));
+        else test.at.set(step, signOut.pipe(Effect.andThen(settle), Effect.as(undefined)));
         test.registration.started("example", true);
         waits(test.registration);
         yield* test.settle;
         assert.lengthOf(test.confirmed, 0, step);
+        // The walk ends where it stands and sends nothing more.
+        assert.strictEqual(test.steps.at(-1), step && `example:${step}`);
         assert.strictEqual(test.holds.now, 0, step);
         assert.strictEqual(test.stores.cleared, test.stores.opened * 2, step);
         // Another sign-in brings no permission back.
@@ -732,6 +734,33 @@ describe("the end of a registration", () => {
         });
         assert.deepStrictEqual(test.notices, []);
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names no account when the node runs only long after an unanswered confirmation", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      test.at.set("confirm", Effect.succeed("unreachable" as const));
+      test.registration.started("example", true);
+      waits(test.registration);
+      yield* pass("1 minute");
+      assert.deepInclude(test.registration.view("example"), { problem: "not-finished" });
+      test.registration.reported("example", { state: "running", nodeKey: KEY });
+      assert.deepInclude(test.registration.view("example"), { joined: { by: "unknown" } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("spends the permission as the confirmation goes out, not with its answer", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      test.at.set("confirm", Effect.never);
+      test.registration.started("example", true);
+      waits(test.registration);
+      yield* test.settle;
+      assert.lengthOf(test.confirmed, 1);
+      assert.strictEqual(test.holds.now, 0);
+      // The address may be confirmed by now, so it is of no more use to anybody.
+      assert.isTrue(Option.isNone(yield* test.registration.leaveApp("example")));
     }).pipe(Effect.scoped),
   );
 

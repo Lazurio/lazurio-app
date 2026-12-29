@@ -24,6 +24,7 @@ describe("LogFile.redact", () => {
       `{"authorization":"DPoP json-dpop-access-321"}`,
       `DPoP: header-proof-xyz`,
       `{"bootstrapCredential":"boot-cred-111","bootstrap_credential":"boot-cred-222"}`,
+      `https://hs.example.lazurio.io/register/hskey-authreq-${"Ab3_".repeat(6)}`,
       `a value ${"Zz09_-".repeat(8)} alone`,
     ];
     for (const line of lines) {
@@ -41,6 +42,7 @@ describe("LogFile.redact", () => {
       assert.notInclude(clean, "header-proof-xyz", line);
       assert.notInclude(clean, "boot-cred-111", line);
       assert.notInclude(clean, "boot-cred-222", line);
+      assert.notInclude(clean, "Ab3_".repeat(6), line);
       assert.notInclude(clean, "Zz09_-".repeat(8), line);
       assert.include(clean, "redacted", line);
     }

@@ -147,6 +147,8 @@ describe("the address of a node's registration", () => {
     ]) {
       assert.isTrue(Option.isNone(loginAddressOf(LOGIN, control)), control);
     }
+    const clear = (address: string) => address.replace("https://", "http://");
+    assert.isTrue(Option.isNone(loginAddressOf(clear(LOGIN), clear(CONTROL))));
   });
 });
 

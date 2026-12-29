@@ -67,12 +67,16 @@ describe("RestartGate", () => {
     Effect.gen(function* () {
       const gate = make();
       const { ran, restart } = recording();
+      assert.isFalse(gate.held());
       yield* gate.hold;
       yield* gate.hold;
       yield* gate.request(["app"], restart);
       yield* gate.release;
       assert.deepStrictEqual(ran, []);
+      // An update that installs by itself asks this before it closes the app.
+      assert.isTrue(gate.held());
       yield* gate.release;
+      assert.isFalse(gate.held());
       assert.deepStrictEqual(ran, [["app"]]);
     }),
   );
