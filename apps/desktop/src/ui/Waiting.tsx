@@ -76,7 +76,7 @@ export function Waiting() {
         />
       ) : null}
       {(step === "approval" || step === "unreachable") && own?.state === "running" ? (
-        <DeviceIdentity status={own} text={text} />
+        <DeviceIdentity status={own} text={text} waitSaid />
       ) : null}
       {problem === undefined ||
       problem.kind === "waiting" ||
@@ -117,10 +117,12 @@ export function Waiting() {
                 : signInLabel(network.step, network.failed, text)}
             </button>
           ) : null}
-          {problem?.kind === "sign-in-external" && !problem.canReturn ? null : (
+          {/* A network's page loads by itself once this device is in the network. */}
+          {step === "connect" ||
+          (problem?.kind === "sign-in-external" && !problem.canReturn) ? null : (
             <button
               type="button"
-              className={step === "connect" || signs ? "waiting__secondary" : undefined}
+              className={signs ? "waiting__secondary" : undefined}
               data-action="page-retry"
               disabled={retrying}
               onClick={retry}

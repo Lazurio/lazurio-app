@@ -124,7 +124,9 @@ const trial = async (
       approve: () => NodeFS.rmSync(refuse),
       signIn: async () => {
         const signedIn = column.evaluate(() => window.lazurio.signIn());
-        await expect.poll(() => output.join(""), { timeout: WAIT_MS }).toContain("system-browser http://127.0.0.1");
+        await expect
+          .poll(() => output.join(""), { timeout: WAIT_MS })
+          .toContain("system-browser http://127.0.0.1");
         const opened = /system-browser (http:\/\/127\.0\.0\.1\S+)/u.exec(output.join(""))?.[1];
         assert.isDefined(opened);
         // The person's browser: it signs in at Lazurio Auth and returns to the app.
@@ -301,7 +303,10 @@ describe("Lazurio App GEN4 registers its own device", () => {
         const { app, column, controls, output } = run;
         await run.signIn();
         const page = await waitingPage(app, "connect");
-        await page.locator('[data-connect-problem="switched-off"]').first().waitFor({ timeout: WAIT_MS });
+        await page
+          .locator('[data-connect-problem="switched-off"]')
+          .first()
+          .waitFor({ timeout: WAIT_MS });
         await column
           .locator('[data-tailnet="second-org"][data-step="browser"]')
           .waitFor({ timeout: WAIT_MS });

@@ -36,9 +36,16 @@ export function ConnectNetworks({
           </ul>
         </>
       )}
-      {waiting.failed.map(({ tailnet, problem }) => (
-        <p key={tailnet} data-connect-problem={problem} data-connect-network={tailnet}>
-          <strong>{tailnet}</strong> {words.problems[problem]}
+      {[...new Set(waiting.failed.map(({ problem }) => problem))].map((problem) => (
+        <p key={problem} data-connect-problem={problem}>
+          <strong>
+            {waiting.failed
+              .filter((network) => network.problem === problem)
+              .map(({ tailnet }) => tailnet)
+              .join(", ")}
+          </strong>
+          {": "}
+          {words.problems[problem]}
         </p>
       ))}
       <div className="connect__actions">
@@ -96,9 +103,12 @@ export function ConnectNetworks({
 // current key and its IPv4 address, before the approval and after it.
 export function DeviceIdentity({
   status,
+  waitSaid = false,
   text,
 }: {
   readonly status: Extract<TailnetStatus, { readonly state: "running" }>;
+  // The page around it already says what this device waits for.
+  readonly waitSaid?: boolean;
   readonly text: Text;
 }) {
   const words = text.registration;
@@ -106,11 +116,12 @@ export function DeviceIdentity({
   const unknown = status.joined?.by === "unknown";
   return (
     <div className="device" data-device={status.tailnet} data-approval={status.approval}>
-      {unknown ? null : status.approval === "waiting" ? (
+      {unknown || waitSaid ? null : status.approval === "waiting" ? (
         <p>{status.personal === true ? words.waitingPersonal : words.waitingAdmin}</p>
       ) : status.approval === "unknown" ? (
         <p>{words.approvalUnknown}</p>
       ) : null}
+      {status.approval === "open" ? null : <p>{words.compare}</p>}
       <dl className="device__facts">
         {status.name === undefined ? null : (
           <>

@@ -108,6 +108,7 @@ export interface Text {
     readonly problems: Readonly<Record<RegistrationProblem, string>>;
     readonly waitingAdmin: string;
     readonly waitingPersonal: string;
+    readonly compare: string;
     readonly approvalUnknown: string;
     readonly deviceName: string;
     readonly deviceCode: string;
@@ -715,10 +716,9 @@ const cs: Text = {
       "not-listed":
         "Tuto síť Lazurio u vašeho účtu nevede. Pokud ji máte používat, připojení dokončete v prohlížeči.",
     },
-    waitingAdmin:
-      "Zařízení čeká na schválení Adminem vaší Organizace. Admin uvidí stejný název, kód a adresu.",
-    waitingPersonal:
-      "Zařízení čeká na schválení správcem Lazuria. Správce uvidí stejný název, kód a adresu.",
+    waitingAdmin: "Zařízení čeká na schválení Adminem vaší Organizace.",
+    waitingPersonal: "Zařízení čeká na schválení správcem Lazuria.",
+    compare: "Kdo zařízení schvaluje, vidí stejný název, kód a adresu:",
     approvalUnknown: "Zařízení je v síti. Jestli je schválené, se ukáže, až se otevře Prostředí.",
     deviceName: "Název zařízení",
     deviceCode: "Porovnávací kód",
@@ -754,7 +754,7 @@ const cs: Text = {
     title: "Prostředí se zatím nenačetlo",
     lead: "Síť Organizace, ve které Prostředí běží, se zatím nepřipojila.",
     showStatus: "Zobrazit stav aplikace",
-    connectTitle: "Toto zařízení není v síti Organizace",
+    connectTitle: "Připojte toto zařízení",
     approvalTitle: "Čeká se na Admina Organizace",
     approvalPersonalTitle: "Čeká se na správce Lazuria",
     approvalLead:
@@ -1347,10 +1347,9 @@ const en: Text = {
       "not-listed":
         "Lazurio does not list this network for your account. If you should use it, finish it in the browser.",
     },
-    waitingAdmin:
-      "This device waits for approval by your Organization's Admin. The Admin sees the same name, code and address.",
-    waitingPersonal:
-      "This device waits for approval by Lazurio's operator, who sees the same name, code and address.",
+    waitingAdmin: "This device waits for approval by your Organization's Admin.",
+    waitingPersonal: "This device waits for approval by Lazurio's operator.",
+    compare: "Whoever approves this device sees the same name, code and address:",
     approvalUnknown:
       "This device is in the network. Whether it is approved shows once an Environment opens.",
     deviceName: "Device name",
@@ -1389,7 +1388,7 @@ const en: Text = {
     title: "The Environment has not loaded yet",
     lead: "The Organization's network the Environment runs in is not connected yet.",
     showStatus: "Show the app's status",
-    connectTitle: "This device is not in your Organization's network",
+    connectTitle: "Connect this device",
     approvalTitle: "Waiting for the Organization's Admin",
     approvalPersonalTitle: "Waiting for Lazurio's operator",
     approvalLead:
