@@ -17,18 +17,20 @@ import androidx.browser.customtabs.CustomTabsSession
  * The person's sign-in in a window of their own browser over the app (RFC 8252), a Custom Tab. The app
  * sees neither its pages nor what the person writes there, and Google, Apple and passkeys work there.
  *
- * Android freezes an app that is not on the screen after a while, and the sign-in returns to this very
- * app. So the browser is told of [KeptAwake]: while its window is open, it holds on to that, and the
- * system lets the app run.
+ * Android takes the network from an app five seconds after another one covered it, and freezes it after
+ * a minute, but the sign-in returns to this very app. So the browser is told of [KeptAwake]: while its
+ * window is open, it holds on to that, and the system lets the app run.
  */
 class SignInWindow(private val activity: Activity) {
     private val browser: String? = CustomTabsClient.getPackageName(activity, null)
     private var session: CustomTabsSession? = null
+    private var waiting: String? = null
 
     private val connection =
         object : CustomTabsServiceConnection() {
             override fun onCustomTabsServiceConnected(name: ComponentName, client: CustomTabsClient) {
                 session = client.newSession(null)
+                waiting?.let(::show)
             }
 
             override fun onServiceDisconnected(name: ComponentName) {
@@ -36,7 +38,7 @@ class SignInWindow(private val activity: Activity) {
             }
         }
 
-    /** Makes the browser ready, because the window opens only after it answered. */
+    /** Makes the browser ready. */
     fun prepare() {
         if (browser != null) CustomTabsClient.bindCustomTabsService(activity, browser, connection)
     }
@@ -44,6 +46,14 @@ class SignInWindow(private val activity: Activity) {
     /** A browser without such windows opens the address as any other. */
     @Throws(ActivityNotFoundException::class)
     fun open(address: String) {
+        if (browser == null || session != null) return show(address)
+        // A browser that only just starts does not hold on to the app before it answered.
+        waiting = address
+        activity.window.decorView.postDelayed({ waiting?.let(::show) }, PATIENCE_MILLIS)
+    }
+
+    private fun show(address: String) {
+        waiting = null
         val window = CustomTabsIntent.Builder(session).build()
         window.intent.setPackage(browser)
         window.intent.putExtra(KEEP_ALIVE, Intent(activity, KeptAwake::class.java))
@@ -51,10 +61,13 @@ class SignInWindow(private val activity: Activity) {
     }
 
     fun close() {
+        waiting = null
         if (browser != null) activity.unbindService(connection)
     }
 
     private companion object {
+        const val PATIENCE_MILLIS = 3000L
+
         /** Chromium's CustomTabsConnection, which binds to the service for as long as the window is open. */
         const val KEEP_ALIVE = "android.support.customtabs.extra.KEEP_ALIVE"
     }

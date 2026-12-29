@@ -38,6 +38,7 @@ type fakeAuth struct {
 	handOvers int
 	answer    int // the hand-over's status
 	slow      time.Duration
+	lost      int // requests for a token that get no answer
 }
 
 func newFakeAuth(t *testing.T) *fakeAuth {
@@ -71,6 +72,10 @@ func (a *fakeAuth) discovery(w http.ResponseWriter, _ *http.Request) {
 func (a *fakeAuth) token(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.lost > 0 {
+		a.lost--
+		panic(http.ErrAbortHandler)
+	}
 	refuse := func(problem string) {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": problem})
@@ -264,6 +269,18 @@ func TestSignInOfAPageAloneEndsOnAPageOfTheApp(t *testing.T) {
 	app := startSignIn(t, newFakeAuth(t), t.TempDir())
 	if response := app.signsIn(); response.StatusCode != http.StatusOK || response.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("the return answers %d", response.StatusCode)
+	}
+}
+
+func TestASignInBehindTheWindowWithoutANetworkIsFinishedLater(t *testing.T) {
+	app := startSignIn(t, newFakeAuth(t), t.TempDir())
+	app.node = "https://headscale.example/register/1"
+	app.auth.set(func() { app.auth.lost = 2 })
+	if response := app.signsIn(); response.Header.Get("Location") != app.node {
+		t.Fatalf("the window goes on to %q", response.Header.Get("Location"))
+	}
+	if event := app.handsOver(); event.HandOver != "cookies" {
+		t.Fatalf("a page gets %+v", event)
 	}
 }
 

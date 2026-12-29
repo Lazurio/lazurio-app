@@ -49,6 +49,8 @@ const (
 	// authWithin bounds one request to Lazurio Auth.
 	authWithin = 10 * time.Second
 	clockSkew  = time.Minute
+	// codeLasts is for how long Lazurio Auth takes a code.
+	codeLasts = time.Minute
 
 	// signInDirectory holds the sealed session, in the library's own folder.
 	signInDirectory = "sign-in"
@@ -271,7 +273,7 @@ func (s *signIn) offered(ctx context.Context) bool {
 func (s *signIn) ask(request *http.Request, answer any) (int, http.Header, error) {
 	response, err := s.http.Do(request)
 	if err != nil {
-		return 0, nil, errors.New("no answer from Lazurio Auth")
+		return 0, nil, errNoAnswer
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
@@ -329,6 +331,9 @@ func (s *signIn) take(w http.ResponseWriter, r *http.Request) bool {
 	if err != nil {
 		s.logger.Warn("sign-in: not finished", "error", err)
 	}
+	if errors.Is(err, errNoAnswer) {
+		go s.finishLater(context.WithoutCancel(r.Context()), awaited, r.URL.Query())
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if node := s.nodeAddress(ctx); node != "" && !errors.Is(err, errDenied) {
@@ -341,6 +346,28 @@ func (s *signIn) take(w http.ResponseWriter, r *http.Request) bool {
 	_, _ = fmt.Fprintf(w, returnPage, words[0], words[1], words[2])
 	return true
 }
+
+// finishLater tries again for as long as the code is good. Android takes the network from an app five
+// seconds after a browser's window covered it, unless that browser holds on to the app, and gives it
+// back once the person closes the window.
+func (s *signIn) finishLater(ctx context.Context, awaited *awaitedReturn, query url.Values) {
+	ctx, cancel := context.WithTimeout(ctx, codeLasts)
+	defer cancel()
+	err := errNoAnswer
+	for errors.Is(err, errNoAnswer) {
+		select {
+		case <-time.After(time.Second):
+			err = s.finish(ctx, awaited, query)
+		case <-ctx.Done():
+			return
+		}
+	}
+	if err != nil {
+		s.logger.Warn("sign-in: not finished later either", "error", err)
+	}
+}
+
+var errNoAnswer = errors.New("no answer from Lazurio Auth")
 
 // errDenied is a return that no sign-in of this app stands behind, or one the person refused.
 var errDenied = errors.New("not signed in by Lazurio Auth")
