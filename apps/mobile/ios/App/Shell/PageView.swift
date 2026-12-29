@@ -71,6 +71,7 @@ final class PageView: NSObject {
         web.underPageBackgroundColor = UIColor(resource: .surface)
         web.navigationDelegate = self
         web.uiDelegate = self
+        followTheLeftEdge()
         // Also a page that changes its address by itself, without a load.
         addressFollower = web.observe(\.url) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.addressChanged() }
@@ -485,4 +486,24 @@ struct PagePlace: UIViewRepresentable {
             compatibleWith: UITraitCollection(preferredContentSizeCategory: .init(textSize))) / ordinary
         page.enlargeText(min(max(scale, 1), 1.5))
     }
+}
+
+/// A finger from the left edge leads back, as everywhere on an iPhone. The web view's own gesture would
+/// lead into the pages of a sign-in, too.
+extension PageView: UIGestureRecognizerDelegate {
+    fileprivate func followTheLeftEdge() {
+        let swipe = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped))
+        swipe.edges = .left
+        swipe.delegate = self
+        web.addGestureRecognizer(swipe)
+        web.scrollView.panGestureRecognizer.require(toFail: swipe)
+    }
+
+    @objc private func swiped(_ swipe: UIScreenEdgePanGestureRecognizer) {
+        guard swipe.state == .ended else { return }
+        let far = swipe.translation(in: web).x > web.bounds.width / 4
+        if far || swipe.velocity(in: web).x > 500 { goBack() }
+    }
+
+    func gestureRecognizerShouldBegin(_ swipe: UIGestureRecognizer) -> Bool { canGoBack }
 }

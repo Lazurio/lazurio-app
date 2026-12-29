@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// The app's one window: a narrow strip that says where the person is, and the page below it. The
-/// strip is the trial's: it leads to the result, which is its `extra` (docs/adr/0010, point 4).
-struct MainView<Extra: View>: View {
+/// The app's one window: the page, and during a sign-in a strip above it that names the site.
+struct MainView: View {
     let model: AppModel
-    @ViewBuilder let extra: Extra
 
     private var screen: Screen { model.screen }
 
     var body: some View {
         VStack(spacing: 0) {
-            strip
-            Color(.line).frame(height: 1)
+            if case .signIn(let host) = pageNameOf(model.page?.address ?? overviewAddress) {
+                strip(host)
+                Color(.line).frame(height: 1)
+            }
             ZStack {
                 if let page = model.page {
                     PagePlace(page: page)
@@ -21,7 +21,15 @@ struct MainView<Extra: View>: View {
                 }
                 if let text = ScreenText(screen) { ScreenView(text: text, act: act) }
             }
+            .overlay(alignment: .top) { offline }
             .overlay(alignment: .bottom) { notice }
+        }
+        // A keyboard's way back, for an iPad and a Mac. A finger comes from the left edge (PagePlace).
+        .background {
+            Button("back") { back() }
+                .keyboardShortcut("[", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
         // The page makes room for the keyboard itself, as in a browser.
         .ignoresSafeArea(.keyboard)
@@ -35,12 +43,16 @@ struct MainView<Extra: View>: View {
         Binding { model.offered != nil } set: { _ in }
     }
 
-    private var strip: some View {
+    private func back() {
+        if screen == .none, model.page?.canGoBack == true { model.page?.goBack() }
+    }
+
+    private func strip(_ host: String) -> some View {
         HStack(spacing: 0) {
             if model.page?.canGoBack == true, screen == .none {
-                StripButton(label: "back", symbol: "chevron.backward") { model.page?.goBack() }
+                StripButton(label: "back", symbol: "chevron.backward") { back() }
             }
-            Text(name)
+            Text("page_sign_in \(host)")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Color(.ink))
                 .lineLimit(1)
@@ -48,28 +60,24 @@ struct MainView<Extra: View>: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, model.page?.canGoBack == true && screen == .none ? 0 : 16)
-            if screen == .none, !model.network.online {
-                Text("offline_short")
-                    .font(.subheadline)
-                    .foregroundStyle(Color(.attention))
-                    .padding(.horizontal, 12)
-            }
-            extra
         }
         .frame(minHeight: 48)
         // A larger text must not push the page away; its host is read aloud in full.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.trailing, 4)
+        .padding(.trailing, 16)
     }
 
-    private var name: LocalizedStringResource {
-        switch pageNameOf(model.page?.address ?? overviewAddress) {
-        case .overview: "page_overview"
-        case .lazurio: "page_lazurio"
-        case .signIn(let host): "page_sign_in \(host)"
-        case .module(let place, let name): "page_of \(place) \(name)"
-        case .service(let environment, let service):
-            "page_of \(environment) \(String(localized: service.name))"
+    @ViewBuilder private var offline: some View {
+        if screen == .none, !model.network.online {
+            Text("offline_short")
+                .font(.subheadline)
+                .foregroundStyle(Color(.attention))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color(.surface), in: .capsule)
+                .overlay { Capsule().strokeBorder(Color(.line)) }
+                .padding(8)
+                .allowsHitTesting(false)
         }
     }
 
@@ -112,16 +120,6 @@ struct StripButton: View {
                 .contentShape(.rect)
         }
         .accessibilityLabel(Text(label))
-    }
-}
-
-extension Service {
-    var name: LocalizedStringResource {
-        switch self {
-        case .apps: "service_apps"
-        case .chat: "service_chat"
-        case .automations: "service_automations"
-        }
     }
 }
 

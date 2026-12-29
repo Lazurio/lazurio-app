@@ -55,16 +55,13 @@ private struct TrialWindow: View {
     @State private var result: String?
 
     var body: some View {
-        MainView(model: model) {
-            StripButton(label: "Výsledek zkoušky", symbol: "chart.bar.xaxis") {
-                trial.read { result = $0 }
+        MainView(model: model)
+            .background { HiddenResult { trial.read { result = $0 } } }
+            .sheet(isPresented: Binding { result != nil } set: { if !$0 { result = nil } }) {
+                TrialView(text: result ?? "")
             }
-        }
-        .sheet(isPresented: Binding { result != nil } set: { if !$0 { result = nil } }) {
-            TrialView(text: result ?? "")
-        }
-        .onChange(of: phase, initial: true) {
-            if phase == .active { model.join() }
-        }
+            .onChange(of: phase, initial: true) {
+                if phase == .active { model.join() }
+            }
     }
 }

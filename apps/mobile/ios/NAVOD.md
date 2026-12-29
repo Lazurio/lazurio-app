@@ -18,6 +18,8 @@ Nepotřebujete kabel ani počítač. Nikdo se k vašemu telefonu nepřipojuje.
 4. Může se objevit „Prostředí zatím neodpovídá“. Znamená to, že váš telefon musí schválit Admin Organizace. Napište mu. Po schválení se stránka načte sama.
 5. Otevřete své Prostředí a v něm Chat. Podruhé se přihlásíte přímo na stránce. V této zkoušce jsou přihlášení dvě.
 
+Zpět se vrátíte tahem prstu od levého okraje obrazovky, na Macu nebo s klávesnicí zkratkou ⌘[.
+
 ## Na Macu
 
 App pro iPad jde zkusit i na Macu s čipem Apple (M1 a novější). Aplikaci **TestFlight** si nainstalujte z App Storu na Macu, přihlaste se v ní stejným účtem Apple, na který přišla pozvánka, a zvolte **Instalovat**. Přihlášení a schválení zařízení je stejné jako na telefonu, Mac se v síti objeví jako nové zařízení.
@@ -40,7 +42,7 @@ Když se Chat neozve ani za minutu, zapište si čas a co jste před tím dělal
 
 ## Jak poslat výsledek
 
-1. V App klepněte vpravo nahoře na ikonu grafu. Otevře se **Výsledek zkoušky**.
+1. Položte prst úplně nahoru na stránku, hned pod hodiny a baterii, a tři sekundy ho držte bez hnutí. Na Macu podržte tlačítko myši na horním okraji okna, pod jeho lištou. Otevře se **Výsledek zkoušky**. V App na něj nic neupozorňuje, protože v hotové App nebude.
 2. Přečtěte si ho. Jsou v něm časy, druh sítě, model telefonu, verze systému, paměť a baterie. Nejsou v něm adresy, jména, hesla ani nic z vašich stránek.
 3. Dole klepněte na **Sdílet** a pošlete text tomu, kdo vás o zkoušku požádal.
 4. Připište, co vám vadilo: co se načítalo dlouho, co nešlo a kde jste nevěděli, co dál.

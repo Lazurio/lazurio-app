@@ -68,8 +68,17 @@ final class Driver: XCTestCase {
         case "tap":
             let found = try find(text, in: app, order.seconds ?? 0)
             // A tap on the middle also reaches what the system does not count as a button.
-            app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: found.frame.midX, dy: found.frame.midY)).tap()
+            point(found.frame.midX, found.frame.midY, in: app).tap()
+            return ""
+        case "hold at the top":
+            // Below the system's bar, which may take the touch itself.
+            let page = try pageFrame(in: app)
+            point(page.midX, page.minY + 20, in: app).press(forDuration: 3.5)
+            return ""
+        case "back":
+            let page = try pageFrame(in: app)
+            point(page.minX + 1, page.midY, in: app)
+                .press(forDuration: 0.05, thenDragTo: point(page.midX + 40, page.midY, in: app))
             return ""
         case "texts":
             return app.debugDescription
@@ -108,6 +117,18 @@ final class Driver: XCTestCase {
         default:
             throw Failure(text: "unknown order \(order.act)")
         }
+    }
+
+    @MainActor
+    private func point(_ x: Double, _ y: Double, in app: XCUIApplication) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+    }
+
+    @MainActor
+    private func pageFrame(in app: XCUIApplication) throws -> CGRect {
+        guard let page = everything(in: try app.snapshot()).first(where: { $0.elementType == .webView })
+        else { throw Failure(text: "no page on the screen") }
+        return page.frame
     }
 
     /// The system tells this test that the app started or ended only while its run loop turns: after a

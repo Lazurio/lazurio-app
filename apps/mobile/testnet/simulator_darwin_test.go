@@ -187,7 +187,7 @@ func signedIn(t *testing.T) {
 	})
 	// Nobody closes the window: the app does, once the node is in the network.
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Overview")
+	find(t, "Test page")
 }
 
 // openSignIn also answers the system, which asks whether the app may open a sign-in.
@@ -199,16 +199,22 @@ func openSignIn(t *testing.T) {
 
 func goBack(t *testing.T) {
 	t.Helper()
-	tap(t, "Back")
+	do(t, "back", "")
 }
 
 // gaps is empty: WebKit asks the app about every one of these requests before it sends it.
 var gaps = map[string]string{}
 
+// openResult rests a finger at the app's top edge (ios/Trial/HiddenResult.swift).
+func openResult(t *testing.T) {
+	t.Helper()
+	do(t, "hold at the top", "")
+}
+
 // result reads the trial's screen.
 func result(t *testing.T) string {
 	t.Helper()
-	tap(t, "Výsledek zkoušky")
+	openResult(t)
 	report, err := phone.Find(within(t, 30*time.Second), "", "Všechny časy jsou v UTC")
 	if err != nil {
 		t.Fatal(err)

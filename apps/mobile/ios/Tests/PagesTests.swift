@@ -41,16 +41,8 @@ struct PagesTests {
         ("https://dashboard.lazurio.ai/orgs/example", PageName.overview),
         ("https://auth.lazurio.ai/realms/workspace", .signIn(host: "auth.lazurio.ai")),
         ("https://github.com/login", .signIn(host: "github.com")),
-        (
-            "https://t3code.lazurio-bob.lazurioexampleorganization.lazurio.io/thread/1",
-            .service(environment: "Bob", .chat)
-        ),
-        (
-            "https://launchpad.team-one.exampleorganization.lazurio.io/",
-            .service(environment: "Team one", .apps)
-        ),
-        ("https://notes.bob.exampleorganization.lazurio.io/", .module(place: "Bob", name: "Notes")),
-        ("https://deals.example-org.lazurio.app/", .module(place: "Example org", name: "Deals")),
+        ("https://t3code.lazurio-bob.lazurioexampleorganization.lazurio.io/thread/1", .lazurio),
+        ("https://deals.example-org.lazurio.app/", .lazurio),
         (
             "https://bob.exampleorganization.lazurio.io/oauth2/start",
             .signIn(host: "bob.exampleorganization.lazurio.io")
