@@ -72,7 +72,7 @@ func TestStartWithoutANetwork(t *testing.T) {
 	find(t, "You are offline")
 	shell(t, "cmd connectivity airplane-mode disable")
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	inChat(t)
 }
 
@@ -108,7 +108,7 @@ func TestReturnAfterTheSystemEndedTheApp(t *testing.T) {
 	eventually(t, 40*time.Second, "the same page again", func() bool {
 		return len(network.Sites.Seen(byApp(chatHost))) > seen
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 	measured(t, "Spuštění App")
 	stillSignedIn(t)
 }
@@ -118,7 +118,7 @@ func TestStartAfterForceStop(t *testing.T) {
 	shell(t, "am force-stop "+appID)
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	inChat(t)
 	stillSignedIn(t)
 }

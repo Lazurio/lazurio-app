@@ -157,7 +157,7 @@ func signIn(t *testing.T) {
 	})
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	// Otherwise crash would find nothing without a word.
 	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
 }
@@ -180,8 +180,6 @@ var gaps = map[string]string{
 
 func openResult(t *testing.T) {
 	t.Helper()
-	// Right after BACK the touch would still go to the screen that is leaving.
-	find(t, "Test page")
 	if err := phone.HoldAtTheTop(within(t, 40*time.Second)); err != nil {
 		t.Fatal(err)
 	}

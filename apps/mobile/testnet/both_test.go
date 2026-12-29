@@ -101,7 +101,7 @@ func TestWhereAPageMayGo(t *testing.T) {
 				pageOf(t, "https://"+overviewHost+"/")
 				return
 			}
-			find(t, "Test page")
+			find(t, pageShown)
 			// The very same page, and nothing loads it again a moment later.
 			time.Sleep(2 * time.Second)
 			runIn(t, page, "return location.href")
@@ -123,7 +123,7 @@ func TestWindowsOfLazurioOpenInPlace(t *testing.T) {
 	page = pageOf(t, chat+"second")
 	tapped(t, page, "const w = window.open('about:blank'); setTimeout(() => { w.location = 'https://"+appsHost+"/third' }, 1500)")
 	pageOf(t, "https://"+appsHost+"/third")
-	find(t, "Test page")
+	find(t, pageShown)
 }
 
 // A page's sign-in through Lazurio Auth and GitHub, what the app refuses inside it, and that
@@ -162,10 +162,10 @@ func TestWebSignIn(t *testing.T) {
 	leave(t, page, `const f = document.createElement('form'); f.method = 'POST'; f.action = '/session';
 		document.body.append(f); f.submit();`)
 	pageOf(t, chat+"private")
-	find(t, "Test page")
+	find(t, pageShown)
 	goBack(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	for _, page := range sites.addresses() {
 		if strings.HasPrefix(page, gitHub) {
 			t.Error("the way back led into the sign-in")
@@ -185,7 +185,7 @@ func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
 	}
 	tap(t, "Back to the Overview")
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 }
 
 // The Organization takes the phone's access away: the last byte's time stays in the record, the app

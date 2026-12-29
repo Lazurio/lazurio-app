@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"image/png"
 	"net"
 	"os"
 	"os/exec"
@@ -31,7 +32,7 @@ func TestOtherSchemesOpenNothing(t *testing.T) {
 		leave(t, page, "location.href = '"+address+"'")
 	}
 	time.Sleep(2 * time.Second)
-	find(t, "Test page")
+	find(t, pageShown)
 	runIn(t, page, "return 1")
 	for _, seen := range network.Sites.Seen(func(r Request) bool { return r.Path == "/credentials" }) {
 		t.Errorf("an address with credentials was opened: %+v", seen)
@@ -175,7 +176,7 @@ func TestARefusedFormKeepsWhatWasWritten(t *testing.T) {
 		front(t)
 		answers(t, page)
 		time.Sleep(3 * time.Second) // A page that loads anew is there by now.
-		find(t, "Test page")
+		find(t, pageShown)
 		if text := runIn(t, page, "return letter.elements.text.value"); text != "half a letter" {
 			t.Errorf("what is left of the text: %q", text)
 		}
@@ -208,7 +209,7 @@ func TestASlowPageOpensAfterAll(t *testing.T) {
 	if again := asked() - before; again != 1 {
 		t.Errorf("the slow page was asked for %d times", again)
 	}
-	find(t, "Test page")
+	find(t, pageShown)
 }
 
 func TestFiles(t *testing.T) {
@@ -260,7 +261,7 @@ func TestFiles(t *testing.T) {
 	tapped(t, page, `const a = document.createElement('a');
 		a.href = URL.createObjectURL(new Blob(['made by the page'])); a.download = 'made.txt'; a.click();`)
 	time.Sleep(2 * time.Second)
-	find(t, "Test page")
+	find(t, pageShown)
 	runIn(t, page, "return 1")
 }
 
@@ -276,7 +277,7 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	eventually(t, 20*time.Second, "the page lies on its side", func() bool {
 		return runIn(t, page, "return innerWidth > innerHeight && matchMedia('(prefers-color-scheme: dark)').matches") == "true"
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 	shell(t, "cmd window user-rotation lock 0")
 	eventually(t, 20*time.Second, "the page stands", func() bool {
 		return runIn(t, page, "return visualViewport.height") == full
@@ -285,7 +286,7 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	eventually(t, 20*time.Second, "the keyboard takes its place from the page", func() bool {
 		return runIn(t, page, "return visualViewport.height < "+full+" * 0.8") == "true"
 	})
-	find(t, "Test page")
+	find(t, pageShown)
 	shell(t, "input keyevent BACK")
 	// The same page all the time: nothing loaded it again.
 	runIn(t, page, "return 1")
@@ -308,7 +309,10 @@ func TestPicturesOfTheScreens(t *testing.T) {
 		shell(t, look.on)
 		time.Sleep(3 * time.Second) // The window takes on its new look.
 		page := inChat(t)
-		phone.Picture(t.Context(), "chat-"+look.name)
+		eventually(t, 10*time.Second, "the page is drawn", func() bool {
+			phone.Picture(t.Context(), "chat-"+look.name)
+			return drawn(filepath.Join(phone.Out, "chat-"+look.name+".png"))
+		})
 		leave(t, page, "location.href = 'https://"+downHost+"/'")
 		find(t, "Prostředí zatím neodpovídá")
 		phone.Picture(t.Context(), "waiting-"+look.name)
@@ -331,4 +335,26 @@ func TestPicturesOfTheScreens(t *testing.T) {
 	phone.Picture(t.Context(), "offline")
 	shell(t, "cmd connectivity airplane-mode disable")
 	pageOf(t, "https://"+overviewHost+"/")
+}
+
+// drawn tells whether the middle of the picture holds more than one colour, as the page's words do.
+func drawn(file string) bool {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	picture, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	size := picture.Bounds()
+	first := picture.At(size.Dx()/5, size.Dy()/5)
+	for y := size.Dy() / 5; y < size.Dy()*4/5; y++ {
+		for x := size.Dx() / 5; x < size.Dx()*4/5; x++ {
+			if picture.At(x, y) != first {
+				return true
+			}
+		}
+	}
+	return false
 }

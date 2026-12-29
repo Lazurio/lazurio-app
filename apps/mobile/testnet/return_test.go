@@ -288,7 +288,7 @@ func TestUpdateKeepsTheSignIn(t *testing.T) {
 	}
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	inChat(t)
 	stillSignedIn(t)
 }
