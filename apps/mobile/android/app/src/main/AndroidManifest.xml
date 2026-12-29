@@ -5,6 +5,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Which browser opens the sign-in's window. -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <!-- The node's key must not leave this phone, so nothing of the app is backed up or moved. -->
     <application
         android:name=".shell.LazurioApplication"
@@ -35,5 +42,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Open to every app, because the browser is one. It has nothing to give or to do. -->
+        <service
+            android:name=".shell.KeptAwake"
+            android:exported="true"
+            tools:ignore="ExportedService" />
     </application>
 </manifest>

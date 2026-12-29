@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         get() = application as LazurioApplication
 
     private lateinit var files: Files
+    private val signInWindow by lazy { SignInWindow(this) }
     private var page: PageView? = null
     private var start = OVERVIEW_ADDRESS
     private var opened = false
@@ -60,6 +61,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 }
             },
         )
+        signInWindow.prepare()
         app.window = this
         app.join()
         app.session.proxy?.let(::proxyChanged)
@@ -127,6 +129,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun onDestroy() {
         if (app.window === this) app.window = null
         files.close()
+        signInWindow.close()
         page?.close()
         super.onDestroy()
     }
@@ -165,13 +168,8 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun nodeSignedIn() = closeSignIn()
 
     override fun signInOpens(address: String) {
-        if (!app.tailnet.mayOpenSignIn(address)) return
-        // In a window of the person's own browser over the app (RFC 8252). The app sees neither its
-        // pages nor what the person writes there, and Google, Apple and passkeys work there. It is a
-        // Custom Tab, which needs no more than this extra; a browser that knows none opens as usual.
-        openInBrowser(address) {
-            putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
-        }
+        if (!inFront || !app.tailnet.mayOpenSignIn(address)) return
+        orSayThatNoBrowserIsThere { signInWindow.open(address) }
     }
 
     override fun signedIn() {
@@ -363,15 +361,17 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
 
     override fun inNetwork(address: String): Boolean = app.tailnet.serves(address)
 
-    override fun openInBrowser(address: String) = openInBrowser(address) {}
-
-    private fun openInBrowser(address: String, how: Intent.() -> Unit) {
+    override fun openInBrowser(address: String) {
         // A page in the background opens nothing.
         if (!inFront) return
         val intent =
             Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE)
+        orSayThatNoBrowserIsThere { startActivity(intent) }
+    }
+
+    private fun orSayThatNoBrowserIsThere(open: () -> Unit) {
         try {
-            startActivity(intent.apply(how))
+            open()
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, R.string.browser_missing, Toast.LENGTH_LONG).show()
         }
