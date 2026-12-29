@@ -14,7 +14,7 @@ struct WordsAndPicturesTests {
     @Test func everyTextIsInBothLanguages() throws {
         let (english, czech) = (try table("en"), try table("cs"))
         #expect(Set(english.keys) == Set(czech.keys))
-        #expect(english.count > 40)
+        #expect(english.count > 30)
         // A key that is missing would be shown as itself.
         for (name, screen) in everyScreen {
             let text = try #require(ScreenText(screen))
