@@ -12,7 +12,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
@@ -135,6 +135,8 @@ const trial = async (
         await signedIn;
       },
     });
+    await app.close();
+    await noSecretOnDisk(userData, secretsOf({ auth, controls }));
   } catch (error) {
     // The app's own words say more than a wait that ran out.
     process.stderr.write(`${output.join("")}\n${JSON.stringify(auth.requests)}\n`);
@@ -157,13 +159,44 @@ const waitingPage = async (app: ElectronApplication, step: string): Promise<Page
   return page;
 };
 
-// Every file of the app's data, the log included.
+const secretsOf = ({ auth, controls }: Pick<Trial, "auth" | "controls">): ReadonlyArray<string> => [
+  ...auth.secrets,
+  ...controls.flatMap((control) => control.secrets),
+  "hskey-authreq-",
+];
+
+// Every file of the app's data, the log included, except the window's own partition: its session of
+// Lazurio Auth is its to keep (docs/adr/0002).
 const filesOf = (folder: string): ReadonlyArray<string> =>
   NodeFS.readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map((entry) => NodePath.join(entry.parentPath, entry.name));
+    .map((entry) => NodePath.join(entry.parentPath, entry.name))
+    .filter((file) => !file.includes(`${NodePath.sep}Partitions${NodePath.sep}`));
 
-const leavesNoTrace = async ({ app, auth, controls, userData, output }: Trial) => {
+// Only once the app has quit: on Windows Chromium locks files it has open against every read. One of
+// its processes may hold a lock a moment longer, so a refused read goes again; a file that stays
+// unreadable fails the test, as nobody knows what is in it.
+const noSecretOnDisk = async (userData: string, secrets: ReadonlyArray<string>) => {
+  const files = filesOf(userData);
+  for (const file of [
+    NodePath.join("logs", "main.log"),
+    NodePath.join("auth", "session.sealed"),
+    "Local State",
+  ]) {
+    assert.isTrue(
+      files.some((path) => path.endsWith(`${NodePath.sep}${file}`)),
+      `${file} is among the files read`,
+    );
+  }
+  for (const file of files) {
+    const text = await vi.waitFor(() => NodeFS.readFileSync(file).toString("latin1"), {
+      timeout: WAIT_MS,
+    });
+    for (const secret of secrets) assert.isFalse(text.includes(secret), `${secret} in ${file}`);
+  }
+};
+
+const leavesNoTrace = async ({ app, auth, controls, output }: Trial) => {
   const left = await app.evaluate(
     async ({ session }, tailnets) =>
       Promise.all(
@@ -175,25 +208,14 @@ const leavesNoTrace = async ({ app, auth, controls, userData, output }: Trial) =
     [...NETWORKS],
   );
   assert.deepStrictEqual(left, [0, 0], "no cookie stays in a registration's store");
-  const secrets = [
-    ...auth.secrets,
-    ...controls.flatMap((control) => control.secrets),
-    "hskey-authreq-",
-  ];
+  const secrets = secretsOf({ auth, controls });
   assert.isAbove(secrets.length, 5);
   // What the sign-in's own opening of the browser wrote in a test is no log of the app.
   const log = output()
     .split("\n")
     .filter((line) => !line.startsWith("lazurio-app-e2e system-browser"))
     .join("\n");
-  const kept = filesOf(userData)
-    // The window's own session of Lazurio Auth is its partition's to keep (docs/adr/0002).
-    .filter((file) => !file.includes(`${NodePath.sep}Partitions${NodePath.sep}`))
-    .map((file) => [file, NodeFS.readFileSync(file).toString("latin1")] as const);
-  for (const secret of secrets) {
-    assert.notInclude(log, secret, "the output");
-    for (const [file, text] of kept) assert.isFalse(text.includes(secret), `${secret} in ${file}`);
-  }
+  for (const secret of secrets) assert.notInclude(log, secret, "the output");
 };
 
 describe.each([
