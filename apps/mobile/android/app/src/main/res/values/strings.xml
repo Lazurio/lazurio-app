@@ -3,13 +3,7 @@
 <resources>
     <string name="app_name">Lazurio App</string>
 
-    <string name="page_overview">Overview</string>
-    <string name="page_lazurio" translatable="false">Lazurio</string>
     <string name="page_sign_in">Signing in at %1$s</string>
-    <string name="page_of" translatable="false">%1$s · %2$s</string>
-    <string name="service_apps">Apps</string>
-    <string name="service_chat">Chat</string>
-    <string name="service_automations">Automations</string>
     <string name="offline_short">Offline</string>
 
     <string name="loading_title">Loading…</string>

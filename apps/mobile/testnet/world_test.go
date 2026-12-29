@@ -107,7 +107,7 @@ func inChat(t *testing.T) *Page {
 		return err == nil
 	})
 	page := pageOf(t, chat+path)
-	find(t, "Bob · Chat")
+	find(t, "Test page")
 	return page
 }
 

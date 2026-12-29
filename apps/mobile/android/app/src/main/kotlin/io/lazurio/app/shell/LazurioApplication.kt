@@ -21,9 +21,6 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
     open val events: AppEvents
         get() = AppEvents.None
 
-    open val stripAction: StripAction?
-        get() = null
-
     /** The window, when there is one; it hears of every change. */
     interface Window {
         fun changed()

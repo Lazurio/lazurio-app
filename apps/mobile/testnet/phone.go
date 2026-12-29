@@ -198,3 +198,27 @@ func (p Phone) root(ctx context.Context, how, user string) error {
 		}
 	}
 }
+
+// HoldAtTheTop rests a finger at the app's top edge, which opens the trial's result
+// (android/app/src/trial, HiddenResult.kt).
+func (p Phone) HoldAtTheTop(ctx context.Context) error {
+	size, err := p.Shell(ctx, "wm size; wm density")
+	if err != nil {
+		return err
+	}
+	// What a test has set comes after the phone's own.
+	var width, height, density int
+	for _, line := range strings.Split(size, "\n") {
+		_, value, _ := strings.Cut(line, ": ")
+		if _, err := fmt.Sscanf(value, "%dx%d", &width, &height); err != nil {
+			_, _ = fmt.Sscanf(value, "%d", &density)
+		}
+	}
+	if width == 0 || density == 0 {
+		return fmt.Errorf("no size of the screen: %q", size)
+	}
+	// Below the system's bar, which takes the touch itself.
+	x, y := min(width, height)/2, 60*density/160
+	_, err = p.Shell(ctx, fmt.Sprintf("input swipe %d %d %d %d 3500", x, y, x, y))
+	return err
+}

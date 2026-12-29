@@ -1,6 +1,5 @@
 package io.lazurio.app.shell
 
-import android.content.Intent
 import io.lazurio.app.tailnet.NetworkKind
 import io.lazurio.app.tailnet.NodeStatus
 
@@ -28,6 +27,3 @@ interface AppEvents {
 
 /** How long the app was away from the front, and how much of it the phone slept. */
 data class Away(val millis: Long, val sleptMillis: Long)
-
-/** One more button in the strip above the page. */
-class StripAction(val icon: Int, val label: Int, val opens: Intent)
