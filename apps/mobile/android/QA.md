@@ -12,7 +12,7 @@ Ask for these ahead. Nobody types a password, a code or an account through adb, 
 | ------------------------------------------------------------- | ----------------------------------------- |
 | Allow USB debugging and confirm this computer                 | the phone's holder                        |
 | Unlock the phone, when it has a PIN                           | the phone's holder                        |
-| Sign in: the network in the browser, then Lazurio in the app  | the person whose Lazurio account it is    |
+| Sign in, once, in the window of the browser                   | the person whose Lazurio account it is    |
 | Approve the phone in the Organization's network               | an Admin of the Organization              |
 | Take the phone's access away, and give it back                | an Admin of the Organization              |
 | Pull the cable out for the night, and put it back             | someone at the phone                      |
@@ -82,6 +82,8 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
    ```
 
 4. Open the app and let the person sign in and the Admin approve the phone. While the phone waits for the approval, the app says "Prostředí zatím neodpovídá" and opens the Environment by itself afterwards.
+
+   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether the network asked if this device is meant, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not. A passkey needs a phone with a screen lock and one that was saved for GitHub before, on this phone or on another one near it.
 
    <!-- emulator: open -->
 

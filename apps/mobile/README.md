@@ -9,7 +9,7 @@ The phone apps are small native apps around the web Lazurio, with the Organizati
   - `tailnet`: the conversation with the tailnet library, the sealed key of the node and the phone's networks.
   - `shell`: the window, the web view and its guard, the screens and the files.
 - `android/app/src/trial` is the measurement and its screen "Výsledek zkoušky". It is a flavor of its own: without the folder and the flavor in `app/build.gradle.kts` the app stays whole.
-- `helpers/tailnet/mobile*.go` makes the tailnet helper a library. The app speaks to it in the same messages the desktop app sends to the helper's process (`proto/lazurio/app`), over pipes. A third pipe carries what only a phone has to say: its networks and each return of the app to the front.
+- `helpers/tailnet/mobile*.go` makes the tailnet helper a library. The app speaks to it in the same messages the desktop app sends to the helper's process (`proto/lazurio/app`), over pipes. A third pipe carries what only a phone has to say, such as its networks and each return of the app to the front, and a fourth what only a phone has to hear: its sign-in.
 - `testnet` plays the tailnet, an Environment and a few sites of the internet for the tests in an emulator.
 
 ### Build and test
@@ -93,6 +93,18 @@ The workflow **Phone (iOS) to TestFlight** signs a build of the branch `phone-tr
 Testers can also run the iPad app on a Mac with Apple silicon: the group in TestFlight has a setting of its own for it, "Test iPhone and iPad apps on Apple silicon Macs". It is on in the group; the app has not been tried there yet. A Mac shows the sign-in, the pages and files, but not how the connection returns after an iPhone's sleep or a change of network.
 
 ## What the library does for both phones
+
+### One sign-in
+
+`helpers/tailnet/mobile_sign_in.go` signs the person in once for the app, its node and its pages ([ADR 0010](../../docs/adr/0010-phone-app.md), point 5):
+
+1. The app sends `{"signIn": true}`, and the library answers `{"open": "<address at Lazurio Auth>"}`. The app opens it in the system's window.
+2. The window returns to `http://127.0.0.1:<port of the proxy>/callback/<random>`. The library exchanges the code (PKCE), seals the session with the node's key and says `{"signedIn": true}`. When the node waits for its sign-in, the return sends the same window on to the control server, which asks Lazurio Auth again and gets an answer without a form. The app closes the window once the node waits no more.
+3. A page that asks Lazurio Auth who the person is waits while the app sends `{"handOver": true}`. The answer comes within 5 seconds: the session's cookies for the web view, `signIn` (the app shows its sign-in screen and starts the page's way again afterwards) or `page` (Lazurio Auth offers no hand-over, so the page shows its own form). `PageSignIn` in both apps holds these rules.
+
+The return works without any change of Lazurio Auth: its client `lazurio-app` allows `http://127.0.0.1/callback/*` on every port. No token, code or cookie reaches a log or the result of the trial.
+
+The tests play Lazurio Auth, GitHub, Google and Apple (`testnet/auth.go`) with redirects and with a POST from one site to another. Real accounts, passkeys and the control server's own question need a person ([`ios/NAVOD.md`](ios/NAVOD.md), [`android/QA.md`](android/QA.md)). A passkey of a page **inside** the web view is another matter and is not promised (ADR 0010, point 4).
 
 ### The way to an Environment
 
