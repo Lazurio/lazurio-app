@@ -127,7 +127,7 @@ func startReturning(t *testing.T, patience time.Duration) *returning {
 		tailnet: "example", domains: []string{returnDomain}, cancel: func() {},
 		server: startTailnetNode(t, r.control, "phone"),
 	}
-	proxy, err := StartProxy(nodes, quiet)
+	proxy, err := StartProxy(ownWay{nodes}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}

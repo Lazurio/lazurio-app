@@ -77,7 +77,7 @@ func init() {
 		trial.mu.Lock()
 		trial.pathTo = nodes.pathTo
 		trial.mu.Unlock()
-		return &trialRouter{router: nodes, observer: trial}
+		return &trialRouter{router: ownWay{nodes}, observer: trial}
 	}
 }
 

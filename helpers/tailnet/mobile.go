@@ -79,7 +79,7 @@ var (
 	setDefaultInterface = func(string) {}
 	// routerOf gives the proxy its way to the nodes. The trial's measurement goes in between
 	// (mobile_trial.go).
-	routerOf = func(nodes *Nodes) Router { return nodes }
+	routerOf = func(nodes *Nodes) Router { return ownWay{nodes} }
 )
 
 // phoneNetworks is the last list of networks the app gave. It is the library's, not a
