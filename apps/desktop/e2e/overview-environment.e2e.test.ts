@@ -238,6 +238,11 @@ describe("Lazurio App GEN4 opening an Environment from the Overview", () => {
     if (cover === undefined) throw new Error("no cover page");
     await cover.waitForURL(/problem=proxy/u);
     await cover.locator('main[data-problem="proxy"]').waitFor();
+    // The proxy's own answer is none of the network: this device is not called connected.
+    const column = await columnPage(app);
+    await column
+      .locator('[data-tailnet="e2e"][data-state="running"][data-approval="unknown"]')
+      .waitFor({ state: "attached" });
 
     await credentialsIn;
     const shown = app.evaluate(async ({ BaseWindow }) => {
@@ -254,5 +259,8 @@ describe("Lazurio App GEN4 opening an Environment from the Overview", () => {
     });
     await cover.locator('[data-action="page-retry"]').click();
     assert.deepStrictEqual(await shown, { code: 200, remoteVisible: true, coverVisible: false });
+    await column
+      .locator('[data-tailnet="e2e"][data-approval="open"]')
+      .waitFor({ state: "attached" });
   });
 });

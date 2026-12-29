@@ -75,6 +75,7 @@ import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
 import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
+import { networkAnswers } from "./NetworkAnswers.ts";
 import * as NodeKeys from "./NodeKeys.ts";
 import * as NodeStartOver from "./NodeStartOver.ts";
 import * as RegistrationStore from "./RegistrationStore.ts";
@@ -2031,8 +2032,7 @@ const program = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced("1 second")),
     Effect.forkScoped,
   );
-  // A shown page may come from the window's own storage, so the app asks its host once more itself:
-  // any answer came through the network, which lets this device in only once it is approved.
+  // A shown page may come from the window's own storage, so the app asks its host once more itself.
   const approvalChecks = new Set<string>();
   const checkApproval = (address: string) => {
     const tailnet = Tailnet.servingTailnet(joining.tailnets, address);
@@ -2050,16 +2050,12 @@ const program = Effect.gen(function* () {
     }
     approvalChecks.add(tailnet);
     Effect.runForkWith(services)(
-      Effect.tryPromise({
-        try: (signal) =>
-          Electron.session
-            .fromPartition(MainWindow.REMOTE_PARTITION)
-            .fetch(`${url.origin}/`, { method: "HEAD", cache: "no-store", signal }),
-        catch: () => "no answer" as const,
-      }).pipe(
-        Effect.timeout("30 seconds"),
-        Effect.andThen(Effect.sync(() => registration.answered(tailnet))),
-        Effect.ignore,
+      networkAnswers(Electron.session.fromPartition(MainWindow.REMOTE_PARTITION), url.origin).pipe(
+        Effect.tap((answered) =>
+          Effect.sync(() => {
+            if (answered) registration.answered(tailnet);
+          }),
+        ),
         Effect.ensuring(Effect.sync(() => approvalChecks.delete(tailnet))),
       ),
     );
