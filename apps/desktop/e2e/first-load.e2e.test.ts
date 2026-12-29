@@ -19,7 +19,8 @@ import { columnPage } from "./local-page.ts";
 const PAGE = "https://launchpad.e2e.lazurio.io/";
 const CONTROL = "https://headscale.e2e.lazurio.invalid";
 // The sign-in address the fake tailnet helper reports (fake-tailnet-helper.ts).
-const SIGN_IN = `${CONTROL}/register/e2e`;
+// The second address: the click asked for a new one.
+const SIGN_IN = `${CONTROL}/register/hskey-authreq-${"1".padStart(24, "e")}`;
 
 const running = Promise.withResolvers<void>();
 let pageRequests = 0;
@@ -167,6 +168,9 @@ describe("Lazurio App GEN4 first page", () => {
 
   it("copies the node's sign-in address on request, and Copy status leaves it out", async () => {
     await writeClipboard("before");
+    // Offered once the app's own try failed, here because nobody is signed in to it.
+    assert.strictEqual(await shell.locator('[data-action="tailnet-copy-sign-in"]').count(), 0);
+    await shell.locator('[data-action="networks-connect"]').click();
     await shell
       .locator(
         '[data-tailnet="e2e"][data-state="needs-login"] [data-action="tailnet-copy-sign-in"]',

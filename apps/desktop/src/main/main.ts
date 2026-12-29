@@ -938,8 +938,8 @@ const program = Effect.gen(function* () {
   // Ends the app's permissions to register its device (DeviceRegistration.endAll), once it has any.
   let endRegistrations = () => {};
   const forgetNetworks = Effect.suspend(() => {
-    endRegistrations();
     if (!accountHoldsNetworks) return Effect.succeed(true);
+    endRegistrations();
     networksForgotten = true;
     return SignedOutNetworks.forget(networkPaths, networksRun);
   }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
@@ -1558,10 +1558,11 @@ const program = Effect.gen(function* () {
             unrevokedByArgument = false;
             signOutUnrevoked = undefined;
           }
+          // The first word only repeats the state of the start; a session that ends is a change.
+          if (state === "signedIn") registration.signedIn();
+          else if (account === "signedIn") registration.endAll();
           account = state;
           signInAddress.clear();
-          if (state === "signedIn") registration.signedIn();
-          else registration.endAll();
           if (state === "signedOut") {
             needsSignIn = false;
             networksProblem = null;
