@@ -3,12 +3,17 @@
 # The app must be in front. Needs adb, Python 3 and ANDROID_SERIAL when more devices are connected.
 set -euo pipefail
 
-# Prints the text of the first thing on the screen whose text begins with $1.
+# Prints the text of the first thing on the screen whose text begins with $1, or with "web view" the
+# middle of the page's top edge.
 look() {
   adb exec-out uiautomator dump /dev/tty 2> /dev/null | PYTHONUTF8=1 python3 -c '
 import re, sys, xml.etree.ElementTree as tree
 found = re.search(r"<\?xml.*</hierarchy>", sys.stdin.read(), re.S)
 for node in tree.fromstring(found.group(0).encode()).iter("node") if found else []:
+    if sys.argv[1] == "web view" and node.get("class") == "android.webkit.WebView":
+        left, top, right, _ = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        print((left + right) // 2, top + 20)
+        sys.exit()
     if (node.get("text") or "").startswith(sys.argv[1]):
         print(node.get("text"))
         sys.exit()
@@ -20,13 +25,12 @@ patiently() {
     look "$1" && return
     sleep 1
   done
-  echo "qa-result: \"$1\" is not on the screen; open the trial app and try again" >&2
+  echo "qa-result: no $1 on the screen; open a page in the trial app and try again" >&2
   exit 1
 }
 
-# A finger rests at the app's top edge, below the system's bar. What was set comes after the phone's own.
-width="$(adb shell wm size | tr -d '\r' | sed -n 's/.*: \([0-9]*\)x.*/\1/p' | tail -1)"
-density="$(adb shell wm density | tr -d '\r' | sed -n 's/.*: //p' | tail -1)"
-adb shell input swipe $((width / 2)) $((60 * density / 160)) $((width / 2)) $((60 * density / 160)) 3500
+# A finger rests at the top edge of the page for three seconds.
+place="$(patiently "web view")"
+adb shell input swipe $place $place 3500
 patiently "Výsledek zkoušky Lazurio App"
 adb shell input keyevent BACK

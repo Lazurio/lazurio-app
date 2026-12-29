@@ -157,7 +157,7 @@ func signIn(t *testing.T) {
 	})
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Test page")
+	find(t, pageShown)
 	// Otherwise crash would find nothing without a word.
 	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
 }
