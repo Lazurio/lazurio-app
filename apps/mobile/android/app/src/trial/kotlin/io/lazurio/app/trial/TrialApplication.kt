@@ -1,15 +1,12 @@
 package io.lazurio.app.trial
 
 import android.app.ActivityManager
-import android.content.Intent
 import android.os.BatteryManager
 import android.os.Debug
 import android.os.ParcelFileDescriptor
-import io.lazurio.app.R
 import io.lazurio.app.shell.AppEvents
 import io.lazurio.app.shell.Away
 import io.lazurio.app.shell.LazurioApplication
-import io.lazurio.app.shell.StripAction
 import io.lazurio.app.tailnet.NetworkKind
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.trial.TrialEntry.Kind
@@ -33,19 +30,12 @@ class TrialApplication : LazurioApplication() {
 
     override val events: AppEvents = Events()
 
-    override val stripAction: StripAction
-        get() =
-            StripAction(
-                R.drawable.trial_chart,
-                R.string.trial_title,
-                Intent(this, TrialActivity::class.java),
-            )
-
     override fun onCreate() {
         super.onCreate()
         record = TrialRecord(File(noBackupFilesDir, "trial"))
         battery = getSystemService(BatteryManager::class.java)
         observeLibrary()
+        registerActivityLifecycleCallbacks(HiddenResult())
     }
 
     override fun join() {

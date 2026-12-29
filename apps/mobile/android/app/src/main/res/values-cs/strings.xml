@@ -2,11 +2,7 @@
 <resources>
     <string name="app_name">Lazurio App</string>
 
-    <string name="page_overview">Přehled</string>
     <string name="page_sign_in">Přihlašujete se na %1$s</string>
-    <string name="service_apps">Aplikace</string>
-    <string name="service_chat">Chat</string>
-    <string name="service_automations">Automatizace</string>
     <string name="offline_short">Bez připojení</string>
 
     <string name="loading_title">Načítá se…</string>

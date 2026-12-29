@@ -31,7 +31,7 @@ func TestOtherSchemesOpenNothing(t *testing.T) {
 		leave(t, page, "location.href = '"+address+"'")
 	}
 	time.Sleep(2 * time.Second)
-	find(t, "Bob · Chat")
+	find(t, "Test page")
 	runIn(t, page, "return 1")
 	for _, seen := range network.Sites.Seen(func(r Request) bool { return r.Path == "/credentials" }) {
 		t.Errorf("an address with credentials was opened: %+v", seen)
@@ -175,7 +175,7 @@ func TestARefusedFormKeepsWhatWasWritten(t *testing.T) {
 		front(t)
 		answers(t, page)
 		time.Sleep(3 * time.Second) // A page that loads anew is there by now.
-		find(t, "Bob · Chat")
+		find(t, "Test page")
 		if text := runIn(t, page, "return letter.elements.text.value"); text != "half a letter" {
 			t.Errorf("what is left of the text: %q", text)
 		}
@@ -208,7 +208,7 @@ func TestASlowPageOpensAfterAll(t *testing.T) {
 	if again := asked() - before; again != 1 {
 		t.Errorf("the slow page was asked for %d times", again)
 	}
-	find(t, "Bob · Chat")
+	find(t, "Test page")
 }
 
 func TestFiles(t *testing.T) {
@@ -260,7 +260,7 @@ func TestFiles(t *testing.T) {
 	tapped(t, page, `const a = document.createElement('a');
 		a.href = URL.createObjectURL(new Blob(['made by the page'])); a.download = 'made.txt'; a.click();`)
 	time.Sleep(2 * time.Second)
-	find(t, "Bob · Chat")
+	find(t, "Test page")
 	runIn(t, page, "return 1")
 }
 
@@ -276,7 +276,7 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	eventually(t, 20*time.Second, "the page lies on its side", func() bool {
 		return runIn(t, page, "return innerWidth > innerHeight && matchMedia('(prefers-color-scheme: dark)').matches") == "true"
 	})
-	find(t, "Bob · Chat")
+	find(t, "Test page")
 	shell(t, "cmd window user-rotation lock 0")
 	eventually(t, 20*time.Second, "the page stands", func() bool {
 		return runIn(t, page, "return visualViewport.height") == full
@@ -285,7 +285,7 @@ func TestThePageSurvivesTheScreen(t *testing.T) {
 	eventually(t, 20*time.Second, "the keyboard takes its place from the page", func() bool {
 		return runIn(t, page, "return visualViewport.height < "+full+" * 0.8") == "true"
 	})
-	find(t, "Bob · Chat")
+	find(t, "Test page")
 	shell(t, "input keyevent BACK")
 	// The same page all the time: nothing loaded it again.
 	runIn(t, page, "return 1")
@@ -314,7 +314,7 @@ func TestPicturesOfTheScreens(t *testing.T) {
 		phone.Picture(t.Context(), "waiting-"+look.name)
 		tap(t, "Zpět na Přehled")
 		pageOf(t, "https://"+overviewHost+"/")
-		tap(t, "Výsledek zkoušky")
+		openResult(t)
 		find(t, "Všechny časy jsou v UTC")
 		phone.Picture(t.Context(), "result-"+look.name)
 		shell(t, "input keyevent BACK")
@@ -324,7 +324,7 @@ func TestPicturesOfTheScreens(t *testing.T) {
 	}
 	shell(t, "cmd connectivity airplane-mode enable")
 	find(t, "Bez připojení")
-	phone.Picture(t.Context(), "strip-offline")
+	phone.Picture(t.Context(), "page-offline")
 	shell(t, "am force-stop "+appID)
 	front(t)
 	find(t, "Jste bez připojení")

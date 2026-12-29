@@ -157,7 +157,7 @@ func signIn(t *testing.T) {
 	})
 	front(t)
 	pageOf(t, "https://"+overviewHost+"/")
-	find(t, "Overview")
+	find(t, "Test page")
 	// Otherwise crash would find nothing without a word.
 	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
 }
@@ -178,10 +178,17 @@ var gaps = map[string]string{
 	"post307": http.MethodPost, "post308": http.MethodPost, "frame302": http.MethodGet,
 }
 
+func openResult(t *testing.T) {
+	t.Helper()
+	if err := phone.HoldAtTheTop(within(t, 40*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // result reads the trial's screen.
 func result(t *testing.T) string {
 	t.Helper()
-	tap(t, "Výsledek zkoušky")
+	openResult(t)
 	found, err := phone.Find(within(t, 30*time.Second), "Všechny časy jsou v UTC")
 	if err != nil {
 		t.Fatal(err)

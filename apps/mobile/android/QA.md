@@ -93,7 +93,7 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
 
 ## The tests
 
-After each test look at three things: the Chat shows new messages without a reload, nobody had to sign in again, and "Výsledek zkoušky" has a new line for the test. That screen opens by the icon with three bars, at the top right. This prints its text:
+After each test look at three things: the Chat shows new messages without a reload, nobody had to sign in again, and "Výsledek zkoušky" has a new line for the test. Nothing on the screen tells of it: rest a finger at the top edge of the app, just below the system's bar, for three seconds. This prints its text:
 
 <!-- emulator: result -->
 
@@ -197,7 +197,7 @@ adb shell cmd connectivity airplane-mode disable
 sleep 30
 ```
 
-While it is on, the strip above the page says "Bez připojení" and the page stays. If the phone refuses the command, switch the mode by hand and write that down.
+While it is on, a label over the top of the page says "Bez připojení" and the page stays. If the phone refuses the command, switch the mode by hand and write that down.
 
 ### 6. The system ends the app
 

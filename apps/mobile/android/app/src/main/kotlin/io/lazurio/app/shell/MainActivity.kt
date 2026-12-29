@@ -14,7 +14,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,14 +22,13 @@ import androidx.activity.enableEdgeToEdge
 import io.lazurio.app.R
 import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
-import io.lazurio.app.pages.Service
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.ProxyAccess
 
-/** The app's one window: a narrow strip that says where the person is, and the page below it. */
+/** The app's one window: the page, and during a sign-in a strip above it that names the site. */
 class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Shell {
     private val app
         get() = application as LazurioApplication
@@ -80,14 +78,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 )
             view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
             WindowInsets.CONSUMED
-        }
-        app.stripAction?.let { action ->
-            findViewById<ImageButton>(R.id.strip_action).apply {
-                setImageResource(action.icon)
-                contentDescription = getString(action.label)
-                setOnClickListener { startActivity(action.opens) }
-                visibility = View.VISIBLE
-            }
         }
         dressedFor = Configuration(resources.configuration)
         val page = page ?: return
@@ -185,11 +175,15 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             if (page == null) Screen.UpdateWebView
             else screenOf(page.state, app.session.status, app.network.online, app.session.firstRun)
         val name = pageNameOf(page?.address ?: OVERVIEW_ADDRESS)
-        findViewById<TextView>(R.id.strip_name).apply {
-            val next = nameOf(name)
-            if (text.toString() != next) text = next
+        val signIn = (name as? PageName.SignIn)?.host
+        findViewById<View>(R.id.strip).visibility = if (signIn == null) View.GONE else View.VISIBLE
+        if (signIn != null) {
+            findViewById<TextView>(R.id.strip_name).apply {
+                val next = getString(R.string.page_sign_in, signIn)
+                if (text.toString() != next) text = next
+            }
         }
-        findViewById<View>(R.id.strip_offline).visibility =
+        findViewById<View>(R.id.offline).visibility =
             if (screen == Screen.None && !app.network.online) View.VISIBLE else View.GONE
         if (screen == shown) return
         shown = screen
@@ -203,26 +197,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         fill(screen)
         askAgainLater()
     }
-
-    private fun nameOf(name: PageName): String =
-        when (name) {
-            PageName.Overview -> getString(R.string.page_overview)
-            PageName.Lazurio -> getString(R.string.page_lazurio)
-            is PageName.SignIn -> getString(R.string.page_sign_in, name.host)
-            is PageName.OfModule -> getString(R.string.page_of, name.place, name.module)
-            is PageName.OfService ->
-                getString(
-                    R.string.page_of,
-                    name.environment,
-                    getString(
-                        when (name.service) {
-                            Service.Apps -> R.string.service_apps
-                            Service.Chat -> R.string.service_chat
-                            Service.Automations -> R.string.service_automations
-                        }
-                    ),
-                )
-        }
 
     private class Action(val label: Int, val run: () -> Unit)
 

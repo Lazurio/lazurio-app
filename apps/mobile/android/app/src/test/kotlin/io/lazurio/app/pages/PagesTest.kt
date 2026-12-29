@@ -50,18 +50,10 @@ class PagesTest {
         named(PageName.SignIn("auth.lazurio.ai"), "https://auth.lazurio.ai/realms/workspace")
         named(PageName.SignIn("github.com"), "https://github.com/login")
         named(
-            PageName.OfService("Bob", Service.Chat),
+            PageName.Lazurio,
             "https://t3code.lazurio-bob.lazurioexampleorganization.lazurio.io/thread/1",
         )
-        named(
-            PageName.OfService("Team one", Service.Apps),
-            "https://launchpad.team-one.exampleorganization.lazurio.io/",
-        )
-        named(
-            PageName.OfModule("Bob", "Notes"),
-            "https://notes.bob.exampleorganization.lazurio.io/",
-        )
-        named(PageName.OfModule("Example org", "Deals"), "https://deals.example-org.lazurio.app/")
+        named(PageName.Lazurio, "https://deals.example-org.lazurio.app/")
         named(
             PageName.SignIn("bob.exampleorganization.lazurio.io"),
             "https://bob.exampleorganization.lazurio.io/oauth2/start",

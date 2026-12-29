@@ -6,56 +6,35 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
+    <!-- Only during a sign-in. A page of Lazurio says itself where the person is. -->
     <LinearLayout
         android:id="@+id/strip"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:minHeight="48dp"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="4dp">
+        android:orientation="vertical"
+        android:visibility="gone">
 
         <!-- The end of a sign-in's host is what tells it from another, so the start gives way. -->
         <TextView
             android:id="@+id/strip_name"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:accessibilityLiveRegion="polite"
             android:ellipsize="middle"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:paddingHorizontal="16dp"
             android:singleLine="true"
             android:textColor="@color/text"
             android:textFontWeight="500"
             android:textSize="15sp"
-            tools:text="Bob · Chat" />
+            tools:text="@string/page_sign_in" />
 
-        <TextView
-            android:id="@+id/strip_offline"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_marginEnd="12dp"
-            android:accessibilityLiveRegion="polite"
-            android:text="@string/offline_short"
-            android:textColor="@color/attention"
-            android:textSize="14sp"
-            android:visibility="gone" />
-
-        <ImageButton
-            android:id="@+id/strip_action"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:tint="@color/muted"
-            android:visibility="gone"
-            tools:ignore="ContentDescription" />
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/line" />
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/line" />
 
     <FrameLayout
         android:id="@+id/page"
@@ -130,5 +109,20 @@
                     tools:text="@string/to_overview" />
             </LinearLayout>
         </ScrollView>
+
+        <TextView
+            android:id="@+id/offline"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_margin="8dp"
+            android:accessibilityLiveRegion="polite"
+            android:background="@drawable/offline"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="@string/offline_short"
+            android:textColor="@color/attention"
+            android:textSize="14sp"
+            android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>
