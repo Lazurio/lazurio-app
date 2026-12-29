@@ -178,6 +178,9 @@ var gaps = map[string]string{
 	"post307": http.MethodPost, "post308": http.MethodPost, "frame302": http.MethodGet,
 }
 
+// pageShown is on the screen while no screen of the app's own covers the page.
+const pageShown = pageTitle
+
 func openResult(t *testing.T) {
 	t.Helper()
 	if err := phone.HoldAtTheTop(within(t, 40*time.Second)); err != nil {
