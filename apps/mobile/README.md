@@ -21,7 +21,7 @@ cd apps/mobile/android
 ./gradlew testTrialDebugUnitTest lintTrialRelease assembleTrialRelease
 ```
 
-The release build is unsigned. The workflow **Phone (Android)** keeps it as the artifact `lazurio-app-trial-unsigned`, and [`sign-trial.sh`](android/sign-trial.sh) signs it with a key of the computer that installs it. [`QA.md`](android/QA.md) leads through the trial on a real phone.
+The release build is unsigned. The workflow **Phone (Android)** keeps it as the artifact `lazurio-app-trial-unsigned`, and [`sign-trial.sh`](android/sign-trial.sh) signs it with a key of the computer that installs it. The artifact also has the same app as a bundle for Google Play; [`sign-bundle.sh`](android/sign-bundle.sh) signs it with the upload key, and Google signs what people install. [`QA.md`](android/QA.md) leads through the trial on a real phone.
 
 The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheSignIn` needs an earlier build signed with the same key (`-old`) and is skipped without one.
 
