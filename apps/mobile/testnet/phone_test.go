@@ -180,6 +180,8 @@ var gaps = map[string]string{
 
 func openResult(t *testing.T) {
 	t.Helper()
+	// Right after BACK the touch would still go to the screen that is leaving.
+	find(t, "Test page")
 	if err := phone.HoldAtTheTop(within(t, 40*time.Second)); err != nil {
 		t.Fatal(err)
 	}
