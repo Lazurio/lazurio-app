@@ -38,7 +38,7 @@ const close = async (server: NodeHttp.Server | NodeHttps.Server): Promise<void> 
   await new Promise<void>((resolve) => server.close(() => resolve()));
 };
 
-export interface NetworkOfAuth {
+interface NetworkOfAuth {
   readonly tailnet: string;
   readonly controlUrl: string;
 }

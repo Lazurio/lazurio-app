@@ -76,12 +76,12 @@ const answerControlServer = (auth: StandInAuth) => {
     if (path.endsWith("/userinfo")) return json(person);
     const code = auth.codes.get(new URLSearchParams(body).get("code") ?? "");
     if (!path.endsWith("/token") || code === undefined) return false;
-    const now = Math.floor(performance.timeOrigin + performance.now()) / 1000;
     const signed = `${base64({ alg: "RS256", kid: "e2e" })}.${base64({
       iss: auth.issuer,
       aud: code.clientId,
-      iat: Math.floor(now),
-      exp: Math.floor(now) + 300,
+      iat: 0,
+      // A fixed end far away: the test reads no clock.
+      exp: 4_102_444_800,
       nonce: code.nonce,
       ...person,
     })}`;
@@ -228,7 +228,7 @@ oidc: {issuer: "${auth.issuer}", client_id: headscale-e2e, client_secret: e2e, s
     );
     // Its socket answers once it serves.
     await vi.waitFor(() => assert.lengthOf(nodes(), 0), { timeout: WAIT_MS });
-  }, 60_000);
+  });
 
   afterAll(async () => {
     await quit();

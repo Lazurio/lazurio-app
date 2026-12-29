@@ -180,7 +180,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     await expect.poll(waitingShown, { timeout: PAGE_WAIT_MS }).toBe(true);
 
     // This device is not in the network: the page says so and offers the one click. Nothing opened
-    // in the browser by itself (#338), and nothing offers it before a try.
+    // in the browser by itself, and nothing offers it before a try.
     await page.locator('main.waiting[data-waiting-step="connect"]').waitFor();
     assert.match(
       await page.locator("main.waiting").innerText(),

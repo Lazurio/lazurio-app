@@ -1,10 +1,8 @@
 import type { TailnetStatus } from "./bridge.ts";
 
-// What the window's page waits for, from the state of the tailnet that serves it, so the waiting
-// page says the step the person is at (Waiting.tsx): a key the system did not open, another key or
-// state problem, a network this device is not in (the person connects it), the network connecting,
-// a new device that waits for its approval, or a network that runs while the Environment still does
-// not answer (not approved yet, or the Environment is not running).
+// What the window's page waits for (Waiting.tsx), from the state of the tailnet that serves it.
+// "connect" waits for the person, "approval" for an Admin; "unreachable" is a network that runs
+// while the Environment does not answer: not approved yet, or not running.
 export type WaitingStep =
   | "key-unopened"
   | "key"

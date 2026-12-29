@@ -1,12 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-// The app's restarts wait while a sign-out runs: a restart that a changed network list, a setting
-// or macOS's permissions asked for would quit the app before the sign-out stopped Agent Desktop's
-// channels and revoked its token at Lazurio Auth. They also wait, at most 2 minutes, while the app
-// may register its device in a network by itself, a permission a restart would end (docs/adr/0011,
-// point 6). Held requests become one restart once every hold ended, with every argument any of them
-// asked for. Once the app quits, none runs.
+// The app's restarts wait while a sign-out runs, which has channels to stop and a token to revoke,
+// and at most 2 minutes while the app may register its device by itself, a permission a restart
+// would end (docs/adr/0011, point 6). Held requests become one restart with every argument any of
+// them asked for. Once the app quits, none runs.
 
 type Restart = (args: ReadonlyArray<string>) => Effect.Effect<void>;
 

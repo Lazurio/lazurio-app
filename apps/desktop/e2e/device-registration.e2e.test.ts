@@ -196,131 +196,126 @@ const leavesNoTrace = async ({ app, auth, controls, userData, output }: Trial) =
   }
 };
 
-describe("Lazurio App GEN4 registers its own device", () => {
-  for (const lang of ["cs", "en-US"]) {
-    const name = lang.slice(0, 2);
-    it(`joins every network of a new node without a click (${name})`, async () => {
-      await trial({ lang, newNodes: true, switch: true }, async (run) => {
-        const { app, column, controls, auth, output } = run;
-        // Nobody is signed in yet: the app waits for the account with the permission it has.
-        await waitingPage(app, "connect");
-        for (const control of controls) assert.deepStrictEqual(control.requests, []);
-        await run.signIn();
-        const page = await waitingPage(app, "approval");
-        for (const tailnet of NETWORKS) {
-          await column
-            .locator(`[data-tailnet="${tailnet}"][data-state="running"][data-approval="waiting"]`)
-            .waitFor({ timeout: WAIT_MS });
-        }
-        // One confirmation each, and the list read for each of them.
-        for (const control of controls) {
-          assert.lengthOf(
-            control.requests.filter((request) => request.startsWith("POST ")),
-            1,
-          );
-        }
-        assert.isAtLeast(
-          auth.requests.filter((request) => request.includes("network-directory")).length,
-          2,
-        );
-        // What the Admin sees too, before the approval.
-        const device = page.locator('[data-device="example-org"]');
-        assert.strictEqual(await device.locator("[data-device-code]").innerText(), "59BH-A1AX");
-        assert.strictEqual(await device.locator("[data-device-name]").innerText(), "e2e-app");
-        assert.strictEqual(
-          await device.locator("[data-device-address]").innerText(),
-          "100.64.0.99",
-        );
-        assert.strictEqual(
-          await device.locator("[data-device-account]").innerText(),
-          "Alice Example",
-        );
-        // Not called connected before the network answers (#337).
-        assert.notMatch(
-          await column.locator('[data-tailnet="example-org"] .shell__state').innerText(),
-          /Připojeno|Connected/u,
-        );
-        await shot(page, `cekani-na-schvaleni-${name}.png`);
-        await shot(column, `stav-ceka-na-schvaleni-${name}.png`);
-        await leavesNoTrace(run);
-        assert.notInclude(output(), "system-browser https://");
-
-        run.approve();
+describe.each([
+  { lang: "cs", name: "cs" },
+  { lang: "en-US", name: "en" },
+])("Lazurio App GEN4 registers its own device ($name)", ({ lang, name }) => {
+  it("joins every network of a new node without a click", async () => {
+    await trial({ lang, newNodes: true, switch: true }, async (run) => {
+      const { app, column, controls, auth, output } = run;
+      // Nobody is signed in yet: the app waits for the account with the permission it has.
+      await waitingPage(app, "connect");
+      for (const control of controls) assert.deepStrictEqual(control.requests, []);
+      await run.signIn();
+      const page = await waitingPage(app, "approval");
+      for (const tailnet of NETWORKS) {
         await column
-          .locator('[data-tailnet="example-org"][data-approval="open"]')
+          .locator(`[data-tailnet="${tailnet}"][data-state="running"][data-approval="waiting"]`)
           .waitFor({ timeout: WAIT_MS });
-        // And after it.
-        assert.strictEqual(
-          await column.locator('[data-device="example-org"] [data-device-code]').innerText(),
-          "59BH-A1AX",
+      }
+      // One confirmation each, and the list read for each of them.
+      for (const control of controls) {
+        assert.lengthOf(
+          control.requests.filter((request) => request.startsWith("POST ")),
+          1,
         );
-        await column.locator('[data-tailnet="second-org"][data-approval="waiting"]').waitFor();
-        await shot(column, `stav-pripojeno-${name}.png`);
-      });
-    });
+      }
+      assert.isAtLeast(
+        auth.requests.filter((request) => request.includes("network-directory")).length,
+        2,
+      );
+      // What the Admin sees too, before the approval.
+      const device = page.locator('[data-device="example-org"]');
+      assert.strictEqual(await device.locator("[data-device-code]").innerText(), "59BH-A1AX");
+      assert.strictEqual(await device.locator("[data-device-name]").innerText(), "e2e-app");
+      assert.strictEqual(await device.locator("[data-device-address]").innerText(), "100.64.0.99");
+      assert.strictEqual(
+        await device.locator("[data-device-account]").innerText(),
+        "Alice Example",
+      );
+      // Not called connected before the network answers.
+      assert.notMatch(
+        await column.locator('[data-tailnet="example-org"] .shell__state').innerText(),
+        /Připojeno|Connected/u,
+      );
+      await shot(page, `cekani-na-schvaleni-${name}.png`);
+      await shot(column, `stav-ceka-na-schvaleni-${name}.png`);
+      await leavesNoTrace(run);
+      assert.notInclude(output(), "system-browser https://");
 
-    it(`waits for one click where a node had a state (${name})`, async () => {
-      await trial({ lang, newNodes: false, switch: true }, async (run) => {
-        const { app, column, controls, output } = run;
-        await run.signIn();
-        const page = await waitingPage(app, "connect");
-        const strip = await localPage(app, "view=tabs");
-        await strip.locator('[data-strip-label="connect"]').waitFor();
-        assert.include(
-          await page.locator("[data-connect-networks]").innerText(),
-          lang === "cs"
-            ? "Toto zařízení není připojené k těmto sítím."
-            : "This device is not connected to these networks.",
-        );
-        for (const tailnet of NETWORKS) {
-          await page.locator(`li[data-connect-network="${tailnet}"]`).waitFor();
-        }
-        await shot(page, `pripojit-${name}.png`);
-        await shot(column, `stav-nepripojeno-${name}.png`);
-        await strip.locator('[data-action="status-bubble"]').click();
-        await strip.locator('[data-bubble-item="connect"]').waitFor();
-        await shot(strip, `bublina-pripojit-${name}.png`);
-        // Neither a confirmation nor any other request before the click, nor a browser.
-        for (const control of controls) assert.deepStrictEqual(control.requests, []);
-        assert.notInclude(output(), "system-browser https://");
-        await strip
-          .locator('[data-bubble-item="connect"] [data-action="networks-connect"]')
-          .click();
-        for (const tailnet of NETWORKS) {
-          await column
-            .locator(`[data-tailnet="${tailnet}"][data-state="running"][data-approval="unknown"]`)
-            .waitFor({ timeout: WAIT_MS });
-        }
-        const running = await waitingPage(app, "unreachable");
-        await running.locator("[data-device-code]").waitFor();
-        await shot(running, `prostredi-neodpovida-${name}.png`);
-        await leavesNoTrace(run);
-      });
+      run.approve();
+      await column
+        .locator('[data-tailnet="example-org"][data-approval="open"]')
+        .waitFor({ timeout: WAIT_MS });
+      // And after it.
+      assert.strictEqual(
+        await column.locator('[data-device="example-org"] [data-device-code]').innerText(),
+        "59BH-A1AX",
+      );
+      await column.locator('[data-tailnet="second-org"][data-approval="waiting"]').waitFor();
+      await shot(column, `stav-pripojeno-${name}.png`);
     });
+  });
 
-    it(`leaves only the browser while Lazurio Auth has the switch off (${name})`, async () => {
-      await trial({ lang, newNodes: true, switch: undefined }, async (run) => {
-        const { app, column, controls, output } = run;
-        await run.signIn();
-        const page = await waitingPage(app, "connect");
-        await page
-          .locator('[data-connect-problem="switched-off"]')
-          .first()
-          .waitFor({ timeout: WAIT_MS });
+  it("waits for one click where a node had a state", async () => {
+    await trial({ lang, newNodes: false, switch: true }, async (run) => {
+      const { app, column, controls, output } = run;
+      await run.signIn();
+      const page = await waitingPage(app, "connect");
+      const strip = await localPage(app, "view=tabs");
+      await strip.locator('[data-strip-label="connect"]').waitFor();
+      assert.include(
+        await page.locator("[data-connect-networks]").innerText(),
+        lang === "cs"
+          ? "Toto zařízení není připojené k těmto sítím."
+          : "This device is not connected to these networks.",
+      );
+      for (const tailnet of NETWORKS) {
+        await page.locator(`li[data-connect-network="${tailnet}"]`).waitFor();
+      }
+      await shot(page, `pripojit-${name}.png`);
+      await shot(column, `stav-nepripojeno-${name}.png`);
+      await strip.locator('[data-action="status-bubble"]').click();
+      await strip.locator('[data-bubble-item="connect"]').waitFor();
+      await shot(strip, `bublina-pripojit-${name}.png`);
+      // Neither a confirmation nor any other request before the click, nor a browser.
+      for (const control of controls) assert.deepStrictEqual(control.requests, []);
+      assert.notInclude(output(), "system-browser https://");
+      await strip.locator('[data-bubble-item="connect"] [data-action="networks-connect"]').click();
+      for (const tailnet of NETWORKS) {
         await column
-          .locator('[data-tailnet="second-org"][data-step="browser"]')
+          .locator(`[data-tailnet="${tailnet}"][data-state="running"][data-approval="unknown"]`)
           .waitFor({ timeout: WAIT_MS });
-        await shot(page, `jen-v-prohlizeci-${name}.png`);
-        for (const control of controls) assert.deepStrictEqual(control.requests, []);
-        assert.notInclude(output(), "system-browser https://", "nothing opens by itself");
-        await page
-          .locator('[data-action="tailnet-open-sign-in"][data-connect-network="example-org"]')
-          .click();
-        await expect
-          .poll(output, { timeout: WAIT_MS })
-          .toContain(`system-browser ${controls[0]?.url}/register/hskey-authreq-`);
-        assert.notInclude(output(), `system-browser ${controls[1]?.url}`);
-      });
+      }
+      const running = await waitingPage(app, "unreachable");
+      await running.locator("[data-device-code]").waitFor();
+      await shot(running, `prostredi-neodpovida-${name}.png`);
+      await leavesNoTrace(run);
     });
-  }
+  });
+
+  it("leaves only the browser while Lazurio Auth has the switch off", async () => {
+    await trial({ lang, newNodes: true, switch: undefined }, async (run) => {
+      const { app, column, controls, output } = run;
+      await run.signIn();
+      const page = await waitingPage(app, "connect");
+      await page
+        .locator('[data-connect-problem="switched-off"]')
+        .first()
+        .waitFor({ timeout: WAIT_MS });
+      await column
+        .locator('[data-tailnet="second-org"][data-step="browser"]')
+        .waitFor({ timeout: WAIT_MS });
+      await shot(page, `jen-v-prohlizeci-${name}.png`);
+      for (const control of controls) assert.deepStrictEqual(control.requests, []);
+      assert.notInclude(output(), "system-browser https://", "nothing opens by itself");
+      await page
+        .locator('[data-action="tailnet-open-sign-in"][data-connect-network="example-org"]')
+        .click();
+      await expect
+        .poll(output, { timeout: WAIT_MS })
+        .toContain(`system-browser ${controls[0]?.url}/register/hskey-authreq-`);
+      assert.notInclude(output(), `system-browser ${controls[1]?.url}`);
+    });
+  });
 });

@@ -2032,6 +2032,8 @@ body:has(.tabs) {
   letter-spacing: 0.04em;
 }
 
+/* Longer than the other states, so below the network's name. */
 .shell__helpers li[data-state="running"]:not([data-approval="open"]) .shell__state {
+  grid-column: 1 / -1;
   color: var(--muted);
 }

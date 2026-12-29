@@ -89,7 +89,7 @@ describe("tailnetLabel", () => {
       ),
       { state: "Connected", addresses: ["100.64.0.9"] },
     );
-    // Never "connected" before something of the network answered this device (#337).
+    // Never "connected" before something of the network answered this device.
     for (const text of [messages.cs, messages.en]) {
       for (const approval of ["waiting", "unknown"] as const) {
         const { state } = tailnetLabel(

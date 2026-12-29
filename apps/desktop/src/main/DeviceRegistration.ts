@@ -26,11 +26,11 @@ import {
 // confirmation goes out, the node runs, its address leaves the app or the account signs out.
 
 // How long a click allows, of the computer's clock, so a sleep counts too.
-export const CLICK_ALLOWS = Duration.minutes(10);
+const CLICK_ALLOWS = Duration.minutes(10);
 // How long one permission holds the app's restarts at most.
-export const RESTART_HELD_FOR = Duration.minutes(2);
+const RESTART_HELD_FOR = Duration.minutes(2);
 // The waits after tries that met no answer; the last one repeats.
-export const AGAIN_AFTER: ReadonlyArray<Duration.Input> = ["15 seconds", "45 seconds", "5 minutes"];
+const AGAIN_AFTER: ReadonlyArray<Duration.Input> = ["15 seconds", "45 seconds", "5 minutes"];
 
 // A node that starts reports its address by itself; only then is it asked for one.
 const OWN_ADDRESS_WITHIN = Duration.seconds(10);
@@ -49,7 +49,7 @@ export type NodeReport =
   | { readonly state: "other" };
 
 // The screen's part of a network's status (bridge.ts).
-export type RegistrationView =
+type RegistrationView =
   // The start's reply is not here yet, so nobody knows whether the node is a new one.
   | { readonly state: "starting" }
   | {

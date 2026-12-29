@@ -267,7 +267,7 @@ const signOutWhileARestartWaits = async () => {
   void strip.evaluate(() => window.lazurio.signOut()).catch(() => undefined);
   await revocationAsked.promise;
   await strip.evaluate(() => window.lazurio.device.stop()).catch(() => undefined);
-  await printed("a restart waits for the sign-out to end", from);
+  await printed("a restart waits for the sign-out", from);
   note("app says a restart waits for the sign-out");
   assert.strictEqual(count("lazurio-app-e2e restart app"), 0);
   return { from, ended };

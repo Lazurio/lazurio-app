@@ -19,8 +19,8 @@ import { columnPage } from "./local-page.ts";
 const PAGE = "https://launchpad.e2e.lazurio.io/";
 const CONTROL = "https://headscale.e2e.lazurio.invalid";
 // The sign-in address the fake tailnet helper reports (fake-tailnet-helper.ts).
-// The second address: the click asked for a new one.
-const SIGN_IN = `${CONTROL}/register/hskey-authreq-${"1".padStart(24, "e")}`;
+// The node's first address: nobody is signed in to the app, so its own try asked for no other.
+const SIGN_IN = `${CONTROL}/register/hskey-authreq-${"0".padStart(24, "e")}`;
 
 const running = Promise.withResolvers<void>();
 let pageRequests = 0;
@@ -44,7 +44,8 @@ beforeAll(async () => {
       response.end();
       return;
     }
-    pageRequests += 1;
+    // The app's own question whether the network answers this device is a HEAD.
+    if (request.method === "GET") pageRequests += 1;
     response.writeHead(200, { "content-type": "text/html" });
     response.end(`<!doctype html><title>Launchpad</title><p>launchpad</p>`);
   });

@@ -17,10 +17,9 @@ import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 import { ConnectNetworks, DeviceIdentity } from "./Registration.tsx";
 
 // What the window shows in the remote page's place while it cannot show (MainWindow.ts): why its
-// load failed, or, waiting for the tailnet that serves the page, the step the person is at with it
-// (shared/waitingStep.ts), with the click that connects this device and, while it waits for its
-// approval, what its Admin sees of it. Retry loads the page again.
-// Without the Organization's network it offers the sign-in with the Lazurio account first.
+// load failed, or the step the person is at with the tailnet that serves the page
+// (shared/waitingStep.ts). Without the Organization's network it offers the sign-in with the
+// Lazurio account first.
 export function Waiting() {
   const text = messages[localeOf(navigator.language)];
   const problem = problemOf(location.search);

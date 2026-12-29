@@ -21,7 +21,7 @@ let app: ElectronApplication;
 beforeAll(async () => {
   // The page, and the helper's cue to report the network running, at once.
   server = NodeHttp.createServer((request, response) => {
-    if (request.url === "/running") return response.end();
+    if (request.url?.startsWith("/running") === true) return response.end();
     response.writeHead(200, { "content-type": "text/html" });
     response.end("<!doctype html><title>page</title><p>page</p>");
   });
