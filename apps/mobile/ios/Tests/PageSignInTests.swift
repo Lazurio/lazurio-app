@@ -26,8 +26,8 @@ struct PageSignInTests {
         #expect(signIn.asked(page, byGet: true) == .load)
         #expect(signIn.asked("\(page)/form", byGet: false) == .load)
         #expect(signIn.asked(authorization, byGet: true) == .ask)
-        #expect(signIn.stopped())
-        #expect(!signIn.stopped())
+        #expect(signIn.stopped() == true)
+        #expect(signIn.stopped() == false)
         #expect(signIn.began == page)
         // A sign-out at Lazurio Auth would end the next session as well.
         #expect(signIn.asked(signOut, byGet: true) == .load)
@@ -68,7 +68,7 @@ struct PageSignInTests {
         var signIn = PageSignIn(began: overviewAddress)
         #expect(signIn.asked(authorization, byGet: true) == .ask)
         #expect(signIn.asked(page, byGet: true) == .load)
-        #expect(!signIn.stopped())
+        #expect(signIn.stopped() == false)
         #expect(signIn.goesOn(withForms: false) == nil)
     }
 }
