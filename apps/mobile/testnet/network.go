@@ -40,6 +40,7 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/dnstype"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
@@ -120,7 +121,7 @@ func (n *Network) start(ctx context.Context) error {
 	n.Control = &testcontrol.Server{
 		DERPMap:         relays,
 		DNSConfig:       &tailcfg.DNSConfig{Proxied: true},
-		MagicDNSDomain:  domain,
+		MagicDNSDomain:  "tailnet." + domain,
 		RequireAuth:     true,
 		ExplicitBaseURL: "https://" + controlHost,
 		Logf:            logger.Discard,
@@ -160,22 +161,34 @@ func (n *Network) serveNames() error {
 		return fmt.Errorf("serve names: %w", err)
 	}
 	n.closers = append(n.closers, func() { _ = packets.Close() })
-	go func() {
-		buffer := make([]byte, 1500)
-		for {
-			size, from, err := packets.ReadFrom(buffer)
-			if err != nil {
-				return
-			}
-			if answer, err := n.answerName(buffer[:size]); err == nil {
-				_, _ = packets.WriteTo(answer, from)
-			}
+	go answerNames(packets, func(name string) (netip.Addr, bool) {
+		switch {
+		case name == loopbackHost:
+			return netip.MustParseAddr("127.0.0.1"), true
+		// The names of the Environments exist only inside the tailnet.
+		case strings.HasSuffix(name, "."+domain) && name != controlHost:
+			return netip.Addr{}, false
 		}
-	}()
+		return n.bind, true
+	})
 	return nil
 }
 
-func (n *Network) answerName(question []byte) ([]byte, error) {
+// answerNames answers questions for the IPv4 address of a name with what find gives.
+func answerNames(packets net.PacketConn, find func(name string) (netip.Addr, bool)) {
+	buffer := make([]byte, 1500)
+	for {
+		size, from, err := packets.ReadFrom(buffer)
+		if err != nil {
+			return
+		}
+		if answer, err := answerName(buffer[:size], find); err == nil {
+			_, _ = packets.WriteTo(answer, from)
+		}
+	}
+}
+
+func answerName(question []byte, find func(name string) (netip.Addr, bool)) ([]byte, error) {
 	var message dnsmessage.Message
 	if err := message.Unpack(question); err != nil {
 		return nil, err
@@ -186,19 +199,14 @@ func (n *Network) answerName(question []byte) ([]byte, error) {
 	asked := message.Questions[0]
 	message.Response, message.RecursionAvailable = true, true
 	message.Answers, message.Additionals = nil, nil
-	name := strings.ToLower(strings.TrimSuffix(asked.Name.String(), "."))
+	address, known := find(strings.ToLower(strings.TrimSuffix(asked.Name.String(), ".")))
 	switch {
-	// The names of the Environments exist only inside the tailnet.
-	case strings.HasSuffix(name, "."+domain) && name != controlHost:
+	case !known:
 		message.RCode = dnsmessage.RCodeNameError
 	case asked.Type == dnsmessage.TypeA:
-		address := n.bind.As4()
-		if name == loopbackHost {
-			address = [4]byte{127, 0, 0, 1}
-		}
 		message.Answers = []dnsmessage.Resource{{
 			Header: dnsmessage.ResourceHeader{Name: asked.Name, Class: dnsmessage.ClassINET, TTL: 1},
-			Body:   &dnsmessage.AResource{A: address},
+			Body:   &dnsmessage.AResource{A: address.As4()},
 		}}
 	}
 	return message.Pack()
@@ -284,18 +292,39 @@ func (n *Network) serveEnvironment(ctx context.Context) error {
 	if err := n.signInEnvironment(ctx, up); err != nil {
 		return fmt.Errorf("the Environment's node: %w", err)
 	}
-	address, _ := n.envNode.TailscaleIPs()
-	records := make([]tailcfg.DNSRecord, 0, 3)
-	for _, host := range []string{chatHost, appsHost, envHost} {
-		records = append(records, tailcfg.DNSRecord{Name: host, Value: address.String()})
+	if err := n.serveTailnetNames(); err != nil {
+		return err
 	}
-	// Nobody has this address, as if the Environment were switched off.
-	records = append(records, tailcfg.DNSRecord{Name: downHost, Value: "100.99.99.99"})
-	n.Control.SetDNSConfig(&tailcfg.DNSConfig{Proxied: true, ExtraRecords: records})
 
 	n.envCert = certificate
 	n.closers = append(n.closers, n.StopEnvironment)
 	return n.StartEnvironment()
+}
+
+// serveTailnetNames leads the names of the Environments to a resolver inside the tailnet, as a real
+// control server does. A list of names from the control server would hide it when the app's library
+// cannot ask such a resolver.
+func (n *Network) serveTailnetNames() error {
+	address, _ := n.envNode.TailscaleIPs()
+	packets, err := n.envNode.ListenPacket("udp", net.JoinHostPort(address.String(), "53"))
+	if err != nil {
+		return fmt.Errorf("serve the tailnet's names: %w", err)
+	}
+	n.closers = append(n.closers, func() { _ = packets.Close() })
+	addresses := map[string]netip.Addr{
+		chatHost: address, appsHost: address, envHost: address,
+		// Nobody has this address, as if the Environment were switched off.
+		downHost: netip.MustParseAddr("100.99.99.99"),
+	}
+	go answerNames(packets, func(name string) (netip.Addr, bool) {
+		found, ok := addresses[name]
+		return found, ok
+	})
+	n.Control.SetDNSConfig(&tailcfg.DNSConfig{
+		Proxied: true,
+		Routes:  map[string][]*dnstype.Resolver{domain: {{Addr: address.String()}}},
+	})
+	return nil
 }
 
 // StartEnvironment makes the Environment answer.
