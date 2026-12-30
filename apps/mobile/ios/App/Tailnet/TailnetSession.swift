@@ -4,16 +4,39 @@ import SwiftProtobuf
 /// What the app knows of its node in the Organization's network.
 enum NodeStatus: Equatable {
     case starting
-    /// The network waits until the person signs in at the address, in the system's own window.
-    case needsSignIn(address: String)
+    /// The network waits for this device. What the person can do about it is in `Device`.
+    case needsSignIn
     case running
     case failed(NodeFailure)
 }
 
-extension NodeStatus {
-    var waitsForSignIn: Bool {
-        if case .needsSignIn = self { true } else { false }
+/// What the library says of this device in the network (helpers/tailnet/mobile_registration.go,
+/// deviceEvent).
+struct Device: Decodable, Equatable {
+    /// How far the registration is while the network waits for the device.
+    enum Step: String, Decodable {
+        case connecting, signIn
+        /// The person's tap connects it.
+        case tap
+        case failed
+        /// Only the control server's page can finish it.
+        case browser
     }
+
+    enum Problem: String, Decodable {
+        case unreachable, refused, notFinished, switchedOff, notListed
+    }
+
+    var step: Step?
+    var problem: Problem?
+    /// How whoever approves the device knows it.
+    var name: String?
+    var code: String?
+    var address: String?
+    /// Lazurio's operator approves the devices of this network, not an Organization's Admin.
+    var personal: Bool?
+    /// The device was confirmed, but not by this app as far as it knows.
+    var accountUnknown: Bool?
 }
 
 /// What a page that needs a sign-in gets from the library.
@@ -49,6 +72,11 @@ final class TailnetSession {
 
         /// Lazurio Auth signed the person in.
         func signedIn()
+
+        /// The system's window has nothing more to do.
+        func windowDone()
+
+        func deviceChanged(_ device: Device)
 
         func handedOver(_ answer: HandOver)
     }
@@ -113,6 +141,21 @@ final class TailnetSession {
         conversation?.tell(PhoneEvent(signIn: true))
     }
 
+    /// The person's tap: this device may connect.
+    func connect() {
+        conversation?.tell(PhoneEvent(connect: true))
+    }
+
+    /// Asks for the control server's own page of this device, which comes as `signInOpens`.
+    func openNode() {
+        conversation?.tell(PhoneEvent(openNode: true))
+    }
+
+    /// The device is to connect as a new one. The library ends its node and then starts over.
+    func startOver() {
+        conversation?.tell(PhoneEvent(startOver: true))
+    }
+
     /// Asks for the session a page needs. The answer comes in any case.
     func handOver() {
         guard let conversation else { return handedOver(.signIn) }
@@ -171,7 +214,7 @@ final class TailnetSession {
             nodeChanged(state)
         case .failure(let failure):
             switch failure.code {
-            case "proxy_lost": restart()
+            case "proxy_lost", "start_over": restart()
             case "state_unreadable": report(.failed(.key))
             default: report(.failed(.stopped))
             }
@@ -184,6 +227,8 @@ final class TailnetSession {
         guard sender === conversation, !restartWanted else { return }
         if let address = event.open { listener?.signInOpens(address) }
         if event.signedIn == true { listener?.signedIn() }
+        if event.close == true { listener?.windowDone() }
+        if let device = event.device { listener?.deviceChanged(device) }
         switch event.handOver {
         case "cookies": handedOver(.cookies(event.cookies ?? []))
         case "page": handedOver(.forms)
@@ -201,10 +246,7 @@ final class TailnetSession {
             // A node that starts anew later on is no first sign-in.
             firstRun = false
             report(.running)
-        case .needsLogin(let login):
-            report(
-                tailnet.mayOpenSignIn(login.loginURL)
-                    ? .needsSignIn(address: login.loginURL) : .failed(.stopped))
+        case .needsLogin: report(.needsSignIn)
         case .stopped: report(.failed(.stopped))
         case nil: break
         }
@@ -235,6 +277,9 @@ struct PhoneEvent: Encodable, Equatable {
     var left: Bool?
     var signIn: Bool?
     var handOver: Bool?
+    var connect: Bool?
+    var openNode: Bool?
+    var startOver: Bool?
 
     init(_ network: PhoneNetwork, directory: String? = nil) {
         networks = network.interfaces
@@ -258,12 +303,26 @@ struct PhoneEvent: Encodable, Equatable {
     init(handOver: Bool) {
         self.handOver = handOver
     }
+
+    init(connect: Bool) {
+        self.connect = connect
+    }
+
+    init(openNode: Bool) {
+        self.openNode = openNode
+    }
+
+    init(startOver: Bool) {
+        self.startOver = startOver
+    }
 }
 
 /// One event of the library's fourth pipe (helpers/tailnet/mobile_sign_in.go, libraryEvent).
 struct LibraryEvent: Decodable, Equatable {
     var open: String?
     var signedIn: Bool?
+    var close: Bool?
+    var device: Device?
     var handOver: String?
     var cookies: [String]?
 }

@@ -26,6 +26,7 @@ import io.lazurio.app.pages.PageName
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.pages.pageNameOf
+import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
@@ -162,7 +163,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         }
     }
 
-    override fun nodeSignedIn() = closeSignIn()
+    override fun windowDone() = closeSignIn()
 
     override fun signInOpens(address: String) {
         if (!inFront || !app.tailnet.mayOpenSignIn(address)) return
@@ -170,8 +171,8 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     }
 
     override fun signedIn() {
-        // Otherwise the window goes on to the network's sign-in.
-        if (app.session.status !is NodeStatus.NeedsSignIn) closeSignIn()
+        // Otherwise the window may go on to the control server's page of this device.
+        if (app.session.status != NodeStatus.NeedsSignIn) closeSignIn()
         if (app.session.emptyPages.exists()) {
             opened = false
             openFirst()
@@ -221,7 +222,14 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         val page = page
         val screen =
             if (page == null) Screen.UpdateWebView
-            else screenOf(page.state, app.session.status, app.network.online, app.session.firstRun)
+            else
+                screenOf(
+                    page.state,
+                    app.session.status,
+                    app.device,
+                    app.network.online,
+                    app.session.firstRun,
+                )
         val name = pageNameOf(page?.address ?: OVERVIEW_ADDRESS)
         val signIn = (name as? PageName.SignIn)?.host?.takeIf { screen != Screen.SignIn }
         findViewById<View>(R.id.strip).visibility = if (signIn == null) View.GONE else View.VISIBLE
@@ -260,6 +268,10 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             text = lead
             visibility = if (lead == null) View.GONE else View.VISIBLE
         }
+        findViewById<TextView>(R.id.screen_more).apply {
+            text = moreOf(screen).joinToString("\n")
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
         val (first, second) = actionsOf(screen)
         bind(findViewById(R.id.screen_first), first)
         bind(findViewById(R.id.screen_second), second)
@@ -280,8 +292,24 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 getString(R.string.connecting_title) to getString(R.string.connecting_lead)
             Screen.SignIn -> getString(R.string.sign_in_title) to getString(R.string.sign_in_lead)
             Screen.Offline -> getString(R.string.offline_title) to getString(R.string.offline_lead)
-            Screen.WaitingForEnvironment ->
-                getString(R.string.waiting_title) to getString(R.string.waiting_lead)
+            is Screen.Connect ->
+                getString(R.string.connect_title) to
+                    getString(
+                        when (screen.problem) {
+                            null -> R.string.connect_lead
+                            Device.Problem.Unreachable -> R.string.connect_unreachable
+                            Device.Problem.Refused -> R.string.connect_refused
+                            Device.Problem.NotFinished -> R.string.connect_not_finished
+                            Device.Problem.SwitchedOff -> R.string.connect_switched_off
+                            Device.Problem.NotListed -> R.string.connect_not_listed
+                        }
+                    )
+            is Screen.WaitingForEnvironment ->
+                getString(R.string.waiting_title) to
+                    getString(
+                        if (screen.device.personal) R.string.waiting_personal_lead
+                        else R.string.waiting_lead
+                    )
             is Screen.NetworkFailed ->
                 getString(R.string.network_failed_title) to
                     getString(
@@ -317,16 +345,45 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 getString(R.string.web_view_title) to getString(R.string.web_view_lead)
         }
 
+    /** More lines below the lead: how whoever approves this device knows it. */
+    private fun moreOf(screen: Screen): List<String> {
+        val device = (screen as? Screen.WaitingForEnvironment)?.device ?: return emptyList()
+        return buildList {
+            if (device.name != null && device.code != null) {
+                add(getString(R.string.device_compare))
+                add(getString(R.string.device_name, device.name))
+                add(getString(R.string.device_code, device.code))
+                device.address?.let { add(getString(R.string.device_address, it)) }
+            }
+            if (device.accountUnknown) add(getString(R.string.device_account_unknown))
+        }
+    }
+
     private fun actionsOf(screen: Screen): Pair<Action?, Action?> {
         val again = Action(R.string.try_again) { page?.retryFailed() }
         val overview = Action(R.string.to_overview) { page?.open(OVERVIEW_ADDRESS) }
+        val openNode = Action(R.string.open_node) { app.session.openNode() }
         return when (screen) {
             Screen.None,
             Screen.Loading,
             Screen.Connecting -> null to null
             Screen.SignIn -> Action(R.string.sign_in_action) { app.session.signIn() } to null
             Screen.Offline -> again to null
-            Screen.WaitingForEnvironment -> again to overview
+            is Screen.Connect ->
+                when (screen.problem) {
+                    null -> Action(R.string.connect_action) { app.session.connect() } to null
+                    Device.Problem.Unreachable,
+                    Device.Problem.Refused,
+                    Device.Problem.NotFinished ->
+                        Action(R.string.try_again) { app.session.connect() } to openNode
+                    Device.Problem.SwitchedOff,
+                    Device.Problem.NotListed -> openNode to null
+                }
+            is Screen.WaitingForEnvironment ->
+                again to
+                    if (screen.device.accountUnknown)
+                        Action(R.string.start_over) { app.session.startOver() }
+                    else overview
             is Screen.PageFailed -> again to overview
             is Screen.NetworkFailed ->
                 Action(R.string.try_again) { app.session.restart() } to overview
@@ -348,7 +405,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private fun askAgainLater() {
         val window = findViewById<View>(R.id.window)
         window.removeCallbacks(askAgain)
-        if (inFront && shown == Screen.WaitingForEnvironment) {
+        if (inFront && shown is Screen.WaitingForEnvironment) {
             window.postDelayed(askAgain, ASK_AGAIN_MILLIS)
         }
     }

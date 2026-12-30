@@ -33,8 +33,10 @@ enum Screen: Equatable {
     case connecting
     case signIn
     case offline
+    /// The network waits for this device and the person can do something about it.
+    case connect(Device.Problem?)
     /// The network runs and the Environment does not answer: the app cannot tell why.
-    case waitingForEnvironment
+    case waitingForEnvironment(Device)
     case networkFailed(NodeFailure)
     case pageFailed(host: String, PageFailure)
     case inBrowser(host: String)
@@ -42,15 +44,18 @@ enum Screen: Equatable {
     case signInElsewhere(host: String)
 }
 
-func screenOf(_ page: PageState, _ node: NodeStatus, online: Bool, firstRun: Bool) -> Screen {
+// Both phone apps run the cases of packages/shared/registration/phone-cases.json.
+func screenOf(
+    _ page: PageState, _ node: NodeStatus, _ device: Device, online: Bool, firstRun: Bool
+) -> Screen {
     switch page {
     case .inBrowser(let host): return .inBrowser(host: host)
     case .signInAtProvider(let host): return .signInAtProvider(host: host)
     case .signInElsewhere(let host): return .signInElsewhere(host: host)
     default: break
     }
-    // Without the network no Environment opens, so a missing sign-in comes before any page.
-    if case .needsSignIn = node { return online ? .signIn : .offline }
+    // Without the network no Environment opens, so a device it waits for comes before any page.
+    if node == .needsSignIn { return online ? deviceScreen(device) : .offline }
     // The phone was never signed in: the sign-in is about to come, and a page would only flash.
     if firstRun, node == .starting { return online ? .connecting : .offline }
     if page == .shown { return .none }
@@ -61,20 +66,30 @@ func screenOf(_ page: PageState, _ node: NodeStatus, online: Bool, firstRun: Boo
         return .signIn
     }
     if case .failed(let host, let reason, let inNetwork) = page {
-        return inNetwork ? inNetworkScreen(host, reason, node) : .pageFailed(host: host, reason)
+        return inNetwork ? inNetworkScreen(host, reason, node, device) : .pageFailed(host: host, reason)
     }
     // Without the library there is no proxy, and without the proxy no page starts to load.
     if case .failed(let reason) = node { return .networkFailed(reason) }
     return .loading
 }
 
-private func inNetworkScreen(_ host: String, _ reason: PageFailure, _ node: NodeStatus) -> Screen {
+private func deviceScreen(_ device: Device) -> Screen {
+    switch device.step {
+    case nil, .connecting: .connecting
+    case .signIn: .signIn
+    case .tap, .failed, .browser: .connect(device.problem)
+    }
+}
+
+private func inNetworkScreen(
+    _ host: String, _ reason: PageFailure, _ node: NodeStatus, _ device: Device
+) -> Screen {
     if case .failed(let failure) = node { return .networkFailed(failure) }
     if node != .running { return .connecting }
     switch reason {
     // The way to it leads only through the proxy, and WebKit has all these names for a proxy that did
     // not get there.
-    case .unreachable, .timeout, .connection: return .waitingForEnvironment
+    case .unreachable, .timeout, .connection: return .waitingForEnvironment(device)
     default: return .pageFailed(host: host, reason)
     }
 }

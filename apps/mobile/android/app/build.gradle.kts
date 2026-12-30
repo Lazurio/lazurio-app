@@ -66,7 +66,10 @@ android {
             assets.directories +=
                 providers.gradleProperty("testTailnet").getOrElse("$repository/apps/desktop/tailnets")
         }
-        getByName("test") { resources.directories += "$repository/packages/shared/navigation" }
+        getByName("test") {
+            resources.directories += "$repository/packages/shared/navigation"
+            resources.directories += "$repository/packages/shared/registration"
+        }
     }
 
     // Libraries stay uncompressed and aligned, so the system maps them straight from the APK.

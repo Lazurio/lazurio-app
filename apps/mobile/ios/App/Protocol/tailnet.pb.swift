@@ -58,6 +58,33 @@ nonisolated struct Lazurio_App_Tailnet_V1_StartNode: Sendable {
   init() {}
 }
 
+/// Asks the control server for a new sign-in of a node that runs and waits for one, without starting
+/// the node again: a node whose key expired, or that was removed from its tailnet, waits without an
+/// address until something asks. The helper answers LoginRequested, and the address follows in a
+/// NodeState of its own.
+nonisolated struct Lazurio_App_Tailnet_V1_RequestLogin: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var tailnet: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The helper asked for the sign-in. It says nothing of the address.
+nonisolated struct Lazurio_App_Tailnet_V1_LoginRequested: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// The state of one node.
 nonisolated struct Lazurio_App_Tailnet_V1_NodeState: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -119,18 +146,26 @@ nonisolated struct Lazurio_App_Tailnet_V1_Starting: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Only in the reply to StartNode: the node had no state at all before this start, neither the
+  /// sealed one nor the earlier one in the clear, so it was never registered. The app finishes the
+  /// registration of such a node by itself (docs/adr/0011). A helper that does not know says false.
+  var hadNoState: Bool = false
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 }
 
-/// The person has to sign in before the node can join; the app opens the address in the system's
-/// browser. Approval of the Device follows the Organization's rules and is not reported here.
+/// The person has to sign in before the node can join. The app finishes the registration itself or
+/// offers the address (docs/adr/0011). Approval of the Device follows the Organization's rules and is
+/// not reported here.
 nonisolated struct Lazurio_App_Tailnet_V1_NeedsLogin: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The address of the newest sign-in, which replaces every earlier one. Empty when the node waits
+  /// for a sign-in and has no address: then an earlier one no longer counts (see RequestLogin).
   var loginURL: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -138,13 +173,20 @@ nonisolated struct Lazurio_App_Tailnet_V1_NeedsLogin: Sendable {
   init() {}
 }
 
-/// The node is part of the tailnet.
+/// The node is part of the tailnet. Sent again when any of it changes.
 nonisolated struct Lazurio_App_Tailnet_V1_Running: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   var addresses: [String] = []
+
+  /// The node's name in the tailnet, as its control server gave it.
+  var name: String = String()
+
+  /// The node's current public key, "nodekey:" and 64 lower-case hexadecimal digits. The app shows
+  /// the code an Admin compares, which is made from it.
+  var nodeKey: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -239,6 +281,55 @@ nonisolated extension Lazurio_App_Tailnet_V1_StartNode: SwiftProtobuf.Message, S
     if lhs.stateDirectory != rhs.stateDirectory {return false}
     if lhs.domains != rhs.domains {return false}
     if lhs.stateKey != rhs.stateKey {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lazurio_App_Tailnet_V1_RequestLogin: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RequestLogin"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tailnet\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.tailnet) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.tailnet.isEmpty {
+      try visitor.visitSingularStringField(value: self.tailnet, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lazurio_App_Tailnet_V1_RequestLogin, rhs: Lazurio_App_Tailnet_V1_RequestLogin) -> Bool {
+    if lhs.tailnet != rhs.tailnet {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lazurio_App_Tailnet_V1_LoginRequested: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".LoginRequested"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lazurio_App_Tailnet_V1_LoginRequested, rhs: Lazurio_App_Tailnet_V1_LoginRequested) -> Bool {
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -352,18 +443,29 @@ nonisolated extension Lazurio_App_Tailnet_V1_NodeState: SwiftProtobuf.Message, S
 
 nonisolated extension Lazurio_App_Tailnet_V1_Starting: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Starting"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}had_no_state\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    // Load everything into unknown fields
-    while try decoder.nextFieldNumber() != nil {}
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.hadNoState) }()
+      default: break
+      }
+    }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.hadNoState != false {
+      try visitor.visitSingularBoolField(value: self.hadNoState, fieldNumber: 1)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Lazurio_App_Tailnet_V1_Starting, rhs: Lazurio_App_Tailnet_V1_Starting) -> Bool {
+    if lhs.hadNoState != rhs.hadNoState {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -401,7 +503,7 @@ nonisolated extension Lazurio_App_Tailnet_V1_NeedsLogin: SwiftProtobuf.Message, 
 
 nonisolated extension Lazurio_App_Tailnet_V1_Running: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Running"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}addresses\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}addresses\0\u{1}name\0\u{3}node_key\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -410,6 +512,8 @@ nonisolated extension Lazurio_App_Tailnet_V1_Running: SwiftProtobuf.Message, Swi
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedStringField(value: &self.addresses) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.nodeKey) }()
       default: break
       }
     }
@@ -419,11 +523,19 @@ nonisolated extension Lazurio_App_Tailnet_V1_Running: SwiftProtobuf.Message, Swi
     if !self.addresses.isEmpty {
       try visitor.visitRepeatedStringField(value: self.addresses, fieldNumber: 1)
     }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.nodeKey.isEmpty {
+      try visitor.visitSingularStringField(value: self.nodeKey, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Lazurio_App_Tailnet_V1_Running, rhs: Lazurio_App_Tailnet_V1_Running) -> Bool {
     if lhs.addresses != rhs.addresses {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.nodeKey != rhs.nodeKey {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

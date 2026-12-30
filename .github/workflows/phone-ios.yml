@@ -13,6 +13,7 @@ on:
       - apps/mobile/testnet/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
+      - packages/shared/registration/**
       - proto/**
 
 permissions:

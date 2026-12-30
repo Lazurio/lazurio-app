@@ -36,6 +36,7 @@ final class AppModel {
     private(set) var page: PageView?
     private(set) var network = PhoneNetwork.none
     private(set) var status = NodeStatus.starting
+    private(set) var device = Device()
     private(set) var notice: Notice?
     /// A whole file that waits for the person to choose its place.
     var offered: URL?
@@ -61,7 +62,8 @@ final class AppModel {
     private var inFront: Bool { leftAt == nil }
 
     var screen: Screen {
-        screenOf(page?.state ?? .loading, status, online: network.online, firstRun: session.firstRun)
+        screenOf(
+            page?.state ?? .loading, status, device, online: network.online, firstRun: session.firstRun)
     }
 
     /// Joins the network once the person opens the app, at the page they left it on, if any.
@@ -118,6 +120,12 @@ final class AppModel {
 
     func openSignIn() { session.signIn() }
 
+    func connect() { session.connect() }
+
+    func openNode() { session.openNode() }
+
+    func startOver() { session.startOver() }
+
     /// Makes the page, once there is nothing left in the web view of an account before this one.
     private func showPage() {
         guard page == nil, !empties else { return }
@@ -151,7 +159,7 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.askAgainEvery)
                 guard let self, !Task.isCancelled else { return }
-                if screen == .waitingForEnvironment { page?.askAgain() }
+                if case .waitingForEnvironment = screen { page?.askAgain() }
             }
         }
     }
@@ -171,12 +179,12 @@ final class AppModel {
 
 extension AppModel: TailnetSession.Listener {
     func nodeChanged(_ status: NodeStatus) {
-        let (wasRunning, waited) = (self.status == .running, self.status.waitsForSignIn)
+        let (wasRunning, waited) = (self.status == .running, self.status == .needsSignIn)
         self.status = status
         events.nodeChanged(status)
         // The person is done in the window when the node no longer waits for them. A node that only says
         // once more that it runs closes nothing: the person may have been in another app for a code.
-        if waited, !status.waitsForSignIn { signIn.close() }
+        if waited, status != .needsSignIn { signIn.close() }
         // Whatever the failed page waited for may be here now.
         guard status == .running else { return nodeRunsSince = nil }
         if !wasRunning {
@@ -203,13 +211,17 @@ extension AppModel: TailnetSession.Listener {
     }
 
     func signedIn() {
-        // Otherwise the window goes on to the network's sign-in.
-        if !status.waitsForSignIn { signIn.close() }
+        // Otherwise the window may go on to the control server's page of this device.
+        if status != .needsSignIn { signIn.close() }
         guard FileManager.default.fileExists(atPath: session.emptyPages.path) else { return page?.signedIn() ?? () }
         page?.close()
         page = nil
         showPage()
     }
+
+    func windowDone() { signIn.close() }
+
+    func deviceChanged(_ device: Device) { self.device = device }
 
     func handedOver(_ answer: HandOver) { page?.handedOver(answer) }
 }

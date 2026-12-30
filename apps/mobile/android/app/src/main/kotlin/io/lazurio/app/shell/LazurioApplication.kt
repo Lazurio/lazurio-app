@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
 import io.lazurio.app.BuildConfig
+import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.PhoneNetwork
@@ -33,8 +34,8 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         /** The node carries connections. The library says it once more after each return. */
         fun wayOpen()
 
-        /** The node no longer waits for a sign-in: the person is done in the system's window. */
-        fun nodeSignedIn()
+        /** The person is done in the system's window: the node waits no more, or the app goes on. */
+        fun windowDone()
 
         /** The person's sign-in is to open in the system's window. */
         fun signInOpens(address: String)
@@ -97,12 +98,24 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
 
     private var waited = false
 
+    var device = Device()
+        private set
+
+    override fun deviceChanged(device: Device) {
+        this.device = device
+        window?.changed()
+    }
+
+    override fun windowDone() {
+        window?.windowDone()
+    }
+
     override fun nodeChanged(status: NodeStatus) {
         events.nodeChanged(status)
         window?.changed()
         // Not each time a node says that it runs: the person may be in another app for a code.
-        val waits = status is NodeStatus.NeedsSignIn
-        if (waited && !waits) window?.nodeSignedIn()
+        val waits = status == NodeStatus.NeedsSignIn
+        if (waited && !waits) window?.windowDone()
         waited = waits
         if (status == NodeStatus.Running) window?.wayOpen()
     }

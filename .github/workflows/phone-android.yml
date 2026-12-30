@@ -11,6 +11,7 @@ on:
       - apps/mobile/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
+      - packages/shared/registration/**
       - proto/**
       - scripts/lib/helper-build.ts
 
@@ -46,6 +47,8 @@ jobs:
       - run: go test -race -count=1 -tags "$MOBILE_TAGS" ./...
       - name: The library refuses to run without the hardening tags
         run: go test -count=1 -tags lazurio_mobile -run Library -v .
+      - name: Without the trial's tag a missing switch allows no registration
+        run: go test -count=1 -tags lazurio_mobile -run '^TestRegistration' .
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
@@ -149,13 +152,15 @@ jobs:
         include:
           - part: sign-in
             run: -test.run '^TestSignIn'
+          - part: registration
+            run: -test.run '^TestRegister'
           - part: pages
             run: -test.run '^(TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword)$'
           - part: connection
             run: -test.run '^(TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
           # Every other test, so a new one runs without being named here.
           - part: rest
-            run: -test.skip '^(TestSignIn.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+            run: -test.skip '^(TestSignIn.*|TestRegister.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

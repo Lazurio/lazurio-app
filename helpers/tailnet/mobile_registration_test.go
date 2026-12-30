@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -192,7 +194,7 @@ func (w *world) control(answer http.ResponseWriter, r *http.Request) (step strin
 	case "register: another response mode":
 		query.Set("response_mode", "form_post")
 	}
-	http.SetCookie(answer, &http.Cookie{Name: "headscale_state", Value: state, Path: callbackPath, Secure: true, HttpOnly: true})
+	http.SetCookie(answer, &http.Cookie{Name: "headscale_state", Value: state, Path: callbackPath, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	http.Redirect(answer, r, to+"?"+query.Encode()+more, http.StatusFound)
 	return "register", nil, false
 }
@@ -212,13 +214,15 @@ func (w *world) callback(answer http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.sessions["confirming"] = person
-	cookie := http.Cookie{Name: confirmCookie, Value: "secret-of-" + id, Path: confirmPath + id, Secure: true, HttpOnly: true}
+	cookie := http.Cookie{ //nolint:gosec // Changed below into the wrong ones.
+		Name: confirmCookie, Value: "secret-of-" + id, Path: confirmPath + id, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	}
 	to := confirmPath + id
 	switch w.server {
 	case "callback: another id":
 		to = confirmPath + w.id(999)
 	case "cookie: twice":
-		other := cookie
+		other := cookie //nolint:gosec // A copy.
 		other.Value, other.Path = "secret-other", "/"
 		http.SetCookie(answer, &other)
 	case "cookie: for the domain":
@@ -272,7 +276,9 @@ func (w *world) auth(answer http.ResponseWriter, r *http.Request) (step string, 
 		}
 		cookie := "secret-cookie-" + signedIn
 		w.sessions[cookie] = signedIn
-		http.SetCookie(answer, &http.Cookie{Name: "KEYCLOAK_IDENTITY", Value: cookie, Path: "/realms/workspace/", Secure: true, HttpOnly: true})
+		http.SetCookie(answer, &http.Cookie{ //nolint:gosec // As the real one.
+			Name: "KEYCLOAK_IDENTITY", Value: cookie, Path: "/realms/workspace/", Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode,
+		})
 		answer.WriteHeader(http.StatusNoContent)
 		return "hand-over", false
 	case authorizationPath:
@@ -300,7 +306,7 @@ func (w *world) authorize(answer http.ResponseWriter, r *http.Request) {
 	case "authorization: another state":
 		state = "secret-other"
 	}
-	http.Redirect(answer, r, back+"?"+url.Values{"code": {code}, "state": {state}, "iss": {lazurioAuthIssuer}}.Encode(), http.StatusFound)
+	http.Redirect(answer, r, back+"?"+url.Values{"code": {code}, "state": {state}, "iss": {lazurioAuthIssuer}}.Encode(), http.StatusFound) //nolint:gosec // Lazurio Auth of a test.
 }
 
 func (w *world) token(r *http.Request, reply func(int, any)) {
@@ -401,7 +407,7 @@ func (w *world) ask() {
 func (w *world) joins(account string) {
 	w.mu.Lock()
 	w.keys++
-	w.waits, w.account, w.key = false, account, "nodekey:"+hex.EncodeToString(bytes.Repeat([]byte{byte(w.keys)}, 32))
+	w.waits, w.account, w.key = false, account, "nodekey:"+hex.EncodeToString(bytes.Repeat([]byte{byte(w.keys)}, 32)) //nolint:gosec // A small number.
 	app, ended := w.app, w.ended
 	w.mu.Unlock()
 	if !ended {
@@ -654,7 +660,7 @@ func runRegistrationCase(t *testing.T, c registrationCase) {
 			t.Errorf("the log holds a secret: %s", w.log)
 		}
 		_ = filepath.WalkDir(w.dir, func(path string, entry fs.DirEntry, _ error) error {
-			if data, err := os.ReadFile(path); err == nil && !entry.IsDir() && bytes.Contains(data, []byte(secret)) {
+			if data, err := os.ReadFile(path); err == nil && !entry.IsDir() && bytes.Contains(data, []byte(secret)) { //nolint:gosec // The test's own.
 				t.Errorf("%s holds a secret", path)
 			}
 			return nil
@@ -692,6 +698,29 @@ func TestRegistrationAddresses(t *testing.T) {
 	}
 }
 
+// Only the trial's own file takes a missing switch as allowed: the real app is built without its tag.
+func TestRegistrationExceptionIsTheTrialsAlone(t *testing.T) {
+	tags := builtWith(t)
+	if missingAllowed != slices.Contains(tags, "lazurio_trial") {
+		t.Errorf("a missing switch allows a registration: %v, built with %v", missingAllowed, tags)
+	}
+}
+
+// builtWith are the build tags of this very test.
+func builtWith(t *testing.T) []string {
+	t.Helper()
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("no information of the build")
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "-tags" {
+			return strings.Split(setting.Value, ",")
+		}
+	}
+	return nil
+}
+
 func TestRegistrationSwitch(t *testing.T) {
 	for value, allowed := range map[string]bool{"true": true, "false": false, `"true"`: false, "1": false, "null": false, "{}": false, "TRUE": false} {
 		for _, missing := range []bool{true, false} {
@@ -724,7 +753,7 @@ func TestDeviceCode(t *testing.T) {
 func TestRegistrationStoreIsEmptyAfterUse(t *testing.T) {
 	store := newRegistrationStore(http.DefaultTransport)
 	auth, _ := url.Parse(lazurioAuthIssuer + "/")
-	store.client.Jar.SetCookies(auth, []*http.Cookie{{Name: "KEYCLOAK_IDENTITY", Value: "secret"}})
+	store.client.Jar.SetCookies(auth, []*http.Cookie{{Name: "KEYCLOAK_IDENTITY", Value: "secret"}}) //nolint:gosec // Never sent.
 	jar := store.client.Jar
 	if len(jar.Cookies(auth)) != 1 {
 		t.Fatal("the store keeps nothing")

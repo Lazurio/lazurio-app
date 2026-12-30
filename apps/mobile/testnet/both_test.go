@@ -163,14 +163,13 @@ func TestStartWhereTheLastPageIsLost(t *testing.T) {
 }
 
 // The Organization takes the phone's access away: the last byte's time stays in the record, the app
-// asks for a new sign-in by itself, and after it the same app works again.
+// waits for the person's tap, and after it the same app works again.
 func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	inChat(t)
 	before := network.SignIns.Load()
 	network.ExpirePhone()
 	asked++
-	find(t, "Sign in to Lazurio")
-	phone.Picture(t.Context(), "sign-in")
+	find(t, connectTitle)
 	report := result(t)
 	if !regexp.MustCompile(`Poslední přijatý bajt z Prostředí: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}`).MatchString(report) {
 		t.Errorf("no time of the last byte: %s", report)
@@ -178,9 +177,7 @@ func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	if !strings.Contains(lastLine(report, "Uzel v síti"), "čeká na přihlášení") {
 		t.Errorf("the node's state is not in the record: %s", report)
 	}
-	openSignIn(t)
-	eventually(t, 2*time.Minute, "the new sign-in's page in the browser", func() bool {
-		return network.SignIns.Load() == before+1
-	})
+	tap(t, "Connect")
+	joins(t, before)
 	inChat(t)
 }

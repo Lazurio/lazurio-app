@@ -72,13 +72,15 @@ type Network struct {
 	CA      *x509.Certificate
 	Sites   *Sites
 	Control *testcontrol.Server
-	SignIns atomic.Int64
-	bind    netip.Addr
-	caKey   *ecdsa.PrivateKey
-	closers []func()
-	envNode *tsnet.Server
-	env     *http.Server
-	envCert tls.Certificate
+	// Registrations are the devices on their way into the tailnet, SignIns how many got there.
+	Registrations *Registrations
+	SignIns       atomic.Int64
+	bind          netip.Addr
+	caKey         *ecdsa.PrivateKey
+	closers       []func()
+	envNode       *tsnet.Server
+	env           *http.Server
+	envCert       tls.Certificate
 }
 
 // Start brings the test world up on the address. Its ports 443 and 53 need the right to listen on
@@ -87,7 +89,7 @@ func Start(ctx context.Context, bind, dir string) (*Network, error) {
 	// On Linux a node binds its dials to the default route's interface, which never reaches the
 	// bridge; tsnet's own tests turn that off the same way.
 	netns.SetEnabled(false)
-	n := &Network{Dir: dir, Sites: newSites(), bind: netip.MustParseAddr(bind)}
+	n := &Network{Dir: dir, Sites: newSites(), Registrations: newRegistrations(), bind: netip.MustParseAddr(bind)}
 	if err := n.start(ctx); err != nil {
 		n.Close()
 		return nil, err
@@ -126,6 +128,8 @@ func (n *Network) start(ctx context.Context) error {
 		RequireAuth:     true,
 		ExplicitBaseURL: "https://" + controlHost,
 		Logf:            logger.Discard,
+		// Not to refuse anything, but because it is the way between a node and the server.
+		MaybeRejectRequest: n.translate,
 	}
 	if err := n.serveInternet(); err != nil {
 		return err
@@ -253,17 +257,7 @@ func (n *Network) serveInternet() error {
 
 func (n *Network) serveControl(w http.ResponseWriter, r *http.Request) {
 	switch {
-	// The address a person signs a node in at. Lazurio Auth says who they are, and that is enough here:
-	// the real server asks once more whether this device is meant.
-	case strings.HasPrefix(r.URL.Path, "/auth/"):
-		http.Redirect(w, r, signInAt("headscale", "https://"+controlHost+"/oidc/callback", r.URL.Path), http.StatusFound)
-	case r.URL.Path == "/oidc/callback":
-		// A new key gets a new time from a real control server; this one would copy the old key's.
-		n.setPhoneExpiry(time.Time{})
-		if n.Control.CompleteAuth(r.URL.Query().Get("state")) {
-			n.SignIns.Add(1)
-		}
-		_, _ = fmt.Fprint(w, "signed in")
+	case n.serveRegistration(w, r):
 	case r.URL.Path == "/key", r.URL.Path == "/ts2021", strings.HasPrefix(r.URL.Path, "/machine/"):
 		n.Control.ServeHTTP(w, r)
 	default:
@@ -366,7 +360,7 @@ func (n *Network) signInEnvironment(ctx context.Context, up <-chan error) error 
 			continue
 		}
 		if status, err := client.StatusWithoutPeers(ctx); err == nil && status.AuthURL != "" {
-			n.Control.CompleteAuth(status.AuthURL)
+			n.completes(status.AuthURL)
 		}
 	}
 }

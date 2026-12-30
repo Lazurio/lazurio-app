@@ -37,7 +37,8 @@ func auth(t *testing.T, change func(*Auth)) {
 			for _, problem := range a.problems {
 				t.Error(problem)
 			}
-			a.problems, a.offers, a.deaf, a.through, a.thinks = nil, true, false, throughGitHub, 0
+			a.problems, a.offers, a.deaf, a.through, a.thinks, a.registers = nil, true, false, throughGitHub, 0, "true"
+			a.listless = false
 		})
 	})
 }

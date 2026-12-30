@@ -20,12 +20,63 @@ import org.json.JSONObject
 sealed interface NodeStatus {
     data object Starting : NodeStatus
 
-    /** The network waits until the person signs in at the address, in the system's browser. */
-    class NeedsSignIn(val address: String) : NodeStatus
+    /** The network waits for this device. What the person can do about it is in [Device]. */
+    data object NeedsSignIn : NodeStatus
 
     data object Running : NodeStatus
 
     data class Failed(val reason: NodeFailure) : NodeStatus
+}
+
+/**
+ * What the library says of this device in the network (helpers/tailnet/mobile_registration.go,
+ * deviceEvent).
+ */
+data class Device(
+    val step: Step? = null,
+    val problem: Problem? = null,
+    /** How whoever approves the device knows it. */
+    val name: String? = null,
+    val code: String? = null,
+    val address: String? = null,
+    /** Lazurio's operator approves the devices of this network, not an Organization's Admin. */
+    val personal: Boolean = false,
+    /** The device was confirmed, but not by this app as far as it knows. */
+    val accountUnknown: Boolean = false,
+) {
+    /** How far the registration is while the network waits for the device. */
+    enum class Step(val word: String) {
+        Connecting("connecting"),
+        SignIn("signIn"),
+        /** The person's tap connects it. */
+        Tap("tap"),
+        Failed("failed"),
+        /** Only the control server's page can finish it. */
+        Browser("browser"),
+    }
+
+    enum class Problem(val word: String) {
+        Unreachable("unreachable"),
+        Refused("refused"),
+        NotFinished("notFinished"),
+        SwitchedOff("switchedOff"),
+        NotListed("notListed"),
+    }
+
+    companion object {
+        fun parse(event: JSONObject): Device {
+            fun text(name: String) = event.optString(name).ifEmpty { null }
+            return Device(
+                step = Step.entries.find { it.word == text("step") },
+                problem = Problem.entries.find { it.word == text("problem") },
+                name = text("name"),
+                code = text("code"),
+                address = text("address"),
+                personal = event.optBoolean("personal"),
+                accountUnknown = event.optBoolean("accountUnknown"),
+            )
+        }
+    }
 }
 
 /** What a page that needs a sign-in gets from the library. */
@@ -71,6 +122,11 @@ class TailnetSession(
 
         /** Lazurio Auth signed the person in. */
         fun signedIn()
+
+        /** The system's window has nothing more to do. */
+        fun windowDone()
+
+        fun deviceChanged(device: Device)
 
         fun handedOver(answer: HandOver)
     }
@@ -124,6 +180,21 @@ class TailnetSession(
     /** Asks for the address of the person's sign-in, which comes as [Listener.signInOpens]. */
     fun signIn() {
         conversation?.tell(JSONObject().put("signIn", true))
+    }
+
+    /** The person's tap: this device may connect. */
+    fun connect() {
+        conversation?.tell(JSONObject().put("connect", true))
+    }
+
+    /** Asks for the control server's own page of this device, which comes as [Listener.signInOpens]. */
+    fun openNode() {
+        conversation?.tell(JSONObject().put("openNode", true))
+    }
+
+    /** The device is to connect as a new one. The library ends its node and then starts over. */
+    fun startOver() {
+        conversation?.tell(JSONObject().put("startOver", true))
     }
 
     /** Asks for the session a page needs. The answer comes in any case. */
@@ -255,7 +326,8 @@ class TailnetSession(
                 HelperMessage.KindCase.NODE_STATE -> nodeChanged(message.nodeState)
                 HelperMessage.KindCase.FAILURE ->
                     when (message.failure.code) {
-                        "proxy_lost" -> restart()
+                        "proxy_lost",
+                        "start_over" -> restart()
                         "state_unreadable" -> failed(NodeFailure.Key)
                         else -> failed(NodeFailure.Stopped)
                     }
@@ -268,6 +340,8 @@ class TailnetSession(
             if (conversation !== this || restartWanted) return
             if (event.has("open")) listener.signInOpens(event.getString("open"))
             if (event.optBoolean("signedIn")) listener.signedIn()
+            if (event.optBoolean("close")) listener.windowDone()
+            event.optJSONObject("device")?.let { listener.deviceChanged(Device.parse(it)) }
             when (event.optString("handOver")) {
                 "" -> Unit
                 "cookies" -> {
@@ -289,11 +363,7 @@ class TailnetSession(
                     firstRun = false
                     report(NodeStatus.Running)
                 }
-                NodeState.StateCase.NEEDS_LOGIN -> {
-                    val address = state.needsLogin.loginUrl
-                    if (tailnet.mayOpenSignIn(address)) report(NodeStatus.NeedsSignIn(address))
-                    else failed(NodeFailure.Stopped)
-                }
+                NodeState.StateCase.NEEDS_LOGIN -> report(NodeStatus.NeedsSignIn)
                 NodeState.StateCase.STOPPED -> failed(NodeFailure.Stopped)
                 else -> Unit
             }

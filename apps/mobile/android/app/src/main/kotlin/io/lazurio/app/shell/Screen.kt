@@ -1,5 +1,6 @@
 package io.lazurio.app.shell
 
+import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
 
@@ -52,8 +53,11 @@ sealed interface Screen {
 
     data object Offline : Screen
 
+    /** The network waits for this device and the person can do something about it. */
+    data class Connect(val problem: Device.Problem?) : Screen
+
     /** The network runs and the Environment does not answer: the app cannot tell why. */
-    data object WaitingForEnvironment : Screen
+    data class WaitingForEnvironment(val device: Device) : Screen
 
     data class NetworkFailed(val reason: NodeFailure) : Screen
 
@@ -68,13 +72,20 @@ sealed interface Screen {
     data object UpdateWebView : Screen
 }
 
-fun screenOf(page: PageState, node: NodeStatus, online: Boolean, firstRun: Boolean): Screen =
+// Both phone apps run the cases of packages/shared/registration/phone-cases.json.
+fun screenOf(
+    page: PageState,
+    node: NodeStatus,
+    device: Device,
+    online: Boolean,
+    firstRun: Boolean,
+): Screen =
     when {
         page is PageState.InBrowser -> Screen.InBrowser(page.host)
         page is PageState.SignInAtProvider -> Screen.SignInAtProvider(page.host)
         page is PageState.SignInElsewhere -> Screen.SignInElsewhere(page.host)
-        // Without the network no Environment opens, so a missing sign-in comes before any page.
-        node is NodeStatus.NeedsSignIn -> if (online) Screen.SignIn else Screen.Offline
+        // Without the network no Environment opens, so a device it waits for comes before any page.
+        node == NodeStatus.NeedsSignIn -> if (online) ofDevice(device) else Screen.Offline
         // The phone was never signed in: the sign-in is about to come, and a page would only flash.
         firstRun && node == NodeStatus.Starting ->
             if (online) Screen.Connecting else Screen.Offline
@@ -82,19 +93,29 @@ fun screenOf(page: PageState, node: NodeStatus, online: Boolean, firstRun: Boole
         !online -> Screen.Offline
         // It is the library that signs the person in.
         page == PageState.SignIn && node !is NodeStatus.Failed -> Screen.SignIn
-        page is PageState.Failed && page.inNetwork -> inNetwork(page, node)
+        page is PageState.Failed && page.inNetwork -> inNetwork(page, node, device)
         page is PageState.Failed -> Screen.PageFailed(page.host, page.reason)
         // Without the library there is no proxy, and without the proxy no page starts to load.
         node is NodeStatus.Failed -> Screen.NetworkFailed(node.reason)
         else -> Screen.Loading
     }
 
-private fun inNetwork(page: PageState.Failed, node: NodeStatus): Screen =
+private fun ofDevice(device: Device): Screen =
+    when (device.step) {
+        null,
+        Device.Step.Connecting -> Screen.Connecting
+        Device.Step.SignIn -> Screen.SignIn
+        Device.Step.Tap,
+        Device.Step.Failed,
+        Device.Step.Browser -> Screen.Connect(device.problem)
+    }
+
+private fun inNetwork(page: PageState.Failed, node: NodeStatus, device: Device): Screen =
     when {
         node is NodeStatus.Failed -> Screen.NetworkFailed(node.reason)
         node != NodeStatus.Running -> Screen.Connecting
         // The web view names it one way or the other, by whether the proxy's answer came first.
         page.reason == PageFailure.Unreachable || page.reason == PageFailure.Timeout ->
-            Screen.WaitingForEnvironment
+            Screen.WaitingForEnvironment(device)
         else -> Screen.PageFailed(page.host, page.reason)
     }

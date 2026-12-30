@@ -661,7 +661,7 @@ type directoryNetwork struct {
 	ControlURL string `json:"controlUrl"`
 }
 
-var errNoDirectory = errors.New("Lazurio Auth gave no list of networks")
+var errNoDirectory = errors.New("no list of networks from Lazurio Auth")
 
 // networks reads the person's networks: one GET with the token only.
 func (s *signIn) networks(ctx context.Context) (directory, error) {

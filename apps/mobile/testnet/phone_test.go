@@ -159,14 +159,24 @@ func signIn(t *testing.T) {
 	before := network.SignIns.Load()
 	find(t, "Sign in to Lazurio")
 	openSignIn(t)
-	eventually(t, 2*time.Minute, "the sign-in's page in the browser", func() bool {
-		return network.SignIns.Load() == before+1
-	})
+	joins(t, before)
 	// Nobody leaves the window: the app comes back over it, once the node is in the network.
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)
 	// Otherwise crash would find nothing without a word.
 	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
+}
+
+// home leaves the app as a person does.
+func home(t *testing.T) {
+	t.Helper()
+	shell(t, "input keyevent HOME")
+}
+
+// kept names the files of the app that hold the text, if any.
+func kept(t *testing.T, text string) string {
+	t.Helper()
+	return strings.TrimSpace(shell(t, "run-as "+appID+" sh -c 'grep -rl \""+text+"\" . 2>/dev/null; true'"))
 }
 
 // endApp ends the app as the system's settings do.

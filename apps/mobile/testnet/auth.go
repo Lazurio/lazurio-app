@@ -23,6 +23,7 @@ const (
 	authAddress   = "https://" + authHost + authRealm
 	authorization = authRealm + "/protocol/openid-connect/auth"
 	handOverScope = "lazurio-session-handover"
+	listScope     = "lazurio-network-directory"
 	authCookie    = "KEYCLOAK_IDENTITY"
 	// attemptCookie ties a sign-in to the browser it began in, at Lazurio Auth and at GitHub.
 	attemptCookie = "attempt"
@@ -42,11 +43,15 @@ const (
 // It holds the app to the contract of the hand-over (Lazurio Auth, docs/session-handover.md).
 type Auth struct {
 	mu      sync.Mutex
-	offers  bool          // names the hand-over's scope
+	offers  bool          // names the scopes of the hand-over and of the networks
 	person  string        // who signs in at the next form
 	through string        // where that form leads
 	thinks  time.Duration // how long the person takes at GitHub's form
 	deaf    bool          // does not take the cookies it handed over
+	// The value of the switch that lets the app register its device, "" without it.
+	registers string
+	// Does not answer which networks the person is in.
+	listless bool
 
 	sessions  map[string]string // the person of each living session
 	attempts  map[string]url.Values
@@ -71,7 +76,7 @@ type grant struct {
 
 func newAuth() *Auth {
 	return &Auth{
-		offers: true, person: "first", through: throughGitHub,
+		offers: true, person: "first", registers: "true", through: throughGitHub,
 		sessions: map[string]string{}, attempts: map[string]url.Values{}, codes: map[string]grant{},
 	}
 }
@@ -120,7 +125,7 @@ func (a *Auth) serve(w http.ResponseWriter, r *http.Request) bool {
 	case r.Host == authHost && inAuth == "/.well-known/openid-configuration":
 		scopes := []string{"openid"}
 		if a.offers {
-			scopes = append(scopes, handOverScope)
+			scopes = append(scopes, handOverScope, listScope)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"scopes_supported": scopes})
 	case r.Host == authHost && r.URL.Path == authorization:
@@ -129,6 +134,8 @@ func (a *Auth) serve(w http.ResponseWriter, r *http.Request) bool {
 		a.token(w, r)
 	case r.Host == authHost && inAuth == "/lazurio-session-handover/session":
 		a.handOver(w, r)
+	case r.Host == authHost && inAuth == "/lazurio-network-directory/networks":
+		a.networks(w, r)
 	case r.Host == authHost && inAuth == "/broker/github/login":
 		to("https://" + gitHubHost + "/login/oauth/authorize?state=" + attempt)
 	case r.Host == authHost && (inAuth == "/broker/github/endpoint" || inAuth == "/login-actions/authenticate"):
@@ -215,7 +222,7 @@ func (a *Auth) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for scope := range strings.FieldsSeq(asked.Get("scope")) {
-		if scope != "openid" && (scope != handOverScope || !a.offers) {
+		if scope != "openid" && ((scope != handOverScope && scope != listScope) || !a.offers) {
 			http.Redirect(w, r, returnOf(asked, url.Values{"error": {"invalid_scope"}}), http.StatusFound)
 			return
 		}
@@ -305,13 +312,14 @@ func (a *Auth) token(w http.ResponseWriter, r *http.Request) {
 		})
 	case "refresh_token":
 		session := r.PostFormValue("refresh_token")
+		access := map[string]string{handOverScope: "narrow-", listScope: "list-"}[r.PostFormValue("scope")]
 		switch {
-		case r.PostFormValue("scope") != handOverScope || !a.offers:
+		case access == "" || !a.offers:
 			refuse("invalid_scope")
 		case a.sessions[session] == "":
 			refuse("invalid_grant")
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "narrow-" + session, "refresh_token": session})
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": access + session, "refresh_token": session})
 		}
 	default:
 		refuse("unsupported_grant_type")
