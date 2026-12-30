@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private fun dress() {
         enableEdgeToEdge()
         setContentView(R.layout.main)
+        shown = null // Nothing of a screen is in the new views yet.
         findViewById<View>(R.id.window).setOnApplyWindowInsetsListener { view, insets ->
             val edges =
                 insets.getInsets(
@@ -105,7 +106,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         theme.rebase()
         window.setBackgroundDrawableResource(R.color.surface)
         dress()
-        shown = null
         show()
     }
 
@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         val next = PageView(this, this, start)
         page = next
         dress()
+        show()
         next.empty {
             // While it stays, no page opens: the one before could still be there.
             if (app.session.emptyPages.delete() && !isDestroyed) openFirst()
