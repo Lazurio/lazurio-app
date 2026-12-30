@@ -89,7 +89,7 @@ export type RegistrationProblem =
   | "switched-off"
   | "not-listed";
 
-// What the app knows of this device's approval: "open" once a page of the network answered it in this
+// What the app knows of this device's way in: "open" once a page of the network answered it in this
 // run; otherwise it does not know, also for a new device. An approved device whose Environment does
 // not run looks the same as one that still waits (docs/adr/0011, point 8).
 export type NetworkApproval = "unknown" | "open";
