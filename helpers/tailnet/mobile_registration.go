@@ -733,4 +733,3 @@ func deviceCodeOf(nodeKey string) string {
 	code := base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding).EncodeToString(sum[:5])
 	return code[:4] + "-" + code[4:]
 }
-

@@ -137,7 +137,7 @@ func startReturning(t *testing.T, patience time.Duration) *returning {
 	r.wayBack = &wayBack{
 		nodes: nodes, proxy: &phoneProxy{proxy: proxy}, logger: quiet, patience: patience,
 		nodeStays: new(sync.Mutex),
-		online: func() bool { return !r.offline.Load() },
+		online:    func() bool { return !r.offline.Load() },
 	}
 	t.Cleanup(func() { r.close(); r.proxy.close(); nodes.Close() })
 	return r

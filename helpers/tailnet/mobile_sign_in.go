@@ -105,7 +105,7 @@ type signIn struct {
 	// The library's folder.
 	directory string
 	// The proxy's port, which also takes the return: it is kept open for as long as the app runs.
-	port uint32
+	port         uint32
 	registration *registration
 
 	sayMu sync.Mutex

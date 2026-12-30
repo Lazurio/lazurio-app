@@ -78,19 +78,19 @@ type world struct {
 	nonce    string
 
 	// The phone.
-	clock     time.Duration
-	keys      int
-	key       string // of a node that runs
-	waits     bool
-	hadState  bool
-	address   string // what the node says of its sign-in, "" when it lost it
-	app       *signIn
-	end       context.CancelFunc
-	ended     bool
-	last      deviceEvent
-	opened    []string
-	closed    int
-	fromApp   []string // the requests of the walks
+	clock    time.Duration
+	keys     int
+	key      string // of a node that runs
+	waits    bool
+	hadState bool
+	address  string // what the node says of its sign-in, "" when it lost it
+	app      *signIn
+	end      context.CancelFunc
+	ended    bool
+	last     deviceEvent
+	opened   []string
+	closed   int
+	fromApp  []string // the requests of the walks
 }
 
 func (w *world) id(number int) string { return fmt.Sprintf("hskey-authreq-%024d", number) }
@@ -738,4 +738,3 @@ func TestRegistrationStoreIsEmptyAfterUse(t *testing.T) {
 		t.Error("the store keeps its cookies")
 	}
 }
-
