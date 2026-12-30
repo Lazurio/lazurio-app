@@ -501,6 +501,11 @@ func (w *world) do(step string) {
 		w.mu.Lock()
 		clear(w.sessions)
 		w.mu.Unlock()
+	case step == "a page finds the session ended":
+		w.mu.Lock()
+		clear(w.sessions)
+		w.mu.Unlock()
+		w.app.handOver(context.Background())
 	case step == "tap":
 		w.app.registration.tap()
 	case step == "open in the browser":

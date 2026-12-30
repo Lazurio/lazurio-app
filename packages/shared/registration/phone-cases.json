@@ -383,6 +383,16 @@
       "runs": true
     },
     {
+      "name": "a session that ends during the registration confirms nothing",
+      "node": "new",
+      "steps": ["signIn"],
+      "during": {
+        "callback": "a page finds the session ended"
+      },
+      "confirmed": 0,
+      "step": "signIn"
+    },
+    {
       "name": "a session from before the app asked for the list signs in once more",
       "node": "new",
       "server": "session without the list",
