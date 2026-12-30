@@ -218,3 +218,48 @@ func TestSealedStoreNamesAStateThatItsKeyDoesNotOpen(t *testing.T) {
 		t.Fatalf("another key gives %v, want errStateUnreadable", err)
 	}
 }
+
+// Only a directory without any state makes a node the app may register by itself (docs/adr/0011).
+func TestSealedStoreSaysThatANodeHadNoStateOnlyWhenBothFilesAreMissing(t *testing.T) {
+	open := func(t *testing.T, directory string) *sealedStore {
+		t.Helper()
+		store, err := openSealedStore(directory, stateKeyForTest(4))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		return store
+	}
+	fresh := t.TempDir()
+	if !open(t, fresh).hadNone {
+		t.Error("an empty directory counts as a state")
+	}
+	// A node that never wrote anything has still no state at its next start.
+	store := open(t, fresh)
+	if !store.hadNone {
+		t.Error("a start that wrote nothing counts as a state")
+	}
+	if err := store.WriteState("_machinekey", secretMarker); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if open(t, fresh).hadNone {
+		t.Error("a sealed state counts as none")
+	}
+	// The earlier state in the clear holds a machine key an Admin may have approved or disconnected.
+	for name, plain := range map[string]string{"with keys": `{"_machinekey":"bWFjaGluZQ=="}`, "empty": `{}`} {
+		directory := t.TempDir()
+		if err := os.WriteFile(filepath.Join(directory, plainStateFile), []byte(plain), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if open(t, directory).hadNone {
+			t.Errorf("an earlier state %s counts as none", name)
+		}
+	}
+	// A directory of another kind of file is no state of the node's.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "tailscaled.log.conf"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !open(t, other).hadNone {
+		t.Error("a file that is no state counts as one")
+	}
+}
