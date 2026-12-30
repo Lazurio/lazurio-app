@@ -826,6 +826,8 @@ describe("DeviceSwitches", () => {
       assert.isNull(switches.current().addable);
       switches.pageShown("https://dashboard.lazurio.ai/orgs/example");
       assert.isNull(switches.current().addable);
+      switches.pageShown("https://t3code.bob.example-org.lazurio.io/lazurio/apps");
+      assert.strictEqual(switches.current().addable, ORIGIN);
       switches.pageShown(`${ORIGIN}/settings/tools`);
       assert.strictEqual(switches.current().addable, ORIGIN);
       const refusedAdd = yield* switches.addEnvironment(OTHER).pipe(Effect.flip);

@@ -10,6 +10,7 @@ import {
   isSignInTarget,
   mayLoad,
   newView,
+  shownEnvironmentOriginOf,
   step,
   track,
   type NavigationStep,
@@ -587,6 +588,34 @@ describe("environmentOriginOf", () => {
       "not an address",
     ]) {
       assert.isUndefined(environmentOriginOf(address), address);
+    }
+  });
+});
+
+describe("shownEnvironmentOriginOf", () => {
+  it("recognizes the same Environment on its own page and in Chat", () => {
+    const origin = "https://launchpad.bob.example-org.lazurio.io";
+    const chat = "https://T3Code.Bob.example-org.lazurio.io./lazurio/apps";
+    assert.strictEqual(shownEnvironmentOriginOf(origin + "/settings"), origin);
+    assert.strictEqual(shownEnvironmentOriginOf(chat), origin);
+    assert.isUndefined(environmentOriginOf(chat));
+  });
+
+  it("ignores other services and untrusted Chat addresses", () => {
+    for (const address of [
+      "https://notes.bob.example-org.lazurio.io/",
+      "https://mausbot.bob.example-org.lazurio.io/",
+      "https://bob.example-org.lazurio.io/oauth2/",
+      "https://auth.lazurio.ai/",
+      "https://t3code.example-org.lazurio.app/",
+      "https://t3code.lazurio.io/",
+      "https://t3code..lazurio.io/",
+      "https://t3code.bob.lazurio.io.attacker.example/",
+      "http://t3code.bob.lazurio.io/",
+      "https://t3code.bob.lazurio.io:8443/",
+      "https://user@t3code.bob.lazurio.io/",
+    ]) {
+      assert.isUndefined(shownEnvironmentOriginOf(address), address);
     }
   });
 });
