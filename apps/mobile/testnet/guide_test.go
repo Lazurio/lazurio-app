@@ -54,9 +54,13 @@ func TestTheGuideForARealPhone(t *testing.T) {
 		switch name {
 		case "open", "sleep-minute", "sleep-doze", "network", "airplane":
 			answers(t, page)
-		case "kill", "force-stop":
+		case "kill":
 			page = pageOf(t, chat)
 			answers(t, page)
+		case "force-stop":
+			// Where the app starts is TestStartAfterForceStop's: here the page of the process before may
+			// still look alive.
+			page = inChat(t)
 		}
 	}
 	stillSignedIn(t)

@@ -88,11 +88,19 @@ func TestSignInOnce(t *testing.T) {
 	})
 }
 
+// The app starts at the private page it was left on and signs it in by itself, although the
+// Environment's own session ended meanwhile.
 func TestSignInOutlivesTheApp(t *testing.T) {
 	auth(t, func(*Auth) {})
 	privatePage(t)
 	endApp(t)
-	privatePage(t)
+	network.Sites.EndSession()
+	before := signsSoFar()
+	startsAt(t, chatHost)
+	pageOf(t, chatPrivate)
+	if after := signsSoFar(); after.inApp != before.inApp || after.inWindow != before.inWindow || after.handOvers != before.handOvers+1 {
+		t.Errorf("the page signs in by %+v, before it %+v", after, before)
+	}
 	stillSignedIn(t)
 }
 
