@@ -54,11 +54,9 @@ func TestTheGuideForARealPhone(t *testing.T) {
 		switch name {
 		case "open", "sleep-minute", "sleep-doze", "network", "airplane":
 			answers(t, page)
-		case "kill":
+		case "kill", "force-stop":
 			page = pageOf(t, chat)
 			answers(t, page)
-		case "force-stop":
-			page = inChat(t)
 		}
 	}
 	stillSignedIn(t)

@@ -219,6 +219,16 @@ func endApp(t *testing.T) {
 	simctl(t, "terminate", appID)
 }
 
+// leftOn makes the page the one the app was left on.
+func leftOn(t *testing.T, address string) {
+	t.Helper()
+	data := strings.TrimSpace(simctl(t, "get_app_container", appID, "data"))
+	file := filepath.Join(data, "Library/Application Support/private/last-place")
+	if err := os.WriteFile(file, []byte(address), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // openSignIn also answers the system, which asks whether the app may open a sign-in. Once the app
 // asked Lazurio Auth, the window has to come from that one tap.
 func openSignIn(t *testing.T) {

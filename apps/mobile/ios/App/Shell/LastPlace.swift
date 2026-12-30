@@ -1,8 +1,7 @@
 import Foundation
 
-/// The page the app was left on, for the next process after the system ended this one. What the system
-/// would restore by itself did not come back after a killed process. It is forgotten when the person
-/// ends an app that runs. One that slept is told nothing, so it starts at its last page all the same.
+/// The page the app was left on, for its next start, whoever ended the app. What the system would
+/// restore by itself did not come back after a killed process.
 struct LastPlace {
     let file: URL
 

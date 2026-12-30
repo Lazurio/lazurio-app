@@ -56,10 +56,6 @@ final class AppModel {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) {
             [weak self] _ in MainActor.assumeIsolated { self?.returned() }
         }
-        // The person ends the app and it is to start at the Overview; the system ends it without a word.
-        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) {
-            [weak self] _ in MainActor.assumeIsolated { self?.lastPlace.forget() }
-        }
     }
 
     private var inFront: Bool { leftAt == nil }
@@ -233,7 +229,10 @@ extension AppModel: PageView.Shell {
 
     func pageProcessGone() { events.pageProcessGone() }
 
-    func placeChanged(_ address: String) { lastPlace.keep(address) }
+    func placeChanged(_ address: String) {
+        // Not of the account before, whose page may still be there.
+        if !empties { lastPlace.keep(address) }
+    }
 
     func inNetwork(_ address: String) -> Bool { tailnet.serves(address) }
 

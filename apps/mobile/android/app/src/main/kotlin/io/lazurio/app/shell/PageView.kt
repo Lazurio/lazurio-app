@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
 
 /** The one web view of the app, with the rules of what it may show. Pages get no way to the app. */
 @SuppressLint("ViewConstructor")
-class PageView(context: Context, private val shell: Shell) : FrameLayout(context) {
+class PageView(context: Context, private val shell: Shell, start: String) : FrameLayout(context) {
     interface Shell {
         /** The page, its address or its state changed. */
         fun pageChanged()
@@ -64,6 +64,9 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
         fun chooseFiles(answer: ValueCallback<Array<Uri>>, wanted: WebChromeClient.FileChooserParams)
 
         fun download(download: Download)
+
+        /** The person came to another page of Lazurio: the one the app starts at next time. */
+        fun placeChanged(address: String)
     }
 
     // Read by the web view's own threads too.
@@ -82,7 +85,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
         private set
 
     /** The last page of Lazurio outside a sign-in, where the app comes back to. */
-    var place: String = OVERVIEW_ADDRESS
+    var place: String = start
         private set
 
     var state: PageState = PageState.Loading
@@ -355,7 +358,10 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
 
         private fun at(address: String) {
             this@PageView.address = address
-            if (!guard.signingIn && pageNameOf(address) !is PageName.SignIn) place = address
+            if (guard.signingIn || pageNameOf(address) is PageName.SignIn) return
+            if (place == address) return
+            place = address
+            shell.placeChanged(address)
         }
 
         override fun onReceivedError(

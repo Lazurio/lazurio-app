@@ -20,9 +20,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import io.lazurio.app.R
+import io.lazurio.app.pages.Destination
 import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
 import io.lazurio.app.pages.WebAddress
+import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.NodeFailure
@@ -48,9 +50,10 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         files = Files(this, app.tailnet) { app.session.proxy }
-        start = savedInstanceState?.getString(PLACE) ?: OVERVIEW_ADDRESS
+        val last = app.lastPlace.read()
+        if (last != null && destinationOf(last) == Destination.Lazurio) start = last
         if (WebProxy.supported) {
-            page = PageView(this, this)
+            page = PageView(this, this, start)
         }
         dress()
         onBackPressedDispatcher.addCallback(
@@ -119,13 +122,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         super.onStop()
     }
 
-    // Only the last page of Lazurio, never the web view's own state: that would bring back the
-    // history of a sign-in.
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(PLACE, page?.place ?: start)
-    }
-
     override fun onDestroy() {
         if (app.window === this) app.window = null
         files.close()
@@ -156,7 +152,8 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private fun emptyPages() {
         start = OVERVIEW_ADDRESS
         page?.close()
-        val next = PageView(this, this)
+        app.lastPlace.forget()
+        val next = PageView(this, this, start)
         page = next
         dress()
         next.empty {
@@ -388,6 +385,8 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
 
     override fun download(download: Download) = files.offer(download)
 
+    override fun placeChanged(address: String) = app.lastPlace.keep(address)
+
     private companion object {
         /** The changes after which the app's own views look different. Android 11 never names bold. */
         @SuppressLint("InlinedApi")
@@ -399,7 +398,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 ActivityInfo.CONFIG_LOCALE or
                 ActivityInfo.CONFIG_LAYOUT_DIRECTION
 
-        const val PLACE = "place"
         const val ASK_AGAIN_MILLIS = 15_000L
     }
 }

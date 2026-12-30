@@ -71,9 +71,8 @@ func TestStartWithoutANetwork(t *testing.T) {
 	front(t)
 	find(t, "You are offline")
 	shell(t, "cmd connectivity airplane-mode disable")
-	pageOf(t, "https://"+overviewHost+"/")
+	pageOf(t, chat)
 	find(t, pageShown)
-	inChat(t)
 }
 
 func TestFromWifiToMobileAndBack(t *testing.T) {
@@ -115,12 +114,15 @@ func TestReturnAfterTheSystemEndedTheApp(t *testing.T) {
 
 func TestStartAfterForceStop(t *testing.T) {
 	inChat(t)
-	shell(t, "am force-stop "+appID)
-	front(t)
-	pageOf(t, "https://"+overviewHost+"/")
-	find(t, pageShown)
-	inChat(t)
+	endApp(t)
+	startsAt(t, chatHost)
 	stillSignedIn(t)
+}
+
+// leftOn makes the page the one the app was left on.
+func leftOn(t *testing.T, address string) {
+	t.Helper()
+	shell(t, "run-as "+appID+" sh -c 'printf %s "+address+" > no_backup/last-place'")
 }
 
 // Nothing the app writes where others read it names a host, an address or a link.

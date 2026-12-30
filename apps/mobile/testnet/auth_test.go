@@ -159,9 +159,12 @@ func TestSignInWithAnotherAccount(t *testing.T) {
 	network.Sites.Auth.Change(func(a *Auth) { a.person = "second" })
 	toPrivate(t)
 	signsInAgain(t)
-	// The page of the account before does not come back: the app begins at its Overview.
+	// The page of the account before does not come back, nor at the next start: the app begins at its
+	// Overview.
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)
+	endApp(t)
+	startsAt(t, overviewHost)
 	page = inChat(t)
 	if left := runIn(t, page, look); left != "0,,0,0" {
 		t.Errorf("of the first account stays %q", left)
