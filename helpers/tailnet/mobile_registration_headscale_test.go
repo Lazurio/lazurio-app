@@ -318,6 +318,7 @@ prefixes: {v4: 100.64.0.0/10, v6: "fd7a:115c:a1e0::/48", allocation: sequential}
 derp: {server: {enabled: false}, urls: [], paths: [%[5]s/derp.yaml], auto_update_enabled: false}
 disable_check_updates: true
 node: {expiry: 0}
+tuning: {register_cache_expiration: 12s}
 database: {type: sqlite, sqlite: {path: %[5]s/db.sqlite}}
 log: {level: warn}
 policy: {mode: file, path: ""}
@@ -391,12 +392,14 @@ oidc: {issuer: "%[6]s", client_id: headscale-test, client_secret: test, scope: [
 
 	app.start()
 	app.hears("it waits for the sign-in", func(device deviceEvent) bool { return device.Step == stepSignIn })
+	// The person takes longer than a registration lives, which is 15 minutes without the setting above.
+	time.Sleep(20 * time.Second)
 	app.signIn()
 	first := isShown(app.hears("it runs", runs))
 	if first.User.Name != "alice" {
 		t.Errorf("the device belongs to %q", first.User.Name)
 	}
-	t.Log("a new device registered by itself")
+	t.Logf("a new device registered by itself; expired before it: %d", strings.Count(app.log.String(), "status=410"))
 
 	app.stop()
 	app.start()
