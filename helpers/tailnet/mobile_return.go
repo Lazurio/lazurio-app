@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,8 @@ type wayBack struct {
 	proxy  *phoneProxy
 	online func() bool
 	logger *slog.Logger
+	// nodeStays is held while the node is being registered: it must not start anew then.
+	nodeStays *sync.Mutex
 	// patience is how long the way may take before the node starts anew.
 	patience time.Duration
 
@@ -95,12 +98,18 @@ func (w *wayBack) close() {
 func (w *wayBack) find(ctx context.Context, host string) {
 	note := afterReturn()
 	if !w.reaches(ctx, host, w.patience) {
-		if ctx.Err() != nil || w.nodes.waitsForPerson(ctx, host) {
+		if ctx.Err() != nil || !w.nodeStays.TryLock() {
+			return
+		}
+		if w.nodes.waitsForPerson(ctx, host) {
+			w.nodeStays.Unlock()
 			return
 		}
 		w.logger.Warn("no way to the Environment after a return; the node starts anew")
 		note("renewed")
-		if err := w.nodes.renew(host); err != nil {
+		err := w.nodes.renew(host)
+		w.nodeStays.Unlock()
+		if err != nil {
 			w.logger.Error("the node did not start anew", "error", redactNetworkAddresses(err.Error()))
 			return
 		}
@@ -205,8 +214,7 @@ func (n *Nodes) waitsForPerson(ctx context.Context, host string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	status, err := client.StatusWithoutPeers(ctx)
-	return err == nil && (status.BackendState == ipn.NeedsLogin.String() ||
-		status.BackendState == ipn.NeedsMachineAuth.String())
+	return err == nil && (waitsForSignIn(status) || status.BackendState == ipn.NeedsMachineAuth.String())
 }
 
 // renew ends the node of the host and starts the same one again: the same identity, settings and
@@ -219,15 +227,7 @@ func (n *Nodes) renew(host string) error {
 	n.mu.Lock()
 	delete(n.nodes, old.tailnet)
 	n.mu.Unlock()
-	old.cancel()
-	stopped := make(chan struct{})
-	go func() {
-		_ = old.server.Close()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(closePatience):
+	if !old.stop(closePatience) {
 		n.logger.Warn("the old node does not stop")
 	}
 
@@ -250,14 +250,52 @@ func (n *Nodes) renew(host string) error {
 		})
 		return err
 	}
+	renewed := &node{tailnet: old.tailnet, domains: old.domains, server: server, cancel: cancel, reports: &reports{}}
 	n.mu.Lock()
-	n.nodes[old.tailnet] = &node{tailnet: old.tailnet, domains: old.domains, server: server, cancel: cancel}
+	n.nodes[old.tailnet] = renewed
 	n.mu.Unlock()
 	n.emit(&tailnetv1.NodeState{
 		Tailnet: old.tailnet,
 		State:   &tailnetv1.NodeState_Starting{Starting: &tailnetv1.Starting{}},
 	})
-	go n.watch(ctx, old.tailnet, server, n.logger.With("tailnet", old.tailnet))
+	go n.watch(ctx, renewed, n.logger.With("tailnet", old.tailnet))
+	return nil
+}
+
+// stop ends the node and tells whether it did in time.
+func (n *node) stop(within time.Duration) bool {
+	n.cancel()
+	stopped := make(chan struct{})
+	go func() {
+		_ = n.server.Close()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		return true
+	case <-time.After(within):
+		return false
+	}
+}
+
+// forgetPatience is how long a node has to stop before its state may go.
+const forgetPatience = 10 * time.Second
+
+// forget ends every node and removes its state, so that the next start makes a new one
+// (docs/adr/0011, point 5). A node that does not stop could write its old state into the new one's
+// folder, so then nothing is removed.
+func (n *Nodes) forget() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for tailnet, candidate := range n.nodes {
+		if !candidate.stop(forgetPatience) {
+			return errors.New("the node does not stop")
+		}
+		delete(n.nodes, tailnet)
+		if err := os.RemoveAll(candidate.server.Dir); err != nil {
+			return errors.New("the node's state stays")
+		}
+	}
 	return nil
 }
 
@@ -267,18 +305,16 @@ func (n *Nodes) reportRunning(host string) {
 	if candidate == nil {
 		return
 	}
-	addresses := make([]string, 0, 2)
-	four, six := candidate.server.TailscaleIPs()
-	for _, address := range []interface {
-		IsValid() bool
-		String() string
-	}{four, six} {
-		if address.IsValid() {
-			addresses = append(addresses, address.String())
-		}
+	client, err := candidate.server.LocalClient()
+	if err != nil {
+		return
 	}
-	n.emit(&tailnetv1.NodeState{
-		Tailnet: candidate.tailnet,
-		State:   &tailnetv1.NodeState_Running{Running: &tailnetv1.Running{Addresses: addresses}},
-	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	state, err := n.stateOf(ctx, client)
+	if err != nil || state.GetRunning() == nil {
+		return
+	}
+	state.Tailnet = candidate.tailnet
+	n.emit(state)
 }

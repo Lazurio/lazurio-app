@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"tailscale.com/ipn"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 
@@ -60,6 +59,12 @@ type phoneEvent struct {
 	SignIn bool `json:"signIn"`
 	// A page needs a sign-in and waits for the session's cookies.
 	HandOver bool `json:"handOver"`
+	// The person's tap that connects this device (mobile_registration.go).
+	Connect bool `json:"connect"`
+	// The person wants the control server's own page of this device.
+	OpenNode bool `json:"openNode"`
+	// The person wants this device to connect as a new one.
+	StartOver bool `json:"startOver"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -77,6 +82,10 @@ const awayLongEnough = 10 * time.Second
 // failureProxyLost tells the app that the proxy ended and its port cannot be taken again. The app
 // then starts a new conversation, with a new port and a new password.
 const failureProxyLost = "proxy_lost"
+
+// failureStartOver tells the app that the node and its state are gone, as the person wished. The app
+// then starts a new conversation, whose node has no state.
+const failureStartOver = "start_over"
 
 var (
 	// setDefaultInterface tells the node's network monitor which interface the system routes
@@ -248,36 +257,6 @@ func (n *Nodes) renewConnections() {
 	}
 }
 
-// signInAgain asks for a new sign-in whenever a node that ran needs one: an Admin took the phone's
-// access away, or it ended by itself. tsnet asks only while it starts, so without this the node
-// would stay out of the network in silence until the app starts again. The address it gets is
-// reported by Nodes.watch, like the first one.
-func signInAgain(ctx context.Context, server *tsnet.Server, logger *slog.Logger) {
-	client, err := server.LocalClient()
-	if err != nil {
-		logger.Error("no local client for the node", "error", err)
-		return
-	}
-	watcher, err := client.WatchIPNBus(ctx, ipn.NotifyInitialState)
-	if err != nil {
-		logger.Error("cannot watch the node", "error", err)
-		return
-	}
-	defer func() { _ = watcher.Close() }()
-	for {
-		notification, err := watcher.Next()
-		if err != nil {
-			return
-		}
-		if notification.State == nil || *notification.State != ipn.NeedsLogin {
-			continue
-		}
-		if err := client.StartLoginInteractive(ctx); err != nil {
-			logger.Error("cannot ask for a new sign-in", "error", redactNetworkAddresses(err.Error()))
-		}
-	}
-}
-
 // followPhone applies the phone's events until their pipe ends.
 func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
 	for {
@@ -294,12 +273,26 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		}
 		if event.Left {
 			back.left()
+			proxy.signIn.registration.left()
 		}
 		if event.SignIn {
 			go proxy.signIn.start(ctx)
 		}
 		if event.HandOver {
 			go proxy.signIn.handOver(ctx)
+		}
+		if event.Connect {
+			go proxy.signIn.connect(ctx)
+		}
+		if event.OpenNode {
+			go proxy.signIn.openNode(ctx)
+		}
+		if event.StartOver {
+			if err := nodes.forget(); err != nil {
+				logger.Error("the node does not start over", "error", err)
+				continue
+			}
+			_ = out.Send(failure(0, failureStartOver, "the node is gone"))
 		}
 		if event.AwayMillis == nil {
 			continue
@@ -314,6 +307,7 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		} else {
 			nodes.networkChanged()
 		}
+		proxy.signIn.registration.returned()
 		if event.Host != "" {
 			back.returned(event.Host)
 		}
@@ -380,16 +374,9 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	outbox := NewOutbox(out)
-	var nodes *Nodes
-	var running sync.Map // The nodes that ran, so each is watched once.
-	nodes = NewNodes(func(state *tailnetv1.NodeState) {
-		if state.GetRunning() != nil {
-			if server := nodes.serverOf(state.GetTailnet()); server != nil {
-				if _, watched := running.LoadOrStore(server, true); !watched {
-					go signInAgain(ctx, server, logger)
-				}
-			}
-		}
+	person := newSignIn(first.Directory, said, logger)
+	nodes := NewNodes(func(state *tailnetv1.NodeState) {
+		person.registration.reported(state)
 		if err := outbox.Send(&helperv1.HelperMessage{
 			Kind: &helperv1.HelperMessage_NodeState{NodeState: state},
 		}); err != nil {
@@ -401,12 +388,11 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 	if err != nil {
 		return err
 	}
-	person := newSignIn(first.Directory, said, logger)
-	person.port, person.nodeAddress = started.Port(), nodes.signInAddress
+	person.port = started.Port()
 	proxy := &phoneProxy{proxy: started, signIn: person}
 	started.server.Handler = proxy // Nobody knows the port yet.
 	defer proxy.close()
-	back := &wayBack{nodes: nodes, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
+	back := &wayBack{nodes: nodes, nodeStays: &person.registration.nodeStays, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
 	defer back.close()
 	endpoint := &tailnetv1.ProxyEndpoint{
 		Host:     "127.0.0.1",
@@ -414,6 +400,7 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 		Username: started.username,
 		Password: started.password,
 	}
+	go person.registration.follow(ctx)
 	go followPhone(ctx, events, nodes, proxy, back, outbox, logger)
 	return serve(bufio.NewReader(in), outbox, version, startsWithSignIn{nodes, person}, endpoint)
 }
