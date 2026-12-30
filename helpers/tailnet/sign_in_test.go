@@ -166,8 +166,12 @@ func TestANodeThatLostItsRegistrationWaitsWithoutAnAddressUntilAsked(t *testing.
 	if second == first {
 		t.Fatal("the old address came again")
 	}
-	// The test's control server copies the ended time to the new key.
+	// The test's control server copies the ended time to the new key. The old registration stays ended:
+	// let in again, the node would first run with its old key.
 	for _, known := range control.AllNodes() {
+		if known.Key == expired.Key {
+			continue
+		}
 		known.KeyExpiry = time.Time{}
 		control.UpdateNode(known)
 	}
