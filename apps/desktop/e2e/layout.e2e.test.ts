@@ -214,7 +214,7 @@ describe("Lazurio App GEN4 with a remote page", () => {
           addresses: ["100.64.0.12", "fd7a:115c:a1e0:ab12:4843:cd96:6240:c"],
           name: "alice-notebook",
           code: "59BH-A1AX",
-          approval: "waiting",
+          approval: "unknown",
         },
       ],
       networkMissing: false,

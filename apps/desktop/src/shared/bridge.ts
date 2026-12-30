@@ -89,9 +89,10 @@ export type RegistrationProblem =
   | "switched-off"
   | "not-listed";
 
-// Whether an Admin approved this device: "waiting" right after the app registered it as a new one;
-// "open" once a page of the network answered it in this run; otherwise the app does not know.
-export type NetworkApproval = "waiting" | "unknown" | "open";
+// What the app knows of this device's approval: "open" once a page of the network answered it in this
+// run; otherwise it does not know, also for a new device. An approved device whose Environment does
+// not run looks the same as one that still waits (docs/adr/0011, point 8).
+export type NetworkApproval = "unknown" | "open";
 
 // How this device joined the network in this run: by the app's own registration with this account
 // (its name, empty when Lazurio Auth named none), or so that the app cannot tell the account.

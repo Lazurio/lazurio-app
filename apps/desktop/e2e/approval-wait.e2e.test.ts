@@ -206,7 +206,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     );
     assert.match(
       await page.locator("main.waiting").innerText(),
-      /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
+      /once the device is approved and the Environment is running|jakmile bude zařízení schválené a Prostředí poběží/u,
     );
     // The page loads again at each attempt, which may end a read in the middle: asked again then.
     await expect

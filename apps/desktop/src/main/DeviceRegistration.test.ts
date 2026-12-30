@@ -231,10 +231,10 @@ describe("a new node in the run that made it", () => {
         }
         yield* settle;
         assert.lengthOf(confirmed, 1, order);
-        // In the network, but not connected to it: its Admin has yet to approve it.
+        // In the network, but not connected to it: whether its Admin approved it, the app cannot tell.
         assert.deepStrictEqual(registration.view("example"), {
           state: "running",
-          approval: "waiting",
+          approval: "unknown",
           joined: { by: "account", name: "Alice Example" },
         });
         // Emptied before and after its use.
@@ -729,7 +729,7 @@ describe("the end of a registration", () => {
         yield* test.settle;
         assert.deepStrictEqual(test.registration.view("example"), {
           state: "running",
-          approval: "waiting",
+          approval: "unknown",
           joined: { by: "unknown" },
         });
         assert.deepStrictEqual(test.notices, []);
@@ -793,7 +793,7 @@ describe("the end of a registration", () => {
       test.registration.reported("example", { state: "running", nodeKey: KEY });
       assert.deepStrictEqual(test.registration.view("example"), {
         state: "running",
-        approval: "waiting",
+        approval: "unknown",
       });
     }).pipe(Effect.scoped),
   );
@@ -807,7 +807,7 @@ describe("the end of a registration", () => {
       registration.started("example", true);
       waits(registration);
       yield* test.settle;
-      assert.deepInclude(registration.view("example"), { approval: "waiting" });
+      assert.deepInclude(registration.view("example"), { approval: "unknown" });
       registration.answered("example");
       assert.deepInclude(registration.view("example"), { approval: "open" });
       // The connection comes back with the same key, as after a sleep.

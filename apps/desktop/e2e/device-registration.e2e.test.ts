@@ -229,10 +229,10 @@ describe.each([
       await waitingPage(app, "connect");
       for (const control of controls) assert.deepStrictEqual(control.requests, []);
       await run.signIn();
-      const page = await waitingPage(app, "approval");
+      const page = await waitingPage(app, "unreachable");
       for (const tailnet of NETWORKS) {
         await column
-          .locator(`[data-tailnet="${tailnet}"][data-state="running"][data-approval="waiting"]`)
+          .locator(`[data-tailnet="${tailnet}"][data-state="running"][data-approval="unknown"]`)
           .waitFor({ timeout: WAIT_MS });
       }
       // One confirmation each, and the list read for each of them.
@@ -261,7 +261,7 @@ describe.each([
         /Připojeno|Connected/u,
       );
       await shot(page, `cekani-na-schvaleni-${name}.png`);
-      await shot(column, `stav-ceka-na-schvaleni-${name}.png`);
+      await shot(column, `stav-v-siti-${name}.png`);
       await leavesNoTrace(run);
       assert.notInclude(output(), "system-browser https://");
 
@@ -274,7 +274,7 @@ describe.each([
         await column.locator('[data-device="example-org"] [data-device-code]').innerText(),
         "59BH-A1AX",
       );
-      await column.locator('[data-tailnet="second-org"][data-approval="waiting"]').waitFor();
+      await column.locator('[data-tailnet="second-org"][data-approval="unknown"]').waitFor();
       await shot(column, `stav-pripojeno-${name}.png`);
     });
   });

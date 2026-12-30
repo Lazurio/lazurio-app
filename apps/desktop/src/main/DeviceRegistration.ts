@@ -124,8 +124,6 @@ interface Network {
   permission: Option.Option<Permission>;
   // The new node's permission ended before it could be given: the node ran or its address left.
   spent: boolean;
-  // The node had no state before this run, so once it runs an Admin has yet to approve it.
-  newNode: boolean;
   // The key of the registration the node ran with last.
   ranWith: Option.Option<string>;
   underWay: boolean;
@@ -173,7 +171,6 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
         fresh: false,
         permission: Option.none(),
         spent: false,
-        newNode: false,
         ranWith: Option.none(),
         underWay: false,
         walked: false,
@@ -248,8 +245,7 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
       network.problem = Option.none();
       if (Option.getOrUndefined(network.ranWith) !== report.nodeKey) {
         // Another registration: what the app knew of the one before says nothing of it.
-        network.approval =
-          network.newNode && Option.isNone(network.ranWith) ? "waiting" : "unknown";
+        network.approval = "unknown";
         // Without the app's own confirmation nobody here can tell whose account confirmed it.
         network.joined =
           network.walked && !network.confirmed && !network.underWay
@@ -263,7 +259,6 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
       network.joined = Option.none();
       network.approval = "unknown";
       network.confirmed = false;
-      network.newNode = false;
       network.walked = false;
     }
     changed();
@@ -552,10 +547,6 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
       const network = networks.get(tailnet);
       if (network === undefined) return;
       network.known = true;
-      if (hadNoState) {
-        network.newNode = true;
-        if (network.report.state === "running") network.approval = "waiting";
-      }
       // The node's own report, or the person with its address, may have come before the reply.
       if (hadNoState && !network.spent) permit(network, { by: "new-node" });
       changed();

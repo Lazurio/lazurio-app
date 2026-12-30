@@ -45,8 +45,6 @@ describe("the step the waiting page names", () => {
     assert.strictEqual(waitingStep(starting), "connecting");
     // The network runs and the Environment does not answer: not approved yet, or not running.
     assert.strictEqual(waitingStep(running), "unreachable");
-    // Only a device the app has just made new is known to wait for its approval.
-    assert.strictEqual(waitingStep({ ...running, approval: "waiting" }), "approval");
   });
 
   it("names none without the tailnet's status, or for a stop the person cannot act on", () => {
@@ -72,7 +70,6 @@ describe("the step the waiting page names", () => {
 describe("the waiting page with nothing to press", () => {
   it("leaves only the way to the Overview while the Environment or an unknown step waits", () => {
     assert.isTrue(waitsWithoutAction(true, "unreachable"));
-    assert.isTrue(waitsWithoutAction(true, "approval"));
     // A network stopped without a reason the person can act on, or missing from the status.
     assert.isTrue(waitsWithoutAction(true, undefined));
   });

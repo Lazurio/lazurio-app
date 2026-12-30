@@ -107,7 +107,7 @@ export function DeviceIdentity({
   text,
 }: {
   readonly status: Extract<TailnetStatus, { readonly state: "running" }>;
-  // The page around it already says what this device waits for.
+  // The page around it already says what has to happen before the Environment opens.
   readonly waitSaid?: boolean;
   readonly text: Text;
 }) {
@@ -116,11 +116,7 @@ export function DeviceIdentity({
   const unknown = status.joined?.by === "unknown";
   return (
     <div className="device" data-device={status.tailnet} data-approval={status.approval}>
-      {unknown || waitSaid ? null : status.approval === "waiting" ? (
-        <p>{status.personal === true ? words.waitingPersonal : words.waitingAdmin}</p>
-      ) : status.approval === "unknown" ? (
-        <p>{words.approvalUnknown}</p>
-      ) : null}
+      {unknown || waitSaid || status.approval === "open" ? null : <p>{words.approvalUnknown}</p>}
       {status.approval === "open" ? null : <p>{words.compare}</p>}
       <dl className="device__facts">
         {status.name === undefined ? null : (

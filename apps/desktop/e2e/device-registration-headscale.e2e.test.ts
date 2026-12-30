@@ -249,7 +249,7 @@ oidc: {issuer: "${auth.issuer}", client_id: headscale-e2e, client_secret: e2e, s
     // @effect-diagnostics-next-line globalFetch:off - A plain request plays the browser.
     await fetch(/system-browser (http:\S+)/u.exec(output.join(""))?.[1] ?? "");
     await signedIn;
-    await row(column, '[data-state="running"][data-approval="waiting"]');
+    await row(column, '[data-state="running"][data-approval="unknown"]');
     const node = await showsWhatHeadscaleHas(column);
     assert.strictEqual(node?.user.name, "alice");
     assert.notInclude(output.join(""), "system-browser https://");

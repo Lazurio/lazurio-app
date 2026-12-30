@@ -1,15 +1,9 @@
 import type { TailnetStatus } from "./bridge.ts";
 
 // What the window's page waits for (Waiting.tsx), from the state of the tailnet that serves it.
-// "connect" waits for the person, "approval" for an Admin; "unreachable" is a network that runs
-// while the Environment does not answer: not approved yet, or not running.
-export type WaitingStep =
-  | "key-unopened"
-  | "key"
-  | "connect"
-  | "connecting"
-  | "approval"
-  | "unreachable";
+// "connect" waits for the person; "unreachable" is a network that runs while the Environment does not
+// answer: this device is not approved yet, or the Environment does not run. The app cannot tell which.
+export type WaitingStep = "key-unopened" | "key" | "connect" | "connecting" | "unreachable";
 
 const KEY_REASONS = new Set([
   "no-keystore",
@@ -29,20 +23,19 @@ export const waitingStep = (tailnet: TailnetStatus | undefined): WaitingStep | u
     case "starting":
       return "connecting";
     case "running":
-      return tailnet.approval === "waiting" ? "approval" : "unreachable";
+      return "unreachable";
     default:
       return undefined;
   }
 };
 
 // Whether the page in an Environment's place waits for its network with nothing for the person to
-// press (variant B of the window's messages): the Environment does not answer, this device waits for
-// its approval, or the network's step is not known. It opens by itself once it answers; the person can only leave for the Overview.
+// press (variant B of the window's messages): the Environment does not answer, or the network's step
+// is not known. It opens by itself once it answers; the person can only leave for the Overview.
 export const waitsWithoutAction = (
   waitsForTailnet: boolean,
   step: WaitingStep | undefined,
-): boolean =>
-  waitsForTailnet && (step === undefined || step === "unreachable" || step === "approval");
+): boolean => waitsForTailnet && (step === undefined || step === "unreachable");
 
 // The step for the page served by `served`, from every tailnet's state: another Organization's
 // network that waits for a sign-in or has a key problem never stands in for the page's own.

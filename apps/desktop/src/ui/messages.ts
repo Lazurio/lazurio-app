@@ -106,8 +106,6 @@ export interface Text {
     readonly openInBrowser: string;
     readonly openNamedInBrowser: string;
     readonly problems: Readonly<Record<RegistrationProblem, string>>;
-    readonly waitingAdmin: string;
-    readonly waitingPersonal: string;
     readonly compare: string;
     readonly approvalUnknown: string;
     readonly deviceName: string;
@@ -136,15 +134,14 @@ export interface Text {
     readonly showStatus: string;
     // The step the page waits for, from the tailnets' state (shared/waitingStep.ts).
     readonly connectTitle: string;
-    readonly approvalTitle: string;
-    readonly approvalPersonalTitle: string;
-    readonly approvalLead: string;
     readonly connectingTitle: string;
     readonly connectingLead: string;
     // The network runs and the Environment does not answer: not approved yet, or not running. The
-    // app cannot tell the two apart, so the sentence fits both.
+    // app cannot tell the two apart, so the sentence fits both, and a device approved long ago too.
     readonly unreachableTitle: string;
     readonly unreachableLead: string;
+    // A personal network: Lazurio's operator approves its devices.
+    readonly unreachablePersonalLead: string;
     readonly keyTitle: string;
     readonly keyUnopenedLead: string;
     readonly keyLead: string;
@@ -693,7 +690,6 @@ const cs: Text = {
       browser: "Nepřipojeno",
     },
     running: {
-      waiting: "Čeká na schválení",
       unknown: "V síti, přístup neověřený",
       open: "Připojeno",
     },
@@ -716,8 +712,6 @@ const cs: Text = {
       "not-listed":
         "Tuto síť Lazurio u vašeho účtu nevede. Pokud ji máte používat, připojení dokončete v prohlížeči.",
     },
-    waitingAdmin: "Zařízení čeká na schválení Adminem vaší Organizace.",
-    waitingPersonal: "Zařízení čeká na schválení správcem Lazuria.",
     compare: "Kdo zařízení schvaluje, vidí stejný název, kód a adresu:",
     approvalUnknown: "Zařízení je v síti. Jestli je schválené, se ukáže, až se otevře Prostředí.",
     deviceName: "Název zařízení",
@@ -727,9 +721,9 @@ const cs: Text = {
     accountUnknown: `Aplikace nepozná, čí účet toto zařízení do sítě připojil. Pokud si nejste jistí, začněte znovu: ${APP_NAME} se spustí znovu a připojí se jako nové zařízení, které bude čekat na schválení.`,
     startOver: "Začít znovu",
     joinedOne:
-      "Toto zařízení se přihlásilo do sítě {names}. Prostředí se otevře, až bude zařízení schválené.",
+      "Toto zařízení se přihlásilo do sítě {names}. Prostředí se otevře, jakmile bude zařízení schválené a Prostředí poběží.",
     joinedMany:
-      "Toto zařízení se přihlásilo do sítí {names}. Prostředí se otevřou, až bude zařízení schválené.",
+      "Toto zařízení se přihlásilo do sítí {names}. Každé Prostředí se otevře, jakmile v jeho síti bude zařízení schválené a Prostředí poběží.",
   },
   stopped: "Zastaveno",
   noKeystore: `Úložiště klíčů systému není dostupné, a proto se síť nespustila. Odemkněte ho (na Macu Klíčenku) a ${APP_NAME} spusťte znovu.`,
@@ -755,15 +749,13 @@ const cs: Text = {
     lead: "Síť Organizace, ve které Prostředí běží, se zatím nepřipojila.",
     showStatus: "Zobrazit stav aplikace",
     connectTitle: "Připojte toto zařízení",
-    approvalTitle: "Čeká se na Admina Organizace",
-    approvalPersonalTitle: "Čeká se na správce Lazuria",
-    approvalLead:
-      "Do Prostředí se dostanou jen schválená zařízení. Toto ještě schválené není. Po schválení se Prostředí otevře v tomto okně.",
     connectingTitle: "Připojuje se k síti Organizace",
     connectingLead: `Chvíli to potrvá. Jakmile bude síť připojená, ${APP_NAME} načte Prostředí sama.`,
     unreachableTitle: "Prostředí zatím neodpovídá",
     unreachableLead:
-      "Počítač je v síti. Když čeká na schválení Adminem, Prostředí se po něm otevře samo.",
+      "Zařízení je v síti. Nové zařízení musí nejdřív schválit Admin Organizace. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží.",
+    unreachablePersonalLead:
+      "Zařízení je v síti. Nové zařízení musí nejdřív schválit správce Lazuria. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží.",
     keyTitle: "Síť Organizace se nespustila",
     keyUnopenedLead: `Systém neotevřel ${APP_NAME} uložený klíč sítě. Na Macu se to stane třeba po zamítnutí dotazu Klíčenky: ukončete ${APP_NAME}, spusťte ji znovu a na dotaz Klíčenky zadejte heslo k Macu a zvolte Vždy povolit. Když to nepomůže, otevřete stav aplikace: najdete v něm postup, jak síť obnovit.`,
     keyLead:
@@ -1324,7 +1316,6 @@ const en: Text = {
       browser: "Not connected",
     },
     running: {
-      waiting: "Waiting for approval",
       unknown: "In the network, access not verified",
       open: "Connected",
     },
@@ -1347,8 +1338,6 @@ const en: Text = {
       "not-listed":
         "Lazurio does not list this network for your account. If you should use it, finish it in the browser.",
     },
-    waitingAdmin: "This device waits for approval by your Organization's Admin.",
-    waitingPersonal: "This device waits for approval by Lazurio's operator.",
     compare: "Whoever approves this device sees the same name, code and address:",
     approvalUnknown:
       "This device is in the network. Whether it is approved shows once an Environment opens.",
@@ -1359,9 +1348,9 @@ const en: Text = {
     accountUnknown: `The app cannot tell whose account connected this device to the network. If you are not sure, start over: ${APP_NAME} starts again and connects as a new device, which waits for approval.`,
     startOver: "Start over",
     joinedOne:
-      "This device signed in to the network {names}. Its Environments open once the device is approved.",
+      "This device signed in to the network {names}. An Environment opens once the device is approved and the Environment is running.",
     joinedMany:
-      "This device signed in to the networks {names}. Their Environments open once the device is approved.",
+      "This device signed in to the networks {names}. An Environment opens once the device is approved in its network and the Environment is running.",
   },
   stopped: "Stopped",
   noKeystore: `The system's keystore is not available, so the network did not start. Unlock it (the Keychain on a Mac) and start ${APP_NAME} again.`,
@@ -1389,15 +1378,13 @@ const en: Text = {
     lead: "The Organization's network the Environment runs in is not connected yet.",
     showStatus: "Show the app's status",
     connectTitle: "Connect this device",
-    approvalTitle: "Waiting for the Organization's Admin",
-    approvalPersonalTitle: "Waiting for Lazurio's operator",
-    approvalLead:
-      "Only approved devices can open the Environment. This one is not approved yet. Once it is, the Environment opens in this window.",
     connectingTitle: "Connecting to your Organization's network",
     connectingLead: `This takes a moment. Once the network is connected, ${APP_NAME} loads the Environment by itself.`,
     unreachableTitle: "The Environment does not answer yet",
     unreachableLead:
-      "This computer is in the network. If it waits for the Admin's approval, the Environment opens by itself once approved.",
+      "This device is in the network. The Organization's Admin has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running.",
+    unreachablePersonalLead:
+      "This device is in the network. Lazurio's operator has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running.",
     keyTitle: "Your Organization's network did not start",
     keyUnopenedLead: `The system did not open ${APP_NAME}'s saved network key. On a Mac this happens, for example, after the Keychain's prompt was denied: quit ${APP_NAME}, start it again, and at the Keychain's prompt enter your Mac's password and choose Always Allow. If that does not help, open the app's status: it shows how to restore the network.`,
     keyLead:

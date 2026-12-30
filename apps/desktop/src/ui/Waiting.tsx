@@ -74,7 +74,7 @@ export function Waiting() {
           styles={{ primary: "", secondary: "waiting__secondary" }}
         />
       ) : null}
-      {(step === "approval" || step === "unreachable") && own?.state === "running" ? (
+      {step === "unreachable" && own?.state === "running" ? (
         <DeviceIdentity status={own} text={text} waitSaid />
       ) : null}
       {problem === undefined ||
@@ -175,18 +175,16 @@ const stepWords = (
       return { title: words.keyTitle, lead: words.keyLead };
     case "connect":
       return { title: words.connectTitle };
-    case "approval":
-      return {
-        title:
-          own?.state === "running" && own.personal === true
-            ? words.approvalPersonalTitle
-            : words.approvalTitle,
-        lead: words.approvalLead,
-      };
     case "connecting":
       return { title: words.connectingTitle, lead: words.connectingLead };
     case "unreachable":
-      return { title: words.unreachableTitle, lead: words.unreachableLead };
+      return {
+        title: words.unreachableTitle,
+        lead:
+          own?.state === "running" && own.personal === true
+            ? words.unreachablePersonalLead
+            : words.unreachableLead,
+      };
   }
 };
 
