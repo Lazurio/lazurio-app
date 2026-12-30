@@ -353,7 +353,10 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 add(getString(R.string.device_code, device.code))
                 device.address?.let { add(getString(R.string.device_address, it)) }
             }
-            if (device.accountUnknown) add(getString(R.string.device_account_unknown))
+            if (device.accountUnknown) {
+                add("")
+                add(getString(R.string.device_account_unknown))
+            }
         }
     }
 

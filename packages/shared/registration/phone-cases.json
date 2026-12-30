@@ -164,6 +164,16 @@
       "step": "connecting"
     },
     {
+      "name": "and asks nobody any further",
+      "node": "new",
+      "steps": ["signIn"],
+      "during": {
+        "register": "left"
+      },
+      "confirmed": 0,
+      "step": "connecting"
+    },
+    {
       "name": "and goes on once it is back, with what a new device may",
       "node": "new",
       "steps": ["signIn", "wait 1h", "returned"],

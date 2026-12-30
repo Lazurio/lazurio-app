@@ -90,6 +90,7 @@ type world struct {
 	app      *signIn
 	end      context.CancelFunc
 	ended    bool
+	away     bool
 	last     deviceEvent
 	opened   []string
 	closed   int
@@ -140,6 +141,9 @@ func (w *world) control(answer http.ResponseWriter, r *http.Request) (step strin
 	w.fromApp = append(w.fromApp, r.Method+" "+r.URL.Path)
 	if _, err := r.Cookie("KEYCLOAK_IDENTITY"); err == nil {
 		w.t.Error("the control server gets the session of Lazurio Auth")
+	}
+	if w.away {
+		w.t.Errorf("the app asks the control server for %s while it is away", r.URL.Path)
 	}
 	if w.server == "control server down" {
 		return "", nil, true
@@ -510,10 +514,15 @@ func (w *world) do(step string) {
 		w.app.registration.tap()
 	case step == "open in the browser":
 		w.app.openNode(context.Background())
-	case step == "left":
-		w.app.registration.left()
-	case step == "returned":
-		w.app.registration.returned()
+	case step == "left", step == "returned":
+		w.mu.Lock()
+		w.away = step == "left"
+		w.mu.Unlock()
+		if step == "left" {
+			w.app.registration.left()
+		} else {
+			w.app.registration.returned()
+		}
 	case step == "app ends":
 		w.mu.Lock()
 		w.end()
