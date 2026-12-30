@@ -163,6 +163,8 @@ type registration struct {
 func newRegistration(person *signIn, logger *slog.Logger) *registration {
 	return &registration{
 		signIn: person, logger: logger, news: make(chan struct{}),
+		// Nothing the app shows, so it hears the first state whatever a conversation before this one said.
+		said: deviceEvent{Step: "none"},
 		// Without the monotonic part, which stands still while a phone sleeps.
 		now: func() time.Time { return time.Now().Round(0) },
 	}

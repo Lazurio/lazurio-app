@@ -81,9 +81,9 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
    adb install -r trial/lazurio-app-trial-<run>.apk
    ```
 
-4. Open the app and let the person sign in and the Admin approve the phone. While the phone waits for the approval, the app says "Prostředí zatím neodpovídá" and opens the Environment by itself afterwards.
+4. Open the app and let the person sign in and the Admin approve the phone. Until then the app says "Prostředí zatím neodpovídá", with the device's name and comparison code, which have to be the ones the Admin sees. It opens the Environment by itself afterwards.
 
-   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether the network asked if this device is meant, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
+   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether a page asked if this device is meant, which it should not, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
 
    No test can try a passkey, so a person with one saved for GitHub does, on a phone with a screen lock:
 
@@ -257,7 +257,7 @@ If the Chat hands the file over as one the page made itself, the app says "Tento
 
 ### 9. Access taken away
 
-Do this last, because the phone has to sign in again afterwards. Keep the Chat open and in front.
+Do this last, because the phone has to be approved again afterwards. Keep the Chat open and in front.
 
 1. The Admin removes the phone from the Organization's network and notes the time in UTC to the second. Compare the phone's clock with it:
 
@@ -267,7 +267,7 @@ Do this last, because the phone has to sign in again afterwards. Keep the Chat o
    adb shell date -u +%H:%M:%S
    ```
 
-2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should ask for a new sign-in by itself ("Přihlaste se do Lazuria").
+2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should say "Připojte toto zařízení" and do nothing by itself. A tap on "Připojit" then connects the phone without a sign-in, and the Admin has to approve it again.
 
 ### 10. Memory and battery
 
