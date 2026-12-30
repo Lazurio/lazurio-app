@@ -171,8 +171,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     }
 
     override fun signedIn() {
-        // Otherwise the window may go on to the control server's page of this device.
-        if (app.session.status != NodeStatus.NeedsSignIn) closeSignIn()
         if (app.session.emptyPages.exists()) {
             opened = false
             openFirst()

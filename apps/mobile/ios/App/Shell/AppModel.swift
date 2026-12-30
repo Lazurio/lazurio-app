@@ -211,8 +211,6 @@ extension AppModel: TailnetSession.Listener {
     }
 
     func signedIn() {
-        // Otherwise the window may go on to the control server's page of this device.
-        if status != .needsSignIn { signIn.close() }
         guard FileManager.default.fileExists(atPath: session.emptyPages.path) else { return page?.signedIn() ?? () }
         page?.close()
         page = nil

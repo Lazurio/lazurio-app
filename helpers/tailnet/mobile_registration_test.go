@@ -49,6 +49,7 @@ type registrationCase struct {
 	Personal       bool              `json:"personal"`
 	AccountUnknown bool              `json:"accountUnknown"`
 	Account        string            `json:"account"`
+	Opened         int               `json:"opened"`
 }
 
 // world plays the control server, Lazurio Auth, the phone's clock, its node and the app, all in memory,
@@ -221,16 +222,16 @@ func (w *world) callback(answer http.ResponseWriter, r *http.Request) {
 	switch w.server {
 	case "callback: another id":
 		to = confirmPath + w.id(999)
-	case "cookie: twice":
-		other := cookie //nolint:gosec // A copy.
-		other.Value, other.Path = "secret-other", "/"
-		http.SetCookie(answer, &other)
 	case "cookie: for the domain":
 		cookie.Domain = "example-org.lazurio.io"
 	case "cookie: another path":
 		cookie.Path = "/register"
 	}
 	if w.server != "cookie: none" {
+		http.SetCookie(answer, &cookie)
+	}
+	if w.server == "cookie: twice" {
+		cookie.Value = "secret-other"
 		http.SetCookie(answer, &cookie)
 	}
 	http.Redirect(answer, r, to, http.StatusSeeOther)
@@ -296,6 +297,9 @@ func (w *world) authorize(answer http.ResponseWriter, r *http.Request) {
 		return
 	}
 	asked := r.URL.Query()
+	if asked.Get("redirect_uri") != "https://"+testControl+callbackPath {
+		w.t.Error("the app has Lazurio Auth return elsewhere")
+	}
 	code := "secret-code-" + asked.Get("state")
 	w.codes[code] = w.sessions[cookie.Value]
 	back := asked.Get("redirect_uri")
@@ -521,6 +525,14 @@ func (w *world) do(step string) {
 		w.used[w.current] = true
 		w.mu.Unlock()
 		w.joins("somebody")
+	case step == "somebody confirms unheard":
+		// The app slept, so the node's own word of it never came.
+		w.mu.Lock()
+		w.confirmed++
+		w.used[w.current] = true
+		w.keys++
+		w.waits, w.account, w.key = false, "somebody", "nodekey:"+strings.Repeat("0a", 32)
+		w.mu.Unlock()
 	case step == "new address":
 		w.mu.Lock()
 		w.ask()
@@ -643,10 +655,17 @@ func runRegistrationCase(t *testing.T, c registrationCase) {
 	if c.Account != "" && w.account != c.Account {
 		t.Errorf("%q confirmed", w.account)
 	}
+	addresses := 0
 	for _, opened := range w.opened {
+		if strings.HasPrefix(opened, "https://"+testControl) {
+			addresses++
+		}
 		if !strings.HasPrefix(opened, lazurioAuthIssuer) && registrationOf(opened, "https://"+testControl) == "" {
 			t.Errorf("the window opens %s", opened)
 		}
+	}
+	if addresses != c.Opened {
+		t.Errorf("the device's address left the app %d times, not %d", addresses, c.Opened)
 	}
 	for _, request := range w.fromApp {
 		if strings.HasPrefix(request, "GET "+confirmPath) {

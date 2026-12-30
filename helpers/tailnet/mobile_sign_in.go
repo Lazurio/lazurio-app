@@ -341,8 +341,8 @@ func (s *signIn) token(ctx context.Context, form url.Values) (int, tokens, error
 }
 
 // take answers the return of the awaited sign-in on the proxy's port and tells whether the request
-// was one. The app then registers the node by itself, once it is in front again. When it may not, the
-// window goes on to the control server's page of the node.
+// was one. The window is then done: the app registers the node by itself once it is in front again, or
+// waits for the person's tap. Only where neither is possible does it go on to the control server's page.
 func (s *signIn) take(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet || r.URL.Host != "" {
 		return false
@@ -373,7 +373,7 @@ func (s *signIn) take(w http.ResponseWriter, r *http.Request) bool {
 	}
 	switch {
 	case errors.Is(err, errDenied), errors.Is(err, errNoAnswer):
-	case err == nil && s.registration.registers(ctx):
+	case err == nil && !s.registration.needsBrowser(ctx):
 		s.say(libraryEvent{Close: true})
 	default:
 		if node := s.registration.leaveApp(ctx); node != "" {

@@ -622,10 +622,11 @@ func (r *registration) allowed(ctx context.Context) outcome {
 	return outcome{}
 }
 
-// registers tells, after a sign-in and before signedIn, whether the app registers the node by itself, so
-// that the system's window has nothing more to do. An answer that does not come is a matter for the
-// app's own tries.
-func (r *registration) registers(ctx context.Context) bool {
+// needsBrowser tells, after a sign-in and before signedIn, whether only the control server's page can
+// register the node, though the app might do it by itself: then the system's window goes on there. A
+// node that waits for the person's tap needs nothing yet, and an answer of Lazurio Auth that does not
+// come is a matter for the app's own tries.
+func (r *registration) needsBrowser(ctx context.Context) bool {
 	r.mu.Lock()
 	may := r.started && r.waits && r.live()
 	r.mu.Unlock()
@@ -634,13 +635,13 @@ func (r *registration) registers(ctx context.Context) bool {
 	}
 	refused := r.allowed(ctx)
 	if refused.next != nextEnds {
-		return true
+		return false
 	}
 	r.change(func() {
 		r.end()
 		r.problem = refused.problem
 	})
-	return false
+	return true
 }
 
 // registrationAllowed reads Lazurio Auth's switch: only the literal `true` allows a registration.

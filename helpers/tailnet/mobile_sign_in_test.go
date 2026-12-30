@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,6 +145,8 @@ type phoneSide struct {
 	auth  *fakeAuth
 	lines chan libraryEvent
 	log   *bytes.Buffer
+	// How many times the app was told to close the window.
+	closed atomic.Int64
 }
 
 // nodeWaits has a node with a state of its own wait for a sign-in, so that only the system's window can
@@ -176,7 +179,9 @@ func startSignIn(t *testing.T, auth *fakeAuth, directory string) *phoneSide {
 			if err := json.Unmarshal(lines.Bytes(), &event); err != nil {
 				t.Errorf("%s: %v", lines.Bytes(), err)
 			}
-			if event.Device == nil {
+			if event.Close {
+				side.closed.Add(1)
+			} else if event.Device == nil {
 				side.lines <- event
 			}
 		}
@@ -253,15 +258,19 @@ func (p *phoneSide) emptiesPages() bool {
 func TestOneSignInForTheNodeAndThePages(t *testing.T) {
 	auth, folder := newFakeAuth(t), t.TempDir()
 	app := startSignIn(t, auth, folder)
-	node := app.nodeWaits(1)
+	app.nodeWaits(1)
 	if event := app.handsOver(); event.HandOver != "signIn" {
 		t.Fatalf("before the sign-in a page gets %+v", event)
 	}
 	response := app.signsIn()
-	if response.StatusCode != http.StatusFound || response.Header.Get("Location") != node {
+	// The node waits for the person's tap, and the window is done.
+	if response.StatusCode != http.StatusOK || response.Header.Get("Location") != "" {
 		t.Fatalf("the window goes on to %d %s", response.StatusCode, response.Header.Get("Location"))
 	}
 	event := app.handsOver()
+	if app.closed.Load() != 1 {
+		t.Errorf("the window was closed %d times", app.closed.Load())
+	}
 	if event.HandOver != "cookies" || len(event.Cookies) != 2 || !strings.HasPrefix(event.Cookies[0], "KEYCLOAK_IDENTITY=") {
 		t.Fatalf("a page gets %+v", event)
 	}
