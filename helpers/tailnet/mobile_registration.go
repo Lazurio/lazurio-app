@@ -342,14 +342,26 @@ func (r *registration) leaveApp(ctx context.Context) string {
 	}
 	r.until(ctx, askedAddressWithin, func() bool { return !r.underWay })
 	r.mu.Lock()
-	address := r.address
+	settled := r.settled()
 	r.mu.Unlock()
-	if address == "" {
+	if !settled {
 		r.askForAddress(ctx)
-		r.until(ctx, askedAddressWithin, func() bool { return r.address != "" || !r.waits })
+		r.until(ctx, askedAddressWithin, r.settled)
 	}
+	return r.usable()
+}
+
+// settled tells whether there is nothing more to wait for: the node has an address that its control
+// server may still take, or it waits no longer. The caller holds mu.
+func (r *registration) settled() bool { return (r.address != "" && r.address != r.gone) || !r.waits }
+
+// usable is the node's address, or "" while it is one the control server no longer takes.
+func (r *registration) usable() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.address == r.gone {
+		return ""
+	}
 	return r.address
 }
 
@@ -565,23 +577,17 @@ func (r *registration) outcomeOf(ctx context.Context, result walkResult, address
 
 // newestAddress is the one the node reports by itself, or the answer to a request.
 func (r *registration) newestAddress(ctx context.Context) string {
-	settled := func() bool { return (r.address != "" && r.address != r.gone) || !r.waits }
 	within := ownAddressWithin
 	r.mu.Lock()
 	if !r.tappedAt.IsZero() {
 		within = 0 // The node lost its registration, and gets no address by itself.
 	}
 	r.mu.Unlock()
-	if !r.until(ctx, within, settled) {
+	if !r.until(ctx, within, r.settled) {
 		r.askForAddress(ctx)
-		r.until(ctx, askedAddressWithin, settled)
+		r.until(ctx, askedAddressWithin, r.settled)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.address == r.gone {
-		return ""
-	}
-	return r.address
+	return r.usable()
 }
 
 func (r *registration) askForAddress(ctx context.Context) {

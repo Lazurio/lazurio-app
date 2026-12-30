@@ -384,7 +384,7 @@ func (w *world) look(context.Context) (*tailnetv1.NodeState, error) { return w.r
 func (w *world) requestLogin(context.Context) error {
 	w.mu.Lock()
 	waits := w.waits
-	if waits && (w.address == "" || w.expired[w.current]) {
+	if waits && w.server != "no new address" && (w.address == "" || w.expired[w.current]) {
 		w.ask()
 	}
 	app := w.app

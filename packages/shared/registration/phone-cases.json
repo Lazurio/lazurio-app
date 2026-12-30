@@ -27,6 +27,30 @@
       "runs": true
     },
     {
+      "name": "an address the control server forgot never leaves the app",
+      "node": "new",
+      "server": "no new address",
+      "steps": ["wait 20m", "address expires", "signIn", "wait 1m", "open in the browser"],
+      "confirmed": 0,
+      "step": "tap"
+    },
+    {
+      "name": "after an address the control server forgot the newest one leaves the app",
+      "node": "new",
+      "server": "no new address",
+      "steps": [
+        "wait 20m",
+        "address expires",
+        "signIn",
+        "wait 1m",
+        "server works",
+        "open in the browser"
+      ],
+      "confirmed": 0,
+      "step": "tap",
+      "opened": 1
+    },
+    {
       "name": "a device that ran before starts without a word",
       "node": "ran",
       "steps": [],
