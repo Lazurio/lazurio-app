@@ -73,7 +73,7 @@ import * as NativeChatSession from "./NativeChatSession.ts";
 import * as NativeChatTransport from "./NativeChatTransport.ts";
 import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
-import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
+import { LAZURIO_AUTH_ISSUER, shownEnvironmentOriginOf } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
 import { networkAnswers } from "./NetworkAnswers.ts";
 import * as NodeKeys from "./NodeKeys.ts";
@@ -2098,7 +2098,9 @@ const program = Effect.gen(function* () {
         checkApproval(url);
         if (Option.isSome(chatCatalog)) {
           const catalog = chatCatalog.value;
-          const derived = NativeChatCatalog.targetFromLaunchpadOrigin(url);
+          const derived = NativeChatCatalog.targetFromLaunchpadOrigin(
+            shownEnvironmentOriginOf(url) ?? "",
+          );
           if (derived !== undefined) {
             catalog.observeUrl(
               derived.launchpadOrigin,
