@@ -89,7 +89,7 @@ func picture(t *testing.T) {
 			return
 		}
 		t.Logf("the pages lately:\n%s", network.Sites.Lately())
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		name := strings.ReplaceAll(t.Name(), "/", "-")
 		phone.Picture(ctx, name)
@@ -98,9 +98,30 @@ func picture(t *testing.T) {
 				_ = os.WriteFile(filepath.Join(*outDir, name+"-"+app+".txt"), []byte(texts), 0o600)
 			}
 		}
+		saveLog(ctx, name)
 		// The next test starts from the first page, wherever this one got stuck.
 		_, _ = phone.Simctl(ctx, "terminate", appID)
 	})
+}
+
+// saveLog keeps what the app logged just now: the log at the end of the run no longer holds an early test.
+func saveLog(ctx context.Context, name string) {
+	if said, err := phone.Simctl(ctx, "spawn", "log", "show", "--last", "4m", "--style", "compact", "--predicate",
+		`process == "LazurioApp" AND subsystem != "com.apple.dt.xctest"`); err == nil {
+		_ = os.WriteFile(filepath.Join(*outDir, name+".log"), []byte(said), 0o600)
+	}
+}
+
+// didNothing records a tap the app did not act on, before the test taps once more as a person would.
+// One run on an overloaded Mac failed so twice; some 2,000 taps made to find the cause all worked.
+func didNothing(t *testing.T, text string) {
+	t.Helper()
+	t.Logf("LOST TAP: %q did nothing at %s; once more", text, time.Now().UTC().Format("15:04:05"))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	name := "lost-tap-" + strings.ReplaceAll(t.Name(), "/", "-")
+	phone.Picture(ctx, name)
+	saveLog(ctx, name)
 }
 
 // crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
@@ -198,11 +219,43 @@ func endApp(t *testing.T) {
 	simctl(t, "terminate", appID)
 }
 
-// openSignIn also answers the system, which asks whether the app may open a sign-in.
+// openSignIn also answers the system, which asks whether the app may open a sign-in. Once the app
+// asked Lazurio Auth, the window has to come from that one tap.
 func openSignIn(t *testing.T) {
 	t.Helper()
+	asked := func() int {
+		return len(network.Sites.Seen(func(r Request) bool {
+			return r.Host == authHost && strings.HasSuffix(r.Path, "/.well-known/openid-configuration")
+		}))
+	}
+	before := asked()
 	tap(t, "Sign in")
+	if phone.Tap(within(t, 20*time.Second), springboard, "Continue") == nil {
+		return
+	}
+	if asked() == before {
+		didNothing(t, "Sign in")
+		tap(t, "Sign in")
+	}
 	tapIn(t, springboard, "Continue")
+}
+
+// toOverview leaves a screen of the app by its button.
+func toOverview(t *testing.T, button string) {
+	t.Helper()
+	seen := func() int {
+		return len(network.Sites.Seen(func(r Request) bool { return r.App && r.Host == overviewHost && r.Path == "/" }))
+	}
+	before := seen()
+	tap(t, button)
+	for began := time.Now(); seen() == before; time.Sleep(200 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			didNothing(t, button)
+			tap(t, button)
+			break
+		}
+	}
+	pageOf(t, "https://"+overviewHost+"/")
 }
 
 func goBack(t *testing.T) {

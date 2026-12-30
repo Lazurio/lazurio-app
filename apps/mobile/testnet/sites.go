@@ -76,7 +76,7 @@ func (s *Sites) note(format string, values ...any) {
 }
 
 // Lately is what the app's pages did last: what they asked for and when their connections began
-// and ended.
+// and ended. Also what the app itself or a browser asked Lazurio Auth.
 func (s *Sites) Lately() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -153,6 +153,9 @@ func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	if last := s.requests[len(s.requests)-1]; last.App {
 		s.note("%s %s%s", last.Method, last.Host, last.Path)
+	} else if r.Host == authHost {
+		// Tells whether a tap on "Sign in" did anything at all.
+		s.note("%s %s%s, not by a page of the app", r.Method, r.Host, r.URL.Path)
 	}
 	target, moved := s.redirects[r.Host+r.URL.Path]
 	session, wait := s.session, s.waits[r.Host+r.URL.Path]
