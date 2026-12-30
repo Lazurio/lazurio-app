@@ -66,7 +66,12 @@ final class Driver: XCTestCase {
         case "find":
             return try find(text, in: app, order.seconds ?? 0).label
         case "tap":
-            let found = try find(text, in: app, order.seconds ?? 0)
+            var found = try find(text, in: app, order.seconds ?? 0)
+            // With the largest text a screen is longer than the phone, and a person scrolls to its buttons.
+            for _ in 0..<6 where found.frame.midY > app.frame.maxY - 40 {
+                app.swipeUp()
+                found = try find(text, in: app, 5)
+            }
             // A tap on the middle also reaches what the system does not count as a button.
             point(found.frame.midX, found.frame.midY, in: app).tap()
             return ""

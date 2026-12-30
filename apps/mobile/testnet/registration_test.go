@@ -12,7 +12,7 @@ import (
 // was never on this phone.
 func registrations(t *testing.T, registers string) {
 	t.Helper()
-	auth(t, func(a *Auth) { a.registers = registers })
+	auth(t, func(a *Auth) { a.registers, a.person = registers, mine })
 	// A browser still signed in would show no form.
 	network.Sites.Auth.EndSessions()
 	network.Registrations.browser.Store(0)
