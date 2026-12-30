@@ -9,6 +9,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Headscale's configuration on disk.
 import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - A plain request plays the browser.
+import * as NodeHttps from "node:https";
 import * as NodeNet from "node:net";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
@@ -255,6 +257,21 @@ oidc: {issuer: "${auth.issuer}", client_id: headscale-e2e, client_secret: e2e, s
     assert.notInclude(output.join(""), "system-browser https://");
     assert.notInclude(output.join(""), "hskey-");
     await localPage(app as ElectronApplication, "#waiting");
+  });
+
+  // The app asks the node for another address on this answer alone.
+  it("answers 410 to a registration it no longer knows", async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      NodeHttps.get(
+        `${controlUrl}/register/hskey-authreq-${"a".repeat(24)}`,
+        { rejectUnauthorized: false },
+        (answer) => {
+          answer.resume();
+          resolve(answer.statusCode);
+        },
+      ).on("error", reject);
+    });
+    assert.strictEqual(status, 410);
   });
 
   it("runs again after a restart without any registration", async () => {

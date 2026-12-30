@@ -41,6 +41,8 @@ const RUNS_WITHIN = Duration.seconds(60);
 const RUNS_AFTER_UNANSWERED_WITHIN = Duration.seconds(15);
 // An address that changed during the walk is followed at once only so many times in a row.
 const SUPERSEDED_AT_ONCE = 3;
+// The control server's answer to a registration it no longer keeps.
+const GONE = 410;
 
 // What the helper says of a node (Tailnet.ts): its newest report counts.
 export type NodeReport =
@@ -119,6 +121,8 @@ interface Network {
   report: NodeReport;
   // The newest safe address; none while the node waits without one.
   address: Option.Option<string>;
+  // The last address the control server no longer knew; the node may go on reporting it.
+  forgotten: Option.Option<string>;
   // The address came after the last click, which asks for a new one.
   fresh: boolean;
   permission: Option.Option<Permission>;
@@ -168,6 +172,7 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
         known: false,
         report: { state: "other" },
         address: Option.none(),
+        forgotten: Option.none(),
         fresh: false,
         permission: Option.none(),
         spent: false,
@@ -236,7 +241,9 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
     network.report = report;
     network.address =
       report.state === "needs-login"
-        ? loginAddressOf(report.loginUrl, network.controlUrl)
+        ? loginAddressOf(report.loginUrl, network.controlUrl).pipe(
+            Option.filter((address) => address !== Option.getOrUndefined(network.forgotten)),
+          )
         : Option.none();
     if (Option.isSome(network.address)) network.fresh = true;
     if (report.state === "running") {
@@ -444,6 +451,20 @@ export const make = Effect.fn("DeviceRegistration.make")(function* (options: Reg
         ),
       ),
     );
+    // A registration lives for 15 minutes at the control server, and a person's sign-in or a sleep
+    // may take longer. Nothing was confirmed, so the node's next address goes on.
+    if (
+      result.end === "refused" &&
+      result.step === "register" &&
+      result.status === GONE &&
+      waits(network)
+    ) {
+      network.forgotten = address;
+      if (Option.getOrUndefined(network.address) === address.value) {
+        network.address = Option.none();
+      }
+      return { next: "at-once" } satisfies Outcome;
+    }
     // A refusal of an address the node has already replaced says nothing of the newest one.
     if (
       result.end === "refused" &&

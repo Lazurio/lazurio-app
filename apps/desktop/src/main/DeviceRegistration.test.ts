@@ -43,6 +43,8 @@ interface Harness {
   readonly server: { connects: boolean };
   readonly confirmed: Array<string>;
   readonly steps: Array<string>;
+  // The node's addresses asked at the control server.
+  readonly opened: Array<string>;
   readonly asked: Array<string>;
   // What a request for a new address brings; by default the node reports a new one.
   readonly answersRequest: { with: (tailnet: string) => void };
@@ -56,6 +58,7 @@ interface Harness {
 const harness = (tailnets: ReadonlyArray<string> = ["example"]) =>
   Effect.gen(function* () {
     const steps: Array<string> = [];
+    const opened: Array<string> = [];
     const confirmed: Array<string> = [];
     const asked: Array<string> = [];
     const notices: Array<ReadonlyArray<string>> = [];
@@ -170,7 +173,10 @@ const harness = (tailnets: ReadonlyArray<string> = ["example"]) =>
                       : method === "POST"
                         ? "confirm"
                         : "login";
-              if (step === "login") id = pathname.slice("/register/".length);
+              if (step === "login") {
+                id = pathname.slice("/register/".length);
+                opened.push(url);
+              }
               steps.push(`${tailnet}:${step}`);
               if (step === "confirm") confirmed.push(url);
               const other = yield* at.get(step) ?? Effect.undefined;
@@ -192,6 +198,7 @@ const harness = (tailnets: ReadonlyArray<string> = ["example"]) =>
       server,
       confirmed,
       steps,
+      opened,
       asked,
       answersRequest,
       holds,
@@ -666,6 +673,82 @@ describe("the newest address", () => {
       yield* test.settle;
       assert.strictEqual(letter, 98 + 4);
       assert.lengthOf(test.confirmed, 0);
+    }).pipe(Effect.scoped),
+  );
+
+  // The control server forgets a registration after 15 minutes, and its page then answers 410.
+  const forgets = (test: Harness, letter: string) => {
+    const gone = `example:gone-${letter}`;
+    test.at.set(
+      "login",
+      Effect.sync(() => {
+        if (test.opened.at(-1) !== loginOf("example", letter)) return undefined;
+        test.steps.push(gone);
+        return { status: 410, location: Option.none<string>() };
+      }),
+    );
+    return () => test.steps.filter((step) => step === gone).length;
+  };
+
+  it.effect(
+    "is asked for with the same permission once the control server forgot the last one",
+    () =>
+      Effect.gen(function* () {
+        for (const by of ["new-node", "click"] as const) {
+          const test = yield* harness();
+          const gone = forgets(test, "a");
+          test.registration.started("example", by === "new-node");
+          test.answersRequest.with = (tailnet) =>
+            waits(test.registration, tailnet, gone() === 0 ? "a" : "b");
+          waits(test.registration);
+          if (by === "click") yield* test.registration.connect;
+          yield* test.settle;
+          yield* pass("10 seconds");
+          assert.strictEqual(gone(), 1);
+          assert.deepStrictEqual(test.confirmed, [
+            loginOf("example", "b").replace("/register/", "/register/confirm/"),
+          ]);
+          assert.deepInclude(test.registration.view("example"), {
+            joined: { by: "account", name: "Alice Example" },
+          });
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("is waited for while the node says only the forgotten one again", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      const gone = forgets(test, "a");
+      test.answersRequest.with = (tailnet) => waits(test.registration, tailnet, "a");
+      test.registration.started("example", true);
+      waits(test.registration);
+      yield* test.settle;
+      assert.isFalse(test.registration.hasAddress("example"));
+      yield* pass("40 seconds");
+      assert.deepInclude(test.registration.view("example"), { problem: "unreachable" });
+      assert.strictEqual(gone(), 1);
+      waits(test.registration, "example", "b");
+      yield* pass("15 seconds");
+      assert.strictEqual(gone(), 1);
+      assert.deepStrictEqual(test.confirmed, [
+        loginOf("example", "b").replace("/register/", "/register/confirm/"),
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the app in place of the forgotten one", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      forgets(test, "a");
+      test.answersRequest.with = () => undefined;
+      test.registration.started("example", true);
+      waits(test.registration);
+      yield* test.settle;
+      test.answersRequest.with = (tailnet) => waits(test.registration, tailnet, "b");
+      assert.deepStrictEqual(
+        yield* test.registration.leaveApp("example"),
+        Option.some(loginOf("example", "b")),
+      );
     }).pipe(Effect.scoped),
   );
 
