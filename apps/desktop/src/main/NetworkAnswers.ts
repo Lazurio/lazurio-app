@@ -3,11 +3,10 @@ import * as Option from "effect/Option";
 
 import * as Electron from "electron";
 
-// Whether a host of a network answers this device (docs/adr/0011, point 8). An answer says that the
-// host is reachable, not that this device is approved: until Lazurio/lazurio-app#367 the helper may
-// reach it over another VPN of the computer. The helper's own proxy asking for its credentials (407)
-// counts as no answer. The question has its own answer to that challenge, as `session.fetch` left
-// the whole app waiting there.
+// Whether a host of a network answers (docs/adr/0011, point 8): reachable, not approved, as until
+// Lazurio/lazurio-app#367 the answer may come over another VPN of the computer. The helper's proxy
+// asking for its credentials (407) is no answer. The question answers that challenge itself, as
+// `session.fetch` left the whole app waiting there.
 export const networkAnswers = (session: Electron.Session, origin: string): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
     const answer = (answered: boolean) => resume(Effect.succeed(answered));
