@@ -687,7 +687,7 @@ const cs: Text = {
     connectingLead: `Chvíli to potrvá. Jakmile bude síť připojená, ${APP_NAME} načte Prostředí sama.`,
     unreachableTitle: "Prostředí teď není dostupné",
     unreachableLead:
-      "Počítač je v síti, ale Prostředí neodpovídá. Otevře se samo, jakmile odpoví. Nový počítač musí nejdřív schválit Admin Organizace. Když to trvá déle, ozvěte se Adminovi své Organizace.",
+      "Počítač je v síti, ale Prostředí neodpovídá. Otevře se samo, jakmile odpoví. Nový počítač musí být nejdřív schválený. Když to trvá déle, ozvěte se Adminovi své Organizace, u Osobního Prostředí podpoře Lazuria.",
     keyTitle: "Síť Organizace se nespustila",
     keyUnopenedLead: `Systém neotevřel ${APP_NAME} uložený klíč sítě. Na Macu se to stane třeba po zamítnutí dotazu Klíčenky: ukončete ${APP_NAME}, spusťte ji znovu a na dotaz Klíčenky zadejte heslo k Macu a zvolte Vždy povolit. Když to nepomůže, otevřete stav aplikace: najdete v něm postup, jak síť obnovit.`,
     keyLead:
@@ -1272,7 +1272,7 @@ const en: Text = {
     connectingLead: `This takes a moment. Once the network is connected, ${APP_NAME} loads the Environment by itself.`,
     unreachableTitle: "The Environment is not available now",
     unreachableLead:
-      "This computer is in the network, but the Environment does not answer. It opens by itself once it does. A new computer has to be approved by the Organization's Admin first. If it takes longer, contact your Organization's Admin.",
+      "This computer is in the network, but the Environment does not answer. It opens by itself once it does. A new computer has to be approved first. If it takes longer, contact your Organization's Admin or, for a Personal Environment, Lazurio support.",
     keyTitle: "Your Organization's network did not start",
     keyUnopenedLead: `The system did not open ${APP_NAME}'s saved network key. On a Mac this happens, for example, after the Keychain's prompt was denied: quit ${APP_NAME}, start it again, and at the Keychain's prompt enter your Mac's password and choose Always Allow. If that does not help, open the app's status: it shows how to restore the network.`,
     keyLead:

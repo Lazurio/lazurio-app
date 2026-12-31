@@ -205,7 +205,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     );
     assert.match(
       await page.locator("main.waiting").innerText(),
-      /A new computer has to be approved|Nový počítač musí nejdřív schválit/u,
+      /A new computer has to be approved|Nový počítač musí být nejdřív schválený/u,
     );
     // Also an outage looks like this: the page says whom to ask.
     assert.match(

@@ -16,9 +16,15 @@ describe("The page in the place of an Environment that does not answer", () => {
     assert.match(en.unreachableLead, /contact your Organization's Admin/u);
   });
 
-  it("names the approval only as a condition of a new computer", () => {
-    assert.match(cs.unreachableLead, /Nový počítač musí nejdřív schválit/u);
-    assert.match(en.unreachableLead, /new computer has to be approved/u);
+  it("names the approval only as a condition of a new computer, and not who approves it", () => {
+    assert.match(cs.unreachableLead, /Nový počítač musí být nejdřív schválený\./u);
+    assert.match(en.unreachableLead, /A new computer has to be approved first\./u);
+  });
+
+  // The same words stand in a personal network, which has no Organization and no Admin.
+  it("names the contact of a Personal Environment too", () => {
+    assert.match(cs.unreachableLead, /u Osobního Prostředí podpoře Lazuria/u);
+    assert.match(en.unreachableLead, /for a Personal Environment, Lazurio support/u);
   });
 
   it("never sends the person to Tailscale: the app is in the network itself", () => {
