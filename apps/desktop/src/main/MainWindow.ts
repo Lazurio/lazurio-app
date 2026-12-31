@@ -30,6 +30,7 @@ import {
   hardenSession,
   hostOf,
   isSigningIn,
+  onIntegrationSignIn,
   onMainFrameRefused,
   onOpenTab,
   registerView,
@@ -44,6 +45,7 @@ import {
   type DownloadShown,
   type DownloadState,
 } from "./Downloads.ts";
+import type { Document, HandOver } from "./IntegrationSignIn.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { windowLayout } from "./windowLayout.ts";
@@ -86,6 +88,12 @@ export interface MainWindowOptions {
   // Reads the app's current status whenever a local window asks.
   readonly status: () => AppStatus;
   readonly remoteUrl: Option.Option<string>;
+  // Carries an Integration's sign-in a page asked for (IntegrationSignIn.ts), as long as it runs.
+  // None while the app has no account to name to the Environment.
+  readonly integrationSignIn: (
+    handOver: HandOver,
+    document: Document,
+  ) => Effect.Effect<void> | undefined;
   // Waits until the remote page's tailnet can reach it (Tailnet.Tailnets.whenReachable).
   readonly whenReachable: (url: string) => Effect.Effect<void>;
   // Learns each page the remote view's main frame shows (Agent Desktop offers to add its
@@ -460,6 +468,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // an in-window sign-in left for Google/Apple or another foreign domain, or in place of nothing /
   // the app's cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
+    if (refused.takenOver) return finishNavigation("taken over");
     finishNavigation("refused");
     if (refused.signInRefusal !== undefined) {
       const host = hostOf(refused.address);
@@ -1076,6 +1085,22 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     contents.on("did-stop-loading", publish);
     catchKeys(contents);
     onOpenTab(contents, openFromPage);
+    onIntegrationSignIn(contents, (handOver) => {
+      const document: Document = {
+        contents,
+        frame: contents.mainFrame,
+        address: contents.getURL(),
+        documentId: tab.documentId,
+        currentDocumentId: () => tab.documentId,
+      };
+      const signIn = options.integrationSignIn(handOver, document);
+      if (signIn === undefined) return false;
+      const start = () => runFork(signIn.pipe(Effect.forkIn(scope)));
+      // Electron still counts the stopped navigation as loading here. A page that another
+      // navigation replaced meanwhile has a new document id, and the sign-in ends.
+      contents.once("did-stop-loading", start);
+      return true;
+    });
     // A page closes its own tab (window.close() of a window it opened), as in a browser.
     // The window's last tab gives its place to a new tab with the window's first page, so the
     // window never keeps a tab without a page (review of #96). After the page is gone: Chromium
