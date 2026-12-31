@@ -91,6 +91,8 @@ const failingTab = async () => {
   const strip = await localPage(app, "view=tabs");
   await strip.evaluate(() => window.lazurio.tabs.command({ _tag: "New" }));
   assert.strictEqual(await newTab.evaluate(({ failed }) => failed), -102);
+  // The app's page left with the tab before, and shows again once this one's reason has loaded.
+  await coverIs(app, { visible: true, problem: "failed" });
 };
 
 // Every tab's page, once all show the overview.
