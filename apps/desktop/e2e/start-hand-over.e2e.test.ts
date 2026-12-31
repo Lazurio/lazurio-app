@@ -234,13 +234,10 @@ afterAll(async () => {
   }
 });
 
-// Each test begins with an app that Ada signed in, whose window showed her Overview, and that quit.
-beforeEach(async () => {
-  person = "ada";
-  answers = Promise.resolve();
-  userData = temporaryUserData();
-  const strip = await start();
-  await tabsSay("sign-in page");
+// The person signs the app in: their browser follows Auth back to the app's loopback.
+const signIn = async (who: string) => {
+  person = who;
+  const strip = await localPage(app, "view=tabs");
   const address = app.evaluateHandle(({ app: _electronApp }) => {
     const { promise, resolve } = Promise.withResolvers<string>();
     const write = process.stdout.write.bind(process.stdout);
@@ -259,6 +256,15 @@ beforeEach(async () => {
   // @effect-diagnostics-next-line globalFetch:off - The same browser, back at the app's loopback.
   await fetch(answer.headers.get("location") ?? "");
   await signedIn;
+};
+
+// Each test begins with an app that Ada signed in, whose window showed her Overview, and that quit.
+beforeEach(async () => {
+  answers = Promise.resolve();
+  userData = temporaryUserData();
+  await start();
+  await tabsSay("sign-in page");
+  await signIn("ada");
   await tabsSay("overview of ada");
   await app.close();
   overviews.length = 0;
@@ -317,6 +323,30 @@ describe("Lazurio App whose sign-in is handed over while it starts", () => {
     await tabsSay("sign-in page");
     assert.deepStrictEqual(overviews, ["nobody"]);
     assert.deepStrictEqual(visits, ["nobody"]);
+  });
+
+  it("shows nothing of an account that signs out during the hand-over", async () => {
+    const late = Promise.withResolvers<void>();
+    answers = late.promise;
+    const strip = await start();
+    await asked.promise;
+    await strip.evaluate(() => window.lazurio.signOut());
+    late.resolve();
+    await tabsSay("sign-in page");
+    assert.deepStrictEqual(overviews, ["nobody"]);
+    assert.deepStrictEqual(visits, ["nobody"]);
+  });
+
+  it("shows nothing of the first account when another one signs in during the hand-over", async () => {
+    const late = Promise.withResolvers<void>();
+    answers = late.promise;
+    await start();
+    await asked.promise;
+    await signIn("ben");
+    late.resolve();
+    await tabsSay("overview of ben");
+    assert.notInclude(overviews, "ada");
+    assert.notInclude(visits, "ada");
   });
 
   it("shuts the window when a revoked session's storage cannot be cleared", async () => {
