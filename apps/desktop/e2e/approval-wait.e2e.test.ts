@@ -201,11 +201,16 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     await page.locator('main.waiting[data-waiting-step="unreachable"]').waitFor();
     assert.match(
       await page.locator("main.waiting h1").innerText(),
-      /The Environment does not answer yet|Prostředí zatím neodpovídá/u,
+      /The Environment is not available now|Prostředí teď není dostupné/u,
     );
     assert.match(
       await page.locator("main.waiting").innerText(),
-      /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
+      /A new computer has to be approved|Nový počítač musí nejdřív schválit/u,
+    );
+    // Also an outage looks like this: the page says whom to ask.
+    assert.match(
+      await page.locator("main.waiting").innerText(),
+      /contact your Organization's Admin|ozvěte se Adminovi své Organizace/u,
     );
     // The page loads again at each attempt, which may end a read in the middle: asked again then.
     await expect
