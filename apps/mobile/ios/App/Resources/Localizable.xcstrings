@@ -245,13 +245,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Adresa v síti: %@"
+            "value": "Adresa: %@"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Address in the network: %@"
+            "value": "Address: %@"
           }
         }
       }
@@ -851,36 +851,87 @@
         }
       }
     },
+    "waiting_first_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jste na tomto zařízení poprvé? Nejdřív ho musí schválit váš Admin."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First time on this device? Your Admin has to approve it first."
+          }
+        }
+      }
+    },
+    "waiting_first_time_personal": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jste na tomto zařízení poprvé? Nejdřív ho musí schválit podpora Lazuria."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First time on this device? Lazurio support has to approve it first."
+          }
+        }
+      }
+    },
     "waiting_lead": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zařízení je v síti. Nové zařízení musí nejdřív schválit Admin Organizace. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží."
+            "value": "Zkoušíme to znovu. Jakmile to půjde, otevře se to samo."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device is in the network. The Organization’s Admin has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running."
+            "value": "We’re trying again. Your Environment will open by itself once it works."
           }
         }
       }
     },
-    "waiting_personal_lead": {
+    "waiting_still_not": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zařízení je v síti. Nové zařízení musí nejdřív schválit správce Lazuria. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží."
+            "value": "Nejde to ani za pár minut? Napište svému Adminovi."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device is in the network. Lazurio’s operator has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running."
+            "value": "Still not working after a few minutes? Write to your Admin."
+          }
+        }
+      }
+    },
+    "waiting_still_not_personal": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nejde to ani za pár minut? Napište podpoře Lazuria."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still not working after a few minutes? Write to Lazurio support."
           }
         }
       }
@@ -891,13 +942,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prostředí zatím neodpovídá"
+            "value": "Nejde se připojit"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The Environment does not answer yet"
+            "value": "Can’t connect"
           }
         }
       }

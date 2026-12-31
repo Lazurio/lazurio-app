@@ -74,7 +74,7 @@ func TestRegisterByItself(t *testing.T) {
 	// While no Environment answers, the person can compare the device with what the Admin sees.
 	page := inChat(t)
 	leave(t, page, "location.href = 'https://"+downHost+"/'")
-	find(t, "The Environment does not answer yet")
+	find(t, "Can’t connect")
 	find(t, codeOf(network.phoneNode()))
 	phone.Picture(t.Context(), "registered")
 	tap(t, "Back to the Overview")

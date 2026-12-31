@@ -19,7 +19,7 @@ struct WordsAndPicturesTests {
         for (name, screen) in everyScreen {
             let text = try #require(ScreenText(screen))
             let actions = [text.first, text.second].compactMap { $0?.label }
-            for resource in [text.title, text.lead].compactMap(\.self) + text.more + actions {
+            for resource in [text.title, text.lead].compactMap(\.self) + text.more + text.help + actions {
                 #expect(english[resource.key] != nil, "\(name): \(resource.key)")
             }
         }

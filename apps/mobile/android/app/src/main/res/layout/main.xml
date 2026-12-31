@@ -119,6 +119,18 @@
                     android:layout_marginTop="12dp"
                     android:minWidth="240dp"
                     tools:text="@string/to_overview" />
+
+                <TextView
+                    android:id="@+id/screen_help"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="28dp"
+                    android:gravity="center"
+                    android:lineSpacingMultiplier="1.2"
+                    android:maxWidth="400dp"
+                    android:textColor="@color/muted"
+                    android:textSize="14sp"
+                    tools:text="@string/waiting_still_not" />
             </LinearLayout>
         </ScrollView>
 

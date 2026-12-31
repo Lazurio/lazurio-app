@@ -19,6 +19,8 @@ struct ScreenText: Equatable {
     var lead: LocalizedStringResource?
     /// More lines below the lead.
     var more: [LocalizedStringResource] = []
+    /// Quieter, below the buttons: what to do when it does not help.
+    var help: [LocalizedStringResource] = []
     var waits = false
     var first: Action?
     var second: Action?
@@ -65,11 +67,15 @@ struct ScreenText: Equatable {
             }
         case .waitingForEnvironment(let device):
             title = "waiting_title"
-            lead = device.personal == true ? "waiting_personal_lead" : "waiting_lead"
+            lead = "waiting_lead"
+            let personal = device.personal == true
+            help = [personal ? "waiting_first_time_personal" : "waiting_first_time"]
+            // How whoever approves this device knows it.
             if let name = device.name, let code = device.code {
-                more = ["device_compare", "device_name \(name)", "device_code \(code)"]
-                if let address = device.address { more.append("device_address \(address)") }
+                help += ["device_compare", "device_name \(name)", "device_code \(code)"]
+                if let address = device.address { help.append("device_address \(address)") }
             }
+            help.append(personal ? "waiting_still_not_personal" : "waiting_still_not")
             (first, second) = (.tryAgain, .overview)
             if device.accountUnknown == true {
                 more.append("device_account_unknown")
@@ -173,6 +179,13 @@ struct ScreenView: View {
                         Button { act(second) } label: { Text(second.label) }
                             .buttonStyle(LazurioButton(main: false))
                             .padding(.top, 12)
+                    }
+                    ForEach(text.help.indices, id: \.self) { line in
+                        Text(text.help[line])
+                            .font(.footnote)
+                            .foregroundStyle(Color(.muted))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, line == 0 ? 28 : line == text.help.count - 1 ? 14 : 4)
                     }
                 }
                 .multilineTextAlignment(.center)
