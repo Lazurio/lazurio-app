@@ -10,7 +10,13 @@ import {
   signInProviderName,
   type PageProblem,
 } from "../shared/pageProblem.ts";
-import { waitingStepFor, waitsWithoutAction, type WaitingStep } from "../shared/waitingStep.ts";
+import {
+  helpFrom,
+  stepAfterFailure,
+  waitingStepFor,
+  waitsWithoutAction,
+  type WaitingStep,
+} from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
 import { notReadSentence, skippedSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
@@ -33,7 +39,16 @@ export function Waiting() {
     return <main className="waiting" data-problem={problem?.kind ?? "waiting"} aria-busy="true" />;
   }
   const step =
-    waitsForTailnet && tailnets !== undefined ? waitingStepFor(tailnets, served) : undefined;
+    waitsForTailnet && tailnets !== undefined
+      ? stepAfterFailure(
+          waitingStepFor(tailnets, served),
+          problem?.kind === "waiting" && problem.ran === true,
+        )
+      : undefined;
+  const helper =
+    step === "unreachable" && network.status !== undefined
+      ? helpFrom(network.status, served)
+      : undefined;
   const signs =
     problem?.kind === "network" && network.step !== undefined && offersSignIn(network.step);
   const retry = () => {
@@ -74,8 +89,8 @@ export function Waiting() {
       )}
       {words.code === undefined ? null : <p className="waiting__code">{words.code}</p>}
       {signs && network.failed ? <p role="alert">{text.networksSignInFailed}</p> : null}
-      {/* Waiting for the Environment, or for a network whose step is not known (variant B of the
-          window's messages): the person can only leave for the Overview. */}
+      {/* A network whose step is not known (variant B of the window's messages): the person can
+          only leave for the Overview. */}
       {waitsWithoutAction(waitsForTailnet, step) ? (
         <div className="waiting__actions">
           <button
@@ -141,14 +156,24 @@ export function Waiting() {
           >
             {text.page.back}
           </button>
-          <button
-            type="button"
-            className="waiting__secondary"
-            data-action="waiting-show-status"
-            onClick={() => void window.lazurio.setStatusPanel(true)}
-          >
-            {text.waiting.showStatus}
-          </button>
+          {step === "unreachable" ? null : (
+            <button
+              type="button"
+              className="waiting__secondary"
+              data-action="waiting-show-status"
+              onClick={() => void window.lazurio.setStatusPanel(true)}
+            >
+              {text.waiting.showStatus}
+            </button>
+          )}
+        </div>
+      )}
+      {helper === undefined ? null : (
+        <div className="waiting__help">
+          {problem?.kind === "waiting" && problem.reached === true ? null : (
+            <p>{text.waiting.firstTime[helper]}</p>
+          )}
+          <p>{text.waiting.stillNot[helper]}</p>
         </div>
       )}
     </main>

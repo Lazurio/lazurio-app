@@ -9,6 +9,10 @@ export type PageProblem =
       readonly host: string;
       // The tailnet that serves the page, whose state the page shows (shared/waitingStep.ts).
       readonly tailnet?: string;
+      // The network ran when the load failed. Without it the page was only not tried since then.
+      readonly ran?: true;
+      // A page of this network showed in this run, so nobody has to approve this computer first.
+      readonly reached?: true;
     }
   | { readonly kind: "failed"; readonly code: number; readonly host: string }
   // A main-frame navigation neither committed nor failed within the wait threshold.
@@ -83,6 +87,8 @@ export const problemQuery = (problem: PageProblem): string => {
   if (problem.kind === "waiting" && problem.tailnet !== undefined) {
     query.set("tailnet", problem.tailnet);
   }
+  if (problem.kind === "waiting" && problem.ran === true) query.set("ran", "1");
+  if (problem.kind === "waiting" && problem.reached === true) query.set("reached", "1");
   if (problem.kind === "sign-in-external" && problem.canReturn) {
     query.set("back", "1");
   }
@@ -106,7 +112,14 @@ export const problemOf = (search: string): PageProblem | undefined => {
       const code = Number(query.get("code"));
       const tailnet = query.get("tailnet");
       if (!Number.isInteger(code)) return undefined;
-      return tailnet === null ? { kind, code, host } : { kind, code, host, tailnet };
+      return {
+        kind,
+        code,
+        host,
+        ...(tailnet === null ? {} : { tailnet }),
+        ...(query.get("ran") === "1" ? { ran: true as const } : {}),
+        ...(query.get("reached") === "1" ? { reached: true as const } : {}),
+      };
     }
     case "failed":
     case "network": {

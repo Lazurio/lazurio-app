@@ -1,35 +1,43 @@
 import { assert, describe, it } from "@effect/vitest";
 
+import type { HelpFrom } from "../shared/waitingStep.ts";
 import { messages } from "./messages.ts";
 
-// The network runs and the Environment does not answer. The app cannot tell an outage from a
-// computer that still waits for its approval, so the page names both and claims neither.
+// The app cannot tell an outage from a computer that still waits for its approval, so the page
+// says what the person can do and claims neither.
 describe("The page in the place of an Environment that does not answer", () => {
-  const { cs, en } = { cs: messages.cs.waiting, en: messages.en.waiting };
+  const cs = messages.cs.waiting;
+  const en = messages.en.waiting;
 
-  it("says that the Environment is not available, that it opens by itself and whom to ask", () => {
-    assert.strictEqual(cs.unreachableTitle, "Prostředí teď není dostupné");
-    assert.strictEqual(en.unreachableTitle, "The Environment is not available now");
-    assert.match(cs.unreachableLead, /otevře se samo/iu);
-    assert.match(en.unreachableLead, /opens by itself/u);
-    assert.match(cs.unreachableLead, /ozvěte se Adminovi své Organizace/u);
-    assert.match(en.unreachableLead, /contact your Organization's Admin/u);
+  it("says that it cannot connect and that the app tries again by itself", () => {
+    assert.strictEqual(cs.unreachableTitle, "Nejde se připojit");
+    assert.strictEqual(
+      cs.unreachableLead,
+      "Zkoušíme to znovu. Jakmile to půjde, otevře se to samo.",
+    );
+    assert.strictEqual(en.unreachableTitle, "Can't connect");
   });
 
-  it("names the approval only as a condition of a new computer, and not who approves it", () => {
-    assert.match(cs.unreachableLead, /Nový počítač musí být nejdřív schválený\./u);
-    assert.match(en.unreachableLead, /A new computer has to be approved first\./u);
+  it("sends the person of a personal network to support, never to an Admin who does not exist", () => {
+    for (const line of ["firstTime", "stillNot"] as const) {
+      assert.match(cs[line].admin, /Admin/u);
+      assert.notMatch(cs[line].admin, /podpo/u);
+      assert.match(cs[line].support, /podpo(ra|ře) Lazuria/u);
+      assert.notMatch(cs[line].support, /Admin/u);
+      assert.match(cs[line].either, /Admin.*u Osobního Prostředí.*podpo(ra|ře) Lazuria/iu);
+      assert.notMatch(en[line].admin, /support/u);
+      assert.notMatch(en[line].support, /Admin/u);
+      assert.match(en[line].either, /Admin.*Personal Environment.*Lazurio support/u);
+    }
   });
 
-  // The same words stand in a personal network, which has no Organization and no Admin.
-  it("names the contact of a Personal Environment too", () => {
-    assert.match(cs.unreachableLead, /u Osobního Prostředí podpoře Lazuria/u);
-    assert.match(en.unreachableLead, /for a Personal Environment, Lazurio support/u);
-  });
-
-  it("never sends the person to Tailscale: the app is in the network itself", () => {
+  it("never describes the state of the system", () => {
     for (const words of [cs, en]) {
-      assert.notMatch(`${words.unreachableTitle} ${words.unreachableLead}`, /tailscale/iu);
+      const all = (["admin", "support", "either"] satisfies ReadonlyArray<HelpFrom>)
+        .flatMap((who) => [words.firstTime[who], words.stillNot[who]])
+        .concat(words.unreachableTitle, words.unreachableLead)
+        .join(" ");
+      assert.notMatch(all, /síť|síti|dostupn|neodpov|tailscale|network|available|answer/iu);
     }
   });
 });

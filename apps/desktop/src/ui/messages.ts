@@ -4,6 +4,7 @@
 import type { NetworksProblemCode } from "../shared/networkBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import type { FailureReason, PageKind } from "../shared/pageProblem.ts";
+import type { HelpFrom } from "../shared/waitingStep.ts";
 import type { TabApp } from "../shared/tabTitle.ts";
 
 // What to do about a node that did not start (ADR 0003): the lead before the files it names, and
@@ -114,9 +115,12 @@ export interface Text {
     readonly connectingTitle: string;
     readonly connectingLead: string;
     // The network runs and the Environment does not answer: not approved yet, or not running. The
-    // app cannot tell the two apart, so the sentence fits both.
+    // app cannot tell the two apart, so the page says what the person can do, never the cause.
     readonly unreachableTitle: string;
     readonly unreachableLead: string;
+    // Quiet lines under the buttons, by who helps there (shared/waitingStep.ts helpFrom).
+    readonly firstTime: Readonly<Record<HelpFrom, string>>;
+    readonly stillNot: Readonly<Record<HelpFrom, string>>;
     readonly keyTitle: string;
     readonly keyUnopenedLead: string;
     readonly keyLead: string;
@@ -685,9 +689,20 @@ const cs: Text = {
     signInAgain: "Otevřít přihlášení znovu",
     connectingTitle: "Připojuje se k síti Organizace",
     connectingLead: `Chvíli to potrvá. Jakmile bude síť připojená, ${APP_NAME} načte Prostředí sama.`,
-    unreachableTitle: "Prostředí teď není dostupné",
-    unreachableLead:
-      "Počítač je v síti, ale Prostředí neodpovídá. Otevře se samo, jakmile odpoví. Nový počítač musí být nejdřív schválený. Když to trvá déle, ozvěte se Adminovi své Organizace, u Osobního Prostředí podpoře Lazuria.",
+    unreachableTitle: "Nejde se připojit",
+    unreachableLead: "Zkoušíme to znovu. Jakmile to půjde, otevře se to samo.",
+    firstTime: {
+      admin: "Jste na tomto počítači poprvé? Nejdřív ho musí schválit váš Admin.",
+      support: "Jste na tomto počítači poprvé? Nejdřív ho musí schválit podpora Lazuria.",
+      either:
+        "Jste na tomto počítači poprvé? Nejdřív ho musí schválit váš Admin, u Osobního Prostředí podpora Lazuria.",
+    },
+    stillNot: {
+      admin: "Nejde to ani za pár minut? Napište svému Adminovi.",
+      support: "Nejde to ani za pár minut? Napište podpoře Lazuria.",
+      either:
+        "Nejde to ani za pár minut? Napište svému Adminovi. U Osobního Prostředí napište podpoře Lazuria.",
+    },
     keyTitle: "Síť Organizace se nespustila",
     keyUnopenedLead: `Systém neotevřel ${APP_NAME} uložený klíč sítě. Na Macu se to stane třeba po zamítnutí dotazu Klíčenky: ukončete ${APP_NAME}, spusťte ji znovu a na dotaz Klíčenky zadejte heslo k Macu a zvolte Vždy povolit. Když to nepomůže, otevřete stav aplikace: najdete v něm postup, jak síť obnovit.`,
     keyLead:
@@ -1270,9 +1285,20 @@ const en: Text = {
     signInAgain: "Open the sign-in again",
     connectingTitle: "Connecting to your Organization's network",
     connectingLead: `This takes a moment. Once the network is connected, ${APP_NAME} loads the Environment by itself.`,
-    unreachableTitle: "The Environment is not available now",
-    unreachableLead:
-      "This computer is in the network, but the Environment does not answer. It opens by itself once it does. A new computer has to be approved first. If it takes longer, contact your Organization's Admin or, for a Personal Environment, Lazurio support.",
+    unreachableTitle: "Can't connect",
+    unreachableLead: "We're trying again. Your Environment will open by itself once it works.",
+    firstTime: {
+      admin: "First time on this computer? Your Admin has to approve it first.",
+      support: "First time on this computer? Lazurio support has to approve it first.",
+      either:
+        "First time on this computer? Your Admin has to approve it first or, for a Personal Environment, Lazurio support.",
+    },
+    stillNot: {
+      admin: "Still not working after a few minutes? Write to your Admin.",
+      support: "Still not working after a few minutes? Write to Lazurio support.",
+      either:
+        "Still not working after a few minutes? Write to your Admin. For a Personal Environment, write to Lazurio support.",
+    },
     keyTitle: "Your Organization's network did not start",
     keyUnopenedLead: `The system did not open ${APP_NAME}'s saved network key. On a Mac this happens, for example, after the Keychain's prompt was denied: quit ${APP_NAME}, start it again, and at the Keychain's prompt enter your Mac's password and choose Always Allow. If that does not help, open the app's status: it shows how to restore the network.`,
     keyLead:

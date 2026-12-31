@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import type { TailnetStatus } from "./bridge.ts";
-import { waitingStep, waitingStepFor, waitsWithoutAction } from "./waitingStep.ts";
+import {
+  helpFrom,
+  stepAfterFailure,
+  waitingStep,
+  waitingStepFor,
+  waitsWithoutAction,
+} from "./waitingStep.ts";
 
 const running: TailnetStatus = { tailnet: "a", state: "running", addresses: ["100.64.0.2"] };
 const signIn: TailnetStatus = { tailnet: "b", state: "needs-login", canCopySignIn: true };
@@ -53,15 +59,33 @@ describe("the step the waiting page names", () => {
 
 describe("the waiting page with nothing to press", () => {
   it("leaves only the way to the Overview while the Environment or an unknown step waits", () => {
-    assert.isTrue(waitsWithoutAction(true, "unreachable"));
     // A network stopped without a reason the person can act on, or missing from the status.
     assert.isTrue(waitsWithoutAction(true, undefined));
   });
 
   it("keeps the step's own button where the person can act, and every failure's buttons", () => {
-    for (const step of ["sign-in", "connecting", "key", "key-unopened"] as const) {
+    for (const step of ["unreachable", "sign-in", "connecting", "key", "key-unopened"] as const) {
       assert.isFalse(waitsWithoutAction(true, step), step);
     }
     assert.isFalse(waitsWithoutAction(false, undefined));
+  });
+});
+
+describe("The page that says it cannot connect", () => {
+  it("shows only after a load failed while the network ran, so a healthy start never flashes it", () => {
+    assert.strictEqual(stepAfterFailure("unreachable", false), "connecting");
+    assert.strictEqual(stepAfterFailure("unreachable", true), "unreachable");
+    assert.strictEqual(stepAfterFailure("sign-in", false), "sign-in");
+    assert.isUndefined(stepAfterFailure(undefined, true));
+  });
+
+  it("names who helps by the person's own list, and both where the list does not say", () => {
+    const read = { tailnetSource: "lazurio-auth", networksPersonal: ["mine"] } as const;
+    assert.strictEqual(helpFrom(read, "mine"), "support");
+    assert.strictEqual(helpFrom(read, "example-org"), "admin");
+    assert.strictEqual(helpFrom(read, undefined), "either");
+    // Not read in this run yet, or networks that IT, the person or the build chose.
+    assert.strictEqual(helpFrom({ tailnetSource: "lazurio-auth" }, "mine"), "either");
+    assert.strictEqual(helpFrom({ ...read, tailnetSource: "policy" }, "example-org"), "either");
   });
 });
