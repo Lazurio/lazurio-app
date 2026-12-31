@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -86,6 +87,9 @@ export interface MainWindowOptions {
   // Reads the app's current status whenever a local window asks.
   readonly status: () => AppStatus;
   readonly remoteUrl: Option.Option<string>;
+  // Hands the app's sign-in to the window (WindowSignIn.ts), once, when the app's own pages have
+  // loaded and the window may show. No page loads before it ends.
+  readonly handOver: Effect.Effect<void>;
   // Waits until the remote page's tailnet can reach it (Tailnet.Tailnets.whenReachable).
   readonly whenReachable: (url: string) => Effect.Effect<void>;
   // Learns each page the remote view's main frame shows (Agent Desktop offers to add its
@@ -237,9 +241,11 @@ const loadRemote = Effect.fn("MainWindow.loadRemote")(function* (
   window: Electron.BaseWindow,
   view: Electron.WebContentsView,
   url: string,
+  handedOver: Effect.Effect<void>,
   whenReachable: (url: string) => Effect.Effect<void>,
   waitsForNetwork: (url: string) => void,
 ) {
+  yield* handedOver;
   // The page loads only once its tailnet runs, so the first load does not fail while the node
   // starts. A node that is not running soon (it needs a sign-in, or waits) leaves no blank window:
   // the app's waiting page says which step it is at.
@@ -310,6 +316,9 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   readonly networkMissing: () => boolean;
   readonly held: () => boolean;
   readonly release: () => Promise<void>;
+  // Whether the start still hands the app's sign-in over: the first page loads by itself after it,
+  // so nothing the person asks for meanwhile loads a page before.
+  readonly handingOver: () => boolean;
   readonly outcome: (outcome: PageOutcome) => void;
   // The app's page that says why the page does not show, to show in its place; none for the page.
   readonly coverChanged: (address: string | undefined) => void;
@@ -687,6 +696,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     if (contents.isDestroyed()) return;
     // A release that works loads the first page itself (released).
     if (options.held()) return options.release();
+    if (options.handingOver()) return;
     pending = undefined;
     retryAddress = undefined;
     uncoverOnRetry = false;
@@ -697,6 +707,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   const retry = async () => {
     if (contents.isDestroyed()) return;
     if (options.held()) return options.release();
+    if (options.handingOver()) return;
     if (uncoverOnRetry && lastShown !== undefined) {
       uncover();
       return;
@@ -710,7 +721,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     // is not cut off by the next attempt (review of #70).
     first,
     reload: () => {
-      if (contents.isDestroyed()) return;
+      if (contents.isDestroyed() || options.handingOver()) return;
       if (covered !== undefined) void retry();
       else contents.reload();
     },
@@ -830,6 +841,9 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let coverLoaded: string | undefined;
   let coverLoading: string | undefined;
   const firstAddress = Option.getOrUndefined(options.remoteUrl);
+  // Until the app's sign-in is handed to the window, no page loads and each tab says it loads.
+  const handedOver = yield* Deferred.make<void>();
+  let handingOver = true;
 
   // The sentence beside the tabs about the last download a page started, and when it goes.
   let download: DownloadNote | undefined;
@@ -863,7 +877,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           {
             id,
             title: tabTitleOf(contents.getURL()),
-            loading: contents.isLoading(),
+            loading: handingOver || contents.isLoading(),
             documentId: tab?.documentId ?? 0,
             ...microphoneStatus(tab, contents),
           },
@@ -1109,6 +1123,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           networkMissing: options.networkMissing,
           held: options.held,
           release: options.release,
+          handingOver: () => handingOver,
           // Copy status tells how the front tab's page ended.
           outcome: (outcome) => {
             tab.outcome = outcome;
@@ -1169,8 +1184,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     frontChanged();
     view.webContents.focus();
     runFork(
-      loadRemote(window, view, firstAddress, options.whenReachable, (url) =>
-        tab.watch?.waitsForNetwork(url),
+      loadRemote(
+        window,
+        view,
+        firstAddress,
+        Deferred.await(handedOver),
+        options.whenReachable,
+        (url) => tab.watch?.waitsForNetwork(url),
       ),
     );
   }
@@ -1178,6 +1198,8 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let first: Tab | undefined;
   if (firstAddress !== undefined) {
     const remote = new Electron.WebContentsView(viewOptions({ partition: REMOTE_PARTITION }));
+    // White until the page paints, as while it loads; in the dark the window's own colour stays.
+    if (!Electron.nativeTheme.shouldUseDarkColors) remote.setBackgroundColor("#ffffff");
     first = addTab(remote, firstAddress, false);
     list = single(first.id);
     const labels = messages[localeOf(Electron.app.getLocale())].tabs;
@@ -1431,7 +1453,10 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     },
     retryPage: () => front()?.watch?.retry() ?? Promise.resolve(),
     firstPage: () => front()?.watch?.first() ?? Promise.resolve(),
+    // Before the sign-in is handed over no page has loaded, and the app's page in its place may still
+    // load for the first time: the first page then finds the window held.
     hold: () => {
+      if (handingOver) return;
       for (const tab of tabs.values()) tab.watch?.hold();
     },
     released: () => {
@@ -1456,10 +1481,20 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   }
   yield* Effect.promise(() => strip.webContents.loadURL(`${LOCAL_ENTRY}?view=tabs`));
   if (options.showOnLoad()) window.show();
+  // A quit meanwhile waits for it, as cut off it could lose a rotated refresh token.
+  yield* Effect.uninterruptible(options.handOver);
+  handingOver = false;
+  yield* Deferred.succeed(handedOver, undefined);
+  publish();
   if (first !== undefined && firstAddress !== undefined) {
     const firstTab = first;
-    yield* loadRemote(window, first.view, firstAddress, options.whenReachable, (url) =>
-      firstTab.watch?.waitsForNetwork(url),
+    yield* loadRemote(
+      window,
+      first.view,
+      firstAddress,
+      Deferred.await(handedOver),
+      options.whenReachable,
+      (url) => firstTab.watch?.waitsForNetwork(url),
     );
   }
   return window;

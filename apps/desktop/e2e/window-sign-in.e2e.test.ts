@@ -262,8 +262,8 @@ const echoInWindow = () =>
       .flatMap((window) => window.contentView.children.slice(1))
       .find((child): child is Electron.WebContentsView => "webContents" in child);
     if (view === undefined) throw new Error("no remote view");
-    // The window's first page loads first: a second load would cut it.
-    if (view.webContents.isLoading()) {
+    // The window's first page, which waits for the hand-over, loads first: a second load would cut it.
+    if (view.webContents.getURL() === "" || view.webContents.isLoading()) {
       await new Promise<void>((resolve) =>
         view.webContents.once("did-stop-loading", () => resolve()),
       );
