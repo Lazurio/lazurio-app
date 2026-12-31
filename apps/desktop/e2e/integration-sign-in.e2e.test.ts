@@ -193,6 +193,12 @@ const show = async (address: string): Promise<Page> => {
       .slice(1)
       .find((child): child is Electron.WebContentsView => "webContents" in child);
     if (window === undefined || view === undefined) throw new Error("no remote view");
+    // The window's first page, which waits for the hand-over, loads first: it would replace this one.
+    if (view.webContents.getURL() === "" || view.webContents.isLoading()) {
+      await new Promise<void>((resolve) =>
+        view.webContents.once("did-stop-loading", () => resolve()),
+      );
+    }
     await new Promise<void>((resolve, reject) => {
       // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- one turn, no clock
       setImmediate(() => void view.webContents.loadURL(url).then(resolve, reject));
@@ -200,9 +206,14 @@ const show = async (address: string): Promise<Page> => {
     window.focus();
     view.webContents.focus();
   }, address);
-  const page = app.windows().find((candidate) => candidate.url() === address);
-  if (page === undefined) throw new Error("no page");
-  return page;
+  // Playwright learns the address over a connection of its own, which may lag (local-page.ts).
+  return Promise.any(
+    app
+      .windows()
+      .map((candidate) =>
+        candidate.waitForURL(address, { waitUntil: "commit" }).then(() => candidate),
+      ),
+  );
 };
 const signIn = async () => {
   const strip = await localPage(app, "view=tabs");
