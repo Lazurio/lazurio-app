@@ -2,10 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@lazurio/app-shared/HostProcess";
+import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 
 import { run } from "./KeystoreCheck.ts";
-import type { Keystore } from "./NodeKeys.ts";
+import { stateKey, type Keystore } from "./NodeKeys.ts";
 
 const PREFIX = "sealed-by:";
 // A keystore of one app identity: it opens only what the same identity sealed.
@@ -85,5 +87,45 @@ describe("KeystoreCheck", () => {
         assert.deepStrictEqual(record, { version: "0.0.1", result: "no-keystore" });
       }),
     ),
+  );
+
+  it.effect(
+    "opens its key while the disk does not finish a sync, for which a node's key waits",
+    () =>
+      inUserData((userData) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const options = {
+            keystore: keystoreOf("io.lazurio.app"),
+            userData,
+            allowWithoutKeystore: false,
+          };
+          // The first start makes the key and still waits for the disk, once.
+          yield* run({ ...options, appVersion: "0.0.1" });
+          const nodeKey = {
+            keystore: options.keystore,
+            path: path.join(userData, "example.key"),
+            allowWithoutKeystore: false,
+          };
+          yield* stateKey(nodeKey);
+          const syncing = Promise.withResolvers<void>();
+          const busyDisk = Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            open: (target, openOptions) =>
+              Effect.map(fileSystem.open(target, openOptions), (file) => ({
+                ...file,
+                sync: Effect.sync(syncing.resolve).pipe(Effect.andThen(Effect.never)),
+              })),
+          });
+          const next = yield* run({ ...options, appVersion: "0.0.2" }).pipe(busyDisk);
+          assert.deepStrictEqual(next, { version: "0.0.2", result: "opened" });
+          assert.deepStrictEqual(yield* readRecord(userData), next);
+          const node = yield* stateKey(nodeKey).pipe(busyDisk, Effect.forkChild);
+          yield* Effect.promise(() => syncing.promise);
+          assert.isUndefined(node.pollUnsafe());
+          yield* Fiber.interrupt(node);
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 });

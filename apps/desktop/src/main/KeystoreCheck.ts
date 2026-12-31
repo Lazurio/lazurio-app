@@ -38,6 +38,8 @@ export const run = Effect.fn("KeystoreCheck.run")(function* (options: {
     keystore: options.keystore,
     path: keyPath,
     allowWithoutKeystore: options.allowWithoutKeystore,
+    // A busy disk then does not hold the window: a key lost with the power is made again.
+    sealsNothing: true,
   }).pipe(
     Effect.as<KeystoreCheckResult>(existed ? "opened" : "created"),
     Effect.catch((error) => Effect.succeed<KeystoreCheckResult>(error.reason)),
