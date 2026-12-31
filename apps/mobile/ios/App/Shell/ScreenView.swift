@@ -69,13 +69,15 @@ struct ScreenText: Equatable {
             title = "waiting_title"
             lead = "waiting_lead"
             let personal = device.personal == true
-            help = [personal ? "waiting_first_time_personal" : "waiting_first_time"]
+            help =
+                personal
+                ? ["waiting_first_time_personal", "waiting_still_not_personal"]
+                : ["waiting_first_time", "waiting_still_not"]
             // How whoever approves this device knows it.
             if let name = device.name, let code = device.code {
                 help += ["device_compare", "device_name \(name)", "device_code \(code)"]
                 if let address = device.address { help.append("device_address \(address)") }
             }
-            help.append(personal ? "waiting_still_not_personal" : "waiting_still_not")
             (first, second) = (.tryAgain, .overview)
             if device.accountUnknown == true {
                 more.append("device_account_unknown")
@@ -185,7 +187,8 @@ struct ScreenView: View {
                             .font(.footnote)
                             .foregroundStyle(Color(.muted))
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, line == 0 ? 28 : line == text.help.count - 1 ? 14 : 4)
+                            // The two pieces of advice and what follows them stand apart.
+                            .padding(.top, line == 0 ? 28 : line < 3 ? 14 : 4)
                     }
                 }
                 .multilineTextAlignment(.center)

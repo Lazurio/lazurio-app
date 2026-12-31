@@ -355,14 +355,12 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     /** Quieter, below the buttons: what to do when it does not help. The app cannot tell why. */
     private fun helpOf(screen: Screen): String {
         val device = (screen as? Screen.WaitingForEnvironment)?.device ?: return ""
-        val firstTime = buildList {
-            add(
-                getString(
-                    if (device.personal) R.string.waiting_first_time_personal
-                    else R.string.waiting_first_time
-                )
-            )
-            // How whoever approves this device knows it.
+        val advice =
+            if (device.personal)
+                listOf(R.string.waiting_first_time_personal, R.string.waiting_still_not_personal)
+            else listOf(R.string.waiting_first_time, R.string.waiting_still_not)
+        // How whoever approves this device knows it.
+        val compare = buildList {
             if (device.name != null && device.code != null) {
                 add(getString(R.string.device_compare))
                 add(getString(R.string.device_name, device.name))
@@ -370,12 +368,9 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                 device.address?.let { add(getString(R.string.device_address, it)) }
             }
         }
-        val stillNot =
-            getString(
-                if (device.personal) R.string.waiting_still_not_personal
-                else R.string.waiting_still_not
-            )
-        return firstTime.joinToString("\n") + "\n\n" + stillNot
+        return (advice.map(::getString) + compare.joinToString("\n"))
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
     }
 
     private fun actionsOf(screen: Screen): Pair<Action?, Action?> {
