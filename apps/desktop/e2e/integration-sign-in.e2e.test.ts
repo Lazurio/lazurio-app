@@ -124,7 +124,12 @@ const serve = async (request: NodeHttp.IncomingMessage, response: NodeHttp.Serve
       case `POST ${PATH}/finish`:
         return json({ kind: "connected" });
       case `GET ${PATH}`:
-        response.writeHead(303, { location: "/integrations" });
+        response.writeHead(303, {
+          location:
+            url.searchParams.get("session") === session(5)
+              ? `${SERVICE}?ordinary=1`
+              : "/integrations",
+        });
         response.end();
         return;
       default:
@@ -199,6 +204,17 @@ const show = async (address: string): Promise<Page> => {
   if (page === undefined) throw new Error("no page");
   return page;
 };
+const signIn = async () => {
+  const strip = await localPage(app, "view=tabs");
+  const from = position();
+  const signedIn = strip.evaluate(() => window.lazurio.signIn());
+  const back = await systemBrowser(from);
+  // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
+  const redirected = await fetch(back.replace(AUTH, browserAuthOrigin), { redirect: "manual" });
+  // @effect-diagnostics-next-line globalFetch:off - The same browser, back at the app's loopback.
+  await fetch(redirected.headers.get("location") ?? "");
+  await signedIn;
+};
 const connectPage = (origin: string, target: string) =>
   `${origin}/integrations/app/clickup?to=${encodeURIComponent(target)}`;
 
@@ -240,20 +256,12 @@ beforeAll(async () => {
     },
   });
   app.process().stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")));
-  const strip = await localPage(app, "view=tabs");
+  await localPage(app, "view=tabs");
   // The main process asks Auth with Node's fetch, which the resolver rules do not reach.
   await app.evaluate(({ net }) => {
     globalThis.fetch = (input, init) =>
       net.fetch(input instanceof URL ? input.toString() : input, init);
   });
-  const from = position();
-  const signedIn = strip.evaluate(() => window.lazurio.signIn());
-  const back = await systemBrowser(from);
-  // @effect-diagnostics-next-line globalFetch:off - The person's browser, outside the app and Effect.
-  const redirected = await fetch(back.replace(AUTH, browserAuthOrigin), { redirect: "manual" });
-  // @effect-diagnostics-next-line globalFetch:off - The same browser, back at the app's loopback.
-  await fetch(redirected.headers.get("location") ?? "");
-  await signedIn;
 });
 
 afterAll(async () => {
@@ -274,6 +282,19 @@ afterEach((context) => {
 });
 
 describe("Lazurio App carrying a sign-in of an Integration", () => {
+  it("leaves it to the Environment while the app has no account, and the page stays", async () => {
+    const id = session(5);
+    const address = connectPage(HOME, `${PATH}?session=${id}`);
+    const page = await show(address);
+    const from = position();
+    await page.locator("button").click({ noWaitAfter: true });
+    // The Environment's own redirect to the service, which the guard gives the system's browser.
+    assert.strictEqual(await systemBrowser(from), `${SERVICE}?ordinary=1`);
+    assert.strictEqual(page.url(), address);
+    assert.isFalse(got.some(({ route }) => route === `POST ${PATH}/start`));
+    await signIn();
+  });
+
   it("opens it in the system's browser and brings the answer back, and the page stays", async () => {
     const id = session(1);
     const address = connectPage(HOME, `${PATH}?session=${id}`);
@@ -307,7 +328,9 @@ describe("Lazurio App carrying a sign-in of an Integration", () => {
 
     // The page is the same one, it saw no address of the service, and the log has no code.
     assert.strictEqual(page.url(), address);
-    assert.isFalse(got.some(({ route }) => route === `GET ${PATH}`));
+    assert.isFalse(
+      got.some(({ route, body }) => route === `GET ${PATH}` && body["session"] === id),
+    );
     assert.notInclude(output.join(""), CODE);
   });
 

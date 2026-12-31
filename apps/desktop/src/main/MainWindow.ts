@@ -89,7 +89,11 @@ export interface MainWindowOptions {
   readonly status: () => AppStatus;
   readonly remoteUrl: Option.Option<string>;
   // Carries an Integration's sign-in a page asked for (IntegrationSignIn.ts), as long as it runs.
-  readonly integrationSignIn: (handOver: HandOver, document: Document) => Effect.Effect<void>;
+  // None while the app has no account to name to the Environment.
+  readonly integrationSignIn: (
+    handOver: HandOver,
+    document: Document,
+  ) => Effect.Effect<void> | undefined;
   // Waits until the remote page's tailnet can reach it (Tailnet.Tailnets.whenReachable).
   readonly whenReachable: (url: string) => Effect.Effect<void>;
   // Learns each page the remote view's main frame shows (Agent Desktop offers to add its
@@ -1089,12 +1093,13 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
         documentId: tab.documentId,
         currentDocumentId: () => tab.documentId,
       };
-      const start = () =>
-        runFork(options.integrationSignIn(handOver, document).pipe(Effect.forkIn(scope)));
+      const signIn = options.integrationSignIn(handOver, document);
+      if (signIn === undefined) return false;
+      const start = () => runFork(signIn.pipe(Effect.forkIn(scope)));
       // Electron still counts the stopped navigation as loading here. A page that another
       // navigation replaced meanwhile has a new document id, and the sign-in ends.
-      if (contents.isLoadingMainFrame()) contents.once("did-stop-loading", start);
-      else start();
+      contents.once("did-stop-loading", start);
+      return true;
     });
     // A page closes its own tab (window.close() of a window it opened), as in a browser.
     // The window's last tab gives its place to a new tab with the window's first page, so the

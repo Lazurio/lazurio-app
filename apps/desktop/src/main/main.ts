@@ -1974,6 +1974,12 @@ const program = Effect.gen(function* () {
   // A signed-in app hands its sign-in to the window before its first page loads.
   yield* windowSignIn.handOver;
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
+  const integrationSignIn = IntegrationSignIn.make({
+    auth,
+    fetch: (url, init) => windowPartition.fetch(url, init),
+    openBrowser: hooks.openBrowser,
+    locale: localeOf(Electron.app.getLocale()),
+  });
   yield* Effect.raceFirst(
     MainWindow.open({
       microphone: yield* openChoices(
@@ -1998,12 +2004,10 @@ const program = Effect.gen(function* () {
         onNone: () => ({}),
         onSome: (millis) => ({ navigationStallAfter: Duration.millis(millis) }),
       }),
-      integrationSignIn: IntegrationSignIn.make({
-        auth,
-        fetch: (url, init) => windowPartition.fetch(url, init),
-        openBrowser: hooks.openBrowser,
-        locale: localeOf(Electron.app.getLocale()),
-      }),
+      integrationSignIn: (handOver, document) =>
+        Option.isSome(Effect.runSyncWith(services)(auth.accountSubject))
+          ? integrationSignIn(handOver, document)
+          : undefined,
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {

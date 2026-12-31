@@ -101,11 +101,12 @@ export const onOpenTab = (
 };
 
 // Who takes an Integration's sign-in over from a page (MainWindow): the page navigates to a
-// hand-over's address, which the guard stops, and the page stays.
-const integrationSignIns = new WeakMap<Electron.WebContents, (handOver: HandOver) => void>();
+// hand-over's address, which the guard stops, and the page stays. A listener that takes nothing
+// (false) leaves the navigation to the Environment, which then signs in as for any browser.
+const integrationSignIns = new WeakMap<Electron.WebContents, (handOver: HandOver) => boolean>();
 export const onIntegrationSignIn = (
   contents: Electron.WebContents,
-  listener: (handOver: HandOver) => void,
+  listener: (handOver: HandOver) => boolean,
 ): void => {
   integrationSignIns.set(contents, listener);
 };
@@ -309,13 +310,13 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
       page.origin !== handOver.origin ||
       isSigningIn(contents) ||
       inputBeforeNavigation === undefined ||
-      performance.now() - inputBeforeNavigation > HAND_OVER_AFTER_INPUT_MS
+      performance.now() - inputBeforeNavigation > HAND_OVER_AFTER_INPUT_MS ||
+      !listener(handOver)
     ) {
       return false;
     }
     event.preventDefault();
     refusalListeners.get(contents)?.({ address: event.url, step: "Navigate", takenOver: true });
-    listener(handOver);
     return true;
   };
   // Electron reports a navigation's start before a page's request for it (will-frame-navigate),
