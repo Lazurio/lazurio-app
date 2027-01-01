@@ -1,3 +1,5 @@
+import { controlServerSuffix } from "./TailnetDirectory.ts";
+
 // The older Personal Environments (`<slug>.lazurio.io`) that Lazurio Auth names on the networks of
 // the person's Organizations once the app asks for them (Auth's docs/legacy-personal-opt-in.md). A
 // route only says which network reaches the Environment; its own gateway still admits its owner
@@ -18,6 +20,7 @@ interface LegacyPersonalRoute {
 }
 
 interface RoutedNetwork {
+  readonly controlUrl: string;
   readonly organizations: ReadonlyArray<unknown>;
   readonly domains?: ReadonlyArray<string> | undefined;
   readonly legacyPersonalRoutes?: ReadonlyArray<LegacyPersonalRoute> | undefined;
@@ -38,7 +41,15 @@ export const legacyRoutesAddUp = (
   if (every.length === 0) return networks.every((each) => each.legacyPersonalRoutes === undefined);
   if (!confirmed) return false;
   const ids = new Set(every.map((route) => route.id));
-  const allDomains = [...networks.flatMap((network) => network.domains ?? []), ...personalDomains];
+  // Every suffix the app would route, a network without zones by its control server's
+  // (NetworkDirectory.routed).
+  const allDomains = [
+    ...networks.flatMap(({ controlUrl, domains = [] }) => {
+      const suffix = domains.length === 0 ? controlServerSuffix(controlUrl) : undefined;
+      return suffix === undefined ? domains : [suffix];
+    }),
+    ...personalDomains,
+  ];
   return (
     ids.size === every.length &&
     every.every(

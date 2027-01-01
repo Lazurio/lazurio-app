@@ -2337,6 +2337,21 @@ describe("AuthClient.networks", () => {
               ]),
             ],
             [
+              "a host that another network serves as its zone",
+              legacyAnswer([WITH_LEGACY, { ...SECOND, domains: ["work.ada.lazurio.io"] }]),
+            ],
+            [
+              "a host that another network serves by its control server's suffix",
+              legacyAnswer([
+                WITH_LEGACY,
+                {
+                  tailnet: "ada",
+                  controlUrl: "https://headscale.ada.lazurio.io",
+                  organizations: SECOND.organizations,
+                },
+              ]),
+            ],
+            [
               "routes without suffixes",
               legacyAnswer([{ ...NETWORK, legacyPersonalRoutes: [LEGACY_ROUTE] }]),
             ],
