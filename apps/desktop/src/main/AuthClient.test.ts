@@ -28,6 +28,7 @@ import {
   AuthUnreachableError,
   CLIENT_ID,
   DEVICE_ENTRY_SCOPE,
+  ENVIRONMENT_DIRECTORY_SCOPE,
   HandOverError,
   layer,
   NATIVE_CHAT_PAIRING_SCOPE,
@@ -108,7 +109,6 @@ interface NetworksRequest {
   readonly cookie: string | undefined;
   readonly origin: string | undefined;
   readonly search: string;
-  readonly legacyPersonal: string | ReadonlyArray<string> | undefined;
 }
 
 interface IssuedToken {
@@ -133,6 +133,8 @@ interface FakeAuth {
   readonly grants: Array<string>;
   readonly handOvers: Array<HandOverRequest>;
   readonly networksRequests: Array<NetworksRequest>;
+  // Both directory reads in their order, each with its request for the older Environments.
+  readonly directoryReads: Array<string>;
   readonly revoked: Array<string>;
   // Every token, code and verifier the fake gave out or received, for the logs' check.
   readonly secrets: Array<string>;
@@ -177,6 +179,10 @@ interface FakeAuth {
     // but not added to the app's client; or offered. Keycloak 26.7.3 refuses the whole sign-in for
     // a scope the client does not have (AuthorizationEndpointChecker.checkValidScope).
     sessionHandover: "unknown" | "named" | "offered";
+    // The same for the list of the person's Environments, and its answer.
+    environmentDirectory: "unknown" | "named" | "offered";
+    environmentsStatus: number;
+    environmentsBody: unknown;
     // The fake's clock in milliseconds, the test's own clock.
     now: () => number;
     // Called when a code reaches the token endpoint; the answer waits for the gate.
@@ -223,6 +229,7 @@ const fakeAuth = Effect.acquireRelease(
       grants: [],
       handOvers: [],
       networksRequests: [],
+      directoryReads: [],
       revoked: [],
       secrets: [],
       accessTokens: new Map(),
@@ -245,6 +252,9 @@ const fakeAuth = Effect.acquireRelease(
         idToken: "valid",
         denyAuthorization: false,
         sessionHandover: "unknown",
+        environmentDirectory: "unknown",
+        environmentsStatus: 200,
+        environmentsBody: { schema: "lazurio.environment-directory.v1", environments: [] },
         now: () => 0,
         onExchange: () => {},
         exchangeGate: undefined,
@@ -287,6 +297,7 @@ const fakeAuth = Effect.acquireRelease(
         NETWORK_DIRECTORY_SCOPE,
         SESSION_HANDOVER_SCOPE,
         NATIVE_CHAT_PAIRING_SCOPE,
+        ENVIRONMENT_DIRECTORY_SCOPE,
       ].filter((audience) => parts.includes(audience) || (extraAudience && audience === extra));
       const accessToken = unsignedJwt({
         jti: next("access"),
@@ -335,6 +346,9 @@ const fakeAuth = Effect.acquireRelease(
             NETWORK_DIRECTORY_SCOPE,
             NATIVE_CHAT_PAIRING_SCOPE,
             ...(fake.settings.sessionHandover === "unknown" ? [] : [SESSION_HANDOVER_SCOPE]),
+            ...(fake.settings.environmentDirectory === "unknown"
+              ? []
+              : [ENVIRONMENT_DIRECTORY_SCOPE]),
           ],
         });
       }
@@ -355,8 +369,10 @@ const fakeAuth = Effect.acquireRelease(
         if (fake.settings.denyAuthorization) {
           back.searchParams.set("error", "access_denied");
         } else if (
-          fake.settings.sessionHandover !== "offered" &&
-          authorization.scope.split(" ").includes(SESSION_HANDOVER_SCOPE)
+          (fake.settings.sessionHandover !== "offered" &&
+            authorization.scope.split(" ").includes(SESSION_HANDOVER_SCOPE)) ||
+          (fake.settings.environmentDirectory !== "offered" &&
+            authorization.scope.split(" ").includes(ENVIRONMENT_DIRECTORY_SCOPE))
         ) {
           back.searchParams.set("error", "invalid_scope");
         } else {
@@ -467,6 +483,15 @@ const fakeAuth = Effect.acquireRelease(
         response.writeHead(200);
         return response.end();
       }
+      if (path === "/lazurio-environment-directory/environments") {
+        const bearer = (request.headers.authorization ?? "").replace(/^Bearer /u, "");
+        const issued = fake.accessTokens.get(bearer);
+        if (issued?.scope !== ENVIRONMENT_DIRECTORY_SCOPE || issued.audiences.length !== 1) {
+          return json(response, 403, { error: "insufficient_scope" });
+        }
+        fake.directoryReads.push(`environments ${request.headers["x-lazurio-legacy-personal"]}`);
+        return json(response, fake.settings.environmentsStatus, fake.settings.environmentsBody);
+      }
       if (path === "/lazurio-network-directory/networks") {
         const authorization = request.headers.authorization;
         fake.networksRequests.push({
@@ -475,8 +500,8 @@ const fakeAuth = Effect.acquireRelease(
           cookie: request.headers.cookie,
           origin: request.headers.origin,
           search: url.search,
-          legacyPersonal: request.headers["x-lazurio-legacy-personal"],
         });
+        fake.directoryReads.push(`networks ${request.headers["x-lazurio-legacy-personal"]}`);
         // Check 2: exactly one audience and exactly the scope lazurio-network-directory.
         const issued = fake.accessTokens.get((authorization ?? "").replace(/^Bearer /u, ""));
         const exact =
@@ -2233,14 +2258,38 @@ describe("AuthClient.networks", () => {
     networks,
   });
 
+  const LEGACY_ENVIRONMENT = {
+    id: LEGACY_ROUTE.id,
+    kind: "personal",
+    baseHost: LEGACY_ROUTE.baseHost,
+    apps: ["launchpad", "t3code"],
+    state: "active",
+    source: "personal-owner",
+    network: NETWORK.tailnet,
+    pairingOrigin: LEGACY_ROUTE.pairingOrigin,
+  };
+  const catalogOf = (...personal: ReadonlyArray<object>) => ({
+    schema: "lazurio.environment-directory.v1",
+    legacyPersonal: "v1",
+    environments: [],
+    personal: personal.map((environment) => ({ record: "valid", environment })),
+  });
+  // An issuer that offers the person's list of Environments, with the older one in it.
+  const offerCatalog = (fake: FakeAuth) => {
+    fake.settings.environmentDirectory = "offered";
+    fake.settings.environmentsBody = catalogOf(LEGACY_ENVIRONMENT);
+  };
+
   it.effect("asks for an older Personal Environment and routes it by its own network", () =>
     withHarness(({ fake, opened, client }) =>
       Effect.gen(function* () {
+        offerCatalog(fake);
         const auth = yield* client();
         yield* signInThroughBrowser(auth, opened);
         fake.settings.networksBody = legacyAnswer([WITH_LEGACY, SECOND]);
         const networks = yield* auth.networks;
-        assert.strictEqual(fake.networksRequests.at(-1)?.legacyPersonal, "v1");
+        // The networks are read last, so they decide.
+        assert.deepStrictEqual(fake.directoryReads, ["environments v1", "networks v1"]);
         const directory = yield* TailnetDirectory.fromText(textOf(networks), "Desktop-1");
         assert.deepStrictEqual(directory.refused, []);
         // The Environment's names go to the network that serves it, and no other network changes.
@@ -2252,13 +2301,95 @@ describe("AuthClient.networks", () => {
           servingTailnet(directory.tailnets, "https://launchpad.work-01.second-org.lazurio.io/"),
           "second-org",
         );
-        // The last membership on that network ends: the route ends with it.
+        // The last membership on that network ends: the route ends with it, even while the person's
+        // list of Environments cannot be read.
+        fake.settings.environmentsStatus = 503;
         fake.settings.networksBody = legacyAnswer([SECOND]);
         const after = yield* TailnetDirectory.fromText(textOf(yield* auth.networks), "Desktop-1");
         assert.strictEqual(
           servingTailnet(after.tailnets, "https://launchpad.ada.lazurio.io/"),
           undefined,
         );
+      }),
+    ),
+  );
+
+  it.effect("reads the networks as before without the list that confirms an older one", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        // A sign-in from before the scope, or an issuer without it.
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.networks;
+        assert.deepStrictEqual(fake.directoryReads, ["networks undefined"]);
+      }),
+    ),
+  );
+
+  it.effect("does not ask for an older one where the list does not know the request", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        fake.settings.environmentDirectory = "offered";
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        yield* auth.networks;
+        assert.deepStrictEqual(fake.directoryReads, ["environments v1", "networks undefined"]);
+      }),
+    ),
+  );
+
+  it.effect("signs in without the scope once the issuer names it and refuses it", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        fake.settings.environmentDirectory = "named";
+        const auth = yield* client();
+        const refused = yield* Effect.forkChild(Effect.flip(auth.signIn));
+        yield* browse(yield* Queue.take(opened));
+        assert.strictEqual((yield* Fiber.join(refused)).message, "sign-in: denied");
+        yield* signInThroughBrowser(auth, opened);
+        assert.strictEqual(
+          fake.authorizations.at(-1)?.scope,
+          `openid ${DEVICE_ENTRY_SCOPE} ${NETWORK_DIRECTORY_SCOPE}`,
+        );
+      }),
+    ),
+  );
+
+  it.effect("takes no route that the person's list of Environments does not confirm", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        offerCatalog(fake);
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.networksBody = legacyAnswer([WITH_LEGACY, SECOND]);
+        const changed = (change: object) => catalogOf({ ...LEGACY_ENVIRONMENT, ...change });
+        const unconfirmed: ReadonlyArray<readonly [string, unknown]> = [
+          ["no such Environment", catalogOf()],
+          ["another network", changed({ network: "second-org" })],
+          ["another host", changed({ baseHost: "eve.lazurio.io" })],
+          ["another Environment", changed({ id: "cccc3333-3333-4333-8333-333333333333" })],
+          ["not active", changed({ state: "retired" })],
+          ["not its owner's entry", changed({ source: undefined })],
+          ["two of them", catalogOf(LEGACY_ENVIRONMENT, LEGACY_ENVIRONMENT)],
+          [
+            "an invalid record",
+            {
+              ...catalogOf(),
+              personal: [{ record: "invalid", environment: LEGACY_ENVIRONMENT }],
+            },
+          ],
+        ];
+        for (const [what, body] of unconfirmed) {
+          fake.settings.environmentsBody = body;
+          const error = yield* Effect.flip(auth.networks);
+          assert.ok(isNetworkDirectoryError(error), what);
+          assert.strictEqual(error.reason, "unexpected", what);
+        }
+        // An outage of the first read keeps the last list too.
+        fake.settings.environmentsStatus = 503;
+        const outage = yield* Effect.flip(auth.networks);
+        assert.ok(isNetworkDirectoryError(outage));
+        assert.strictEqual(outage.reason, "unavailable");
       }),
     ),
   );
@@ -2281,6 +2412,7 @@ describe("AuthClient.networks", () => {
     () =>
       withHarness(({ fake, opened, client }) =>
         Effect.gen(function* () {
+          offerCatalog(fake);
           const auth = yield* client();
           yield* signInThroughBrowser(auth, opened);
           const route = (changed: object) => ({
