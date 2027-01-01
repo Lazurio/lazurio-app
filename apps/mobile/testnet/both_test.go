@@ -90,7 +90,7 @@ func TestWhereAPageMayGo(t *testing.T) {
 			}
 			if reaches == http.MethodPost {
 				// The other site's page is taken off the screen, and the way back works.
-				find(t, "The page did not load")
+				find(t, "The page can’t be opened")
 				tap(t, "Back to the Overview")
 				pageOf(t, "https://"+overviewHost+"/")
 				return

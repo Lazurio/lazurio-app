@@ -75,13 +75,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toto zařízení není připojené k síti Organizace."
+            "value": "Klepněte na Připojit. Zbytek udělá aplikace sama."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device is not connected to your Organization’s network."
+            "value": "Tap Connect. The app does the rest."
           }
         }
       }
@@ -92,13 +92,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aplikace zařízení potvrdila, ale síť ho nepřipojila. Zkuste to znovu, nebo připojení dokončete v prohlížeči."
+            "value": "Nepovedlo se to. Zkuste to znovu, nebo připojení dokončete v prohlížeči."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app confirmed this device, but the network did not connect it. Try again, or finish it in the browser."
+            "value": "It did not work. Try again, or finish it in the browser."
           }
         }
       }
@@ -109,13 +109,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tuto síť Lazurio u vašeho účtu nevede. Pokud ji máte používat, připojení dokončete v prohlížeči."
+            "value": "U vašeho účtu tuto Organizaci nevidíme. Pokud do ní patříte, napište svému Adminovi nebo dokončete připojení v prohlížeči."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lazurio does not list this network for your account. If you should use it, finish it in the browser."
+            "value": "We do not see this Organization with your account. If you belong to it, write to your Admin or finish it in the browser."
           }
         }
       }
@@ -126,13 +126,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Připojení se nepovedlo, protože síť nebo Lazurio odpověděly jinak, než aplikace přijme. Zkuste to znovu, nebo připojení dokončete v prohlížeči."
+            "value": "Nepovedlo se to. Zkuste to znovu, nebo připojení dokončete v prohlížeči."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting did not work, because the network or Lazurio gave an answer the app does not accept. Try again, or finish it in the browser."
+            "value": "It did not work. Try again, or finish it in the browser."
           }
         }
       }
@@ -143,13 +143,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lazurio teď aplikaci nedovoluje připojit zařízení samo. Připojení dokončete v prohlížeči."
+            "value": "Dokončete připojení v prohlížeči."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lazurio does not let the app connect devices by itself right now. Finish it in the browser."
+            "value": "Finish it in the browser."
           }
         }
       }
@@ -160,13 +160,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Připojte toto zařízení"
+            "value": "Připojte se k Lazuriu"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect this device"
+            "value": "Connect to Lazurio"
           }
         }
       }
@@ -177,13 +177,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Připojení se nepovedlo, protože Lazurio nebo síť neodpověděly. Zkuste to znovu."
+            "value": "Nepovedlo se to. Zkuste to znovu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting did not work, because Lazurio or the network did not answer. Try again."
+            "value": "It did not work. Try again."
           }
         }
       }
@@ -194,13 +194,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chvíli to potrvá. Jakmile bude síť připojená, stránka se načte sama."
+            "value": "Chvíli to potrvá. Pak se to otevře samo."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This takes a moment. The page loads by itself once the network is connected."
+            "value": "This takes a moment. Then it opens by itself."
           }
         }
       }
@@ -211,13 +211,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Připojuje se k síti Organizace"
+            "value": "Připojujeme se"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting to your Organization’s network"
+            "value": "Connecting"
           }
         }
       }
@@ -228,13 +228,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aplikace nepozná, čí účet toto zařízení do sítě připojil. Pokud si nejste jistí, začněte znovu: aplikace se připojí jako nové zařízení, které musí nejdřív někdo schválit."
+            "value": "Aplikace nepozná, čím účtem jste se připojili. Pokud si nejste jistí, začněte znovu. Nové připojení pak musí někdo schválit."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app cannot tell whose account connected this device to the network. If you are not sure, start over: the app connects as a new device, which somebody has to approve first."
+            "value": "The app cannot tell whose account you connected with. If you are not sure, start over. Somebody then has to approve the new connection."
           }
         }
       }
@@ -279,13 +279,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kdo zařízení schvaluje, vidí stejný název, kód a adresu:"
+            "value": "Kdo schvaluje, vidí stejný název, kód a adresu:"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Whoever approves this device sees the same name, code and address:"
+            "value": "Whoever approves sees the same name, code and address:"
           }
         }
       }
@@ -415,13 +415,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aplikace nemohla v tomto zařízení otevřít klíč nebo uložený stav sítě. Když nepomůže zkusit to znovu, smažte aplikaci, nainstalujte ji znovu a přihlaste se."
+            "value": "Zkuste to znovu. Nejde to ani potom? Napište podpoře Lazuria."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app could not open the network’s key or its saved state on this device. If trying again does not help, delete the app, install it again and sign in."
+            "value": "Try again. Still not working? Write to Lazurio support."
           }
         }
       }
@@ -432,13 +432,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spojení se sítí skončilo. Když nepomůže zkusit to znovu, zavřete aplikaci a otevřete ji znovu."
+            "value": "Zkuste to znovu. Když to nepomůže, zavřete aplikaci a znovu ji otevřete."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The connection to the network ended. If trying again does not help, close the app and open it again."
+            "value": "Try again. If that does not help, close the app and open it again."
           }
         }
       }
@@ -449,13 +449,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Síť Organizace se nespustila"
+            "value": "Nejde se připojit"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Organization’s network did not start"
+            "value": "Can’t connect"
           }
         }
       }
@@ -466,13 +466,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zařízení není připojené k internetu. Až se připojí, stránka se načte sama."
+            "value": "Připojte se k internetu. Pak se to otevře samo."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device has no connection to the internet. The page loads by itself once it is back online."
+            "value": "Connect to the internet. Then it opens by itself."
           }
         }
       }
@@ -545,104 +545,121 @@
         }
       }
     },
-    "page_failed_certificate %@": {
+    "page_failed_certificate": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zabezpečené spojení s %@ se nepodařilo ověřit."
+            "value": "Stránku nejde bezpečně otevřít. Zkuste to za chvíli znovu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The secure connection to %@ could not be verified."
+            "value": "The page can’t be opened safely. Try again in a while."
           }
         }
       }
     },
-    "page_failed_connection %@": {
+    "page_failed_connection": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spojení s %@ se přerušilo nebo nevzniklo."
+            "value": "Zkontrolujte připojení k internetu a zkuste to znovu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The connection to %@ broke or could not be made."
+            "value": "Check your internet connection and try again."
           }
         }
       }
     },
-    "page_failed_not_found %@": {
+    "page_failed_not_found": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Adresu %@ se nepodařilo najít."
+            "value": "Zkontrolujte připojení k internetu a zkuste to znovu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The address %@ could not be found."
+            "value": "Check your internet connection and try again."
           }
         }
       }
     },
-    "page_failed_other %@": {
+    "page_failed_other": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stránku na %@ se nepodařilo načíst."
+            "value": "Zkuste to znovu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The page at %@ could not be loaded."
+            "value": "Please try again."
           }
         }
       }
     },
-    "page_failed_redirects %@": {
+    "page_failed_redirects": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stránka na %@ se pořád přesměrovává jinam."
+            "value": "Zkuste to znovu."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The page at %@ keeps redirecting elsewhere."
+            "value": "Please try again."
           }
         }
       }
     },
-    "page_failed_timeout %@": {
+    "page_failed_still_not": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Adresa %@ neodpověděla včas."
+            "value": "Nejde to ani za pár minut? Napište podpoře Lazuria."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ did not answer in time."
+            "value": "Still not working after a few minutes? Write to Lazurio support."
+          }
+        }
+      }
+    },
+    "page_failed_timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trvalo to moc dlouho. Zkuste to znovu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It took too long. Please try again."
           }
         }
       }
@@ -653,13 +670,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stránka se nenačetla"
+            "value": "Stránka nejde otevřít"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The page did not load"
+            "value": "The page can’t be opened"
           }
         }
       }
@@ -698,23 +715,6 @@
         }
       }
     },
-    "sign_in_elsewhere_lead %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub při přihlášení přesměroval na %@. Tuto adresu aplikace neotevírá a okno prohlížeče teď tato stránka použít nemůže. Máte-li heslo ke GitHubu, vraťte se a přihlaste se jím. Jinak to zkuste později nebo se obraťte na Admina své Organizace."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub sent the sign-in to %@. The app does not open that address, and this page cannot use the browser window right now. If you have a GitHub password, go back and sign in with it. Otherwise try again later or turn to your Organization’s Admin."
-          }
-        }
-      }
-    },
     "sign_in_lead": {
       "extractionState": "manual",
       "localizations": {
@@ -749,19 +749,19 @@
         }
       }
     },
-    "sign_in_provider_lead %@": {
+    "sign_in_provider_lead": {
       "extractionState": "manual",
       "localizations": {
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ nedovolí přihlásit se uvnitř aplikace a okno prohlížeče teď tato stránka použít nemůže. Máte-li heslo ke GitHubu, vraťte se a přihlaste se jím. Jinak to zkuste později nebo se obraťte na Admina své Organizace."
+            "value": "Máte heslo ke GitHubu? Vraťte se a přihlaste se jím. Jinak napište svému Adminovi."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ does not let people sign in inside an app, and this page cannot use the browser window right now. If you have a GitHub password, go back and sign in with it. Otherwise try again later or turn to your Organization’s Admin."
+            "value": "Do you have a GitHub password? Go back and sign in with it. Otherwise write to your Admin."
           }
         }
       }
@@ -772,13 +772,13 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Přihlášení přes %@ v aplikaci nefunguje"
+            "value": "Přihlášení přes %@ tady nefunguje"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Signing in through %@ does not work in the app"
+            "value": "Signing in through %@ does not work here"
           }
         }
       }
@@ -855,15 +855,39 @@
       "extractionState": "manual",
       "localizations": {
         "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jste na tomto zařízení poprvé? Nejdřív ho musí schválit váš Admin."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jste na tomto tabletu poprvé? Nejdřív ho musí schválit váš Admin."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jste na tomto telefonu poprvé? Nejdřív ho musí schválit váš Admin."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "First time on this device? Your Admin has to approve it first."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "First time on this tablet? Your Admin has to approve it first."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "First time on this phone? Your Admin has to approve it first."
+                }
+              }
+            }
           }
         }
       }
@@ -872,15 +896,39 @@
       "extractionState": "manual",
       "localizations": {
         "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jste na tomto zařízení poprvé? Nejdřív ho musí schválit podpora Lazuria."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jste na tomto tabletu poprvé? Nejdřív ho musí schválit podpora Lazuria."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jste na tomto telefonu poprvé? Nejdřív ho musí schválit podpora Lazuria."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "First time on this device? Lazurio support has to approve it first."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "First time on this tablet? Lazurio support has to approve it first."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "First time on this phone? Lazurio support has to approve it first."
+                }
+              }
+            }
           }
         }
       }

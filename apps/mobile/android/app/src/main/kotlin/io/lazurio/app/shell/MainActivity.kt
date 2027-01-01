@@ -328,18 +328,17 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                             PageFailure.NotFound -> R.string.page_failed_not_found
                             PageFailure.Timeout -> R.string.page_failed_timeout
                             PageFailure.Other -> R.string.page_failed_other
-                        },
-                        screen.host,
+                        }
                     )
             is Screen.InBrowser ->
                 getString(R.string.in_browser_title) to
                     getString(R.string.in_browser_lead, screen.host)
             is Screen.SignInAtProvider ->
                 getString(R.string.sign_in_provider_title, screen.host) to
-                    getString(R.string.sign_in_provider_lead, screen.host)
+                    getString(R.string.sign_in_provider_lead)
             is Screen.SignInElsewhere ->
                 getString(R.string.sign_in_provider_title, screen.host) to
-                    getString(R.string.sign_in_elsewhere_lead, screen.host)
+                    getString(R.string.sign_in_provider_lead)
             Screen.UpdateWebView ->
                 getString(R.string.web_view_title) to getString(R.string.web_view_lead)
         }
@@ -354,6 +353,11 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
 
     /** Quieter, below the buttons: what to do when it does not help. The app cannot tell why. */
     private fun helpOf(screen: Screen): String {
+        // The address is for whoever helps.
+        if (screen is Screen.PageFailed)
+            return getString(R.string.page_failed_still_not) +
+                "\n\n" +
+                getString(R.string.device_address, screen.host)
         val device = (screen as? Screen.WaitingForEnvironment)?.device ?: return ""
         val advice =
             if (device.personal)

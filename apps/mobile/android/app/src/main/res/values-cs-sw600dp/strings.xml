@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What differs on a tablet. -->
+<resources>
+    <string name="waiting_first_time">Jste na tomto tabletu poprvé? Nejdřív ho musí schválit váš Admin.</string>
+    <string name="waiting_first_time_personal">Jste na tomto tabletu poprvé? Nejdřív ho musí schválit podpora Lazuria.</string>
+</resources>

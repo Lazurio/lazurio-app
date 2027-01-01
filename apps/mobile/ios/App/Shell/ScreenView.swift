@@ -92,13 +92,15 @@ struct ScreenText: Equatable {
             title = "page_failed_title"
             lead =
                 switch reason {
-                case .certificate: "page_failed_certificate \(host)"
-                case .unreachable, .connection: "page_failed_connection \(host)"
-                case .redirects: "page_failed_redirects \(host)"
-                case .notFound: "page_failed_not_found \(host)"
-                case .timeout: "page_failed_timeout \(host)"
-                case .other: "page_failed_other \(host)"
+                case .certificate: "page_failed_certificate"
+                case .unreachable, .connection: "page_failed_connection"
+                case .redirects: "page_failed_redirects"
+                case .notFound: "page_failed_not_found"
+                case .timeout: "page_failed_timeout"
+                case .other: "page_failed_other"
                 }
+            // The address is for whoever helps.
+            help = ["page_failed_still_not", "device_address \(host)"]
             (first, second) = (.tryAgain, .overview)
         case .inBrowser(let named):
             let host = breakable(named)
@@ -108,12 +110,12 @@ struct ScreenText: Equatable {
         case .signInAtProvider(let named):
             let host = breakable(named)
             title = "sign_in_provider_title \(host)"
-            lead = "sign_in_provider_lead \(host)"
+            lead = "sign_in_provider_lead"
             first = .backToSignIn
         case .signInElsewhere(let named):
             let host = breakable(named)
             title = "sign_in_provider_title \(host)"
-            lead = "sign_in_elsewhere_lead \(host)"
+            lead = "sign_in_provider_lead"
             first = .backToSignIn
         }
     }

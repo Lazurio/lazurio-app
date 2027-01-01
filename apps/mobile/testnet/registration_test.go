@@ -55,7 +55,7 @@ func showsTheOverview(t *testing.T) {
 }
 
 const (
-	connectTitle = "Connect this device"
+	connectTitle = "Connect to Lazurio"
 	mine         = "first"
 )
 

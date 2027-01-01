@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What differs on a tablet. -->
+<resources>
+    <string name="waiting_first_time">First time on this tablet? Your Admin has to approve it first.</string>
+    <string name="waiting_first_time_personal">First time on this tablet? Lazurio support has to approve it first.</string>
+</resources>
