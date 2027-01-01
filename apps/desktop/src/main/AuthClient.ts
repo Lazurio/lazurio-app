@@ -22,6 +22,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { Locale } from "../ui/messages.ts";
+import {
+  LEGACY_PERSONAL_HEADER,
+  LEGACY_PERSONAL_VERSION,
+  legacyRoutesAddUp,
+} from "./LegacyPersonalRoutes.ts";
 import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import { NO_KEYSTORE, type Keystore } from "./NodeKeys.ts";
 import { SIGN_IN_PAGE_HEADERS, signInPage, type SignInOutcome } from "./SignInPage.ts";
@@ -365,12 +370,24 @@ const decodeSubject = Schema.decodeUnknownOption(
 
 const NetworkDirectoryResponse = Schema.Struct({
   schema: Schema.Literal(NETWORK_DIRECTORY_SCHEMA),
+  // Auth's confirmation that it read the request for the older Personal Environments; none from
+  // one that does not know it.
+  legacyPersonal: Schema.optional(Schema.Literal(LEGACY_PERSONAL_VERSION)),
   networks: Schema.Array(
     Schema.Struct({
       tailnet: Schema.String,
       controlUrl: Schema.String,
       organizations: Schema.Array(Schema.Struct({ id: Schema.String })),
       domains: Schema.optional(Schema.Array(Schema.String)),
+      legacyPersonalRoutes: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            baseHost: Schema.String,
+            pairingOrigin: Schema.String,
+          }),
+        ),
+      ),
     }),
   ),
   // The personal networks where the person has a Personal Environment (task-2026-11-28-701): no
@@ -1502,11 +1519,13 @@ export const layer = (options: AuthClientOptions) =>
           if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {
             return yield* new NetworkDirectoryError({ reason: "scope-not-granted" });
           }
-          // One GET with the bearer only: no cookie, no origin and no query (the read's check 1).
+          // One GET with the bearer and the request for the older Personal Environments: no cookie, no
+          // origin and no query (the read's check 1).
           const token = yield* networkDirectoryToken;
           const response = yield* send(
             HttpClientRequest.get(`${issuer}/lazurio-network-directory/networks`).pipe(
               HttpClientRequest.bearerToken(token),
+              HttpClientRequest.setHeader(LEGACY_PERSONAL_HEADER, LEGACY_PERSONAL_VERSION),
             ),
           ).pipe(Effect.mapError(() => new AuthUnreachableError({ operation: "networks" })));
           const refused = (reason: NetworkDirectoryError["reason"]) =>
@@ -1527,6 +1546,16 @@ export const layer = (options: AuthClientOptions) =>
           const answer = decodeNetworkDirectoryResponse(yield* jsonOf(response));
           if (Option.isNone(answer)) return yield* refused("unexpected");
           const personal = answer.value.personalNetworks ?? [];
+          // Checked on the answer as Auth sent it, before its suffixes become routes.
+          if (
+            !legacyRoutesAddUp(
+              answer.value.legacyPersonal === LEGACY_PERSONAL_VERSION,
+              answer.value.networks,
+              personal.flatMap((network) => network.domains ?? []),
+            )
+          ) {
+            return yield* refused("unexpected");
+          }
           yield* Effect.logInfo("auth: network directory read", {
             networks: answer.value.networks.length,
             personalNetworks: personal.length,

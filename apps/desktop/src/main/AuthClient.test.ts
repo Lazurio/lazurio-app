@@ -47,6 +47,7 @@ import { openOrOffer } from "./BrowserOpen.ts";
 import type { NativeChatPairingAuth } from "./NativeChatSession.ts";
 import { routed, textOf, unroutable } from "./NetworkDirectory.ts";
 import type { Keystore } from "./NodeKeys.ts";
+import { servingTailnet } from "./Tailnet.ts";
 import * as TailnetDirectory from "./TailnetDirectory.ts";
 
 const isSignInError = Schema.is(SignInError);
@@ -107,6 +108,7 @@ interface NetworksRequest {
   readonly cookie: string | undefined;
   readonly origin: string | undefined;
   readonly search: string;
+  readonly legacyPersonal: string | ReadonlyArray<string> | undefined;
 }
 
 interface IssuedToken {
@@ -473,6 +475,7 @@ const fakeAuth = Effect.acquireRelease(
           cookie: request.headers.cookie,
           origin: request.headers.origin,
           search: url.search,
+          legacyPersonal: request.headers["x-lazurio-legacy-personal"],
         });
         // Check 2: exactly one audience and exactly the scope lazurio-network-directory.
         const issued = fake.accessTokens.get((authorization ?? "").replace(/^Bearer /u, ""));
@@ -2204,6 +2207,148 @@ describe("AuthClient.networks", () => {
         assert.deepStrictEqual(yield* auth.networks, [{ ...PERSONAL, personal: true }]);
       }),
     ),
+  );
+
+  // Auth's docs/legacy-personal-opt-in.md: an older Personal Environment, `<slug>.lazurio.io`, on
+  // an Organization's network.
+  const LEGACY_ROUTE = {
+    id: "bbbb2222-2222-4222-8222-222222222222",
+    baseHost: "ada.lazurio.io",
+    pairingOrigin: "https://t3code.ada.lazurio.io",
+  };
+  const WITH_LEGACY = {
+    ...NETWORK,
+    domains: ["ada.lazurio.io", "example-org.lazurio.io"],
+    legacyPersonalRoutes: [LEGACY_ROUTE],
+  };
+  const SECOND = {
+    tailnet: "second-org",
+    controlUrl: "https://headscale.second-org.lazurio.io",
+    organizations: [{ id: "4b6a8c1e-0000-4000-8000-000000000002" }],
+    domains: ["second-org.lazurio.io"],
+  };
+  const legacyAnswer = (networks: ReadonlyArray<unknown>, marker: string | null = "v1") => ({
+    schema: "lazurio.network-directory.v1",
+    ...(marker === null ? {} : { legacyPersonal: marker }),
+    networks,
+  });
+
+  it.effect("asks for an older Personal Environment and routes it by its own network", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.networksBody = legacyAnswer([WITH_LEGACY, SECOND]);
+        const networks = yield* auth.networks;
+        assert.strictEqual(fake.networksRequests.at(-1)?.legacyPersonal, "v1");
+        const directory = yield* TailnetDirectory.fromText(textOf(networks), "Desktop-1");
+        assert.deepStrictEqual(directory.refused, []);
+        // The Environment's names go to the network that serves it, and no other network changes.
+        assert.strictEqual(
+          servingTailnet(directory.tailnets, "https://launchpad.ada.lazurio.io/"),
+          "example-org",
+        );
+        assert.strictEqual(
+          servingTailnet(directory.tailnets, "https://launchpad.work-01.second-org.lazurio.io/"),
+          "second-org",
+        );
+        // The last membership on that network ends: the route ends with it.
+        fake.settings.networksBody = legacyAnswer([SECOND]);
+        const after = yield* TailnetDirectory.fromText(textOf(yield* auth.networks), "Desktop-1");
+        assert.strictEqual(
+          servingTailnet(after.tailnets, "https://launchpad.ada.lazurio.io/"),
+          undefined,
+        );
+      }),
+    ),
+  );
+
+  it.effect("takes the answer of a Lazurio Auth that does not know the older Environments", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        fake.settings.networksBody = legacyAnswer([SECOND], null);
+        assert.deepStrictEqual(yield* auth.networks, [
+          { tailnet: SECOND.tailnet, controlUrl: SECOND.controlUrl, domains: SECOND.domains },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "refuses an answer whose older Environments do not add up, so the last list stays",
+    () =>
+      withHarness(({ fake, opened, client }) =>
+        Effect.gen(function* () {
+          const auth = yield* client();
+          yield* signInThroughBrowser(auth, opened);
+          const route = (changed: object) => ({
+            ...WITH_LEGACY,
+            legacyPersonalRoutes: [{ ...LEGACY_ROUTE, ...changed }],
+          });
+          const refused: ReadonlyArray<readonly [string, unknown]> = [
+            ["routes nobody confirmed", legacyAnswer([WITH_LEGACY], null)],
+            ["an unknown confirmation", legacyAnswer([WITH_LEGACY], "v2")],
+            [
+              "a host outside the network's suffixes",
+              legacyAnswer([
+                route({
+                  baseHost: "eve.lazurio.io",
+                  pairingOrigin: "https://t3code.eve.lazurio.io",
+                }),
+              ]),
+            ],
+            [
+              "a Chat on another host",
+              legacyAnswer([route({ pairingOrigin: "https://t3code.eve.lazurio.io" })]),
+            ],
+            [
+              "an Organization's zone as a Personal Environment",
+              legacyAnswer([{ ...WITH_LEGACY, domains: ["ada.lazurio.io"] }]),
+            ],
+            [
+              "a suffix nobody accounts for",
+              legacyAnswer([
+                { ...WITH_LEGACY, domains: [...WITH_LEGACY.domains, "eve.lazurio.io"] },
+              ]),
+            ],
+            [
+              "a host of more than one label",
+              legacyAnswer([
+                {
+                  ...route({
+                    baseHost: "a.b.lazurio.io",
+                    pairingOrigin: "https://t3code.a.b.lazurio.io",
+                  }),
+                  domains: ["a.b.lazurio.io", "example-org.lazurio.io"],
+                },
+              ]),
+            ],
+            [
+              "one Environment on two networks",
+              legacyAnswer([
+                WITH_LEGACY,
+                {
+                  ...SECOND,
+                  domains: ["ada.lazurio.io", "second-org.lazurio.io"],
+                  legacyPersonalRoutes: [LEGACY_ROUTE],
+                },
+              ]),
+            ],
+            [
+              "routes without suffixes",
+              legacyAnswer([{ ...NETWORK, legacyPersonalRoutes: [LEGACY_ROUTE] }]),
+            ],
+          ];
+          for (const [what, body] of refused) {
+            fake.settings.networksBody = body;
+            const error = yield* Effect.flip(auth.networks);
+            assert.ok(isNetworkDirectoryError(error), what);
+            assert.strictEqual(error.reason, "unexpected", what);
+          }
+        }),
+      ),
   );
 
   it.effect("never routes a personal network without suffixes or with a taken name", () =>
