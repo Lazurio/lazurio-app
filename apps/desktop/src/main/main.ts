@@ -1436,6 +1436,7 @@ const program = Effect.gen(function* () {
   let networksProblem: NetworksProblem | null = null;
   let networksByControlServer: ReadonlyArray<string> = [];
   let networksSkipped: ReadonlyArray<string> = [];
+  let networksPersonal: ReadonlyArray<string> | undefined;
   const status = (): AppStatus => ({
     appVersion: Electron.app.getVersion(),
     generation: "GEN4",
@@ -1452,6 +1453,7 @@ const program = Effect.gen(function* () {
     networksProblem,
     networksByControlServer,
     networksSkipped,
+    ...(networksPersonal === undefined ? {} : { networksPersonal }),
     ...(signInAddress.inProgress() ? { signingIn: true } : {}),
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
@@ -1603,6 +1605,7 @@ const program = Effect.gen(function* () {
           if (outcome.kind === "read") {
             networksByControlServer = outcome.byControlServer;
             networksSkipped = outcome.skipped;
+            networksPersonal = outcome.personal;
           }
           broadcastStatus();
         }),
