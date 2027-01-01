@@ -111,6 +111,7 @@ const fakeAuth = (
       sessionHandover: Effect.succeedNone,
       authorizationEndpoint: Effect.succeedNone,
       sessionHandoverGranted: Effect.succeed(false),
+      accountSubject: Effect.succeedNone,
       accountName: Effect.succeedNone,
       networks: Effect.suspend(() => {
         reads += 1;
