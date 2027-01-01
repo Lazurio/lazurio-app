@@ -8,8 +8,8 @@ describe("Page problem headings by page kind", () => {
     const cases = [
       {
         host: "launchpad.ada.example-org.lazurio.io",
-        csFailed: "Prostředí se nenačetlo",
-        enFailed: "The Environment did not load",
+        csFailed: "Prostředí nejde otevřít",
+        enFailed: "The Environment can't be opened",
         csSlow: "Prostředí se načítá déle než obvykle",
         enSlow: "The Environment is taking longer than usual",
         csCrashed: "Stránka Prostředí přestala fungovat",
@@ -17,8 +17,8 @@ describe("Page problem headings by page kind", () => {
       },
       {
         host: "deals.example-org.lazurio.app",
-        csFailed: "Aplikace se nenačetla",
-        enFailed: "The Application did not load",
+        csFailed: "Aplikace nejde otevřít",
+        enFailed: "The Application can't be opened",
         csSlow: "Aplikace se načítá déle než obvykle",
         enSlow: "The Application is taking longer than usual",
         csCrashed: "Aplikace přestala fungovat",
@@ -26,8 +26,8 @@ describe("Page problem headings by page kind", () => {
       },
       {
         host: "dashboard.lazurio.ai",
-        csFailed: "Přehled se nenačetl",
-        enFailed: "The Overview did not load",
+        csFailed: "Přehled nejde otevřít",
+        enFailed: "The Overview can't be opened",
         csSlow: "Přehled se načítá déle než obvykle",
         enSlow: "The Overview is taking longer than usual",
         csCrashed: "Přehled přestal fungovat",
@@ -35,8 +35,8 @@ describe("Page problem headings by page kind", () => {
       },
       {
         host: "auth.lazurio.ai",
-        csFailed: "Stránka se nenačetla",
-        enFailed: "The page did not load",
+        csFailed: "Stránka nejde otevřít",
+        enFailed: "The page can't be opened",
         csSlow: "Stránka se načítá déle než obvykle",
         enSlow: "The page is taking longer than usual",
         csCrashed: "Stránka přestala fungovat",
@@ -44,8 +44,8 @@ describe("Page problem headings by page kind", () => {
       },
       {
         host: undefined,
-        csFailed: "Stránka se nenačetla",
-        enFailed: "The page did not load",
+        csFailed: "Stránka nejde otevřít",
+        enFailed: "The page can't be opened",
         csSlow: "Stránka se načítá déle než obvykle",
         enSlow: "The page is taking longer than usual",
         csCrashed: "Stránka přestala fungovat",

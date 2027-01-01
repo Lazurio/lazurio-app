@@ -41,3 +41,46 @@ describe("The page in the place of an Environment that does not answer", () => {
     }
   });
 });
+
+// The neighbouring screens follow the same pattern: what the person can do comes first. The
+// address and the code stay for whoever helps, in a line of their own.
+describe("The other screens in a page's place", () => {
+  it("say what to do in ordinary words, in both languages", () => {
+    for (const text of [messages.cs, messages.en]) {
+      const { waiting, page } = text;
+      const screens = [
+        waiting.title,
+        waiting.lead,
+        waiting.connectingTitle,
+        waiting.connectingLead,
+        waiting.keyTitle,
+        waiting.keyUnopenedLead,
+        waiting.keyLead,
+        ...Object.values(page.failedTitles),
+        ...Object.values(page.reasons),
+        page.slowLead,
+        page.proxyLead,
+        page.refusedLead,
+        page.signInExternalLead,
+        page.signInLeftLead,
+        page.networkTitle,
+        page.networkLead,
+        page.networkHelp,
+        page.persists,
+        text.networkNotReadHelp,
+        text.networkSkippedHelp,
+      ];
+      for (const words of screens) {
+        assert.notMatch(
+          words,
+          /\bsíť|\bsíti|\bsítě|neodpov|přesměr|\{host\}|network|answer|redirect|saved state|uložený stav/iu,
+        );
+      }
+    }
+  });
+
+  it("say of an insecure connection that the page is not safe to open", () => {
+    assert.match(messages.cs.page.reasons.certificate, /nejde bezpečně otevřít/u);
+    assert.match(messages.en.page.reasons.certificate, /can't be opened safely/u);
+  });
+});

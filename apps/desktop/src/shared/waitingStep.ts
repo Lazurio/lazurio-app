@@ -30,14 +30,6 @@ export const waitingStep = (tailnet: TailnetStatus | undefined): WaitingStep | u
   }
 };
 
-// Whether the page in an Environment's place waits for its network with nothing for the person to
-// press (variant B of the window's messages): the network's step is not known. The person can only
-// leave for the Overview.
-export const waitsWithoutAction = (
-  waitsForTailnet: boolean,
-  step: WaitingStep | undefined,
-): boolean => waitsForTailnet && step === undefined;
-
 // The page says that it cannot connect only after a load failed while the network ran. A network
 // that has just started still counts as connecting, so a healthy start never flashes the failure.
 export const stepAfterFailure = (
