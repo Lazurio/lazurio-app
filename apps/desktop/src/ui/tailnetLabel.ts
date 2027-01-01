@@ -20,7 +20,7 @@ export interface TailnetLabel {
 export const tailnetLabel = (status: TailnetStatus, text: Text): TailnetLabel => {
   switch (status.state) {
     case "running":
-      return { state: text.running, addresses: status.addresses };
+      return { state: text.registration.running[status.approval], addresses: status.addresses };
     case "stopped": {
       const files = status.files;
       if (status.reason === "no-keystore") {
@@ -40,6 +40,11 @@ export const tailnetLabel = (status: TailnetStatus, text: Text): TailnetLabel =>
               detail: { text: text.keyNotSaved.lead, files: [files.keyFile] },
             };
           // Deleting both files is the last step: the node signs in again as a new device.
+          case "not-removed":
+            return {
+              state: text.stopped,
+              detail: { text: text.notRemoved.lead, files: [files.keyFile, files.stateDirectory] },
+            };
           case "key-unreadable":
           case "state-unreadable": {
             const advice =
@@ -60,7 +65,8 @@ export const tailnetLabel = (status: TailnetStatus, text: Text): TailnetLabel =>
       return { state: text.stopped, detail: { text: status.problem } };
     }
     case "starting":
+      return { state: text.starting };
     case "needs-login":
-      return { state: text[status.state] };
+      return { state: text.registration.steps[status.step] };
   }
 };

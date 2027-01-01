@@ -19,7 +19,9 @@ import {
   NETWORK_HELP_CHANNEL,
   DISMISS_UPDATE_WAITS_CHANNEL,
   UPDATE_WAITS_SHOWN_CHANNEL,
+  CONNECT_TAILNETS_CHANNEL,
   COPY_TAILNET_SIGN_IN_CHANNEL,
+  START_TAILNET_OVER_CHANNEL,
   OPEN_TAILNET_SIGN_IN_CHANNEL,
   RETRY_PAGE_CHANNEL,
   FIRST_PAGE_CHANNEL,
@@ -82,6 +84,12 @@ const bridge: LazurioBridge = {
   },
   updateWaitsShown: async () =>
     (await Electron.ipcRenderer.invoke(UPDATE_WAITS_SHOWN_CHANNEL)) === true,
+  connectTailnets: async () => {
+    await Electron.ipcRenderer.invoke(CONNECT_TAILNETS_CHANNEL);
+  },
+  startTailnetOver: async (tailnet) => {
+    await Electron.ipcRenderer.invoke(START_TAILNET_OVER_CHANNEL, tailnet);
+  },
   copyTailnetSignIn: async (tailnet) => {
     await Electron.ipcRenderer.invoke(COPY_TAILNET_SIGN_IN_CHANNEL, tailnet);
   },

@@ -1,6 +1,7 @@
 // Every text a person sees in the app's local windows, in Czech and English. Components never
 // carry text of their own.
 
+import type { NetworkApproval, RegistrationProblem, RegistrationStep } from "../shared/bridge.ts";
 import type { NetworksProblemCode } from "../shared/networkBar.ts";
 import { APP_NAME } from "../shared/appName.ts";
 import type { FailureReason, PageKind } from "../shared/pageProblem.ts";
@@ -91,14 +92,38 @@ export interface Text {
   readonly accountSignedIn: string;
   readonly accountSignOut: string;
   readonly starting: string;
-  readonly "needs-login": string;
-  readonly running: string;
+  // This device's registration in the networks (docs/adr/0011).
+  readonly registration: {
+    // A network that waits for it: its state in the list.
+    readonly steps: Readonly<Record<RegistrationStep, string>>;
+    // A network this device is in, by what the app knows of its approval.
+    readonly running: Readonly<Record<NetworkApproval, string>>;
+    readonly label: string;
+    readonly title: string;
+    // True for a new device and for one an Admin disconnected: the app cannot tell them apart.
+    readonly notConnected: string;
+    readonly connect: string;
+    readonly openInBrowser: string;
+    readonly openNamedInBrowser: string;
+    readonly problems: Readonly<Record<RegistrationProblem, string>>;
+    readonly compare: string;
+    readonly approvalUnknown: string;
+    readonly deviceName: string;
+    readonly deviceCode: string;
+    readonly deviceAddress: string;
+    readonly deviceAccount: string;
+    readonly accountUnknown: string;
+    readonly startOver: string;
+    readonly joinedOne: string;
+    readonly joinedMany: string;
+  };
   readonly stopped: string;
   readonly noKeystore: string;
   readonly keyInaccessible: Advice;
   readonly keyNotSaved: Advice;
   readonly keyUnreadable: Advice;
   readonly stateUnreadable: Advice;
+  readonly notRemoved: { readonly lead: string };
   readonly updates: UpdatesText;
   readonly device: DeviceText;
   readonly nativeChat: NativeChatText;
@@ -108,15 +133,15 @@ export interface Text {
     readonly lead: string;
     readonly showStatus: string;
     // The step the page waits for, from the tailnets' state (shared/waitingStep.ts).
-    readonly signInTitle: string;
-    readonly signInLead: string;
-    readonly signInAgain: string;
+    readonly connectTitle: string;
     readonly connectingTitle: string;
     readonly connectingLead: string;
     // The network runs and the Environment does not answer: not approved yet, or not running. The
-    // app cannot tell the two apart, so the sentence fits both.
+    // app cannot tell the two apart, so the sentence fits both, and a device approved long ago too.
     readonly unreachableTitle: string;
     readonly unreachableLead: string;
+    // A personal network: Lazurio's operator approves its devices.
+    readonly unreachablePersonalLead: string;
     readonly keyTitle: string;
     readonly keyUnopenedLead: string;
     readonly keyLead: string;
@@ -657,8 +682,49 @@ const cs: Text = {
   accountSignedIn: "Přihlášeno k Lazuriu",
   accountSignOut: "Odhlásit",
   starting: "Připojuje se",
-  "needs-login": "Čeká na přihlášení",
-  running: "Připojeno",
+  registration: {
+    steps: {
+      connecting: "Připojuje se",
+      click: "Nepřipojeno",
+      failed: "Nepřipojeno",
+      browser: "Nepřipojeno",
+    },
+    running: {
+      unknown: "V síti, přístup neověřený",
+      open: "Připojeno",
+    },
+    label: "Nepřipojené sítě",
+    title: "Sítě tohoto zařízení",
+    notConnected: "Toto zařízení není připojené k těmto sítím.",
+    connect: "Připojit",
+    openInBrowser: "Otevřít v prohlížeči",
+    openNamedInBrowser: "Otevřít v prohlížeči: {name}",
+    problems: {
+      unreachable:
+        "Připojení se nepovedlo, protože Lazurio nebo síť neodpověděly. Zkuste to znovu.",
+      "sign-in": "Lazurio potřebuje nové přihlášení. Přihlaste se a aplikace zařízení připojí.",
+      refused:
+        "Připojení se nepovedlo, protože síť nebo Lazurio odpověděly jinak, než aplikace přijme. Zkuste to znovu, nebo připojení dokončete v prohlížeči.",
+      "not-finished":
+        "Aplikace zařízení potvrdila, ale síť ho nepřipojila. Zkuste to znovu, nebo připojení dokončete v prohlížeči.",
+      "switched-off":
+        "Lazurio teď aplikaci nedovoluje připojit zařízení samo. Připojení dokončete v prohlížeči.",
+      "not-listed":
+        "Tuto síť Lazurio u vašeho účtu nevede. Pokud ji máte používat, připojení dokončete v prohlížeči.",
+    },
+    compare: "Kdo zařízení schvaluje, vidí stejný název, kód a adresu:",
+    approvalUnknown: "Zařízení je v síti. Jestli je schválené, se ukáže, až se otevře Prostředí.",
+    deviceName: "Název zařízení",
+    deviceCode: "Porovnávací kód",
+    deviceAddress: "Adresa v síti",
+    deviceAccount: "Připojeno účtem",
+    accountUnknown: `Aplikace nepozná, čí účet toto zařízení do sítě připojil. Pokud si nejste jistí, začněte znovu: ${APP_NAME} se spustí znovu a připojí se jako nové zařízení, které bude čekat na schválení.`,
+    startOver: "Začít znovu",
+    joinedOne:
+      "Toto zařízení se přihlásilo do sítě {names}. Prostředí se otevře, jakmile bude zařízení schválené a Prostředí poběží.",
+    joinedMany:
+      "Toto zařízení se přihlásilo do sítí {names}. Každé Prostředí se otevře, jakmile v jeho síti bude zařízení schválené a Prostředí poběží.",
+  },
   stopped: "Zastaveno",
   noKeystore: `Úložiště klíčů systému není dostupné, a proto se síť nespustila. Odemkněte ho (na Macu Klíčenku) a ${APP_NAME} spusťte znovu.`,
   keyInaccessible: {
@@ -675,19 +741,21 @@ const cs: Text = {
     lead: `Uložený stav této sítě nejde otevřít jeho klíčem, a proto se síť nespustila. Ukončete ${APP_NAME}, smažte tento soubor a tuto složku a aplikaci spusťte znovu:`,
     after: "Počítač se pak do sítě přihlásí znovu a jako nové zařízení čeká na schválení.",
   },
+  notRemoved: {
+    lead: `Původní zařízení této sítě nejde smazat, a proto se síť nespustila. Ukončete ${APP_NAME}, smažte tento soubor a tuto složku a aplikaci spusťte znovu:`,
+  },
   waiting: {
     title: "Prostředí se zatím nenačetlo",
     lead: "Síť Organizace, ve které Prostředí běží, se zatím nepřipojila.",
     showStatus: "Zobrazit stav aplikace",
-    signInTitle: "Přihlaste se k síti Organizace",
-    signInLead:
-      "Přihlášení k síti vaší Organizace se otevřelo ve vašem prohlížeči. Přihlaste se Lazurio účtem, se kterým vás Admin přidal do Organizace. Když prohlížeč napíše, že účet do Organizace nepatří, požádejte Admina své Organizace, aby vás přidal, a pak se přihlaste znovu.",
-    signInAgain: "Otevřít přihlášení znovu",
+    connectTitle: "Připojte toto zařízení",
     connectingTitle: "Připojuje se k síti Organizace",
     connectingLead: `Chvíli to potrvá. Jakmile bude síť připojená, ${APP_NAME} načte Prostředí sama.`,
     unreachableTitle: "Prostředí zatím neodpovídá",
     unreachableLead:
-      "Počítač je v síti. Když čeká na schválení Adminem, Prostředí se po něm otevře samo.",
+      "Zařízení je v síti. Nové zařízení musí nejdřív schválit Admin Organizace. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží.",
+    unreachablePersonalLead:
+      "Zařízení je v síti. Nové zařízení musí nejdřív schválit správce Lazuria. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží.",
     keyTitle: "Síť Organizace se nespustila",
     keyUnopenedLead: `Systém neotevřel ${APP_NAME} uložený klíč sítě. Na Macu se to stane třeba po zamítnutí dotazu Klíčenky: ukončete ${APP_NAME}, spusťte ji znovu a na dotaz Klíčenky zadejte heslo k Macu a zvolte Vždy povolit. Když to nepomůže, otevřete stav aplikace: najdete v něm postup, jak síť obnovit.`,
     keyLead:
@@ -1240,8 +1308,50 @@ const en: Text = {
   accountSignedIn: "Signed in to Lazurio",
   accountSignOut: "Sign out",
   starting: "Connecting",
-  "needs-login": "Waiting for sign-in",
-  running: "Connected",
+  registration: {
+    steps: {
+      connecting: "Connecting",
+      click: "Not connected",
+      failed: "Not connected",
+      browser: "Not connected",
+    },
+    running: {
+      unknown: "In the network, access not verified",
+      open: "Connected",
+    },
+    label: "Networks not connected",
+    title: "This device's networks",
+    notConnected: "This device is not connected to these networks.",
+    connect: "Connect",
+    openInBrowser: "Open in the browser",
+    openNamedInBrowser: "Open in the browser: {name}",
+    problems: {
+      unreachable:
+        "Connecting did not work, because Lazurio or the network did not answer. Try again.",
+      "sign-in": "Lazurio needs a new sign-in. Sign in and the app connects this device.",
+      refused:
+        "Connecting did not work, because the network or Lazurio gave an answer the app does not accept. Try again, or finish it in the browser.",
+      "not-finished":
+        "The app confirmed this device, but the network did not connect it. Try again, or finish it in the browser.",
+      "switched-off":
+        "Lazurio does not let the app connect devices by itself right now. Finish it in the browser.",
+      "not-listed":
+        "Lazurio does not list this network for your account. If you should use it, finish it in the browser.",
+    },
+    compare: "Whoever approves this device sees the same name, code and address:",
+    approvalUnknown:
+      "This device is in the network. Whether it is approved shows once an Environment opens.",
+    deviceName: "Device name",
+    deviceCode: "Comparison code",
+    deviceAddress: "Address in the network",
+    deviceAccount: "Connected with the account",
+    accountUnknown: `The app cannot tell whose account connected this device to the network. If you are not sure, start over: ${APP_NAME} starts again and connects as a new device, which waits for approval.`,
+    startOver: "Start over",
+    joinedOne:
+      "This device signed in to the network {names}. An Environment opens once the device is approved and the Environment is running.",
+    joinedMany:
+      "This device signed in to the networks {names}. An Environment opens once the device is approved in its network and the Environment is running.",
+  },
   stopped: "Stopped",
   noKeystore: `The system's keystore is not available, so the network did not start. Unlock it (the Keychain on a Mac) and start ${APP_NAME} again.`,
   keyInaccessible: {
@@ -1260,19 +1370,21 @@ const en: Text = {
     after:
       "The computer then signs in to the network again and waits for approval as a new device.",
   },
+  notRemoved: {
+    lead: `The old device of this network could not be deleted, so the network did not start. Quit ${APP_NAME}, delete this file and this folder, and start the app again:`,
+  },
   waiting: {
     title: "The Environment has not loaded yet",
     lead: "The Organization's network the Environment runs in is not connected yet.",
     showStatus: "Show the app's status",
-    signInTitle: "Sign in to your Organization's network",
-    signInLead:
-      "The sign-in to your Organization's network opened in your browser. Sign in with the Lazurio account your Admin added to the Organization. If the browser says that the account does not belong to the Organization, ask your Organization's Admin to add you, then sign in again.",
-    signInAgain: "Open the sign-in again",
+    connectTitle: "Connect this device",
     connectingTitle: "Connecting to your Organization's network",
     connectingLead: `This takes a moment. Once the network is connected, ${APP_NAME} loads the Environment by itself.`,
     unreachableTitle: "The Environment does not answer yet",
     unreachableLead:
-      "This computer is in the network. If it waits for the Admin's approval, the Environment opens by itself once approved.",
+      "This device is in the network. The Organization's Admin has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running.",
+    unreachablePersonalLead:
+      "This device is in the network. Lazurio's operator has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running.",
     keyTitle: "Your Organization's network did not start",
     keyUnopenedLead: `The system did not open ${APP_NAME}'s saved network key. On a Mac this happens, for example, after the Keychain's prompt was denied: quit ${APP_NAME}, start it again, and at the Keychain's prompt enter your Mac's password and choose Always Allow. If that does not help, open the app's status: it shows how to restore the network.`,
     keyLead:

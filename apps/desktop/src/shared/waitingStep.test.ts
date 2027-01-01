@@ -3,8 +3,18 @@ import { assert, describe, it } from "@effect/vitest";
 import type { TailnetStatus } from "./bridge.ts";
 import { waitingStep, waitingStepFor, waitsWithoutAction } from "./waitingStep.ts";
 
-const running: TailnetStatus = { tailnet: "a", state: "running", addresses: ["100.64.0.2"] };
-const signIn: TailnetStatus = { tailnet: "b", state: "needs-login", canCopySignIn: true };
+const running: TailnetStatus = {
+  tailnet: "a",
+  state: "running",
+  addresses: ["100.64.0.2"],
+  approval: "unknown",
+};
+const signIn: TailnetStatus = {
+  tailnet: "b",
+  state: "needs-login",
+  canCopySignIn: true,
+  step: "click",
+};
 const starting: TailnetStatus = { tailnet: "c", state: "starting" };
 const keyDenied: TailnetStatus = {
   tailnet: "d",
@@ -25,7 +35,13 @@ describe("the step the waiting page names", () => {
     assert.strictEqual(waitingStep(keyDenied), "key-unopened");
     // A key that was not saved, or state that cannot be read, is not a key the system refused.
     assert.strictEqual(waitingStep(keyNotSaved), "key");
-    assert.strictEqual(waitingStep(signIn), "sign-in");
+    assert.strictEqual(waitingStep(signIn), "connect");
+    // The app registers the device by itself: nothing for the person to press.
+    assert.strictEqual(waitingStep({ ...signIn, step: "connecting" }), "connecting");
+    assert.strictEqual(
+      waitingStep({ ...signIn, step: "failed", problem: "unreachable" }),
+      "connect",
+    );
     assert.strictEqual(waitingStep(starting), "connecting");
     // The network runs and the Environment does not answer: not approved yet, or not running.
     assert.strictEqual(waitingStep(running), "unreachable");
@@ -42,7 +58,7 @@ describe("the step the waiting page names", () => {
     const all = [running, signIn, starting, keyDenied, keyNotSaved];
     // The page's network runs while others wait for a sign-in or have a key problem.
     assert.strictEqual(waitingStepFor(all, "a"), "unreachable");
-    assert.strictEqual(waitingStepFor(all, "b"), "sign-in");
+    assert.strictEqual(waitingStepFor(all, "b"), "connect");
     assert.strictEqual(waitingStepFor(all, "c"), "connecting");
     assert.strictEqual(waitingStepFor(all, "d"), "key-unopened");
     // A page no tailnet serves, or a tailnet without status yet, names no step.
@@ -59,7 +75,7 @@ describe("the waiting page with nothing to press", () => {
   });
 
   it("keeps the step's own button where the person can act, and every failure's buttons", () => {
-    for (const step of ["sign-in", "connecting", "key", "key-unopened"] as const) {
+    for (const step of ["connect", "connecting", "key", "key-unopened"] as const) {
       assert.isFalse(waitsWithoutAction(true, step), step);
     }
     assert.isFalse(waitsWithoutAction(false, undefined));

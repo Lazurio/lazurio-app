@@ -9,16 +9,14 @@ import {
   afterEvent,
   afterReply,
   decodeTailnets,
-  isSafeLoginUrl,
-  keptSignIns,
   pacDataUrl,
   pacScript,
   proxyForHost,
+  reportOf,
   servingTailnet,
-  signInsAfter,
   startingBoard,
   statusOf,
-  withSignIns,
+  withRegistration,
 } from "./Tailnet.ts";
 import { fromText } from "./TailnetDirectory.ts";
 
@@ -93,14 +91,28 @@ describe("statusOf", () => {
         tailnet: "example",
         state: { case: "needsLogin", value: { loginUrl: "https://x/" } },
       }),
-      { tailnet: "example", state: "needs-login", canCopySignIn: false },
+      { tailnet: "example", state: "needs-login", canCopySignIn: false, step: "click" },
     );
     assert.deepStrictEqual(
       state({
         tailnet: "example",
-        state: { case: "running", value: { addresses: ["100.64.0.9"] } },
+        state: {
+          case: "running",
+          value: {
+            addresses: ["100.64.0.9"],
+            name: "alice-app",
+            nodeKey: `nodekey:${"01".repeat(32)}`,
+          },
+        },
       }),
-      { tailnet: "example", state: "running", addresses: ["100.64.0.9"] },
+      {
+        tailnet: "example",
+        state: "running",
+        addresses: ["100.64.0.9"],
+        name: "alice-app",
+        code: "59BH-A1AX",
+        approval: "unknown",
+      },
     );
     assert.deepStrictEqual(
       state({ tailnet: "example", state: { case: "stopped", value: { reason: "gone" } } }),
@@ -127,96 +139,71 @@ describe("decodeTailnets", () => {
   );
 });
 
-describe("isSafeLoginUrl", () => {
-  const control = "https://headscale.example-org.lazurio.io";
-
-  it("opens a sign-in on the tailnet's own control server over HTTPS", () => {
-    assert.isTrue(isSafeLoginUrl(`${control}/register/abc`, control));
-  });
-
-  it("refuses any other scheme, credentials or host", () => {
-    for (const unsafe of [
-      "http://headscale.example-org.lazurio.io/register/abc",
-      "file:///etc/passwd",
-      "lazurio-app://shell/index.html",
-      "ms-settings:privacy",
-      "javascript:alert(1)",
-      "https://user:secret@headscale.example-org.lazurio.io/register/abc",
-      "https://evil.example/register/abc",
-      "https://headscale.example-org.lazurio.io.evil.example/register/abc",
-      "https://headscale.example-org.lazurio.io:8443/register/abc",
-      "not an address",
-    ]) {
-      assert.isFalse(isSafeLoginUrl(unsafe, control), unsafe);
-    }
-  });
-});
-
-describe("the sign-in addresses", () => {
-  const control = "https://headscale.example-org.lazurio.io";
-  const address = `${control}/register/abc`;
+describe("the registration's part of a status", () => {
+  const login = {
+    tailnet: "example",
+    state: "needs-login",
+    canCopySignIn: false,
+    step: "click",
+  } as const;
   const report = (init: MessageInitShape<typeof NodeStateSchema>) =>
-    create(NodeStateSchema, { tailnet: "example", ...init });
-  const waiting = signInsAfter(
-    new Map(),
-    report({ state: { case: "needsLogin", value: { loginUrl: address } } }),
-    control,
-  );
+    reportOf(create(NodeStateSchema, { tailnet: "example", ...init }));
 
-  it("keeps the address while the node waits for sign-in", () => {
-    assert.strictEqual(waiting.get("example"), address);
+  it("hands over what the registration needs of a node's report", () => {
     assert.deepStrictEqual(
-      withSignIns([{ tailnet: "example", state: "needs-login", canCopySignIn: false }], waiting),
-      [{ tailnet: "example", state: "needs-login", canCopySignIn: true }],
+      report({ state: { case: "needsLogin", value: { loginUrl: "https://x/" } } }),
+      { state: "needs-login", loginUrl: "https://x/" },
+    );
+    assert.deepStrictEqual(
+      report({ state: { case: "running", value: { nodeKey: "nodekey:00" } } }),
+      { state: "running", nodeKey: "nodekey:00" },
+    );
+    assert.deepStrictEqual(report({ state: { case: "starting", value: {} } }), { state: "other" });
+  });
+
+  it("tells a window what a waiting network needs, and only whether there is an address", () => {
+    const shown = withRegistration([login], {
+      view: () => ({ state: "needs-login", step: "failed", problem: "unreachable" }),
+      hasAddress: () => true,
+    });
+    assert.deepStrictEqual(shown, [
+      { ...login, canCopySignIn: true, step: "failed", problem: "unreachable" },
+    ]);
+  });
+
+  it("says nothing of a sign-in before the start's reply told whether the node is new", () => {
+    assert.deepStrictEqual(
+      withRegistration([login], { view: () => ({ state: "starting" }), hasAddress: () => true }),
+      [{ tailnet: "example", state: "starting" }],
     );
   });
 
-  it("drops it once the node runs, stops or starts again", () => {
-    for (const next of [
-      report({ state: { case: "running", value: { addresses: ["100.64.0.9"] } } }),
-      report({ state: { case: "stopped", value: { reason: "gone" } } }),
-      report({ state: { case: "starting", value: {} } }),
-    ]) {
-      assert.isFalse(signInsAfter(waiting, next, control).has("example"), next.state.case);
-    }
-  });
-
-  it("drops it when the board no longer waits for sign-in, as after a failed start", () => {
-    assert.isFalse(
-      keptSignIns(waiting, [{ tailnet: "example", state: "stopped", problem: "refused" }]).has(
-        "example",
-      ),
+  it("leaves a status alone that the registration knows nothing of", () => {
+    const stopped = { tailnet: "example", state: "stopped", problem: "refused" } as const;
+    assert.deepStrictEqual(
+      withRegistration([stopped], {
+        view: () => ({ state: "needs-login", step: "click" }),
+        hasAddress: () => false,
+      }),
+      [stopped],
     );
-    assert.isTrue(
-      keptSignIns(waiting, [{ tailnet: "example", state: "needs-login", canCopySignIn: true }]).has(
-        "example",
-      ),
-    );
-  });
-
-  it("keeps no address outside the tailnet's control server, nor an earlier one after it", () => {
-    for (const unsafe of [
-      "https://evil.example/register/abc",
-      "http://headscale.example-org.lazurio.io/register/abc",
-    ]) {
-      const next = signInsAfter(
-        waiting,
-        report({ state: { case: "needsLogin", value: { loginUrl: unsafe } } }),
-        control,
-      );
-      assert.isFalse(next.has("example"), unsafe);
-      assert.deepStrictEqual(
-        withSignIns([{ tailnet: "example", state: "needs-login", canCopySignIn: false }], next),
-        [{ tailnet: "example", state: "needs-login", canCopySignIn: false }],
-      );
-    }
   });
 });
 
 describe("the tailnet board", () => {
   const starting = { tailnet: "example", state: "starting" } as const;
-  const running = { tailnet: "example", state: "running", addresses: ["100.64.0.9"] } as const;
-  const login = { tailnet: "example", state: "needs-login", canCopySignIn: false } as const;
+  const running = {
+    tailnet: "example",
+    state: "running",
+    addresses: ["100.64.0.9"],
+    approval: "unknown",
+  } as const;
+  const login = {
+    tailnet: "example",
+    state: "needs-login",
+    canCopySignIn: false,
+    step: "click",
+  } as const;
   const failed = { tailnet: "example", state: "stopped", problem: "refused" } as const;
 
   it("keeps a node's report when the reply to its start comes after it", () => {

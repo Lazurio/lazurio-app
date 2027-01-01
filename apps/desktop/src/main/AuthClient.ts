@@ -24,6 +24,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { Locale } from "../ui/messages.ts";
 import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import { NO_KEYSTORE, type Keystore } from "./NodeKeys.ts";
+import { APP_REGISTRATION_FIELD } from "./RegistrationSwitch.ts";
 import { SIGN_IN_PAGE_HEADERS, signInPage, type SignInOutcome } from "./SignInPage.ts";
 
 // The app's own sign-in with Lazurio Auth: the public client `lazurio-app`, Authorization Code
@@ -298,6 +299,12 @@ export interface AuthClientShape {
     ReadonlyArray<DirectoryNetwork>,
     NetworkDirectoryError | SignedOutError | AuthUnreachableError
   >;
+  // The same read right before the app registers its device in a network, with what Lazurio Auth says
+  // of such registrations (RegistrationSwitch); none where its answer says nothing.
+  readonly registrationDirectory: Effect.Effect<
+    RegistrationDirectory,
+    NetworkDirectoryError | SignedOutError | AuthUnreachableError
+  >;
   // Refreshes a single-scope, single-audience access token for native Chat pairing, kept strictly
   // in the main process. Fails with scope-not-granted without signing out when disabled or absent.
   readonly nativeChatPairingToken: Effect.Effect<
@@ -315,6 +322,11 @@ export interface AuthClientShape {
     Option.Option<SessionHandover>,
     SignedOutError | AuthUnreachableError
   >;
+}
+
+export interface RegistrationDirectory {
+  readonly networks: ReadonlyArray<DirectoryNetwork>;
+  readonly appRegistration: Option.Option<unknown>;
 }
 
 export interface SessionHandover {
@@ -365,6 +377,8 @@ const decodeSubject = Schema.decodeUnknownOption(
 
 const NetworkDirectoryResponse = Schema.Struct({
   schema: Schema.Literal(NETWORK_DIRECTORY_SCHEMA),
+  // Any value, so a wrong one forbids the registration and never the whole list (RegistrationSwitch).
+  [APP_REGISTRATION_FIELD]: Schema.optional(Schema.Unknown),
   networks: Schema.Array(
     Schema.Struct({
       tailnet: Schema.String,
@@ -1322,6 +1336,62 @@ export const layer = (options: AuthClientOptions) =>
         return response;
       });
 
+      // One read of the network directory, for the list and for a registration alike.
+      const directory = Effect.gen(function* () {
+        if (Option.isNone(session)) return yield* new SignedOutError();
+        if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {
+          return yield* new NetworkDirectoryError({ reason: "scope-not-granted" });
+        }
+        // One GET with the bearer only: no cookie, no origin and no query (the read's check 1).
+        const token = yield* networkDirectoryToken;
+        const response = yield* send(
+          HttpClientRequest.get(`${issuer}/lazurio-network-directory/networks`).pipe(
+            HttpClientRequest.bearerToken(token),
+          ),
+        ).pipe(Effect.mapError(() => new AuthUnreachableError({ operation: "networks" })));
+        const refused = (reason: NetworkDirectoryError["reason"]) =>
+          new NetworkDirectoryError({ reason, status: response.status });
+        if (response.status === 401) return yield* refused("unauthorized");
+        if (response.status === 503) {
+          const code = Option.map(
+            decodeNetworkDirectoryRefusal(yield* jsonOf(response)),
+            ({ error }) => error,
+          );
+          return yield* refused(
+            Option.getOrUndefined(code) === "network_directory_inconsistent"
+              ? "inconsistent"
+              : "unavailable",
+          );
+        }
+        if (response.status !== 200) return yield* refused("unexpected");
+        const answer = decodeNetworkDirectoryResponse(yield* jsonOf(response));
+        if (Option.isNone(answer)) return yield* refused("unexpected");
+        const personal = answer.value.personalNetworks ?? [];
+        yield* Effect.logInfo("auth: network directory read", {
+          networks: answer.value.networks.length,
+          personalNetworks: personal.length,
+        });
+        // Organizations' networks and personal ones make one list (NetworkDirectory.follow): a
+        // network without zones is routed by its control server's suffix or left out, a name
+        // twice or an address outside Lazurio's domains keeps the last complete list.
+        const networks = [
+          ...answer.value.networks.map(({ tailnet, controlUrl, domains }) =>
+            domains === undefined ? { tailnet, controlUrl } : { tailnet, controlUrl, domains },
+          ),
+          ...personal.map(({ tailnet, controlUrl, domains }) =>
+            domains === undefined
+              ? { tailnet, controlUrl, personal: true as const }
+              : { tailnet, controlUrl, domains, personal: true as const },
+          ),
+        ];
+        return {
+          networks,
+          appRegistration: Object.hasOwn(answer.value, APP_REGISTRATION_FIELD)
+            ? Option.some(answer.value[APP_REGISTRATION_FIELD])
+            : Option.none(),
+        } satisfies RegistrationDirectory;
+      });
+
       const sessionHandoverGranted = () =>
         Option.isSome(session) && scopesOf(session.value.scope).has(SESSION_HANDOVER_SCOPE);
 
@@ -1497,54 +1567,11 @@ export const layer = (options: AuthClientOptions) =>
             token: value,
           }));
         }).pipe(Effect.withSpan("AuthClient.sessionHandover")),
-        networks: Effect.gen(function* () {
-          if (Option.isNone(session)) return yield* new SignedOutError();
-          if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {
-            return yield* new NetworkDirectoryError({ reason: "scope-not-granted" });
-          }
-          // One GET with the bearer only: no cookie, no origin and no query (the read's check 1).
-          const token = yield* networkDirectoryToken;
-          const response = yield* send(
-            HttpClientRequest.get(`${issuer}/lazurio-network-directory/networks`).pipe(
-              HttpClientRequest.bearerToken(token),
-            ),
-          ).pipe(Effect.mapError(() => new AuthUnreachableError({ operation: "networks" })));
-          const refused = (reason: NetworkDirectoryError["reason"]) =>
-            new NetworkDirectoryError({ reason, status: response.status });
-          if (response.status === 401) return yield* refused("unauthorized");
-          if (response.status === 503) {
-            const code = Option.map(
-              decodeNetworkDirectoryRefusal(yield* jsonOf(response)),
-              ({ error }) => error,
-            );
-            return yield* refused(
-              Option.getOrUndefined(code) === "network_directory_inconsistent"
-                ? "inconsistent"
-                : "unavailable",
-            );
-          }
-          if (response.status !== 200) return yield* refused("unexpected");
-          const answer = decodeNetworkDirectoryResponse(yield* jsonOf(response));
-          if (Option.isNone(answer)) return yield* refused("unexpected");
-          const personal = answer.value.personalNetworks ?? [];
-          yield* Effect.logInfo("auth: network directory read", {
-            networks: answer.value.networks.length,
-            personalNetworks: personal.length,
-          });
-          // Organizations' networks and personal ones make one list (NetworkDirectory.follow): a
-          // network without zones is routed by its control server's suffix or left out, a name
-          // twice or an address outside Lazurio's domains keeps the last complete list.
-          return [
-            ...answer.value.networks.map(({ tailnet, controlUrl, domains }) =>
-              domains === undefined ? { tailnet, controlUrl } : { tailnet, controlUrl, domains },
-            ),
-            ...personal.map(({ tailnet, controlUrl, domains }) =>
-              domains === undefined
-                ? { tailnet, controlUrl, personal: true as const }
-                : { tailnet, controlUrl, domains, personal: true as const },
-            ),
-          ];
-        }).pipe(Effect.withSpan("AuthClient.networks")),
+        networks: directory.pipe(
+          Effect.map(({ networks }) => networks),
+          Effect.withSpan("AuthClient.networks"),
+        ),
+        registrationDirectory: directory.pipe(Effect.withSpan("AuthClient.registrationDirectory")),
         nativeChatPairingToken: Effect.gen(function* () {
           if (Option.isNone(session)) return yield* new SignedOutError();
           if (!nativeChatEnabled || !scopesOf(session.value.scope).has(NATIVE_CHAT_PAIRING_SCOPE)) {

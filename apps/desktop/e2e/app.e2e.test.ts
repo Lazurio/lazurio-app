@@ -327,7 +327,14 @@ describe("Lazurio App GEN4", () => {
       appVersion: "0.0.0",
       generation: "GEN4",
       helpers: [],
-      tailnets: [{ tailnet: "e2e", state: "running", addresses: ["100.64.0.1"] }],
+      tailnets: [
+        {
+          tailnet: "e2e",
+          state: "running",
+          addresses: ["100.64.0.1", "fd7a:115c:a1e0::1"],
+          approval: "open",
+        },
+      ],
       networkMissing: false,
       tailnetSource: "development",
       account: "signed-out",
@@ -347,14 +354,11 @@ describe("Lazurio App GEN4", () => {
       { channel: STATUS_CHANGED_CHANNEL, status: changed },
     );
     await shell.locator('[data-tailnet="e2e"][data-state="running"]').waitFor();
-    // The node's address is under the technical details, not in the network's row.
-    assert.strictEqual(
-      await shell
-        .locator('[data-tailnet="e2e"]')
-        .innerText()
-        .then((row) => row.includes("100.64")),
-      false,
-    );
+    // The network's row has the one address an Admin compares; all of them are under the technical
+    // details.
+    const row = await shell.locator('[data-tailnet="e2e"]').innerText();
+    assert.include(row, "100.64.0.1");
+    assert.notInclude(row, "fd7a:");
     await shell.locator('[data-tailnet-addresses="e2e"]').waitFor({ state: "attached" });
 
     // A stable build without the Organization's network says so instead of joining another one.

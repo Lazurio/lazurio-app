@@ -41,7 +41,11 @@ export const UPDATE_WAITS_SHOWN_CHANNEL = "lazurio:update-waits-shown";
 // Copies the sign-in address of a tailnet that waits for sign-in; the address stays in the main
 // process.
 export const COPY_TAILNET_SIGN_IN_CHANNEL = "lazurio:copy-tailnet-sign-in";
-// Opens again, in the system's browser, the sign-in of every tailnet that waits for one.
+// The person's click that lets the app register this device in every network that waits for one.
+export const CONNECT_TAILNETS_CHANNEL = "lazurio:connect-tailnets";
+// Starts one network over with a new node, after the app could not tell whose account confirmed it.
+export const START_TAILNET_OVER_CHANNEL = "lazurio:start-tailnet-over";
+// Opens, in the system's browser, the sign-in of a tailnet that waits for one: the last way.
 export const OPEN_TAILNET_SIGN_IN_CHANNEL = "lazurio:open-tailnet-sign-in";
 // Loads the Environment's page again from the page that says why it did not show.
 export const RETRY_PAGE_CHANNEL = "lazurio:retry-page";
@@ -68,6 +72,34 @@ export type HelperStatus =
   | { readonly name: string; readonly state: "ready"; readonly version: string }
   | { readonly name: string; readonly state: "failed"; readonly problem: string };
 
+// What a network that waits for its registration needs (docs/adr/0011): nothing, as the app registers
+// this device by itself; the person's one click; a click after a try that failed; or the control
+// server's page in the browser, where the app may not register by itself.
+export type RegistrationStep = "connecting" | "click" | "failed" | "browser";
+
+// Why a try failed or only the browser is left, as a code: the service did not answer; the Lazurio
+// account has to sign in again; an answer the app does not take; a registration that ended without
+// the device in the network; Lazurio Auth does not let the app register by itself; or Lazurio Auth
+// does not name the network for this account.
+export type RegistrationProblem =
+  | "unreachable"
+  | "sign-in"
+  | "refused"
+  | "not-finished"
+  | "switched-off"
+  | "not-listed";
+
+// What the app knows of this device's way in: "open" once a page of the network answered it in this
+// run; otherwise it does not know, also for a new device. An approved device whose Environment does
+// not run looks the same as one that still waits (docs/adr/0011, point 8).
+export type NetworkApproval = "unknown" | "open";
+
+// How this device joined the network in this run: by the app's own registration with this account
+// (its name, empty when Lazurio Auth named none), or so that the app cannot tell the account.
+export type NetworkJoined =
+  | { readonly by: "account"; readonly name: string }
+  | { readonly by: "unknown" };
+
 // The node of one tailnet. Approval of the Device follows the Organization's rules: a node that
 // signed in but is not approved stays "running" without reaching any Environment.
 export type TailnetStatus =
@@ -77,11 +109,21 @@ export type TailnetStatus =
       readonly state: "needs-login";
       // Whether the app holds a sign-in address of the node to copy; never the address itself.
       readonly canCopySignIn: boolean;
+      readonly step: RegistrationStep;
+      readonly problem?: RegistrationProblem;
     }
   | {
       readonly tailnet: string;
       readonly state: "running";
       readonly addresses: ReadonlyArray<string>;
+      // What the Admin sees of this device: its name in the network and the code made from its
+      // current key (DeviceCode.ts). Absent only from a helper that does not say them.
+      readonly name?: string;
+      readonly code?: string;
+      readonly approval: NetworkApproval;
+      // A personal network: Lazurio's operator approves the device, not an Organization's Admin.
+      readonly personal?: true;
+      readonly joined?: NetworkJoined;
     }
   | {
       readonly tailnet: string;
@@ -98,7 +140,9 @@ type TailnetStopReason =
   | "key-inaccessible"
   | "key-not-saved"
   | "key-unreadable"
-  | "state-unreadable";
+  | "state-unreadable"
+  // The files of a node the person started over (NodeStartOver.ts) stayed.
+  | "not-removed";
 
 // How the last navigation of the window's page ended, for Copy status: codes only, never an
 // address. `code` is Chromium's network error, `responseCode` the page's HTTP status.
@@ -402,10 +446,15 @@ export interface LazurioBridge {
   // window could be seen: later starts keep quiet about it. False when the main window was hidden
   // or minimized, so the strip says it again once it shows.
   readonly updateWaitsShown: () => Promise<boolean>;
+  // The person's click: the app registers this device in every network that waits for one.
+  readonly connectTailnets: () => Promise<void>;
+  // Drops this device's node of the network and starts the app again with a new one.
+  readonly startTailnetOver: (tailnet: string) => Promise<void>;
   // Copies the sign-in address of a tailnet that waits for sign-in to the clipboard; fails when
-  // the app holds none.
+  // the app holds none. From then on only a click registers the device by itself.
   readonly copyTailnetSignIn: (tailnet: string) => Promise<void>;
-  // Opens again the sign-in of every tailnet that waits for one, in the system's browser.
+  // Opens the sign-in of a tailnet that waits for one in the system's browser; as with copying,
+  // only a click registers the device by itself then.
   readonly openTailnetSignIn: (tailnet: string) => Promise<void>;
   // Loads the Environment's page again; settles once the attempt has shown or failed.
   readonly retryPage: () => Promise<void>;

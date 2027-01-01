@@ -23,6 +23,16 @@ let failNextConnect = process.env["LAZURIO_FAKE_FAIL_FIRST_CONNECT"] === "true";
 const refuseWhile = process.env["LAZURIO_FAKE_REFUSE_WHILE"];
 // LAZURIO_FAKE_STARTED_FILE: a line for each node started, its tailnet and its state key's SHA-256.
 const startedFile = process.env["LAZURIO_FAKE_STARTED_FILE"];
+// LAZURIO_FAKE_NEW_NODES: the start of every node finds no state of it, as of a new one.
+const newNodes = process.env["LAZURIO_FAKE_NEW_NODES"] === "true";
+// The address of a node's registration, in Headscale's form; each request brings another one.
+const loginUrls = new Map<string, { readonly controlUrl: string; asked: number }>();
+const loginUrlOf = (tailnet: string): string => {
+  const node = loginUrls.get(tailnet);
+  return node === undefined
+    ? ""
+    : `${node.controlUrl}/register/hskey-authreq-${String(node.asked).padStart(24, "e")}`;
+};
 const CREDENTIALS = `Basic ${btoa("e2e:e2e")}`;
 // LAZURIO_FAKE_SLOW_PLAIN_CHALLENGE_MS: the challenge to a plain HTTP request comes this late.
 const slowPlainChallenge = Number(process.env["LAZURIO_FAKE_SLOW_PLAIN_CHALLENGE_MS"] ?? "0");
@@ -80,16 +90,39 @@ const send = (message: MessageInitShape<typeof HelperMessageSchema>) => {
   process.stdout.write(encodeFrame(HelperMessageSchema, create(HelperMessageSchema, message)));
 };
 
+const reportNeedsLogin = (tailnet: string) => {
+  send({
+    requestId: 0n,
+    kind: {
+      case: "nodeState",
+      value: {
+        tailnet,
+        state: { case: "needsLogin", value: { loginUrl: loginUrlOf(tailnet) } },
+      },
+    },
+  });
+};
+
 const reportRunningWhenTold = async (tailnet: string) => {
   if (runningUrl === undefined) return;
   // @effect-diagnostics-next-line globalFetch:off - A fixture outside Effect, as small as it can be.
-  const answer = await fetch(runningUrl);
+  const answer = await fetch(`${runningUrl}?tailnet=${encodeURIComponent(tailnet)}`);
   if (!answer.ok) throw new Error(`the test's control answered ${answer.status}`);
   send({
     requestId: 0n,
     kind: {
       case: "nodeState",
-      value: { tailnet, state: { case: "running", value: { addresses: ["100.64.0.99"] } } },
+      value: {
+        tailnet,
+        state: {
+          case: "running",
+          value: {
+            addresses: ["100.64.0.99", "fd7a:115c:a1e0::63"],
+            name: "e2e-app",
+            nodeKey: `nodekey:${"01".repeat(32)}`,
+          },
+        },
+      },
     },
   });
 };
@@ -133,23 +166,26 @@ for await (const message of decodeFrames(AppMessageSchema, process.stdin)) {
       }
       send({
         requestId: message.requestId,
-        kind: { case: "nodeState", value: { tailnet, state: { case: "starting", value: {} } } },
-      });
-      send({
-        requestId: 0n,
         kind: {
           case: "nodeState",
-          value: {
-            tailnet,
-            state: { case: "needsLogin", value: { loginUrl: `${controlUrl}/register/e2e` } },
-          },
+          value: { tailnet, state: { case: "starting", value: { hadNoState: newNodes } } },
         },
       });
+      loginUrls.set(tailnet, { controlUrl, asked: 0 });
+      reportNeedsLogin(tailnet);
       // A failure here ends the helper, and the test sees no "running".
       reportRunningWhenTold(tailnet).catch((error: unknown) => {
         process.stderr.write(`fake-tailnet-helper: ${String(error)}\n`);
         process.exit(1);
       });
+      break;
+    }
+    case "requestLogin": {
+      const { tailnet } = message.kind.value;
+      const node = loginUrls.get(tailnet);
+      if (node !== undefined) node.asked += 1;
+      send({ requestId: message.requestId, kind: { case: "loginRequested", value: {} } });
+      reportNeedsLogin(tailnet);
       break;
     }
     case undefined:

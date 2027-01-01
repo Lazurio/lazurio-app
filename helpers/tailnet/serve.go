@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protodelim"
 
@@ -39,9 +41,17 @@ func (o *Outbox) Send(message *helperv1.HelperMessage) error {
 
 // TailnetService starts tailnet nodes; Nodes implements it. Start returns the node's first state
 // and a function that lets the node report later states, which serve calls after sending the first.
+// RequestLogin asks for the sign-in of a node that waits for one.
 type TailnetService interface {
 	Start(request *tailnetv1.StartNode) (*tailnetv1.NodeState, func(), error)
+	RequestLogin(ctx context.Context, tailnet string) error
 }
+
+// failureNoSignInWaits answers a request for the sign-in of a node that waits for none.
+const failureNoSignInWaits = "no_sign_in_waits"
+
+// requestLoginWithin bounds a request for a sign-in: the node's own answer, never the address.
+const requestLoginWithin = 10 * time.Second
 
 // failureStateUnreadable answers a start whose node's sealed state does not open with its key.
 const failureStateUnreadable = "state_unreadable"
@@ -111,6 +121,21 @@ func serve(
 					Kind:      &helperv1.HelperMessage_NodeState{NodeState: state},
 				}
 				afterReply = begin
+			}
+		case *helperv1.AppMessage_RequestLogin:
+			ctx, cancel := context.WithTimeout(context.Background(), requestLoginWithin)
+			err := tailnets.RequestLogin(ctx, kind.RequestLogin.GetTailnet())
+			cancel()
+			switch {
+			case errors.Is(err, errNoSignInWaits):
+				reply = failure(message.GetRequestId(), failureNoSignInWaits, err.Error())
+			case err != nil:
+				reply = failure(message.GetRequestId(), "request_login_failed", err.Error())
+			default:
+				reply = &helperv1.HelperMessage{
+					RequestId: message.GetRequestId(),
+					Kind:      &helperv1.HelperMessage_LoginRequested{LoginRequested: &tailnetv1.LoginRequested{}},
+				}
 			}
 		default:
 			reply = failure(message.GetRequestId(), "unknown_request", "the helper does not serve this kind of request")

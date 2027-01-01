@@ -16,14 +16,17 @@ import * as Stream from "effect/Stream";
 import * as Electron from "electron";
 
 import type { TailnetStatus } from "../shared/bridge.ts";
-import type { NavigationObserver } from "./Hardening.ts";
+import { deviceCodeOf } from "./DeviceCode.ts";
+import type { DeviceRegistration, NodeReport } from "./DeviceRegistration.ts";
 import type { HelperConnection } from "./Helpers.ts";
 import type { NodeKeyError } from "./NodeKeys.ts";
+import * as NodeStartOver from "./NodeStartOver.ts";
 import { stoppedForFailure, stoppedForKey } from "./StoppedTailnet.ts";
 
 // The app's side of the tailnet helper (decision 0248): it starts one node per tailnet, gives the
 // remote views a PAC script that sends only the tailnets' names to the helper's proxy, answers the
-// proxy's challenge with its credentials, and opens a node's sign-in in the system's browser.
+// proxy's challenge with its credentials, and hands every node's report to the device's registration
+// (DeviceRegistration.ts, docs/adr/0011), which joins the network.
 
 const TailnetConfig = Schema.Struct({
   tailnet: Schema.String,
@@ -104,10 +107,22 @@ export const pacDataUrl = (script: string): string =>
 export const statusOf = (state: NodeState): TailnetStatus => {
   switch (state.state.case) {
     case "needsLogin":
-      // Whether its address can be copied is the board's to say (withSignIns).
-      return { tailnet: state.tailnet, state: "needs-login", canCopySignIn: false };
-    case "running":
-      return { tailnet: state.tailnet, state: "running", addresses: state.state.value.addresses };
+      // What it needs is the registration's to say (withRegistration).
+      return { tailnet: state.tailnet, state: "needs-login", canCopySignIn: false, step: "click" };
+    case "running": {
+      const { addresses, name, nodeKey } = state.state.value;
+      return {
+        tailnet: state.tailnet,
+        state: "running",
+        addresses,
+        ...(name === "" ? {} : { name }),
+        ...Option.match(deviceCodeOf(nodeKey), {
+          onNone: () => ({}),
+          onSome: (code) => ({ code }),
+        }),
+        approval: "unknown",
+      };
+    }
     case "stopped":
       return { tailnet: state.tailnet, state: "stopped", problem: state.state.value.reason };
     case "starting":
@@ -147,64 +162,36 @@ export const afterReply = (board: TailnetBoard, next: TailnetStatus): TailnetBoa
     ? board
     : { ...board, statuses: replaceStatus(board.statuses, next) };
 
-// The system's browser opens a node's sign-in only on its own control server, over HTTPS and
-// without credentials, so a control server cannot make the app open anything else.
-export const isSafeLoginUrl = (loginUrl: string, controlUrl: string): boolean => {
-  try {
-    const login = new URL(loginUrl);
-    const control = new URL(controlUrl);
-    return (
-      login.protocol === "https:" &&
-      login.username === "" &&
-      login.password === "" &&
-      login.host === control.host
-    );
-  } catch {
-    return false;
+// What the registration learns of a node's report.
+export const reportOf = (state: NodeState): NodeReport => {
+  switch (state.state.case) {
+    case "needsLogin":
+      return { state: "needs-login", loginUrl: state.state.value.loginUrl };
+    case "running":
+      return { state: "running", nodeKey: state.state.value.nodeKey };
+    default:
+      return { state: "other" };
   }
 };
 
-// The sign-in address a person may copy, by tailnet: the browser leaves it for OIDC at once.
-// Only the newest report counts, and only needsLogin on the node's own control server
-// (isSafeLoginUrl); any other report drops it. It goes only to the clipboard on request,
-// never to a window, the log or the status text.
-export const signInsAfter = (
-  signIns: ReadonlyMap<string, string>,
-  state: NodeState,
-  controlUrl: string,
-): ReadonlyMap<string, string> => {
-  const next = new Map(signIns);
-  if (state.state.case === "needsLogin" && isSafeLoginUrl(state.state.value.loginUrl, controlUrl)) {
-    next.set(state.tailnet, state.state.value.loginUrl);
-  } else {
-    next.delete(state.tailnet);
-  }
-  return next;
-};
-
-// Only a tailnet whose status still waits for sign-in keeps its address; a failed start, for one,
-// stops the node without a report of its own.
-export const keptSignIns = (
-  signIns: ReadonlyMap<string, string>,
+// The statuses for the windows, with what the registration knows of each network. The sign-in's
+// address stays here: a window learns only whether there is one to copy.
+export const withRegistration = (
   statuses: ReadonlyArray<TailnetStatus>,
-): ReadonlyMap<string, string> =>
-  new Map(
-    [...signIns].filter(([tailnet]) =>
-      statuses.some((status) => status.tailnet === tailnet && status.state === "needs-login"),
-    ),
-  );
-
-// The statuses for the windows: a tailnet that waits for sign-in says whether its address can be
-// copied, never the address itself.
-export const withSignIns = (
-  statuses: ReadonlyArray<TailnetStatus>,
-  signIns: ReadonlyMap<string, string>,
+  registration: Pick<DeviceRegistration, "view" | "hasAddress">,
 ): ReadonlyArray<TailnetStatus> =>
-  statuses.map((status) =>
-    status.state === "needs-login"
-      ? { ...status, canCopySignIn: signIns.has(status.tailnet) }
-      : status,
-  );
+  statuses.map((status) => {
+    const view = registration.view(status.tailnet);
+    if (view === undefined) return status;
+    if (status.state === "needs-login" && view.state === "starting") {
+      return { tailnet: status.tailnet, state: "starting" };
+    }
+    if (status.state === "needs-login" && view.state === "needs-login") {
+      return { ...status, ...view, canCopySignIn: registration.hasAddress(status.tailnet) };
+    }
+    if (status.state === "running" && view.state === "running") return { ...status, ...view };
+    return status;
+  });
 
 const isHelperProxy = (authInfo: Electron.AuthInfo, proxy: ProxyEndpoint): boolean =>
   authInfo.isProxy && authInfo.host === proxy.host && authInfo.port === proxy.port;
@@ -275,7 +262,7 @@ export interface TailnetOptions {
   readonly connection: HelperConnection;
   readonly tailnets: ReadonlyArray<TailnetConfig>;
   readonly session: Electron.Session;
-  readonly observer: NavigationObserver;
+  readonly registration: DeviceRegistration;
   readonly stateRoot: string;
   // The node's state key from its sealed file, kept only sealed by the system's keystore
   // (NodeKeys, ADR 0003).
@@ -292,9 +279,6 @@ export interface Tailnets {
   // The tailnet helper's proxy, with the credentials of its current start, for a host in a
   // tailnet's domains; none for a host no tailnet serves (proxyForHost).
   readonly proxyFor: (host: string) => Option.Option<ProxyEndpoint>;
-  // The newest safe sign-in address of a tailnet that waits for sign-in, for the clipboard only
-  // (signInsAfter); none for any other tailnet.
-  readonly signInAddress: (tailnet: string) => Option.Option<string>;
 }
 
 // Tailnets of an app that runs no tailnet helper: every address is reachable as it is.
@@ -303,7 +287,6 @@ export const noTailnets: Tailnets = {
   subscribe: () => () => {},
   whenReachable: () => Effect.void,
   proxyFor: () => Option.none(),
-  signInAddress: () => Option.none(),
 };
 
 // Runs the tailnets for as long as the scope lives.
@@ -346,38 +329,30 @@ export const run = Effect.fn("Tailnet.run")(function* (options: TailnetOptions) 
   }
 
   let board = startingBoard(options.tailnets.map((tailnet) => tailnet.tailnet));
-  let signIns: ReadonlyMap<string, string> = new Map();
   const listeners = new Set<() => void>();
   const change = (next: TailnetBoard) =>
     Effect.sync(() => {
       board = next;
-      signIns = keptSignIns(signIns, board.statuses);
       for (const listener of listeners) listener();
     });
-  const controlUrlOf = (tailnet: string) =>
-    options.tailnets.find((candidate) => candidate.tailnet === tailnet)?.controlUrl ?? "";
-  const openSignIn = (tailnet: string, loginUrl: string) =>
-    isSafeLoginUrl(loginUrl, controlUrlOf(tailnet))
-      ? Effect.sync(() => options.observer.openExternally(loginUrl))
-      : Effect.logWarning(
-          `tailnet ${tailnet}: refused a sign-in address outside its control server`,
-        );
+  const { registration } = options;
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      registration.subscribe(() => {
+        for (const listener of listeners) listener();
+      }),
+    ),
+    (stop) => Effect.sync(stop),
+  );
   yield* options.connection.events.pipe(
     Stream.runForEach((message) => {
       if (message.kind.case !== "nodeState") return Effect.void;
       const state = message.kind.value;
-      const signIn =
-        state.state.case === "needsLogin"
-          ? openSignIn(state.tailnet, state.state.value.loginUrl)
-          : Effect.void;
-      return signIn.pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            signIns = signInsAfter(signIns, state, controlUrlOf(state.tailnet));
-            return change(afterEvent(board, statusOf(state)));
-          }),
-        ),
-      );
+      return Effect.suspend(() => {
+        // The registration first, so no window sees a waiting node without what it needs.
+        registration.reported(state.tailnet, reportOf(state));
+        return change(afterEvent(board, statusOf(state)));
+      });
     }),
     Effect.forkScoped,
   );
@@ -397,6 +372,18 @@ export const run = Effect.fn("Tailnet.run")(function* (options: TailnetOptions) 
       keyFile: path.join(options.stateRoot, `${tailnet.tailnet}.key`),
       stateDirectory,
     };
+    if (!(yield* NodeStartOver.finish(options.stateRoot, tailnet.tailnet, files))) {
+      yield* change(
+        afterReply(board, {
+          tailnet: tailnet.tailnet,
+          state: "stopped",
+          problem: "the old node's files could not be removed",
+          reason: "not-removed",
+          files,
+        }),
+      );
+      continue;
+    }
     // A node whose key the keystore does not give starts nowhere, and says why.
     const key = yield* options.stateKeyOf(files.keyFile).pipe(
       Effect.map((value) => ({ _tag: "Key" as const, value })),
@@ -424,12 +411,19 @@ export const run = Effect.fn("Tailnet.run")(function* (options: TailnetOptions) 
           ? stoppedForFailure(tailnet.tailnet, reply.kind.value, files)
           : { tailnet: tailnet.tailnet, state: "stopped", problem: "no answer" };
     yield* change(afterReply(board, next));
+    // Only the helper knows whether the node had any state before this start (statestore.go).
+    registration.started(
+      tailnet.tailnet,
+      reply.kind.case === "nodeState" &&
+        reply.kind.value.state.case === "starting" &&
+        reply.kind.value.state.value.hadNoState,
+    );
   }
 
   const runs = (tailnet: string) =>
     board.statuses.some((status) => status.tailnet === tailnet && status.state === "running");
   const tailnets: Tailnets = {
-    current: () => withSignIns(board.statuses, signIns),
+    current: () => withRegistration(board.statuses, registration),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -454,7 +448,6 @@ export const run = Effect.fn("Tailnet.run")(function* (options: TailnetOptions) 
       });
     },
     proxyFor: (host) => proxyForHost(options.tailnets, proxy, host),
-    signInAddress: (tailnet) => Option.fromUndefinedOr(signIns.get(tailnet)),
   };
   return tailnets;
 });

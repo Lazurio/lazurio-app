@@ -78,6 +78,7 @@ const fakeAuth = (initial: AuthState) =>
       dismissOtherAccount: Effect.void,
       finishElsewhere: () => Effect.void,
       networks: Effect.succeed([]),
+      registrationDirectory: Effect.succeed({ networks: [], appRegistration: Option.none() }),
       nativeChatPairingToken: Effect.fail(
         new NativeChatPairingAuthError({ reason: "scope-not-granted" }),
       ),

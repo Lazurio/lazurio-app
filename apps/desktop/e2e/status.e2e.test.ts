@@ -29,7 +29,7 @@ let shell: Page;
 
 beforeAll(async () => {
   server = NodeHttp.createServer((request, response) => {
-    if (request.url === "/running") {
+    if (request.url?.startsWith("/running") === true) {
       void running.promise.then(() => response.end());
       return;
     }

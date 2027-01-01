@@ -53,7 +53,7 @@ What the helper keeps on disk is useless without the app's keystore.
 ## Consequences
 
 - **What the state directory still holds in the clear:**
-  - tsnet's network map cache (`profile-data/<id>/netmap-cache`), which names the tailnet's peers and their addresses but no private key;
+  - tsnet's network map cache (`profile-data/<id>/netmap-cache`), which names the tailnet's peers and their addresses but no private key. A node starts from it before its control server has answered, so the helper reports such a node as waiting for a sign-in once the server refuses it ([ADR 0011](0011-app-registers-its-device.md));
   - `tailscaled.log.conf`, which nothing uses since log uploads are off (#9).
 - **The window's advice depends on the reason, and it advises deleting the node's identity only as the last step.**
   - **`key-inaccessible`.** The key's file cannot be checked or read: missing permission, a failing disk. The window names the file and asks the person to repair it and start the app again. Nothing is deleted.

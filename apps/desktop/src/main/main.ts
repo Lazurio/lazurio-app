@@ -4,6 +4,8 @@ import * as NodeOS from "node:os";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { create } from "@bufbuild/protobuf";
+import { RequestLoginSchema } from "@lazurio/app-contracts/tailnet/v1";
 import * as HostProcess from "@lazurio/app-shared/HostProcess";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
@@ -47,6 +49,7 @@ import { DeviceActivity } from "./DeviceActivity.ts";
 import * as DeviceEnvironments from "./DeviceEnvironments.ts";
 import * as ChildProcessGone from "./ChildProcessGone.ts";
 import * as DeviceIpc from "./DeviceIpc.ts";
+import * as DeviceRegistration from "./DeviceRegistration.ts";
 import * as DevicePanel from "./DevicePanel.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as DeviceSwitches from "./DeviceSwitches.ts";
@@ -73,7 +76,11 @@ import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
 import { LAZURIO_AUTH_ISSUER, shownEnvironmentOriginOf } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
+import { networkAnswers } from "./NetworkAnswers.ts";
 import * as NodeKeys from "./NodeKeys.ts";
+import * as NodeStartOver from "./NodeStartOver.ts";
+import * as RegistrationStore from "./RegistrationStore.ts";
+import { registrationAllowed } from "./RegistrationSwitch.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
 import * as ShellNames from "./ShellNames.ts";
 import * as SignInAddress from "./SignInAddress.ts";
@@ -930,8 +937,11 @@ const program = Effect.gen(function* () {
   // Whether this run started the networks, and whether it has since removed them for good.
   let networksRun = false;
   let networksForgotten = false;
+  // Ends the app's permissions to register its device (DeviceRegistration.endAll), once it has any.
+  let endRegistrations = () => {};
   const forgetNetworks = Effect.suspend(() => {
     if (!accountHoldsNetworks) return Effect.succeed(true);
+    endRegistrations();
     networksForgotten = true;
     return SignedOutNetworks.forget(networkPaths, networksRun);
   }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
@@ -1075,13 +1085,44 @@ const program = Effect.gen(function* () {
   // Without the Organization's network, a page of it says what is missing in the page's place
   // (MainWindow, kind "network"); the status column, a surface for support, stays hidden.
   const tailnetHelper = helpers.find((helper) => helper.status.name === "lazurio-tailnet");
-  const tailnets: Tailnet.Tailnets =
+  const tailnetConnection =
     tailnetHelper !== undefined && Option.isSome(tailnetHelper.connection) && networksRun
+      ? tailnetHelper.connection.value
+      : undefined;
+  // The app registers this device in the person's networks by itself (docs/adr/0011).
+  const registration = yield* DeviceRegistration.make({
+    networks: tailnetConnection === undefined ? [] : joining.tailnets,
+    auth,
+    allowed: (answered) => registrationAllowed(answered, Electron.app.getVersion()),
+    requestLogin: (tailnet) =>
+      tailnetConnection === undefined
+        ? Effect.succeed(false)
+        : tailnetConnection
+            .request({ case: "requestLogin", value: create(RequestLoginSchema, { tailnet }) })
+            .pipe(
+              Effect.map((reply) => reply.kind.case === "loginRequested"),
+              Effect.orElseSucceed(() => false),
+            ),
+    openStore: RegistrationStore.open,
+    restarts: restartGate,
+    joined: (names) => {
+      const words = messages[localeOf(Electron.app.getLocale())].registration;
+      return hooks.notice(
+        (names.length === 1 ? words.joinedOne : words.joinedMany).replace(
+          "{names}",
+          names.join(", "),
+        ),
+      );
+    },
+  });
+  endRegistrations = registration.endAll;
+  const tailnets: Tailnet.Tailnets =
+    tailnetConnection !== undefined
       ? yield* Tailnet.run({
-          connection: tailnetHelper.connection.value,
+          connection: tailnetConnection,
           tailnets: joining.tailnets,
           session: Electron.session.fromPartition(MainWindow.REMOTE_PARTITION),
-          observer: hooks.observer,
+          registration,
           stateRoot,
           stateKeyOf: (keyFile) =>
             NodeKeys.stateKey({
@@ -1196,6 +1237,7 @@ const program = Effect.gen(function* () {
   );
   const signOutApp = Effect.suspend(() => {
     signingOut = true;
+    registration.endAll();
     // Marked first: a quit at any moment of the sign-out leaves the removal to the next start.
     return restartGate.hold.pipe(
       Effect.andThen(
@@ -1389,6 +1431,8 @@ const program = Effect.gen(function* () {
         tried: Option.isSome(ready) && tried.has(ready.value),
         ...calm,
       };
+      // An install restarts the app too, and would end its permission to register the device.
+      if (restartGate.held()) return Effect.void;
       if (!QuietInstall.mayInstallQuietly(conditions) || Option.isNone(ready)) return Effect.void;
       const version = ready.value;
       const { idleSeconds } = calm;
@@ -1516,6 +1560,9 @@ const program = Effect.gen(function* () {
             unrevokedByArgument = false;
             signOutUnrevoked = undefined;
           }
+          // The first word only repeats the state of the start; a session that ends is a change.
+          if (state === "signedIn") registration.signedIn();
+          else if (account === "signedIn") registration.endAll();
           account = state;
           signInAddress.clear();
           if (state === "signedOut") {
@@ -1603,6 +1650,7 @@ const program = Effect.gen(function* () {
           if (outcome.kind === "read") {
             networksByControlServer = outcome.byControlServer;
             networksSkipped = outcome.skipped;
+            registration.personal(outcome.personal);
           }
           broadcastStatus();
         }),
@@ -1882,13 +1930,31 @@ const program = Effect.gen(function* () {
         at: DateTime.formatIso(now),
       }),
     ),
-    signInAddress: tailnets.signInAddress,
-    // Only addresses the app kept, each on its own tailnet's control server (Tailnet.isSafeLoginUrl).
-    openSignIn: (tailnet) =>
-      Effect.sync(() => {
-        const address = tailnets.signInAddress(tailnet);
-        if (Option.isSome(address)) hooks.observer.openExternally(address.value);
+    connectTailnets: registration.connect,
+    startTailnetOver: (tailnet) =>
+      Effect.suspend(() => {
+        const doubted = tailnets
+          .current()
+          .some(
+            (status) =>
+              status.tailnet === tailnet &&
+              status.state === "running" &&
+              status.joined?.by === "unknown",
+          );
+        if (!doubted || restartRequested) return Effect.void;
+        return NodeStartOver.mark(stateRoot, tailnet).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.andThen(hooks.restartApp(argsWithoutHidden())),
+          Effect.catch(() =>
+            Effect.logError("tailnet: the network could not be marked to start over"),
+          ),
+        );
       }),
+    // Only an address of the network's own control server and of a registration's form
+    // (RegistrationFlow.loginAddressOf).
+    signInAddress: registration.leaveApp,
+    openInBrowser: (address) => Effect.sync(() => hooks.observer.openExternally(address)),
     dismissUpdateWaits: Effect.sync(() => {
       updateWaits = null;
       broadcastStatus();
@@ -1967,6 +2033,34 @@ const program = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced("1 second")),
     Effect.forkScoped,
   );
+  // A shown page may come from the window's own storage, so the app asks its host once more itself.
+  const approvalChecks = new Set<string>();
+  const checkApproval = (address: string) => {
+    const tailnet = Tailnet.servingTailnet(joining.tailnets, address);
+    const url = URL.parse(address);
+    if (tailnet === undefined || url?.protocol !== "https:" || approvalChecks.has(tailnet)) return;
+    if (
+      !tailnets
+        .current()
+        .some(
+          (status) =>
+            status.tailnet === tailnet && status.state === "running" && status.approval !== "open",
+        )
+    ) {
+      return;
+    }
+    approvalChecks.add(tailnet);
+    Effect.runForkWith(services)(
+      networkAnswers(Electron.session.fromPartition(MainWindow.REMOTE_PARTITION), url.origin).pipe(
+        Effect.tap((answered) =>
+          Effect.sync(() => {
+            if (answered) registration.answered(tailnet);
+          }),
+        ),
+        Effect.ensuring(Effect.sync(() => approvalChecks.delete(tailnet))),
+      ),
+    );
+  };
   const hiddenNotice = yield* Lifecycle.noticeOnce(
     path.join(Electron.app.getPath("userData"), "tray.json"),
     hooks.notice(text.tray.hiddenNotice),
@@ -2012,6 +2106,7 @@ const program = Effect.gen(function* () {
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {
         switches.pageShown(url);
+        checkApproval(url);
         if (Option.isSome(chatCatalog)) {
           const catalog = chatCatalog.value;
           const derived = NativeChatCatalog.targetFromLaunchpadOrigin(

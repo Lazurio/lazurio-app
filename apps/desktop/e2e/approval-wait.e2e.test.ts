@@ -156,8 +156,9 @@ const waitingShown = () =>
 const signInsOpened = () =>
   output
     .join("")
-    .split("lazurio-app-e2e system-browser https://headscale.e2e.lazurio.invalid/register/e2e")
-    .length - 1;
+    .split(
+      "lazurio-app-e2e system-browser https://headscale.e2e.lazurio.invalid/register/hskey-authreq-",
+    ).length - 1;
 
 // Resolves once the app opened the sign-in more than `times` times.
 const openedMoreThan = (times: number) =>
@@ -178,22 +179,22 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     const page = await localPage(app, "#waiting");
     await expect.poll(waitingShown, { timeout: PAGE_WAIT_MS }).toBe(true);
 
-    // The node needs a sign-in: the page says so, the app opened it, and a button opens it again.
-    await page.locator('main.waiting[data-waiting-step="sign-in"]').waitFor();
-    assert.match(
-      await page.locator("main.waiting h1").innerText(),
-      /Sign in to your Organization's network|Přihlaste se k síti Organizace/u,
-    );
+    // This device is not in the network: the page says so and offers the one click. Nothing opened
+    // in the browser by itself, and nothing offers it before a try.
+    await page.locator('main.waiting[data-waiting-step="connect"]').waitFor();
     assert.match(
       await page.locator("main.waiting").innerText(),
-      /does not belong to the Organization|do Organizace nepatří/u,
+      /This device is not connected to these networks|Toto zařízení není připojené k těmto sítím/u,
     );
-    await shot(page, "waiting-sign-in.png");
-    const opened = signInsOpened();
-    assert.isAtLeast(opened, 1, "the app opened the sign-in by itself");
-    await page.locator('[data-action="tailnet-sign-in-again"]').click();
-    await openedMoreThan(opened);
-    assert.strictEqual(signInsOpened(), opened + 1, "the button opened the sign-in again");
+    await shot(page, "waiting-connect.png");
+    assert.strictEqual(await page.locator('[data-action="tailnet-open-sign-in"]').count(), 0);
+    // Nobody is signed in to the app, so the try ends at once; the browser is the last way out.
+    await page.locator('[data-action="networks-connect"]').click();
+    await page.locator('[data-connect-problem="sign-in"]').waitFor();
+    assert.strictEqual(signInsOpened(), 0, "nothing opened by itself");
+    await page.locator('[data-action="tailnet-open-sign-in"]').click();
+    await openedMoreThan(0);
+    assert.strictEqual(signInsOpened(), 1);
 
     // Signed in, the node runs while its tunnels still fail: the page names approval as one
     // possibility, not as the cause; it opens by itself, so the only button leaves for the Overview.
@@ -205,7 +206,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     );
     assert.match(
       await page.locator("main.waiting").innerText(),
-      /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
+      /once the device is approved and the Environment is running|jakmile bude zařízení schválené a Prostředí poběží/u,
     );
     // The page loads again at each attempt, which may end a read in the middle: asked again then.
     await expect

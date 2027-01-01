@@ -55,7 +55,12 @@ describe("networkHelpOf", () => {
   it("says the sign-in brings the person's own networks while the built-in one runs", () => {
     const text = messages.cs;
     const signedOut = { ...signedIn, tailnetSource: "built-in", account: "signed-out" } as const;
-    const running = { tailnet: "example", state: "running", addresses: [] } as const;
+    const running = {
+      tailnet: "example",
+      state: "running",
+      addresses: [],
+      approval: "open",
+    } as const;
     assert.strictEqual(
       networkHelpOf({ ...signedOut, tailnets: [running] }, text).message,
       text.networkBarSteps.ownNetworks,

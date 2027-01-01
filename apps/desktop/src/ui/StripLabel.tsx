@@ -8,10 +8,12 @@ import {
 } from "../shared/agentBar.ts";
 import type { DeviceStatus } from "../shared/bridge.ts";
 import { networkBarShown, offersSignIn, type NetworkBarStep } from "../shared/networkBar.ts";
+import { connectAction, needsPerson, networksToConnect } from "../shared/registration.ts";
 import { Bubble } from "./Bubble.tsx";
 import type { Text } from "./messages.ts";
 import { networkBubbleSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
+import { ConnectNetworks } from "./Registration.tsx";
 import { labelNamesFailed, readableNow, updateNoteOf } from "./updateNote.ts";
 import { followState } from "./followState.ts";
 
@@ -265,6 +267,20 @@ export function StripLabel({
         </li>,
       );
     }
+    if (status !== undefined && needsPerson(status.tailnets)) {
+      items.push(
+        <li key="connect" data-bubble-item="connect">
+          <strong>{text.registration.title}</strong>
+          <ConnectNetworks
+            tailnets={status.tailnets}
+            text={text}
+            signIn={network.signIn}
+            signingIn={network.signingIn}
+            styles={{ primary: "tabs__action tabs__action--primary", secondary: "tabs__link" }}
+          />
+        </li>,
+      );
+    }
     if (status !== undefined && updateLabelShown(status)) {
       const update = updateOf(status);
       items.push(
@@ -395,6 +411,42 @@ export function StripLabel({
           <span className={reasonFirst ? "tabs__wide tabs__help" : "tabs__help"}>
             {help(text, open, toggle)}
           </span>
+        </div>
+      );
+    }
+    if (kind === "connect" && status !== undefined) {
+      const action = connectAction(networksToConnect(status.tailnets));
+      return (
+        <div
+          className="tabs__label"
+          data-tone="attention"
+          data-strip-label="connect"
+          data-has-action={action !== "none"}
+          role="status"
+        >
+          <span className="tabs__state">
+            <span className="tabs__state-dot" aria-hidden="true" />
+            <span className="tabs__state-text" aria-label={text.registration.label}>
+              {network.signingIn ? words.signingIn : text.registration.label}
+            </span>
+          </span>
+          {action === "none" || network.signingIn ? null : (
+            <button
+              type="button"
+              className="tabs__action tabs__action--primary"
+              data-action={action === "sign-in" ? "networks-connect-sign-in" : "networks-connect"}
+              onClick={
+                action === "sign-in" ? network.signIn : () => void window.lazurio.connectTailnets()
+              }
+            >
+              {action === "sign-in"
+                ? text.networkBarSteps.signInShort
+                : action === "connect"
+                  ? text.registration.connect
+                  : text.page.retry}
+            </button>
+          )}
+          <span className="tabs__help">{help(text, open, toggle)}</span>
         </div>
       );
     }

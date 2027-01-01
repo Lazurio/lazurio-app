@@ -68,6 +68,20 @@ describe("tailnetLabel", () => {
     );
   });
 
+  it("claims no approval the app cannot see, neither a missing one nor a given one", () => {
+    // An approved device whose Environment does not run looks the same as one that still waits.
+    for (const text of [messages.cs, messages.en]) {
+      for (const lead of [text.waiting.unreachableLead, text.waiting.unreachablePersonalLead]) {
+        assert.notMatch(lead, /ještě|čeká|not approved|waits|waiting/iu);
+        assert.match(
+          lead,
+          /jakmile bude zařízení schválené a Prostředí poběží|once the device is approved and the Environment is running/u,
+        );
+      }
+      assert.notMatch(text.registration.approvalUnknown, /ještě|čeká|waits|waiting/iu);
+    }
+  });
+
   it("names both files for a sealed state its key does not open", () => {
     const detail = tailnetLabel(stopped("state-unreadable"), messages.en).detail;
     assert.include(detail?.text ?? "", "saved state");
@@ -84,15 +98,26 @@ describe("tailnetLabel", () => {
   it("shows a running node's addresses and the other states by name", () => {
     assert.deepStrictEqual(
       tailnetLabel(
-        { tailnet: "example", state: "running", addresses: ["100.64.0.9"] },
+        { tailnet: "example", state: "running", addresses: ["100.64.0.9"], approval: "open" },
         messages.en,
       ),
       { state: "Connected", addresses: ["100.64.0.9"] },
     );
+    // Never "connected" before something of the network answered this device.
+    for (const text of [messages.cs, messages.en]) {
+      const { state } = tailnetLabel(
+        { tailnet: "example", state: "running", addresses: [], approval: "unknown" },
+        text,
+      );
+      assert.notMatch(state, /připojen|connected|čeká|wait/iu);
+    }
     assert.deepStrictEqual(
-      tailnetLabel({ tailnet: "example", state: "needs-login", canCopySignIn: true }, messages.cs),
+      tailnetLabel(
+        { tailnet: "example", state: "needs-login", canCopySignIn: true, step: "click" },
+        messages.cs,
+      ),
       {
-        state: "Čeká na přihlášení",
+        state: "Nepřipojeno",
       },
     );
   });

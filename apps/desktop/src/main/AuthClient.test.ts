@@ -2238,6 +2238,31 @@ describe("AuthClient.networks", () => {
     ),
   );
 
+  it.effect("hands on what Lazurio Auth says of the app's own registrations, read anew", () =>
+    withHarness(({ fake, opened, client }) =>
+      Effect.gen(function* () {
+        const auth = yield* client();
+        yield* signInThroughBrowser(auth, opened);
+        const answer = { schema: "lazurio.network-directory.v1", networks: [NETWORK] };
+        const said: Array<Option.Option<unknown>> = [];
+        for (const more of [{}, { appRegistration: true }, { appRegistration: "true" }, {}]) {
+          fake.settings.networksBody = { ...answer, ...more };
+          const directory = yield* auth.registrationDirectory;
+          assert.strictEqual(directory.networks[0]?.controlUrl, NETWORK.controlUrl);
+          said.push(directory.appRegistration);
+        }
+        assert.deepStrictEqual(said, [
+          Option.none(),
+          Option.some(true),
+          Option.some("true"),
+          Option.none(),
+        ]);
+        // Every one of them asked Lazurio Auth; none came from an earlier answer.
+        assert.strictEqual(fake.networksRequests.length, 4);
+      }),
+    ),
+  );
+
   it.effect("reads the person's networks with a token of exactly lazurio-network-directory", () =>
     withHarness(({ fake, opened, client }) =>
       Effect.gen(function* () {

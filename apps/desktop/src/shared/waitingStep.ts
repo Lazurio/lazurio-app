@@ -1,10 +1,9 @@
 import type { TailnetStatus } from "./bridge.ts";
 
-// What the window's page waits for, from the state of the tailnet that serves it, so the waiting
-// page says the step the person is at (Waiting.tsx): a key the system did not open, another key or
-// state problem, a sign-in in the browser, the network connecting, or a network that runs while
-// the Environment still does not answer (not approved yet, or the Environment is not running).
-export type WaitingStep = "key-unopened" | "key" | "sign-in" | "connecting" | "unreachable";
+// What the window's page waits for (Waiting.tsx), from the state of the tailnet that serves it.
+// "connect" waits for the person; "unreachable" is a network that runs while the Environment does not
+// answer: this device is not approved yet, or the Environment does not run. The app cannot tell which.
+export type WaitingStep = "key-unopened" | "key" | "connect" | "connecting" | "unreachable";
 
 const KEY_REASONS = new Set([
   "no-keystore",
@@ -20,7 +19,7 @@ export const waitingStep = (tailnet: TailnetStatus | undefined): WaitingStep | u
       if (tailnet.reason === "key-unreadable") return "key-unopened";
       return tailnet.reason !== undefined && KEY_REASONS.has(tailnet.reason) ? "key" : undefined;
     case "needs-login":
-      return "sign-in";
+      return tailnet.step === "connecting" ? "connecting" : "connect";
     case "starting":
       return "connecting";
     case "running":
@@ -31,8 +30,8 @@ export const waitingStep = (tailnet: TailnetStatus | undefined): WaitingStep | u
 };
 
 // Whether the page in an Environment's place waits for its network with nothing for the person to
-// press (variant B of the window's messages): the Environment does not answer, or the network's
-// step is not known. It opens by itself once it answers; the person can only leave for the Overview.
+// press (variant B of the window's messages): the Environment does not answer, or the network's step
+// is not known. It opens by itself once it answers; the person can only leave for the Overview.
 export const waitsWithoutAction = (
   waitsForTailnet: boolean,
   step: WaitingStep | undefined,

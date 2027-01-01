@@ -277,7 +277,8 @@ impl Device {
             app_message::Kind::ListHistory(request) => self.list_history(request),
             app_message::Kind::Ping(_)
             | app_message::Kind::Shutdown(_)
-            | app_message::Kind::StartNode(_) => return None,
+            | app_message::Kind::StartNode(_)
+            | app_message::Kind::RequestLogin(_) => return None,
         };
         Some(answer.unwrap_or_else(helper_message::Kind::Failure))
     }

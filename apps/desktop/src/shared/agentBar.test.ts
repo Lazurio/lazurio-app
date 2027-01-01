@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import type { DeviceStatus } from "./bridge.ts";
+import type { DeviceStatus, TailnetStatus } from "./bridge.ts";
 import { stripLabelOf, updateBarAction, updateBarShown, workingAgent } from "./agentBar.ts";
+
+type Waiting = Extract<TailnetStatus, { state: "needs-login" }>;
 
 const status = (agent: DeviceStatus["agent"], state: DeviceStatus["state"] = "ready") =>
   ({
@@ -14,6 +16,7 @@ const status = (agent: DeviceStatus["agent"], state: DeviceStatus["state"] = "re
   }) satisfies DeviceStatus;
 
 const quiet = {
+  tailnets: [],
   networkMissing: false,
   account: "signed-in",
   networksProblem: null,
@@ -64,6 +67,24 @@ describe("the strip's label", () => {
     assert.strictEqual(stripLabelOf(null, { ...ready, networkMissing: true }), "network");
     // Before the app's status arrives, only an agent.
     assert.strictEqual(stripLabelOf(status(null), undefined), "none");
+  });
+});
+
+describe("the label of the networks this device is not in", () => {
+  const waiting = (more: Pick<Waiting, "step" | "problem">) =>
+    ({
+      ...quiet,
+      tailnets: [{ tailnet: "example-org", state: "needs-login", canCopySignIn: true, ...more }],
+      updateWaits: { version: "0.1.14", reason: "failed" },
+    }) as const;
+
+  it("offers the click before an update, and says nothing while the app connects by itself", () => {
+    assert.strictEqual(stripLabelOf(null, waiting({ step: "click" })), "connect");
+    assert.strictEqual(
+      stripLabelOf(null, waiting({ step: "failed", problem: "unreachable" })),
+      "connect",
+    );
+    assert.notStrictEqual(stripLabelOf(null, waiting({ step: "connecting" })), "connect");
   });
 });
 
