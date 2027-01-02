@@ -615,10 +615,10 @@ func TestIntegrationReturns(t *testing.T) {
 		})
 	}
 	for name, target := range map[string]string{
-		"a long value":   "&code=" + strings.Repeat("a", longestParameter+1),
-		"a long name":    "&code=a&" + strings.Repeat("a", longestName+1) + "=1",
+		"a long value":         "&code=" + strings.Repeat("a", longestParameter+1),
+		"a long name":          "&code=a&" + strings.Repeat("a", longestName+1) + "=1",
 		"a long foreign value": "&code=a&x=" + strings.Repeat("a", longestParameter+1),
-		"a long request": "&code=a&x=" + strings.Repeat("a", longestParameter) + "&y=" + strings.Repeat("a", longestParameter),
+		"a long request":       "&code=a&x=" + strings.Repeat("a", longestParameter) + "&y=" + strings.Repeat("a", longestParameter),
 	} {
 		back.expect(secretState)
 		if status, _ := raw(t, "::1", back.port, "", "", integrationReturnPath+"?state="+secretState+target); status != http.StatusNotFound {
