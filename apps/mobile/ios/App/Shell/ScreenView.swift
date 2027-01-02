@@ -19,6 +19,8 @@ struct ScreenText: Equatable {
     var lead: LocalizedStringResource?
     /// More lines below the lead.
     var more: [LocalizedStringResource] = []
+    /// Quieter, below the buttons: what to do when it does not help.
+    var help: [LocalizedStringResource] = []
     var waits = false
     var first: Action?
     var second: Action?
@@ -65,10 +67,16 @@ struct ScreenText: Equatable {
             }
         case .waitingForEnvironment(let device):
             title = "waiting_title"
-            lead = device.personal == true ? "waiting_personal_lead" : "waiting_lead"
+            lead = "waiting_lead"
+            let personal = device.personal == true
+            help =
+                personal
+                ? ["waiting_first_time_personal", "waiting_still_not_personal"]
+                : ["waiting_first_time", "waiting_still_not"]
+            // How whoever approves this device knows it.
             if let name = device.name, let code = device.code {
-                more = ["device_compare", "device_name \(name)", "device_code \(code)"]
-                if let address = device.address { more.append("device_address \(address)") }
+                help += ["device_compare", "device_name \(name)", "device_code \(code)"]
+                if let address = device.address { help.append("device_address \(address)") }
             }
             (first, second) = (.tryAgain, .overview)
             if device.accountUnknown == true {
@@ -84,13 +92,15 @@ struct ScreenText: Equatable {
             title = "page_failed_title"
             lead =
                 switch reason {
-                case .certificate: "page_failed_certificate \(host)"
-                case .unreachable, .connection: "page_failed_connection \(host)"
-                case .redirects: "page_failed_redirects \(host)"
-                case .notFound: "page_failed_not_found \(host)"
-                case .timeout: "page_failed_timeout \(host)"
-                case .other: "page_failed_other \(host)"
+                case .certificate: "page_failed_certificate"
+                case .unreachable, .connection: "page_failed_connection"
+                case .redirects: "page_failed_redirects"
+                case .notFound: "page_failed_not_found"
+                case .timeout: "page_failed_timeout"
+                case .other: "page_failed_other"
                 }
+            // The address is for whoever helps.
+            help = ["page_failed_still_not", "device_address \(host)"]
             (first, second) = (.tryAgain, .overview)
         case .inBrowser(let named):
             let host = breakable(named)
@@ -100,12 +110,12 @@ struct ScreenText: Equatable {
         case .signInAtProvider(let named):
             let host = breakable(named)
             title = "sign_in_provider_title \(host)"
-            lead = "sign_in_provider_lead \(host)"
+            lead = "sign_in_provider_lead"
             first = .backToSignIn
         case .signInElsewhere(let named):
             let host = breakable(named)
             title = "sign_in_provider_title \(host)"
-            lead = "sign_in_elsewhere_lead \(host)"
+            lead = "sign_in_provider_lead"
             first = .backToSignIn
         }
     }
@@ -173,6 +183,14 @@ struct ScreenView: View {
                         Button { act(second) } label: { Text(second.label) }
                             .buttonStyle(LazurioButton(main: false))
                             .padding(.top, 12)
+                    }
+                    ForEach(text.help.indices, id: \.self) { line in
+                        Text(text.help[line])
+                            .font(.footnote)
+                            .foregroundStyle(Color(.muted))
+                            .fixedSize(horizontal: false, vertical: true)
+                            // The two pieces of advice and what follows them stand apart.
+                            .padding(.top, line == 0 ? 28 : line < 3 ? 14 : 4)
                     }
                 }
                 .multilineTextAlignment(.center)

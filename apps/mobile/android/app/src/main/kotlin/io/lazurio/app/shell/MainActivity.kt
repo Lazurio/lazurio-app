@@ -271,6 +271,10 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             text = moreOf(screen).joinToString("\n")
             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
+        findViewById<TextView>(R.id.screen_help).apply {
+            text = helpOf(screen)
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
         val (first, second) = actionsOf(screen)
         bind(findViewById(R.id.screen_first), first)
         bind(findViewById(R.id.screen_second), second)
@@ -304,11 +308,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                         }
                     )
             is Screen.WaitingForEnvironment ->
-                getString(R.string.waiting_title) to
-                    getString(
-                        if (screen.device.personal) R.string.waiting_personal_lead
-                        else R.string.waiting_lead
-                    )
+                getString(R.string.waiting_title) to getString(R.string.waiting_lead)
             is Screen.NetworkFailed ->
                 getString(R.string.network_failed_title) to
                     getString(
@@ -328,37 +328,53 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
                             PageFailure.NotFound -> R.string.page_failed_not_found
                             PageFailure.Timeout -> R.string.page_failed_timeout
                             PageFailure.Other -> R.string.page_failed_other
-                        },
-                        screen.host,
+                        }
                     )
             is Screen.InBrowser ->
                 getString(R.string.in_browser_title) to
                     getString(R.string.in_browser_lead, screen.host)
             is Screen.SignInAtProvider ->
                 getString(R.string.sign_in_provider_title, screen.host) to
-                    getString(R.string.sign_in_provider_lead, screen.host)
+                    getString(R.string.sign_in_provider_lead)
             is Screen.SignInElsewhere ->
                 getString(R.string.sign_in_provider_title, screen.host) to
-                    getString(R.string.sign_in_elsewhere_lead, screen.host)
+                    getString(R.string.sign_in_provider_lead)
             Screen.UpdateWebView ->
                 getString(R.string.web_view_title) to getString(R.string.web_view_lead)
         }
 
-    /** More lines below the lead: how whoever approves this device knows it. */
+    /** More lines below the lead: why the second button offers to start over. */
     private fun moreOf(screen: Screen): List<String> {
-        val device = (screen as? Screen.WaitingForEnvironment)?.device ?: return emptyList()
-        return buildList {
+        val device = (screen as? Screen.WaitingForEnvironment)?.device
+        return if (device?.accountUnknown == true)
+            listOf(getString(R.string.device_account_unknown))
+        else emptyList()
+    }
+
+    /** Quieter, below the buttons: what to do when it does not help. The app cannot tell why. */
+    private fun helpOf(screen: Screen): String {
+        // The address is for whoever helps.
+        if (screen is Screen.PageFailed)
+            return getString(R.string.page_failed_still_not) +
+                "\n\n" +
+                getString(R.string.device_address, screen.host)
+        val device = (screen as? Screen.WaitingForEnvironment)?.device ?: return ""
+        val advice =
+            if (device.personal)
+                listOf(R.string.waiting_first_time_personal, R.string.waiting_still_not_personal)
+            else listOf(R.string.waiting_first_time, R.string.waiting_still_not)
+        // How whoever approves this device knows it.
+        val compare = buildList {
             if (device.name != null && device.code != null) {
                 add(getString(R.string.device_compare))
                 add(getString(R.string.device_name, device.name))
                 add(getString(R.string.device_code, device.code))
                 device.address?.let { add(getString(R.string.device_address, it)) }
             }
-            if (device.accountUnknown) {
-                add("")
-                add(getString(R.string.device_account_unknown))
-            }
         }
+        return (advice.map(::getString) + compare.joinToString("\n"))
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
     }
 
     private fun actionsOf(screen: Screen): Pair<Action?, Action?> {

@@ -156,7 +156,7 @@ func TestASlowPageOpensAfterAll(t *testing.T) {
 	page := inChat(t)
 	network.Sites.Wait(chatHost+"/slow", -1)
 	leave(t, page, "location.href = '/slow'")
-	find(t, "The Environment does not answer yet")
+	find(t, "Can’t connect")
 	asked := func() int {
 		return len(network.Sites.Seen(func(r Request) bool { return byApp(chatHost)(r) && r.Path == "/slow" }))
 	}
@@ -332,7 +332,7 @@ func TestPicturesOfTheScreens(t *testing.T) {
 		}
 		phone.Picture(t.Context(), "chat-"+look.name)
 		leave(t, page, "location.href = 'https://"+downHost+"/'")
-		find(t, "Prostředí zatím neodpovídá")
+		find(t, "Nejde se připojit")
 		phone.Picture(t.Context(), "waiting-"+look.name)
 		toOverview(t, "Zpět na Přehled")
 		openResult(t)

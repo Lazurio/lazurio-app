@@ -81,7 +81,7 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
    adb install -r trial/lazurio-app-trial-<run>.apk
    ```
 
-4. Open the app and let the person sign in and the Admin approve the phone. Until then the app says "Prostředí zatím neodpovídá", with the device's name and comparison code, which have to be the ones the Admin sees. It opens the Environment by itself afterwards.
+4. Open the app and let the person sign in and the Admin approve the phone. Until then the app says "Nejde se připojit", with the device's name and comparison code, which have to be the ones the Admin sees. It opens the Environment by itself afterwards.
 
    The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether a page asked if this device is meant, which it should not, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
 

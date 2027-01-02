@@ -156,7 +156,7 @@ func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
 	page := inChat(t)
 	leave(t, page, "location.href = 'https://"+downHost+"/'")
 	began := time.Now()
-	find(t, "The Environment does not answer yet")
+	find(t, "Can’t connect")
 	waited := time.Since(began)
 	t.Logf("the app says so after %.1f s", waited.Seconds())
 	if waited > 40*time.Second {
@@ -185,7 +185,7 @@ func TestStartWhereTheLastPageIsLost(t *testing.T) {
 	endApp(t)
 	leftOn(t, "https://"+downHost+"/")
 	front(t)
-	find(t, "The Environment does not answer yet")
+	find(t, "Can’t connect")
 	tap(t, "Back to the Overview")
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)

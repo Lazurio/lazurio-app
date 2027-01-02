@@ -5,10 +5,14 @@ import Testing
 
 @MainActor
 struct WordsAndPicturesTests {
-    private func table(_ language: String) throws -> [String: String] {
-        let file = try #require(
-            Bundle.main.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: language))
-        return try #require(NSDictionary(contentsOf: file) as? [String: String])
+    private func table(_ language: String) throws -> [String: Any] {
+        func read(_ kind: String) throws -> [String: Any] {
+            let file = try #require(
+                Bundle.main.url(forResource: "Localizable", withExtension: kind, subdirectory: nil, localization: language))
+            return try #require(NSDictionary(contentsOf: file) as? [String: Any])
+        }
+        // Words that differ between an iPhone and an iPad are in a file of their own.
+        return try read("strings").merging(try read("stringsdict")) { one, _ in one }
     }
 
     @Test func everyTextIsInBothLanguages() throws {
@@ -19,7 +23,7 @@ struct WordsAndPicturesTests {
         for (name, screen) in everyScreen {
             let text = try #require(ScreenText(screen))
             let actions = [text.first, text.second].compactMap { $0?.label }
-            for resource in [text.title, text.lead].compactMap(\.self) + text.more + actions {
+            for resource in [text.title, text.lead].compactMap(\.self) + text.more + text.help + actions {
                 #expect(english[resource.key] != nil, "\(name): \(resource.key)")
             }
         }
