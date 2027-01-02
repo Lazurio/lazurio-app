@@ -15,6 +15,8 @@
         "e2e/fake-tailnet-helper.ts",
         // Electron loads it before the app, by path (e2e/window-sign-in-redirect.e2e.test.ts).
         "e2e/stuck-storage.ts",
+        // Likewise (e2e/start-hand-over.e2e.test.ts).
+        "e2e/net-fetch.ts",
         // Helpers.test.ts runs it as the device helper, by path.
         "src/main/fake-device-helper.ts",
         "vite.ui.config.ts",

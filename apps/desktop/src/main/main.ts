@@ -1974,8 +1974,6 @@ const program = Effect.gen(function* () {
     path.join(Electron.app.getPath("userData"), "tray.json"),
     hooks.notice(text.tray.hiddenNotice),
   );
-  // A signed-in app hands its sign-in to the window before its first page loads.
-  yield* windowSignIn.handOver;
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
   const integrationSignIn = IntegrationSignIn.make({
     auth,
@@ -1999,6 +1997,13 @@ const program = Effect.gen(function* () {
       preloadPath: path.join(appPath, "dist-electron", "preload.cjs"),
       status,
       remoteUrl: yield* remoteUrlOf(hooks.remoteUrl),
+      // A signed-in app hands its sign-in to the window before its first page loads. A session that
+      // ended meanwhile, as when Lazurio Auth refuses its refresh, leaves the window before too.
+      handOver: windowSignIn.handOver.pipe(
+        Effect.andThen(
+          Effect.suspend(() => (windowHold === "stayed" ? Effect.void : windowSignIn.takeOut)),
+        ),
+      ),
       ...(downloadsFolder === undefined
         ? {}
         : { downloadPath: (name: string) => path.join(downloadsFolder, name) }),
