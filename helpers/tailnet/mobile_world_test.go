@@ -764,17 +764,17 @@ func (w *world) do(step string) {
 	case word == "wait":
 		length, err := time.ParseDuration(rest)
 		if err != nil {
-			w.t.Fatal(err)
+			panic(err) // It may run beside the test.
 		}
 		time.Sleep(length)
 	case word == "clock":
 		length, err := time.ParseDuration(strings.TrimPrefix(rest, "back "))
 		if err != nil {
-			w.t.Fatal(err)
+			panic(err) // It may run beside the test.
 		}
 		change(func() { w.clock -= length })
 	default:
-		w.t.Fatalf("no step %q", step)
+		panic("no step " + step)
 	}
 }
 

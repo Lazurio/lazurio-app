@@ -30,7 +30,12 @@ func registrations(t *testing.T, registers string) {
 // confirmations checks who confirmed the device since the test began.
 func confirmations(t *testing.T, before int, want ...Confirmation) {
 	t.Helper()
-	got := network.Registrations.Confirmed()[before:]
+	confirmed(t, network.Organization, before, want...)
+}
+
+func confirmed(t *testing.T, at *Organization, before int, want ...Confirmation) {
+	t.Helper()
+	got := at.Registrations.Confirmed()[before:]
 	if len(got) != len(want) {
 		t.Fatalf("confirmed %+v, want %+v", got, want)
 	}
@@ -47,7 +52,14 @@ func joins(t *testing.T, before int64) {
 	eventually(t, 2*time.Minute, "the phone in the network", func() bool { return network.SignIns.Load() == before+1 })
 }
 
-// showsTheOverview is what a person sees once the phone is in the network.
+// showsTheChat is where the person was before the phone left the network.
+func showsTheChat(t *testing.T) {
+	t.Helper()
+	pageOf(t, chat)
+	find(t, pageShown)
+}
+
+// showsTheOverview is what a person sees right after the sign-in.
 func showsTheOverview(t *testing.T) {
 	t.Helper()
 	pageOf(t, "https://"+overviewHost+"/")
@@ -85,9 +97,17 @@ func TestRegisterWithTheSwitchOff(t *testing.T) {
 	registrations(t, "false")
 	before, signIns := len(network.Registrations.Confirmed()), network.SignIns.Load()
 	openSignIn(t)
-	// The same window goes on to the control server's page, as before.
-	joins(t, signIns)
+	// The Overview is in no network, so it needs no device in one.
 	showsTheOverview(t)
+	goesTo(t, chat)
+	find(t, "Finish it in the browser")
+	phone.Picture(t.Context(), "switched-off")
+	confirmations(t, before)
+	opensWindow(t, "Open in the browser")
+	joins(t, signIns)
+	// The window closes and the page opens, both by themselves.
+	pageOf(t, chat)
+	find(t, pageShown)
 	confirmations(t, before, Confirmation{ByApp: false, Person: mine})
 }
 
@@ -114,13 +134,15 @@ func TestRegisterAfterTheAppEndedInTheMiddle(t *testing.T) {
 	endApp(t)
 	released()
 	front(t)
+	showsTheOverview(t)
+	goesTo(t, chat)
 	find(t, connectTitle)
 	phone.Picture(t.Context(), "connect")
 	time.Sleep(10 * time.Second)
 	confirmations(t, before)
 	tap(t, "Connect")
 	joins(t, signIns)
-	showsTheOverview(t)
+	showsTheChat(t)
 	confirmations(t, before, Confirmation{ByApp: true, Person: mine})
 }
 
@@ -168,7 +190,7 @@ func TestRegisterAgainOnlyByATap(t *testing.T) {
 	signIns := network.SignIns.Load()
 	openSignIn(t)
 	joins(t, signIns)
-	showsTheOverview(t)
+	inChat(t)
 	before := len(network.Registrations.Confirmed())
 
 	network.ExpirePhone()
@@ -181,7 +203,7 @@ func TestRegisterAgainOnlyByATap(t *testing.T) {
 	confirmations(t, before)
 	tap(t, "Connect")
 	joins(t, signIns+1)
-	showsTheOverview(t)
+	showsTheChat(t)
 
 	endApp(t)
 	network.RemovePhone()
@@ -192,13 +214,13 @@ func TestRegisterAgainOnlyByATap(t *testing.T) {
 	confirmations(t, before, Confirmation{ByApp: true, Person: mine})
 	tap(t, "Connect")
 	joins(t, signIns+2)
-	showsTheOverview(t)
+	showsTheChat(t)
 	confirmations(t, before, Confirmation{ByApp: true, Person: mine}, Confirmation{ByApp: true, Person: mine})
 	stillSignedIn(t)
 }
 
-// Another person signs in before the device is in the network: what the first one's sign-in allowed is
-// over, and the device joins under the second one's account after a tap.
+// Another person signs in before the first one's networks are known: the device joins those of the second
+// one, and under their account.
 func TestRegisterWithAnotherAccount(t *testing.T) {
 	registrations(t, "true")
 	before, signIns := len(network.Registrations.Confirmed()), network.SignIns.Load()
@@ -214,9 +236,6 @@ func TestRegisterWithAnotherAccount(t *testing.T) {
 	// The app tries again by itself and finds the session ended.
 	find(t, "Sign in to Lazurio")
 	openSignIn(t)
-	find(t, connectTitle)
-	confirmations(t, before)
-	tap(t, "Connect")
 	joins(t, signIns)
 	showsTheOverview(t)
 	confirmations(t, before, Confirmation{ByApp: true, Person: "second"})

@@ -87,6 +87,15 @@ func eventually(t *testing.T, limit time.Duration, what string, holds func() boo
 
 const chat = "https://" + chatHost + "/"
 
+// openSignIn has the person open the sign-in, which goes on by itself from there.
+func openSignIn(t *testing.T) { t.Helper(); opensWindow(t, signInButton) }
+
+// goesTo leaves whatever page is there for the address.
+func goesTo(t *testing.T, address string) {
+	t.Helper()
+	leave(t, pageOf(t, "https://"), "location.href = '"+address+"'")
+}
+
 // visits gives every page of the Chat an address of its own.
 var visits int
 

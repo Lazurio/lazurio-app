@@ -23,7 +23,7 @@ cd apps/mobile/android
 
 The release build is unsigned. The workflow **Phone (Android)** keeps it as the artifact `lazurio-app-trial-unsigned`, and [`sign-trial.sh`](android/sign-trial.sh) signs it with a key of the computer that installs it. The artifact also has the same app as a bundle for Google Play; [`sign-bundle.sh`](android/sign-bundle.sh) signs it with the upload key, and Google signs what people install. [`QA.md`](android/QA.md) leads through the trial on a real phone.
 
-The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheSignIn` needs an earlier build signed with the same key (`-old`) and is skipped without one.
+The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheDevice` needs an earlier build (`-old`), on Android signed with the same key, and is skipped without one: on iPhone it runs for a pull request that gets the label `phone-ios-update`.
 
 The checksums of the libraries and plugins were written on Linux; a Mac needs a few more, for its own `protoc` and `aapt2`. After a change of a library or a plugin, write them again with an empty cache, because Gradle leaves out what an old one already holds, and read the difference:
 

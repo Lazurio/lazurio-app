@@ -51,25 +51,13 @@ func TestWhereAPageMayGo(t *testing.T) {
 			page := inChat(t)
 			opened := func() int { return len(network.Sites.Seen(byBrowser(foreignHost, "/"+c.name))) }
 			before := opened()
-			act := func() {
-				if c.tap {
-					tapped(t, page, c.code)
-				} else {
-					leave(t, page, c.code)
-				}
+			if c.tap {
+				tapped(t, page, c.code)
+			} else {
+				leave(t, page, c.code)
 			}
-			act()
 			if c.browser {
-				// The system ends a browser that takes too long to start on a busy computer.
-				for end := time.Now().Add(time.Minute); opened() == before; time.Sleep(time.Second) {
-					if time.Now().After(end) {
-						t.Log("the browser did not come; once more")
-						front(t)
-						act()
-						break
-					}
-				}
-				eventually(t, 90*time.Second, "the address in the browser", func() bool {
+				eventually(t, 3*time.Minute, "the address in the browser", func() bool {
 					return opened() > before
 				})
 				front(t)
@@ -179,5 +167,6 @@ func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	}
 	tap(t, "Connect")
 	joins(t, before)
+	find(t, pageShown)
 	inChat(t)
 }

@@ -50,8 +50,8 @@ type Auth struct {
 	deaf    bool          // does not take the cookies it handed over
 	// The value of the switch that lets the app register its device, "" without it.
 	registers string
-	// Does not answer which networks the person is in.
-	listless bool
+	// Does not answer which networks the person is in, or not at all.
+	listless, away bool
 	// The zones of each person's Organizations; who is missing here has the first one's.
 	networksOf map[string][]string
 
@@ -124,6 +124,8 @@ func (a *Auth) serve(w http.ResponseWriter, r *http.Request) bool {
 		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		to(signInAt("environment", "https://"+envHost+"/oauth2/callback", state))
 
+	case r.Host == authHost && a.away:
+		http.Error(w, "away", http.StatusServiceUnavailable)
 	case r.Host == authHost && inAuth == "/.well-known/openid-configuration":
 		scopes := []string{"openid"}
 		if a.offers {

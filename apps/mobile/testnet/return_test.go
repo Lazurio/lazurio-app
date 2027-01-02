@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -257,37 +256,4 @@ func screens(t *testing.T) func() (covered, seen int) {
 		}
 		return covered, seen
 	}
-}
-
-var versionCode = regexp.MustCompile(`versionCode=(\d+)`)
-
-// A new build over an old one with the same key: the node is still signed in. It needs an earlier
-// build, so it runs only when it gets one.
-func TestUpdateKeepsTheSignIn(t *testing.T) {
-	if *oldFile == "" {
-		t.Skip("no earlier build: -old")
-	}
-	if network.SignIns.Load() > 0 {
-		t.Fatal("run it alone: the earlier build has to sign in")
-	}
-	install := func(args ...string) int {
-		if output, err := phone.ADB(within(t, 2*time.Minute), args...); err != nil {
-			t.Fatal(output)
-		}
-		number, _ := strconv.Atoi(versionCode.FindStringSubmatch(shell(t, "dumpsys package "+appID))[1])
-		return number
-	}
-	shell(t, "pm uninstall "+appID)
-	before := install("install", *oldFile)
-	signedIn(t)
-	inChat(t)
-	after := install("install", "-r", *appFile)
-	t.Logf("from build %d to %d", before, after)
-	if after <= before {
-		t.Error("the new build is no newer")
-	}
-	front(t)
-	find(t, pageShown)
-	inChat(t)
-	stillSignedIn(t)
 }

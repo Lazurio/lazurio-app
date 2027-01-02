@@ -18,6 +18,7 @@ var (
 	udid       = flag.String("udid", "", "the simulator; without it every test is skipped")
 	driverPort = flag.String("driver", "127.0.0.1:18090", "where the driver comes")
 	outDir     = flag.String("out", "", "folder for pictures and logs")
+	oldFile    = flag.String("old", "", "an earlier build of the app, for TestUpdateKeepsTheDevice")
 	sleepFor   = flag.Duration("sleep", time.Minute, "how long the app is away in TestReturnAfterASleep")
 	sleeps     = flag.Int("sleeps", 1, "how many times")
 	returns    = flag.Int("returns", 3, "how many times TestReturnFromAnotherApp comes back")
@@ -113,18 +114,6 @@ func saveLog(ctx context.Context, name string) {
 		`process == "LazurioApp" AND subsystem != "com.apple.dt.xctest"`); err == nil {
 		_ = os.WriteFile(filepath.Join(*outDir, name+".log"), []byte(said), 0o600)
 	}
-}
-
-// didNothing records a tap the app did not act on, before the test taps once more as a person would.
-// One run on an overloaded Mac failed so twice; some 2,000 taps made to find the cause all worked.
-func didNothing(t *testing.T, text string) {
-	t.Helper()
-	t.Logf("LOST TAP: %q did nothing at %s; once more", text, time.Now().UTC().Format("15:04:05"))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	name := "lost-tap-" + strings.ReplaceAll(t.Name(), "/", "-")
-	phone.Picture(ctx, name)
-	saveLog(ctx, name)
 }
 
 // crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
@@ -271,43 +260,54 @@ func leftOn(t *testing.T, address string) {
 	}
 }
 
-// openSignIn also answers the system, which asks whether the app may open a sign-in. Once the app
-// asked Lazurio Auth, the window has to come from that one tap.
-func openSignIn(t *testing.T) {
+const signInButton = "Sign in"
+
+// opensWindow taps a button that opens the sign-in's window, and answers the system, which asks whether
+// the app may open it.
+func opensWindow(t *testing.T, button string) {
 	t.Helper()
-	asked := func() int {
-		return len(network.Sites.Seen(func(r Request) bool {
-			return r.Host == authHost && strings.HasSuffix(r.Path, "/.well-known/openid-configuration")
-		}))
-	}
-	before := asked()
-	tap(t, "Sign in")
-	if phone.Tap(within(t, 20*time.Second), springboard, "Continue") == nil {
-		return
-	}
-	if asked() == before {
-		didNothing(t, "Sign in")
-		tap(t, "Sign in")
-	}
+	tap(t, button)
 	tapIn(t, springboard, "Continue")
 }
 
-// toOverview leaves a screen of the app by its button.
-func toOverview(t *testing.T, button string) {
+// absent checks that nothing of the app says the text.
+func absent(t *testing.T, text string) {
 	t.Helper()
-	seen := func() int {
-		return len(network.Sites.Seen(func(r Request) bool { return r.App && r.Host == overviewHost && r.Path == "/" }))
+	if _, err := phone.Find(within(t, 2*time.Second), "", text); err == nil {
+		t.Errorf("on the screen: %q", text)
 	}
-	before := seen()
-	tap(t, button)
-	for began := time.Now(); seen() == before; time.Sleep(200 * time.Millisecond) {
-		if time.Since(began) > 20*time.Second {
-			didNothing(t, button)
-			tap(t, button)
-			break
-		}
+}
+
+// installsEarlier puts the earlier build on the phone, and gives what puts the new one over it.
+func installsEarlier(t *testing.T) (update func()) {
+	t.Helper()
+	kept := filepath.Join(t.TempDir(), "LazurioApp.app")
+	command(t, "cp", "-R", strings.TrimSpace(simctl(t, "get_app_container", appID, "app")), kept)
+	simctl(t, "uninstall", appID)
+	simctl(t, "install", *oldFile)
+	return func() {
+		endApp(t)
+		simctl(t, "install", kept)
 	}
-	pageOf(t, "https://"+overviewHost+"/")
+}
+
+// notified waits for the short message over the page.
+func notified(t *testing.T, text string) {
+	t.Helper()
+	find(t, text)
+	phone.Picture(t.Context(), "notice")
+}
+
+// nodeFolders names the folders in which the app keeps its devices.
+func nodeFolders(t *testing.T) []string {
+	t.Helper()
+	data := strings.TrimSpace(simctl(t, "get_app_container", appID, "data"))
+	found, _ := filepath.Glob(filepath.Join(data, "Library/Application Support/private/tailnet/library/networks/*/*"))
+	names := make([]string, 0, len(found))
+	for _, folder := range found {
+		names = append(names, filepath.Base(folder))
+	}
+	return names
 }
 
 func goBack(t *testing.T) {

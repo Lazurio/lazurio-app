@@ -100,7 +100,8 @@ jobs:
           app="$RUNNER_TEMP/trial.xcarchive/Products/Applications/LazurioApp.app"
           codesign --verify --strict --verbose=2 "$app"
           [ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.lazurio.app.trial ]
-          cmp "$app/directory.json" ../../desktop/tailnets/directory.json
+          # The networks come from the person's account, so the computer's built-in one is nowhere in the app.
+          if grep -rl "$(jq -r '.[].tailnet' ../../desktop/tailnets/directory.json)" "$app"; then exit 1; fi
       - name: To TestFlight, for the team's own testers only
         env:
           KEY: ${{ secrets.APPLE_API_KEY_P8 }}
