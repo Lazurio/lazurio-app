@@ -105,6 +105,8 @@ type handOver struct {
 	Session     string `json:"session"`
 }
 
+func (h handOver) host() string { return strings.TrimPrefix(h.Environment, "https://") }
+
 // handOverOf gives the hand-over the app takes, or nil: of the page's main frame, for its own
 // Environment, after the person's touch or key, outside a sign-in to Lazurio.
 func handOverOf(asked integrationAsked) *handOver {
@@ -157,6 +159,7 @@ var (
 	errAppEnds        = errors.New("the app ends")
 	errExpired        = errors.New("it took too long")
 	errPortLost       = errors.New("the port is taken")
+	errNetworkLeft    = errors.New("its network left the app")
 	errRefused        = errors.New("the Environment refused")
 	errAddress        = errors.New("the service's address is not one to open")
 )
@@ -166,9 +169,9 @@ type integrations struct {
 	person *signIn
 	logger *slog.Logger
 	http   *http.Client
-	// serves tells whether a network of this app leads to the host.
-	serves func(host string) bool
-	now    func() time.Time
+	// networkOf gives the network of this app that leads to the host.
+	networkOf func(host string) (listedNetwork, bool)
+	now       func() time.Time
 	// again is the pause before the answer is sent once more, when the Environment was out of reach.
 	again time.Duration
 
@@ -180,14 +183,20 @@ type integrations struct {
 	current *integrationAttempt
 	// remembered is the sign-in the disk tells the next start of.
 	remembered handOver
-	// interrupted is the sign-in an earlier run of the app did not finish.
+	// interrupted is the sign-in an earlier run of the app did not finish, until the app gives its page's
+	// cookies. late is the word about it on its way to the Environment.
 	interrupted *handOver
+	late        *integrationAttempt
 	running     sync.WaitGroup
 }
 
 // integrationAttempt is one sign-in from the hand-over to the Environment's word about it.
 type integrationAttempt struct {
 	handOver
+	// network is the one of the Environment, which the sign-in goes through from its beginning to its end.
+	network listedNetwork
+	// done is closed once nothing of it is under way.
+	done    chan struct{}
 	cookies string
 	ends    time.Time
 	end     context.CancelCauseFunc
@@ -198,14 +207,12 @@ func newIntegrations(person *signIn, way Router, logger *slog.Logger) *integrati
 	i := &integrations{
 		person: person, logger: logger, again: time.Second,
 		// Without the monotonic part, which stands still while a phone sleeps.
-		now: func() time.Time { return time.Now().Round(0) },
-		serves: func(host string) bool {
-			_, ok := way.DialerFor(host)
-			return ok
-		},
+		now:       func() time.Time { return time.Now().Round(0) },
+		networkOf: person.networks.networkOf,
 	}
 	i.life, i.quit = context.WithCancelCause(context.Background())
-	person.changed = func() { i.stop(errAccountChanged) }
+	person.changed = i.accountChanged
+	person.networks.changes = i.networksChange
 	i.http = &http.Client{
 		// The app's own way to an Environment or none, and no connection kept over the app's sleep.
 		Transport: &http.Transport{
@@ -257,16 +264,62 @@ func (i *integrations) stop(why error) {
 	i.current.end(why)
 }
 
+// accountChanged ends everything a page of the session before began.
+func (i *integrations) accountChanged() {
+	i.stop(errAccountChanged)
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.interrupted = nil
+	if i.late != nil {
+		i.late.end(errAccountChanged)
+	}
+}
+
+// networksChange ends the sign-in whose Environment is no longer in the same network, and waits a moment
+// while its last word still finds the way there. The networks call it before they change, and once more
+// after it for a sign-in that began meanwhile.
+func (i *integrations) networksChange(wanted []listedNetwork) {
+	i.mu.Lock()
+	leaving := i.current
+	if leaving != nil {
+		if next, ok := networkFor(wanted, leaving.host()); ok && next.sameAs(leaving.network) {
+			leaving = nil
+		} else {
+			leaving.end(errNetworkLeft)
+		}
+	}
+	if i.late != nil {
+		if _, ok := networkFor(wanted, i.late.host()); !ok {
+			i.late.end(errNetworkLeft)
+		}
+	}
+	i.mu.Unlock()
+	if leaving != nil {
+		select {
+		case <-leaving.done:
+		case <-time.After(endWithin):
+		}
+	}
+}
+
 // take begins at once, so that whatever ends the page from now on ends the sign-in too.
 func (i *integrations) take(asked integrationAsked) {
 	given := handOverOf(asked)
-	if given == nil || !i.serves(strings.TrimPrefix(given.Environment, "https://")) {
+	if given == nil {
+		i.say(integrationSaid{GoesOn: true})
+		return
+	}
+	network, ours := i.networkOf(given.host())
+	if !ours {
 		i.say(integrationSaid{GoesOn: true})
 		return
 	}
 	i.stop(errReplaced)
 	ctx, end := context.WithCancelCause(i.life)
-	attempt := &integrationAttempt{handOver: *given, cookies: asked.Cookies, ends: i.now().Add(integrationLasts), end: end}
+	attempt := &integrationAttempt{
+		handOver: *given, network: network, cookies: asked.Cookies, ends: i.now().Add(integrationLasts), end: end,
+		done: make(chan struct{}),
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if ctx.Err() != nil {
@@ -275,6 +328,7 @@ func (i *integrations) take(asked integrationAsked) {
 	}
 	i.current = attempt
 	i.running.Go(func() {
+		defer close(attempt.done)
 		defer end(nil)
 		defer func() {
 			i.mu.Lock()
@@ -285,7 +339,8 @@ func (i *integrations) take(asked integrationAsked) {
 		}()
 		subject := i.person.subject(ctx)
 		if subject == "" {
-			if ctx.Err() == nil {
+			// The page is still there when only the session or the network went meanwhile.
+			if why := context.Cause(ctx); why == nil || errors.Is(why, errAccountChanged) || errors.Is(why, errNetworkLeft) {
 				i.say(integrationSaid{GoesOn: true})
 			}
 			return
@@ -316,8 +371,8 @@ func (i *integrations) carry(ctx context.Context, attempt *integrationAttempt, s
 		i.say(integrationSaid{Interrupted: true})
 	}
 	within := cancelWithin
-	if errors.Is(err, errAppEnds) {
-		within = endWithin
+	if errors.Is(err, errAppEnds) || errors.Is(err, errNetworkLeft) || errors.Is(err, errAccountChanged) {
+		within = endWithin // Nobody holds the way open for longer.
 	}
 	i.cancel(context.WithoutCancel(ctx), attempt.handOver, attempt.cookies, within)
 	// Not when the app ends before the Environment heard of it: the next start tells it once more.
@@ -355,6 +410,7 @@ func (i *integrations) attempt(ctx context.Context, attempt *integrationAttempt,
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	i.person.networks.windowElsewhere()
 	i.say(integrationSaid{Open: started.URL})
 
 	var answer map[string]string
@@ -532,15 +588,26 @@ func (i *integrations) cancelInterrupted(environment, cookies string) {
 	if given == nil || given.Environment != environment || i.life.Err() != nil {
 		return
 	}
+	ctx, end := context.WithCancelCause(i.life)
+	late := &integrationAttempt{handOver: *given, end: end}
+	i.late = late
 	i.running.Go(func() {
+		defer end(nil)
+		defer func() {
+			i.mu.Lock()
+			defer i.mu.Unlock()
+			if i.late == late {
+				i.late = nil
+			}
+		}()
 		// The node may need a while after its start.
-		for until := i.now().Add(startWithin); i.now().Before(until) && i.life.Err() == nil; {
-			if i.cancel(i.life, *given, cookies, startWithin) {
+		for until := i.now().Add(startWithin); i.now().Before(until) && ctx.Err() == nil; {
+			if i.cancel(ctx, *given, cookies, startWithin) {
 				return
 			}
 			select {
 			case <-time.After(i.again):
-			case <-i.life.Done():
+			case <-ctx.Done():
 			}
 		}
 	})

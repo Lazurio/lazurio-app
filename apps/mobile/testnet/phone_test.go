@@ -20,7 +20,7 @@ var (
 	bind    = flag.String("bind", "172.17.0.1", "this computer's address for the test network")
 	serial  = flag.String("serial", "emulator-5554", "the emulator")
 	outDir  = flag.String("out", "", "folder for pictures and logs")
-	oldFile = flag.String("old", "", "an earlier build with the same key, for TestUpdateKeepsTheSignIn")
+	oldFile = flag.String("old", "", "an earlier build with the same key, for TestUpdateKeepsTheDevice")
 )
 
 var (
@@ -246,9 +246,53 @@ func closeWindow(t *testing.T) {
 // elsewhere stays in the window: the app is behind it, which is what Android freezes an app for.
 func elsewhere(*testing.T, time.Duration) {}
 
-func openSignIn(t *testing.T) {
+const signInButton = "Sign in with the browser"
+
+func openSignIn(t *testing.T) { t.Helper(); opensWindow(t, signInButton) }
+
+// opensWindow taps a button that opens the sign-in's window.
+func opensWindow(t *testing.T, button string) { t.Helper(); tap(t, button) }
+
+// absent checks that nothing on the screen says the text.
+func absent(t *testing.T, text string) {
 	t.Helper()
-	tap(t, "Sign in with the browser")
+	root, err := phone.screen(within(t, 20*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := strings.Join(root.texts(), "\n"); strings.Contains(said, text) {
+		t.Errorf("on the screen: %s", said)
+	}
+}
+
+// installsEarlier puts the earlier build on the phone, and gives what puts the new one over it.
+func installsEarlier(t *testing.T) (update func()) {
+	t.Helper()
+	install := func(args ...string) {
+		if output, err := phone.ADB(within(t, 2*time.Minute), args...); err != nil {
+			t.Fatal(output)
+		}
+		t.Log(strings.TrimSpace(shell(t, "dumpsys package "+appID+" | grep versionCode=")))
+	}
+	shell(t, "pm uninstall "+appID)
+	install("install", *oldFile)
+	return func() { install("install", "-r", *appFile) }
+}
+
+// notified waits for the short message over the page. Only the system knows of it: uiautomator does not
+// see its window.
+func notified(t *testing.T, text string) {
+	t.Helper()
+	eventually(t, 2*time.Minute, "the message "+text, func() bool {
+		return strings.Contains(shell(t, "dumpsys notification | grep -A 9 'Toast Queue'; true"), text)
+	})
+	phone.Picture(t.Context(), "notice")
+}
+
+// nodeFolders names the folders in which the app keeps its devices.
+func nodeFolders(t *testing.T) []string {
+	t.Helper()
+	return strings.Fields(shell(t, "run-as "+appID+" sh -c 'ls -d no_backup/tailnet/library/networks/*/* | xargs -n 1 basename'"))
 }
 
 func goBack(t *testing.T) {

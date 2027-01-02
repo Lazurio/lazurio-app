@@ -7,11 +7,11 @@ on:
   pull_request:
     paths:
       - .github/workflows/phone-android.yml
-      - apps/desktop/tailnets/**
       - apps/mobile/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
       - packages/shared/integrations/**
+      - packages/shared/networks/**
       - packages/shared/registration/**
       - proto/**
       - scripts/lib/helper-build.ts
@@ -106,7 +106,7 @@ jobs:
       # Gradle checks every library and plugin against gradle/verification-metadata.xml.
       - run: >-
           ./gradlew --no-daemon testTrialDebugUnitTest lintTrialRelease assembleTrialDebug assembleTrialRelease bundleTrialRelease
-          -PtrialBuild=${{ github.run_number }} -PtestTailnet=${{ github.workspace }}/apps/mobile/testnet/tailnets
+          -PtrialBuild=${{ github.run_number }}
       - name: What is in the app for a phone
         run: |
           apk=app/build/outputs/apk/trial/release/app-trial-release-unsigned.apk
@@ -115,10 +115,11 @@ jobs:
           "$tools/aapt2" dump badging "$apk" | tee badging.txt | grep -E '^(package|sdkVersion|targetSdkVersion|native-code|uses-permission|application-label)'
           if grep -q application-debuggable badging.txt; then exit 1; fi
           grep -q "native-code: 'arm64-v8a'$" badging.txt
-          # Nothing of the emulator's build: not its trust in the test network, not its networks.
+          # Nothing of the emulator's build, such as its trust in the test network.
           unzip -q -o "$apk" -d contents
           if strings contents/lib/arm64-v8a/liblazurio_tailnet.so | grep -q cacerts-added; then exit 1; fi
-          cmp contents/assets/directory.json ../../desktop/tailnets/directory.json
+          # The networks come from the person's account, so the computer's built-in one is nowhere in the app.
+          if grep -rl "$(jq -r '.[].tailnet' ../../desktop/tailnets/directory.json)" contents; then exit 1; fi
           align=$("$ANDROID_HOME"/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -lW contents/lib/arm64-v8a/liblazurio_tailnet.so | awk '$1 == "LOAD" {print $NF}' | sort -u)
           [ "$align" = 0x4000 ]
       - name: The unsigned apps and where they come from
@@ -148,9 +149,44 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # The build people have today, for the scenario of its update (TestUpdateKeepsTheDevice). It knew one
+  # network, which was built into it, here the test network's.
+  earlier:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/mobile/android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: a48257a722043f1f04e8192dd4e7731fdc79928a
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - name: Android SDK and Java
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" > /dev/null
+      - run: >-
+          ./gradlew --no-daemon assembleTrialDebug
+          -PtrialBuild=1 -PtestTailnet=${{ github.workspace }}/apps/mobile/testnet/tailnets
+      - run: |
+          mkdir out
+          cp app/build/outputs/apk/trial/debug/app-trial-debug-unsigned.apk out/lazurio-app-trial-unsigned.apk
+          printf 'commit=%s\nrun=1\nsha256=%s\n' "$(git rev-parse HEAD)" \
+            "$(sha256sum out/lazurio-app-trial-unsigned.apk | cut -d ' ' -f 1)" > out/trial-build.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: emulator-app-earlier-unsigned
+          path: apps/mobile/android/out
+          retention-days: 1
+          if-no-files-found: error
+
   emulator:
     name: emulator (${{ matrix.part }})
-    needs: app
+    needs: [app, earlier]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -161,6 +197,10 @@ jobs:
             run: -test.run '^TestSignIn'
           - part: registration
             run: -test.run '^TestRegister'
+          - part: networks
+            run: -test.run '^TestNetworks'
+          - part: update
+            run: -test.run '^TestUpdateKeepsTheDevice$' -old "$PWD/earlier/app.apk"
           - part: integrations
             run: -test.run '^TestIntegration'
           - part: pages
@@ -169,7 +209,7 @@ jobs:
             run: -test.run '^(TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
           # Every other test, so a new one runs without being named here.
           - part: rest
-            run: -test.skip '^(TestSignIn.*|TestRegister.*|TestIntegration.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+            run: -test.skip '^(TestSignIn.*|TestRegister.*|TestNetworks.*|TestIntegration.*|TestUpdateKeepsTheDevice|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,11 +222,20 @@ jobs:
         with:
           name: emulator-app-unsigned
           path: unsigned
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: matrix.part == 'update'
+        with:
+          name: emulator-app-earlier-unsigned
+          path: earlier-unsigned
       # The same script the app for a phone is signed with, here with a key that ends with the runner.
       - run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" LAZURIO_TRIAL_KEYS="$RUNNER_TEMP/keys"
           apps/mobile/android/sign-trial.sh unsigned signed
           mv signed/*.apk signed/app.apk
+          if [ -d earlier-unsigned ]; then
+            apps/mobile/android/sign-trial.sh earlier-unsigned earlier
+            mv earlier/*.apk earlier/app.apk
+          fi
       - run: apps/mobile/testnet/emulator.sh signed/app.apk logs ${{ matrix.run }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()

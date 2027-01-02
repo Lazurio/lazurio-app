@@ -28,25 +28,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 	"tailscale.com/derp/derpserver"
-	"tailscale.com/envknob"
-	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
 	"tailscale.com/net/stun"
 	"tailscale.com/tailcfg"
-	"tailscale.com/tsnet"
-	"tailscale.com/tstest/integration/testcontrol"
-	"tailscale.com/types/dnstype"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
 
-// The names of the test world. The tailnet's are in tailnets/directory.json too, which the
-// emulator's build of the app carries in place of the real list.
+// The names of the test world.
 const (
 	domain       = "exampleorganization.lazurio.io"
 	controlHost  = "headscale." + domain
@@ -54,6 +47,9 @@ const (
 	appsHost     = "launchpad.bob." + domain
 	envHost      = "bob." + domain
 	downHost     = "t3code.eve." + domain // in the network, and nobody answers there
+	secondDomain = "secondorganization.lazurio.io"
+	secondChat   = "t3code.bob." + secondDomain
+	secondApps   = "launchpad.bob." + secondDomain
 	overviewHost = "dashboard.lazurio.ai"
 	authHost     = "auth.lazurio.ai"
 	gitHubHost   = "github.com"
@@ -68,19 +64,15 @@ const environmentName = "environment"
 
 // Network is the running test world.
 type Network struct {
-	Dir     string
-	CA      *x509.Certificate
-	Sites   *Sites
-	Control *testcontrol.Server
-	// Registrations are the devices on their way into the tailnet, SignIns how many got there.
-	Registrations *Registrations
-	SignIns       atomic.Int64
-	bind          netip.Addr
-	caKey         *ecdsa.PrivateKey
-	closers       []func()
-	envNode       *tsnet.Server
-	env           *http.Server
-	envCert       tls.Certificate
+	Dir   string
+	CA    *x509.Certificate
+	Sites *Sites
+	// The Organization of nearly every test, and the one of those about several networks.
+	*Organization
+	Second  *Organization
+	bind    netip.Addr
+	caKey   *ecdsa.PrivateKey
+	closers []func()
 }
 
 // Start brings the test world up on the address. Its ports 443 and 53 need the right to listen on
@@ -89,7 +81,8 @@ func Start(ctx context.Context, bind, dir string) (*Network, error) {
 	// On Linux a node binds its dials to the default route's interface, which never reaches the
 	// bridge; tsnet's own tests turn that off the same way.
 	netns.SetEnabled(false)
-	n := &Network{Dir: dir, Sites: newSites(), Registrations: newRegistrations(), bind: netip.MustParseAddr(bind)}
+	n := &Network{Dir: dir, Sites: newSites(), bind: netip.MustParseAddr(bind)}
+	n.Organization, n.Second = newOrganization(n, domain, "bob", "eve"), newOrganization(n, secondDomain, "bob", "eve")
 	if err := n.start(ctx); err != nil {
 		n.Close()
 		return nil, err
@@ -121,34 +114,18 @@ func (n *Network) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	n.Control = &testcontrol.Server{
-		DERPMap:         relays,
-		DNSConfig:       &tailcfg.DNSConfig{Proxied: true},
-		MagicDNSDomain:  "tailnet." + domain,
-		RequireAuth:     true,
-		ExplicitBaseURL: "https://" + controlHost,
-		Logf:            logger.Discard,
-		// Not to refuse anything, but because it is the way between a node and the server.
-		MaybeRejectRequest: n.translate,
+	for _, organization := range []*Organization{n.Organization, n.Second} {
+		organization.serveControlServer(relays)
 	}
 	if err := n.serveInternet(); err != nil {
 		return err
 	}
-	return n.serveEnvironment(ctx)
-}
-
-// ExpirePhone ends the phone's key, as an Admin does who takes its access away. The Environment's
-// node keeps its own.
-func (n *Network) ExpirePhone() { n.setPhoneExpiry(time.Now().Add(-time.Minute)) }
-
-func (n *Network) setPhoneExpiry(at time.Time) {
-	for _, node := range n.Control.AllNodes() {
-		if !node.Hostinfo.Valid() || node.Hostinfo.Hostname() == environmentName {
-			continue
+	for _, organization := range []*Organization{n.Organization, n.Second} {
+		if err := organization.serveEnvironment(ctx); err != nil {
+			return err
 		}
-		node.KeyExpiry = at
-		n.Control.UpdateNode(node)
 	}
+	return nil
 }
 
 // Close stops everything.
@@ -171,7 +148,7 @@ func (n *Network) serveNames() error {
 		case name == loopbackHost:
 			return netip.MustParseAddr("127.0.0.1"), true
 		// The names of the Environments exist only inside the tailnet.
-		case strings.HasSuffix(name, "."+domain) && name != controlHost:
+		case (strings.HasSuffix(name, "."+domain) || strings.HasSuffix(name, "."+secondDomain)) && !strings.HasPrefix(name, "headscale."):
 			return netip.Addr{}, false
 		}
 		return n.bind, true
@@ -222,7 +199,7 @@ func answerName(question []byte, find func(name string) (netip.Addr, bool)) ([]b
 func (n *Network) serveInternet() error {
 	certificate, err := n.Leaf(
 		[]string{
-			controlHost, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost, serviceHost,
+			controlHost, "headscale." + secondDomain, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost, serviceHost,
 			"*." + foreignHost, "www.google.com", "connectivitycheck.gstatic.com",
 		}, []net.IP{n.bind.AsSlice()})
 	if err != nil {
@@ -239,11 +216,11 @@ func (n *Network) serveInternet() error {
 	server := &http.Server{
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// The Environment's own node comes by the address, because it does not ask our names.
-			host := strings.TrimSuffix(r.Host, ":443")
-			if host == controlHost || host == n.bind.String() {
-				n.serveControl(w, r)
-				return
+			for _, organization := range []*Organization{n.Organization, n.Second} {
+				if strings.TrimSuffix(r.Host, ":443") == organization.controlHost {
+					organization.serveControl(w, r)
+					return
+				}
 			}
 			n.Sites.ServeHTTP(w, r)
 		}),
@@ -253,116 +230,6 @@ func (n *Network) serveInternet() error {
 	config := &tls.Config{Certificates: []tls.Certificate{certificate}, NextProtos: []string{"http/1.1"}}
 	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
 	return nil
-}
-
-func (n *Network) serveControl(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case n.serveRegistration(w, r):
-	case r.URL.Path == "/key", r.URL.Path == "/ts2021", strings.HasPrefix(r.URL.Path, "/machine/"):
-		n.Control.ServeHTTP(w, r)
-	default:
-		// testcontrol panics on a path it does not know, such as a browser's icon.
-		http.NotFound(w, r)
-	}
-}
-
-// serveEnvironment joins the tailnet with a node that serves the test Environment's hosts.
-func (n *Network) serveEnvironment(ctx context.Context) error {
-	certificate, err := n.Leaf([]string{chatHost, appsHost, envHost}, nil)
-	if err != nil {
-		return err
-	}
-	// A real Environment sends with its system's TCP. This one has the TCP of the phone's node, so it
-	// needs the same switch (helpers/tailnet/mobile_recovery.go).
-	envknob.Setenv("TS_NETSTACK_ENABLE_RACK", "false")
-	n.envNode = &tsnet.Server{
-		Dir:        filepath.Join(n.Dir, "environment"),
-		ControlURL: "https://" + n.bind.String(),
-		Hostname:   environmentName,
-		Store:      new(mem.Store),
-		Ephemeral:  true,
-		Logf:       logger.Discard,
-		UserLogf:   logger.Discard,
-	}
-	n.closers = append(n.closers, func() { _ = n.envNode.Close() })
-	up := make(chan error, 1)
-	go func() { _, err := n.envNode.Up(ctx); up <- err }()
-	if err := n.signInEnvironment(ctx, up); err != nil {
-		return fmt.Errorf("the Environment's node: %w", err)
-	}
-	if err := n.serveTailnetNames(); err != nil {
-		return err
-	}
-
-	n.envCert = certificate
-	n.closers = append(n.closers, n.StopEnvironment)
-	return n.StartEnvironment()
-}
-
-// serveTailnetNames leads the names of the Environments to a resolver inside the tailnet, as a real
-// control server does. A list of names from the control server would hide it when the app's library
-// cannot ask such a resolver.
-func (n *Network) serveTailnetNames() error {
-	address, _ := n.envNode.TailscaleIPs()
-	packets, err := n.envNode.ListenPacket("udp", net.JoinHostPort(address.String(), "53"))
-	if err != nil {
-		return fmt.Errorf("serve the tailnet's names: %w", err)
-	}
-	n.closers = append(n.closers, func() { _ = packets.Close() })
-	addresses := map[string]netip.Addr{
-		chatHost: address, appsHost: address, envHost: address,
-		// Nobody has this address, as if the Environment were switched off.
-		downHost: netip.MustParseAddr("100.99.99.99"),
-	}
-	go answerNames(packets, func(name string) (netip.Addr, bool) {
-		found, ok := addresses[name]
-		return found, ok
-	})
-	n.Control.SetDNSConfig(&tailcfg.DNSConfig{
-		Proxied: true,
-		Routes:  map[string][]*dnstype.Resolver{domain: {{Addr: address.String()}}},
-	})
-	return nil
-}
-
-// StartEnvironment makes the Environment answer.
-func (n *Network) StartEnvironment() error {
-	listener, err := n.envNode.Listen("tcp", ":443")
-	if err != nil {
-		return err
-	}
-	server := &http.Server{Handler: n.Sites, ReadHeaderTimeout: 10 * time.Second}
-	n.env = server
-	config := &tls.Config{Certificates: []tls.Certificate{n.envCert}, MinVersion: tls.VersionTLS12}
-	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
-	return nil
-}
-
-// StopEnvironment ends its services while its node stays in the network, so every new connection
-// is refused.
-func (n *Network) StopEnvironment() {
-	if n.env != nil {
-		_ = n.env.Close()
-	}
-}
-
-func (n *Network) signInEnvironment(ctx context.Context, up <-chan error) error {
-	for {
-		select {
-		case err := <-up:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
-		client, err := n.envNode.LocalClient()
-		if err != nil {
-			continue
-		}
-		if status, err := client.StatusWithoutPeers(ctx); err == nil && status.AuthURL != "" {
-			n.completes(status.AuthURL)
-		}
-	}
 }
 
 func (n *Network) serveRelay() (*tailcfg.DERPMap, error) {

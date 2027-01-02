@@ -50,8 +50,10 @@ type Auth struct {
 	deaf    bool          // does not take the cookies it handed over
 	// The value of the switch that lets the app register its device, "" without it.
 	registers string
-	// Does not answer which networks the person is in.
-	listless bool
+	// Does not answer which networks the person is in, or not at all.
+	listless, away bool
+	// The zones of each person's Organizations; who is missing here has the first one's.
+	networksOf map[string][]string
 
 	sessions  map[string]string // the person of each living session
 	attempts  map[string]url.Values
@@ -76,7 +78,7 @@ type grant struct {
 
 func newAuth() *Auth {
 	return &Auth{
-		offers: true, person: "first", registers: "true", through: throughGitHub,
+		offers: true, person: "first", registers: "true", networksOf: map[string][]string{}, through: throughGitHub,
 		sessions: map[string]string{}, attempts: map[string]url.Values{}, codes: map[string]grant{},
 	}
 }
@@ -99,7 +101,7 @@ func (a *Auth) problem(format string, values ...any) {
 var registered = map[string]*regexp.Regexp{
 	"lazurio-app": regexp.MustCompile(`^http://127\.0\.0\.1:\d+/callback(/.*)?$`),
 	"environment": regexp.MustCompile(`^https://` + regexp.QuoteMeta(envHost) + `/oauth2/callback$`),
-	"headscale":   regexp.MustCompile(`^https://` + regexp.QuoteMeta(controlHost) + `/oidc/callback$`),
+	"headscale":   regexp.MustCompile(`^https://headscale\.(exampleorganization|secondorganization)\.lazurio\.io/oidc/callback$`),
 }
 
 // signInAt is where a site sends the person to ask Lazurio Auth who they are.
@@ -122,6 +124,8 @@ func (a *Auth) serve(w http.ResponseWriter, r *http.Request) bool {
 		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		to(signInAt("environment", "https://"+envHost+"/oauth2/callback", state))
 
+	case r.Host == authHost && a.away:
+		http.Error(w, "away", http.StatusServiceUnavailable)
 	case r.Host == authHost && inAuth == "/.well-known/openid-configuration":
 		scopes := []string{"openid"}
 		if a.offers {

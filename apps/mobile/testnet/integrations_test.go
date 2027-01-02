@@ -39,7 +39,8 @@ func onIntegrations(t *testing.T) *Page {
 // connects has the person tap Connect, and gives the handle once the service's page is in the window.
 func connects(t *testing.T, page *Page) string {
 	t.Helper()
-	session, address := network.Sites.Integrations.Handle()
+	origin, _, _ := strings.Cut(page.Address, "/integrations")
+	session, address := network.Sites.Integrations.Handle(origin)
 	before := opened()
 	tapped(t, page, "location.assign('"+address+"')")
 	allowWindow(t)
@@ -204,7 +205,7 @@ func TestIntegrationNotTakenOver(t *testing.T) {
 	t.Run("without a touch", func(t *testing.T) {
 		service(t, "", 0)
 		page := onIntegrations(t)
-		session, address := network.Sites.Integrations.Handle()
+		session, address := network.Sites.Integrations.Handle(launchpad)
 		before := opened()
 		leave(t, page, "location.assign('"+address+"')")
 		ordinary(t, session, before)
@@ -212,7 +213,7 @@ func TestIntegrationNotTakenOver(t *testing.T) {
 	t.Run("from another host of the Environment", func(t *testing.T) {
 		service(t, "", 0)
 		page := inChat(t)
-		session, address := network.Sites.Integrations.Handle()
+		session, address := network.Sites.Integrations.Handle(launchpad)
 		before := opened()
 		tapped(t, page, "location.assign('"+address+"')")
 		ordinary(t, session, before)
@@ -220,7 +221,7 @@ func TestIntegrationNotTakenOver(t *testing.T) {
 	t.Run("from a frame of another site", func(t *testing.T) {
 		service(t, "", 0)
 		page := onIntegrations(t)
-		session, address := network.Sites.Integrations.Handle()
+		session, address := network.Sites.Integrations.Handle(launchpad)
 		code := url.PathEscape("top.location.href = '" + address + "'")
 		runIn(t, page, `const f = document.createElement('iframe'); f.style = 'position:fixed;inset:0;width:100%;height:100%;border:0';
 			const shown = new Promise((done) => { f.onload = done });

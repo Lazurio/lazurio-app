@@ -18,6 +18,7 @@ var (
 	udid       = flag.String("udid", "", "the simulator; without it every test is skipped")
 	driverPort = flag.String("driver", "127.0.0.1:18090", "where the driver comes")
 	outDir     = flag.String("out", "", "folder for pictures and logs")
+	oldFile    = flag.String("old", "", "an earlier build of the app, for TestUpdateKeepsTheDevice")
 	sleepFor   = flag.Duration("sleep", time.Minute, "how long the app is away in TestReturnAfterASleep")
 	sleeps     = flag.Int("sleeps", 1, "how many times")
 	returns    = flag.Int("returns", 3, "how many times TestReturnFromAnotherApp comes back")
@@ -288,6 +289,16 @@ func leftOn(t *testing.T, address string) {
 	}
 }
 
+const signInButton = "Sign in"
+
+// opensWindow taps a button that opens the sign-in's window, and answers the system, which asks whether
+// the app may open it.
+func opensWindow(t *testing.T, button string) {
+	t.Helper()
+	tap(t, button)
+	allowWindow(t)
+}
+
 // openSignIn also answers the system, which asks whether the app may open a sign-in, once the app asked
 // Lazurio Auth.
 func openSignIn(t *testing.T) {
@@ -298,7 +309,7 @@ func openSignIn(t *testing.T) {
 		}))
 	}
 	before := asked()
-	tap(t, "Sign in")
+	tap(t, signInButton)
 	eventually(t, 40*time.Second, "the app asks Lazurio Auth after the tap", func() bool { return asked() > before })
 	allowWindow(t)
 }
@@ -313,6 +324,46 @@ func toOverview(t *testing.T, button string) {
 	tap(t, button)
 	eventually(t, 90*time.Second, "the Overview after the tap", func() bool { return seen() > before })
 	pageOf(t, "https://"+overviewHost+"/")
+}
+
+// absent checks that nothing of the app says the text.
+func absent(t *testing.T, text string) {
+	t.Helper()
+	if _, err := phone.Find(within(t, 2*time.Second), "", text); err == nil {
+		t.Errorf("on the screen: %q", text)
+	}
+}
+
+// installsEarlier puts the earlier build on the phone, and gives what puts the new one over it.
+func installsEarlier(t *testing.T) (update func()) {
+	t.Helper()
+	kept := filepath.Join(t.TempDir(), "LazurioApp.app")
+	command(t, "cp", "-R", strings.TrimSpace(simctl(t, "get_app_container", appID, "app")), kept)
+	simctl(t, "uninstall", appID)
+	simctl(t, "install", *oldFile)
+	return func() {
+		endApp(t)
+		simctl(t, "install", kept)
+	}
+}
+
+// notified waits for the short message over the page.
+func notified(t *testing.T, text string) {
+	t.Helper()
+	find(t, text)
+	phone.Picture(t.Context(), "notice")
+}
+
+// nodeFolders names the folders in which the app keeps its devices.
+func nodeFolders(t *testing.T) []string {
+	t.Helper()
+	data := strings.TrimSpace(simctl(t, "get_app_container", appID, "data"))
+	found, _ := filepath.Glob(filepath.Join(data, "Library/Application Support/private/tailnet/library/networks/*/*"))
+	names := make([]string, 0, len(found))
+	for _, folder := range found {
+		names = append(names, filepath.Base(folder))
+	}
+	return names
 }
 
 func goBack(t *testing.T) {

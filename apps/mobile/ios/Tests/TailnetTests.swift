@@ -4,32 +4,44 @@ import Testing
 @testable import LazurioApp
 
 struct TailnetTests {
-    private let tailnet = Tailnet.parse(
-        Data(
-            """
-            [{"tailnet": "example", "controlUrl": "https://headscale.example.lazurio.io",
-              "domains": ["example.lazurio.io"]}]
-            """.utf8))!
+    private let said = Data(
+        """
+        {"signedOut": false, "listed": true, "networks": [
+            {"name": "example", "domains": ["example.lazurio.io"], "node": "running",
+             "device": {"name": "phone", "code": "59BH-A1AX", "address": "100.64.0.7"}},
+            {"name": "other", "domains": ["other.lazurio.io"], "node": "failed", "failure": "key"}]}
+        """.utf8)
 
-    @Test func theNetworkServesItsOwnNamesOnly() {
-        #expect(tailnet.serves("https://t3code.bob.example.lazurio.io/thread"))
-        #expect(!tailnet.serves("https://t3code.bob.evil-example.lazurio.io/"))
-        #expect(!tailnet.serves("https://dashboard.lazurio.ai/"))
+    @Test func anAddressBelongsToTheNetworkWhoseNamesItHas() throws {
+        let tailnets = try JSONDecoder().decode(Tailnets.self, from: said)
+        #expect(tailnets.of("https://t3code.bob.example.lazurio.io/thread")?.name == "example")
+        #expect(tailnets.of("https://other.lazurio.io/")?.name == "other")
+        #expect(tailnets.of("https://t3code.bob.evil-example.lazurio.io/") == nil)
+        #expect(tailnets.of("https://dashboard.lazurio.ai/") == nil)
+        #expect(tailnets.domains == ["example.lazurio.io", "other.lazurio.io"])
     }
 
-    @Test func theSignInOpensOnlyOnTheNetworksControlServer() {
-        #expect(tailnet.mayOpenSignIn("https://headscale.example.lazurio.io/register/abc"))
-        #expect(tailnet.mayOpenSignIn("https://auth.lazurio.ai/realms/workspace/protocol?a=b"))
+    @Test func theLibrarySaysHowEachNetworkIs() throws {
+        let networks = try JSONDecoder().decode(Tailnets.self, from: said).networks
+        #expect(networks.map(\.node) == [.running, .failed(.key)])
+        #expect(networks[0].device == Device(name: "phone", code: "59BH-A1AX", address: "100.64.0.7"))
+    }
+
+    @Test func theSignInOpensOnlyAtLazuriosServers() {
+        #expect(mayOpenSignIn("https://headscale.example.lazurio.io/register/abc"))
+        #expect(mayOpenSignIn("https://auth.lazurio.ai/realms/workspace/protocol?a=b"))
         for address in [
             "http://auth.lazurio.ai/",
             "http://headscale.example.lazurio.io/register/abc",
             "https://headscale.example.lazurio.io:8443/register/abc",
             "https://user@headscale.example.lazurio.io/register/abc",
             "https://headscale.example.lazurio.io.attacker.example/",
+            "https://t3code.example.lazurio.io/register/abc",
+            "https://dashboard.lazurio.ai/",
             "tel:112",
             "",
         ] {
-            #expect(!tailnet.mayOpenSignIn(address), "\(address)")
+            #expect(!mayOpenSignIn(address), "\(address)")
         }
     }
 
@@ -67,8 +79,13 @@ struct TailnetTests {
         #expect(try line(PhoneEvent(signIn: true)) == #"{"signIn":true}"#)
         #expect(try line(PhoneEvent(handOver: true)) == #"{"handOver":true}"#)
         #expect(try line(PhoneEvent(connect: true)) == #"{"connect":true}"#)
-        #expect(try line(PhoneEvent(openNode: true)) == #"{"openNode":true}"#)
-        #expect(try line(PhoneEvent(startOver: true)) == #"{"startOver":true}"#)
+        #expect(try line(PhoneEvent(openNode: "a")) == #"{"openNode":"a"}"#)
+        #expect(try line(PhoneEvent(startOver: "a")) == #"{"startOver":"a"}"#)
+        #expect(try line(PhoneEvent(tryAgain: "a")) == #"{"tryAgain":"a"}"#)
+        #expect(try line(PhoneEvent(readNetworks: true)) == #"{"readNetworks":true}"#)
+        #expect(
+            try line(PhoneEvent(open: .init(key: Data([1, 2, 255]), hostname: "phone", earlierNode: "/n")))
+                == #"{"open":{"earlierNode":"/n","hostname":"phone","key":"AQL/"}}"#)
         #expect(try line(PhoneEvent(.init(closed: true))) == #"{"integration":{"closed":true}}"#)
         #expect(
             try line(
@@ -88,8 +105,9 @@ struct TailnetTests {
                 {"open":"https://auth.example/"}
                 {"signedIn":true}
                 {"close":true}
-                {"device":{"step":"failed","problem":"notFinished"}}
-                {"device":{"name":"phone","code":"59BH-A1AX","address":"100.64.0.7","accountUnknown":true}}
+                {"networks":{"signedOut":true,"listed":false,"problem":"refused","networks":[]}}
+                {"joined":"example"}
+                {"wayOpen":"example"}
                 {"handOver":"cookies","cookies":["a=b; Path=/","c=d"]}
 
                 """#.utf8))
@@ -101,9 +119,9 @@ struct TailnetTests {
         #expect(
             events == [
                 LibraryEvent(open: "https://auth.example/"), LibraryEvent(signedIn: true),
-                LibraryEvent(close: true), LibraryEvent(device: Device(step: .failed, problem: .notFinished)),
-                LibraryEvent(
-                    device: Device(name: "phone", code: "59BH-A1AX", address: "100.64.0.7", accountUnknown: true)),
+                LibraryEvent(close: true),
+                LibraryEvent(networks: Tailnets(signedOut: true, listed: false, problem: .refused)),
+                LibraryEvent(joined: "example"), LibraryEvent(wayOpen: "example"),
                 LibraryEvent(handOver: "cookies", cookies: ["a=b; Path=/", "c=d"]),
             ])
     }
@@ -129,7 +147,7 @@ struct TailnetTests {
 }
 
 struct StateKeyTests {
-    private let key = StateKey(service: "io.lazurio.app.tests.\(UUID().uuidString)", account: "example")
+    private let key = StateKey(service: "io.lazurio.app.tests.\(UUID().uuidString)")
 
     private func stored() -> [String: Any]? {
         let query: [String: Any] = [
@@ -156,11 +174,23 @@ struct StateKeyTests {
         #expect(try key.open() != first)
     }
 
+    /// An earlier app named its key after the one network it knew.
+    @Test func theKeyOfAnEarlierAppStays() throws {
+        defer { key.forget() }
+        let earlier = Data(repeating: 7, count: 32)
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: key.service,
+            kSecAttrAccount as String: "example", kSecValueData as String: earlier,
+        ]
+        try #require(SecItemAdd(item as CFDictionary, nil) == errSecSuccess)
+        #expect(try key.open() == earlier)
+    }
+
     @Test func aKeyThatCannotBeUsedIsNeverReplaced() throws {
         defer { key.forget() }
         let broken: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: key.service,
-            kSecAttrAccount as String: key.account, kSecValueData as String: Data([1, 2, 3]),
+            kSecAttrAccount as String: "example", kSecValueData as String: Data([1, 2, 3]),
         ]
         try #require(SecItemAdd(broken as CFDictionary, nil) == errSecSuccess)
         #expect(throws: StateKey.Refused.self) { try key.open() }

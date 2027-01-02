@@ -37,9 +37,9 @@ type Integrations struct {
 	problems []string
 }
 
-// IntegrationRequest is what the Environment was asked for a sign-in.
+// IntegrationRequest is what the Environment was asked for a sign-in, and by which Organization's network.
 type IntegrationRequest struct {
-	Route, Session string
+	Route, Session, Network string
 	// A page asked it, not the app itself.
 	ByPage bool
 	Answer map[string]string
@@ -49,13 +49,13 @@ func newIntegrations() *Integrations {
 	return &Integrations{gateway: random(), states: map[string]string{}}
 }
 
-// Handle gives the page a new sign-in and the address that hands it over.
-func (i *Integrations) Handle() (session, address string) {
+// Handle gives a page of the Launchpad at the origin a new sign-in and the address that hands it over.
+func (i *Integrations) Handle(origin string) (session, address string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.handles++
 	session = fmt.Sprintf("%032x", i.handles)
-	return session, launchpad + appReturnPath + "?session=" + session
+	return session, origin + appReturnPath + "?session=" + session
 }
 
 // Change changes what the service does from now on.
@@ -98,19 +98,21 @@ func (i *Integrations) serve(w http.ResponseWriter, r *http.Request) bool {
 	case r.Host == serviceHost && r.URL.Path == "/authorize":
 		i.authorize(w, r.URL.Query())
 		return true
-	case r.Host != appsHost:
+	case r.Host != appsHost && r.Host != secondApps:
 		return false
 	case strings.HasPrefix(r.URL.Path, "/integrations"):
 		// The real gateway's cookie lasts 168 hours too (oauth2-proxy's default, which Machines keeps),
 		// so a web view still has it after the app ended.
 		http.SetCookie(w, &http.Cookie{
 			MaxAge: 7 * 24 * 3600,
-			Name:   gatewayCookie, Value: i.gateway, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+			Name:   gatewayCookie, Value: i.gateway + "-" + r.Host, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		})
 		return false // The page itself is the same as everywhere.
 	case r.Method == http.MethodGet && r.URL.Path == appReturnPath:
 		// No app took it over, so the sign-in goes on as in any browser.
-		i.asked = append(i.asked, IntegrationRequest{Route: "GET", Session: r.URL.Query().Get("session"), ByPage: fromApp(r)})
+		i.asked = append(i.asked, IntegrationRequest{
+			Route: "GET", Session: r.URL.Query().Get("session"), Network: networkOf(r), ByPage: fromApp(r),
+		})
 		http.Redirect(w, r, "https://"+serviceHost+"/authorize?ordinary=1", http.StatusSeeOther)
 		return true
 	case r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/api/integrations/"):
@@ -127,9 +129,11 @@ func (i *Integrations) serve(w http.ResponseWriter, r *http.Request) bool {
 		i.problem("%s: %v", r.URL.Path, err)
 	}
 	route := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/integrations/"), "app-return/")
-	i.asked = append(i.asked, IntegrationRequest{Route: route, Session: body.Session, ByPage: fromApp(r), Answer: body.Answer})
+	i.asked = append(i.asked, IntegrationRequest{
+		Route: route, Session: body.Session, Network: networkOf(r), ByPage: fromApp(r), Answer: body.Answer,
+	})
 	cookie, err := r.Cookie(gatewayCookie)
-	if err != nil || cookie.Value != i.gateway || r.Header.Get("Origin") != launchpad ||
+	if err != nil || cookie.Value != i.gateway+"-"+r.Host || r.Header.Get("Origin") != "https://"+r.Host ||
 		r.Header.Get("Sec-Fetch-Site") != "same-origin" || !handleForm.MatchString(body.Session) {
 		i.problem("the Launchpad refuses %s of %q from %q (%v)", route, body.Session, r.Header.Get("Origin"), err)
 		http.Error(w, "no session", http.StatusForbidden)

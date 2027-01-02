@@ -11,7 +11,7 @@ final class PageView: NSObject {
         func pageFailed(_ code: Int)
         func pageProcessGone()
         /// Since when the node carries connections, or nil while it does not.
-        var nodeRunsSince: ContinuousClock.Instant? { get }
+        func nodeRunsSince(_ address: String) -> ContinuousClock.Instant?
         /// Asks for the person's session at Lazurio Auth, which comes as `handedOver`.
         func handOver()
         /// The person is on another page of Lazurio, where the app comes back to.
@@ -305,7 +305,7 @@ final class PageView: NSObject {
                 shell?.openInBrowser(refusal.address)
                 if state != .shown { become(.inBrowser(host: host)) }
             } else if state != .shown {
-                become(.failed(host: host, .other, inNetwork: false))
+                become(.failed(host: host, .other))
             }
         }
     }
@@ -403,7 +403,7 @@ extension PageView: WKNavigationDelegate {
         case .foreign:
             webView.stopLoading()
             webView.load(URLRequest(url: URL(string: "about:blank")!))
-            become(.failed(host: WebAddress(address)?.shownHost ?? "", .other, inNetwork: false))
+            become(.failed(host: WebAddress(address)?.shownHost ?? "", .other))
             return
         case .pageAfterSignIn:
             historyStart = webView.backForwardList.currentItem
@@ -433,11 +433,10 @@ extension PageView: WKNavigationDelegate {
         // The way back into a sign-in leads through its start: GitHub's page alone starts none.
         self.address = destinationOf(address) == .lazurio ? address : place
         shell?.pageFailed(error.code)
-        let inNetwork = shell?.inNetwork(address) ?? false
         become(
-            .failed(host: WebAddress(address)?.shownHost ?? "", pageFailureOf(error), inNetwork: inNetwork))
+            .failed(host: WebAddress(address)?.shownHost ?? "", pageFailureOf(error)))
         // It set out before the node could carry it, so it says nothing about the Environment.
-        if inNetwork, let began, let since = shell?.nodeRunsSince, began < since { retryFailed(afresh: true) }
+        if let began, let since = shell?.nodeRunsSince(address), began < since { retryFailed(afresh: true) }
     }
 
     // The system takes the page's process away from an app that waits in the background.

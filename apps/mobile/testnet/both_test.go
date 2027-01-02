@@ -211,5 +211,6 @@ func TestAccessTakenAwayAndGivenBack(t *testing.T) {
 	}
 	tap(t, "Connect")
 	joins(t, before)
+	find(t, pageShown)
 	inChat(t)
 }

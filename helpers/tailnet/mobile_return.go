@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -54,8 +53,10 @@ type wayBack struct {
 	proxy  *phoneProxy
 	online func() bool
 	logger *slog.Logger
-	// nodeStays is held while the node is being registered: it must not start anew then.
-	nodeStays *sync.Mutex
+	// stays gives what is held while the host's node is being registered: it must not start anew then.
+	stays func(host string) *sync.Mutex
+	// open hears that the way to the host is open again.
+	open func(host string)
 	// patience is how long the way may take before the node starts anew.
 	patience time.Duration
 
@@ -98,17 +99,18 @@ func (w *wayBack) close() {
 func (w *wayBack) find(ctx context.Context, host string) {
 	note := afterReturn()
 	if !w.reaches(ctx, host, w.patience) {
-		if ctx.Err() != nil || !w.nodeStays.TryLock() {
+		stays := w.stays(host)
+		if ctx.Err() != nil || stays == nil || !stays.TryLock() {
 			return
 		}
 		if w.nodes.waitsForPerson(ctx, host) {
-			w.nodeStays.Unlock()
+			stays.Unlock()
 			return
 		}
 		w.logger.Warn("no way to the Environment after a return; the node starts anew")
 		note("renewed")
 		err := w.nodes.renew(host)
-		w.nodeStays.Unlock()
+		stays.Unlock()
 		if err != nil {
 			w.logger.Error("the node did not start anew", "error", redactNetworkAddresses(err.Error()))
 			return
@@ -119,6 +121,7 @@ func (w *wayBack) find(ctx context.Context, host string) {
 	}
 	note("reached")
 	w.nodes.reportRunning(host)
+	w.open(host)
 }
 
 // reaches tries until a tunnel to the host opens or the patience ends. Time without a network does
@@ -276,27 +279,6 @@ func (n *node) stop(within time.Duration) bool {
 	case <-time.After(within):
 		return false
 	}
-}
-
-// forgetPatience is how long a node has to stop before its state may go.
-const forgetPatience = 10 * time.Second
-
-// forget ends every node and removes its state, so that the next start makes a new one
-// (docs/adr/0011, point 5). A node that does not stop could write its old state into the new one's
-// folder, so then nothing is removed.
-func (n *Nodes) forget() error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for tailnet, candidate := range n.nodes {
-		if !candidate.stop(forgetPatience) {
-			return errors.New("the node does not stop")
-		}
-		delete(n.nodes, tailnet)
-		if err := os.RemoveAll(candidate.server.Dir); err != nil {
-			return errors.New("the node's state stays")
-		}
-	}
-	return nil
 }
 
 // reportRunning says once more that the node of the host runs, now that a tunnel proved it.

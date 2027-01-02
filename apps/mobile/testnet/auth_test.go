@@ -38,7 +38,8 @@ func auth(t *testing.T, change func(*Auth)) {
 				t.Error(problem)
 			}
 			a.problems, a.offers, a.deaf, a.through, a.thinks, a.registers = nil, true, false, throughGitHub, 0, "true"
-			a.listless = false
+			a.listless, a.away = false, false
+			clear(a.networksOf)
 		})
 	})
 }
@@ -48,6 +49,16 @@ func toPrivate(t *testing.T) {
 	t.Helper()
 	page := inChat(t)
 	network.Sites.EndSession()
+	leave(t, page, "location.href = '/private'")
+}
+
+// toPrivateSignedOut does the same once Lazurio Auth ended every session. The app may hear of that before
+// the page does, when it reads the networks.
+func toPrivateSignedOut(t *testing.T) {
+	t.Helper()
+	page := inChat(t)
+	network.Sites.EndSession()
+	network.Sites.Auth.EndSessions()
 	leave(t, page, "location.href = '/private'")
 }
 
@@ -112,10 +123,9 @@ func TestSignInThroughOtherSites(t *testing.T) {
 		t.Run(through, func(t *testing.T) {
 			auth(t, func(a *Auth) { a.through = through })
 			signedIn(t)
-			network.Sites.Auth.EndSessions()
 			before := signsSoFar()
 			seen := len(network.Sites.Seen(func(r Request) bool { return !r.App && r.Host == host }))
-			toPrivate(t)
+			toPrivateSignedOut(t)
 			signsInAgain(t)
 			pageOf(t, chatPrivate)
 			find(t, pageShown)
@@ -164,10 +174,13 @@ func TestSignInWithAnotherAccount(t *testing.T) {
 		t.Fatalf("the first account keeps %q", left)
 	}
 
-	network.Sites.Auth.EndSessions()
 	network.Sites.Auth.Change(func(a *Auth) { a.person = "second" })
-	toPrivate(t)
+	toPrivateSignedOut(t)
+	asked++ // Another account's device is another device.
+	joined := network.SignIns.Load()
 	signsInAgain(t)
+	// An app that ends before its device joined asks for a tap at the next start.
+	joins(t, joined)
 	// The page of the account before does not come back, nor at the next start: the app begins at its
 	// Overview.
 	pageOf(t, "https://"+overviewHost+"/")
@@ -233,8 +246,10 @@ func TestSignInWithoutTheHandOver(t *testing.T) {
 
 	// Once it is offered again, the next page asks for the one sign-in. The app cannot tell whose the
 	// pages were, so they start empty.
+	page = inChat(t)
+	sites.EndSession()
 	sites.Auth.Change(func(a *Auth) { a.offers = true })
-	toPrivate(t)
+	leave(t, page, "location.href = '/private'")
 	signsInAgain(t)
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)

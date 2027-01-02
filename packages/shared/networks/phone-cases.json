@@ -1,0 +1,2111 @@
+{
+  "about": [
+    "The networks of a person's account on a phone (docs/adr/0008, docs/adr/0010 point 5), one table for both phones.",
+    "`lists`: what the library makes of an answer of Lazurio Auth (helpers/tailnet/mobile_networks_test.go): the networks it joins with the domains it leads through each, or the whole answer refused.",
+    "`accounts`: the library runs them against control servers and a Lazurio Auth of its own. `lists` are each person's networks; `session` or `account` say who was signed in, or last, when the app starts, and `today` that the phone has the one node of the app from before, in that network. `steps` happen in this order, `during` while a server answers that request. At the end `networks` are those the app hears of, `confirmed` every confirmation that reached a control server, sorted, `joined` the networks the person was told of, `devices` how many devices the phone made, `owner` whose nodes lie on the phone (`first` when missing) and `kept` how many.",
+    "`screens`: both apps run them. `page` is the page's state and the network its address belongs to, `networks` what the library says, and `screen` what covers the page."
+  ],
+  "lists": [
+    {
+      "name": "one network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "several, in the order of their names",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        },
+        {
+          "tailnet": "second-org",
+          "controlUrl": "https://headscale.second-org.lazurio.io",
+          "domains": ["second-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "a network that serves several zones",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "shared-host",
+            "controlUrl": "https://headscale.shared-host.lazurio.io",
+            "domains": ["second-org.lazurio.io", "first-org.lazurio.io"]
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "shared-host",
+          "controlUrl": "https://headscale.shared-host.lazurio.io",
+          "domains": ["first-org.lazurio.io", "second-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "an account in no Organization",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": []
+      },
+      "networks": []
+    },
+    {
+      "name": "a personal network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ],
+        "personalNetworks": [
+          {
+            "tailnet": "personal",
+            "controlUrl": "https://headscale.personal.lazurio.io",
+            "domains": ["alice.personal.lazurio.io"]
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        },
+        {
+          "tailnet": "personal",
+          "controlUrl": "https://headscale.personal.lazurio.io",
+          "domains": ["alice.personal.lazurio.io"],
+          "personal": true
+        }
+      ]
+    },
+    {
+      "name": "fields the app does not know",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"],
+            "organizations": [
+              {
+                "id": "1"
+              }
+            ],
+            "later": 1
+          }
+        ],
+        "appRegistration": true,
+        "later": {}
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "without zones the one suffix of the control server",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io"
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "with empty zones too",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": []
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "no suffix is guessed from another form of control server, and the others are used",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "other",
+            "controlUrl": "https://control.other.lazurio.io"
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "nor for a personal network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ],
+        "personalNetworks": [
+          {
+            "tailnet": "personal",
+            "controlUrl": "https://headscale.personal.lazurio.io"
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://headscale.example-org.lazurio.io",
+          "domains": ["example-org.lazurio.io"]
+        }
+      ]
+    },
+    {
+      "name": "a control server and zones below lazurio.ai",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://control.example-org.lazurio.ai/",
+            "domains": ["Example-Org.lazurio.ai."]
+          }
+        ]
+      },
+      "networks": [
+        {
+          "tailnet": "example-org",
+          "controlUrl": "https://control.example-org.lazurio.ai",
+          "domains": ["example-org.lazurio.ai"]
+        }
+      ]
+    },
+    {
+      "name": "another schema",
+      "answer": {
+        "schema": "lazurio.network-directory.v2",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "no schema",
+      "answer": {
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "no networks",
+      "answer": {
+        "schema": "lazurio.network-directory.v1"
+      },
+      "refused": true
+    },
+    {
+      "name": "networks null",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": null
+      },
+      "refused": true
+    },
+    {
+      "name": "networks as a text",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": "example-org"
+      },
+      "refused": true
+    },
+    {
+      "name": "a broken personal list beside a good one",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ],
+        "personalNetworks": null
+      },
+      "refused": true
+    },
+    {
+      "name": "an entry without a control server",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          },
+          {
+            "tailnet": "second-org"
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "an entry without a name",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          },
+          {
+            "controlUrl": "https://headscale.second-org.lazurio.io"
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a name that is no text",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": 1,
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "zones as a text",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": "example-org.lazurio.io"
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone null",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": [null]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "zones null",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": null
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a name twice",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a name twice, once personal",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ],
+        "personalNetworks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a control server twice",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          },
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one zone for two networks",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          },
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone inside another network's",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          },
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["alice.example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone around another network's",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "alice",
+            "controlUrl": "https://headscale.alice.lazurio.io",
+            "domains": ["alice.example-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a derived suffix that another network has",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io"
+          },
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "more networks than Lazurio Auth ever names",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "org-0",
+            "controlUrl": "https://headscale.org-0.lazurio.io"
+          },
+          {
+            "tailnet": "org-1",
+            "controlUrl": "https://headscale.org-1.lazurio.io"
+          },
+          {
+            "tailnet": "org-2",
+            "controlUrl": "https://headscale.org-2.lazurio.io"
+          },
+          {
+            "tailnet": "org-3",
+            "controlUrl": "https://headscale.org-3.lazurio.io"
+          },
+          {
+            "tailnet": "org-4",
+            "controlUrl": "https://headscale.org-4.lazurio.io"
+          },
+          {
+            "tailnet": "org-5",
+            "controlUrl": "https://headscale.org-5.lazurio.io"
+          },
+          {
+            "tailnet": "org-6",
+            "controlUrl": "https://headscale.org-6.lazurio.io"
+          },
+          {
+            "tailnet": "org-7",
+            "controlUrl": "https://headscale.org-7.lazurio.io"
+          },
+          {
+            "tailnet": "org-8",
+            "controlUrl": "https://headscale.org-8.lazurio.io"
+          },
+          {
+            "tailnet": "org-9",
+            "controlUrl": "https://headscale.org-9.lazurio.io"
+          },
+          {
+            "tailnet": "org-10",
+            "controlUrl": "https://headscale.org-10.lazurio.io"
+          },
+          {
+            "tailnet": "org-11",
+            "controlUrl": "https://headscale.org-11.lazurio.io"
+          },
+          {
+            "tailnet": "org-12",
+            "controlUrl": "https://headscale.org-12.lazurio.io"
+          },
+          {
+            "tailnet": "org-13",
+            "controlUrl": "https://headscale.org-13.lazurio.io"
+          },
+          {
+            "tailnet": "org-14",
+            "controlUrl": "https://headscale.org-14.lazurio.io"
+          },
+          {
+            "tailnet": "org-15",
+            "controlUrl": "https://headscale.org-15.lazurio.io"
+          },
+          {
+            "tailnet": "org-16",
+            "controlUrl": "https://headscale.org-16.lazurio.io"
+          },
+          {
+            "tailnet": "org-17",
+            "controlUrl": "https://headscale.org-17.lazurio.io"
+          },
+          {
+            "tailnet": "org-18",
+            "controlUrl": "https://headscale.org-18.lazurio.io"
+          },
+          {
+            "tailnet": "org-19",
+            "controlUrl": "https://headscale.org-19.lazurio.io"
+          },
+          {
+            "tailnet": "org-20",
+            "controlUrl": "https://headscale.org-20.lazurio.io"
+          },
+          {
+            "tailnet": "org-21",
+            "controlUrl": "https://headscale.org-21.lazurio.io"
+          },
+          {
+            "tailnet": "org-22",
+            "controlUrl": "https://headscale.org-22.lazurio.io"
+          },
+          {
+            "tailnet": "org-23",
+            "controlUrl": "https://headscale.org-23.lazurio.io"
+          },
+          {
+            "tailnet": "org-24",
+            "controlUrl": "https://headscale.org-24.lazurio.io"
+          },
+          {
+            "tailnet": "org-25",
+            "controlUrl": "https://headscale.org-25.lazurio.io"
+          },
+          {
+            "tailnet": "org-26",
+            "controlUrl": "https://headscale.org-26.lazurio.io"
+          },
+          {
+            "tailnet": "org-27",
+            "controlUrl": "https://headscale.org-27.lazurio.io"
+          },
+          {
+            "tailnet": "org-28",
+            "controlUrl": "https://headscale.org-28.lazurio.io"
+          },
+          {
+            "tailnet": "org-29",
+            "controlUrl": "https://headscale.org-29.lazurio.io"
+          },
+          {
+            "tailnet": "org-30",
+            "controlUrl": "https://headscale.org-30.lazurio.io"
+          },
+          {
+            "tailnet": "org-31",
+            "controlUrl": "https://headscale.org-31.lazurio.io"
+          },
+          {
+            "tailnet": "org-32",
+            "controlUrl": "https://headscale.org-32.lazurio.io"
+          },
+          {
+            "tailnet": "org-33",
+            "controlUrl": "https://headscale.org-33.lazurio.io"
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a control server without TLS, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "http://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one outside Lazurio, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example.com",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one that only looks like Lazurio's, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.evil-lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one with Lazurio's name in front, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io.example.com",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one with credentials, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://a@headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one with a port, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io:8443",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one with a path, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io/x",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "one that is no address, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "example-org",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "Lazurio's own domain as a control server, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone outside Lazurio, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example.com"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "Lazurio's own domain as a zone, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "its dot in front, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": [".lazurio.ai"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "the Overview as a zone, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["dashboard.lazurio.ai"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "Lazurio Auth as a zone, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["auth.lazurio.ai"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone with an accent, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["ž.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone with an empty label, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["a..lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a zone with a line, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["a_b.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a wildcard, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "example-org",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["*.example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a name that leads out of its folder, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "../x",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a name in capitals, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "Example",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "an empty name, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "a name of a device on Windows, beside a good network",
+      "answer": {
+        "schema": "lazurio.network-directory.v1",
+        "networks": [
+          {
+            "tailnet": "second-org",
+            "controlUrl": "https://headscale.second-org.lazurio.io",
+            "domains": ["second-org.lazurio.io"]
+          },
+          {
+            "tailnet": "con",
+            "controlUrl": "https://headscale.example-org.lazurio.io",
+            "domains": ["example-org.lazurio.io"]
+          }
+        ]
+      },
+      "refused": true
+    }
+  ],
+  "accounts": [
+    {
+      "name": "a new person joins every network of the account",
+      "steps": ["signIn"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"],
+      "signIns": 1
+    },
+    {
+      "name": "nothing runs before the sign-in",
+      "steps": [],
+      "networks": {},
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "signedOut": true
+    },
+    {
+      "name": "an account in no Organization has no network",
+      "steps": ["signIn"],
+      "networks": {},
+      "lists": {
+        "first": []
+      }
+    },
+    {
+      "name": "a network that comes later is joined by itself, with a word",
+      "steps": ["signIn", "the account gets second-org", "wait 2m"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "confirmed": ["example-org", "second-org"],
+      "joined": ["second-org"]
+    },
+    {
+      "name": "also the first one",
+      "steps": ["signIn", "the account gets second-org", "wait 2m"],
+      "networks": {
+        "second-org": "running"
+      },
+      "lists": {
+        "first": []
+      },
+      "confirmed": ["second-org"],
+      "joined": ["second-org"]
+    },
+    {
+      "name": "the Overview is a moment to look for it",
+      "steps": ["signIn", "wait 2h", "the account gets second-org", "the Overview"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "confirmed": ["example-org", "second-org"],
+      "joined": ["second-org"]
+    },
+    {
+      "name": "and a return after a while",
+      "steps": ["signIn", "wait 2h", "the account gets second-org", "left", "wait 2m", "returned"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "confirmed": ["example-org", "second-org"],
+      "joined": ["second-org"]
+    },
+    {
+      "name": "and a new start",
+      "steps": ["signIn", "the account gets second-org", "app ends"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "confirmed": ["example-org", "second-org"],
+      "joined": ["second-org"]
+    },
+    {
+      "name": "one that moves to another control server gets another device there",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["signIn", "the account has at another server example-org", "wait 2m"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org", "moved-org"],
+      "joined": ["example-org"],
+      "devices": 2
+    },
+    {
+      "name": "a network the account lost is left",
+      "steps": ["signIn", "the account loses second-org", "wait 2m"],
+      "networks": {
+        "example-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "the last one too",
+      "steps": ["signIn", "the account loses example-org", "wait 2m"],
+      "networks": {},
+      "lists": {
+        "first": ["example-org"]
+      },
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "one that comes back is the same device, without a word",
+      "steps": [
+        "signIn",
+        "the account loses second-org",
+        "wait 2m",
+        "the account gets second-org",
+        "the Overview"
+      ],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "one lost during the registration is not joined",
+      "steps": ["signIn"],
+      "networks": {},
+      "lists": {
+        "first": ["example-org"]
+      },
+      "during": {
+        "list": "the account loses example-org"
+      },
+      "confirmed": []
+    },
+    {
+      "name": "without an answer the last list holds",
+      "steps": ["signIn", "server: no list", "app ends"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "also when Lazurio Auth does not answer at all",
+      "steps": ["signIn", "server: Auth down", "app ends", "wait 1h"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "without any list yet the app says that it cannot connect",
+      "steps": ["server: no list", "signIn"],
+      "networks": {},
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "problem": "unreachable"
+    },
+    {
+      "name": "and tries again by itself",
+      "steps": ["server: no list", "signIn", "server works", "wait 2m"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "or by a tap",
+      "steps": ["server: no list", "signIn", "wait 1h", "server works", "tap"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "a list with one wrong network joins none",
+      "steps": ["signIn"],
+      "networks": {},
+      "lists": {
+        "first": [
+          "example-org",
+          "{\"tailnet\": \"second-org\", \"controlUrl\": \"https://headscale.example.com\", \"domains\": [\"second-org.lazurio.io\"]}"
+        ]
+      },
+      "problem": "refused"
+    },
+    {
+      "name": "and takes none away",
+      "steps": ["signIn", "the account gets a wrong entry", "the Overview", "wait 11s"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "a list with one zone for two networks joins none",
+      "steps": ["signIn"],
+      "networks": {},
+      "lists": {
+        "first": [
+          "example-org",
+          "{\"tailnet\": \"second-org\", \"controlUrl\": \"https://headscale.second-org.lazurio.io\", \"domains\": [\"example-org.lazurio.io\"]}"
+        ]
+      },
+      "problem": "refused"
+    },
+    {
+      "name": "one network's failure keeps no other out",
+      "steps": ["server: control server down second-org", "signIn"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "failed unreachable"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "a node that does not start says so, and a try starts it",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["server: node does not start", "signIn", "server works", "try again example-org"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "no try touches one that runs",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["signIn", "try again example-org"],
+      "starts": 1,
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "a network the Admin disconnects waits alone",
+      "steps": ["signIn", "admin disconnects second-org"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "tap"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "and does not come back with a new list or start",
+      "steps": ["signIn", "admin disconnects second-org", "the Overview", "wait 11s", "app ends"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "tap"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "one tap connects every network that waits",
+      "steps": ["signIn", "admin disconnects example-org", "admin disconnects second-org", "tap"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "example-org", "second-org", "second-org"]
+    },
+    {
+      "name": "starting over touches one network",
+      "steps": ["signIn", "start over second-org"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org", "second-org"],
+      "devices": 3
+    },
+    {
+      "name": "another account gets its own networks and devices",
+      "steps": ["signIn", "signIn as another"],
+      "networks": {
+        "example-org": "running",
+        "third-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"],
+        "second": ["example-org", "third-org"]
+      },
+      "confirmed": ["example-org", "example-org", "second-org", "third-org"],
+      "owner": "second"
+    },
+    {
+      "name": "the list of the account before counts for nobody once it comes",
+      "lists": {
+        "first": ["example-org"],
+        "second": ["third-org"]
+      },
+      "steps": ["signIn"],
+      "during": {
+        "list": "signIn as another"
+      },
+      "networks": {
+        "third-org": "running"
+      },
+      "confirmed": ["third-org"],
+      "owner": "second"
+    },
+    {
+      "name": "nothing of the account before comes back",
+      "steps": ["signIn", "signIn as another", "app ends"],
+      "networks": {
+        "third-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"],
+        "second": ["third-org"]
+      },
+      "confirmed": ["example-org", "second-org", "third-org"],
+      "owner": "second"
+    },
+    {
+      "name": "nor when the app ends in the middle",
+      "steps": ["signIn", "signIn as another"],
+      "networks": {
+        "third-org": "tap"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"],
+        "second": ["third-org"]
+      },
+      "during": {
+        "callback third-org": "app ends"
+      },
+      "confirmed": ["example-org", "second-org"],
+      "owner": "second"
+    },
+    {
+      "name": "a session that ends by itself stops the networks and keeps them",
+      "steps": ["signIn", "session ends", "the Overview", "wait 11s"],
+      "networks": {},
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"],
+      "signedOut": true,
+      "kept": 2
+    },
+    {
+      "name": "an end heard after the next sign-in stops nothing",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["signIn", "the end of an earlier session is heard"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "the same account's sign-in brings them back without a registration",
+      "steps": ["signIn", "session ends", "the Overview", "wait 11s", "signIn"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "also after a new start",
+      "steps": ["signIn", "session ends", "the Overview", "wait 11s", "app ends", "signIn"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "confirmed": ["example-org", "second-org"]
+    },
+    {
+      "name": "today's device stays when the account has its network",
+      "steps": ["app ends"],
+      "networks": {
+        "example-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "today": "example-org",
+      "session": "first",
+      "confirmed": []
+    },
+    {
+      "name": "the account's other networks join beside it",
+      "steps": ["wait 2m"],
+      "networks": {
+        "example-org": "running",
+        "second-org": "running"
+      },
+      "lists": {
+        "first": ["example-org", "second-org"]
+      },
+      "today": "example-org",
+      "session": "first",
+      "confirmed": ["second-org"],
+      "joined": ["second-org"]
+    },
+    {
+      "name": "today's device runs while Lazurio Auth does not answer",
+      "steps": ["wait 1h"],
+      "networks": {
+        "example-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "today": "example-org",
+      "session": "first",
+      "server": "Auth down",
+      "confirmed": []
+    },
+    {
+      "name": "an account that does not have its network leaves it",
+      "steps": ["wait 2m"],
+      "networks": {},
+      "lists": {
+        "first": []
+      },
+      "today": "example-org",
+      "session": "first",
+      "confirmed": []
+    },
+    {
+      "name": "today's device waits for its account to sign in again",
+      "steps": ["signIn"],
+      "networks": {
+        "example-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "today": "example-org",
+      "account": "first",
+      "confirmed": []
+    },
+    {
+      "name": "another account does not get it",
+      "steps": ["signIn as another"],
+      "networks": {
+        "example-org": "running"
+      },
+      "lists": {
+        "second": ["example-org"]
+      },
+      "today": "example-org",
+      "account": "first",
+      "confirmed": ["example-org"],
+      "owner": "second"
+    },
+    {
+      "name": "nor does any account when the app does not know whose it is",
+      "steps": ["signIn"],
+      "networks": {
+        "example-org": "running"
+      },
+      "lists": {
+        "first": ["example-org"]
+      },
+      "today": "example-org",
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "a device of a server that is none of Lazurio's is left",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "today": "https://control.example.com",
+      "session": "first",
+      "steps": ["wait 2m", "app ends"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
+    }
+  ],
+  "screens": [
+    {
+      "name": "nothing is known yet",
+      "page": "loading",
+      "screen": "loading"
+    },
+    {
+      "name": "nobody is signed in",
+      "page": "loading",
+      "networks": {
+        "signedOut": true,
+        "listed": true,
+        "networks": []
+      },
+      "screen": "signIn"
+    },
+    {
+      "name": "nor without the internet",
+      "page": "loading",
+      "networks": {
+        "signedOut": true,
+        "listed": true,
+        "networks": []
+      },
+      "online": false,
+      "screen": "offline"
+    },
+    {
+      "name": "the list is being read",
+      "page": "loading",
+      "networks": {
+        "signedOut": false,
+        "listed": false,
+        "networks": []
+      },
+      "screen": "connecting"
+    },
+    {
+      "name": "it cannot be read",
+      "page": "loading",
+      "networks": {
+        "signedOut": false,
+        "listed": false,
+        "networks": [],
+        "problem": "unreachable"
+      },
+      "problem": "unreachable",
+      "screen": "connect"
+    },
+    {
+      "name": "it is refused",
+      "page": "loading",
+      "networks": {
+        "signedOut": false,
+        "listed": false,
+        "networks": [],
+        "problem": "refused"
+      },
+      "problem": "refused",
+      "screen": "connect"
+    },
+    {
+      "name": "an account without a network sees the Overview",
+      "page": "shown",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": []
+      },
+      "screen": "none"
+    },
+    {
+      "name": "the Overview shows while a network waits",
+      "page": "shown",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "tap"
+            }
+          }
+        ]
+      },
+      "screen": "none"
+    },
+    {
+      "name": "and while every network starts",
+      "page": "shown",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "starting"
+          }
+        ]
+      },
+      "screen": "none"
+    },
+    {
+      "name": "a page of a network that waits for a tap",
+      "page": "unreachable second-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "tap"
+            }
+          }
+        ]
+      },
+      "screen": "connect"
+    },
+    {
+      "name": "the page of another network is its own",
+      "page": "shown example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "tap"
+            }
+          }
+        ]
+      },
+      "screen": "none"
+    },
+    {
+      "name": "a shown page gives way when its own network lost the device",
+      "page": "shown second-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "tap"
+            }
+          }
+        ]
+      },
+      "screen": "connect"
+    },
+    {
+      "name": "but not when it starts again",
+      "page": "shown example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "starting"
+          }
+        ]
+      },
+      "screen": "none"
+    },
+    {
+      "name": "nor when its node failed",
+      "page": "shown example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "failed",
+            "failure": "stopped"
+          }
+        ]
+      },
+      "screen": "none"
+    },
+    {
+      "name": "a page of a network that registers",
+      "page": "unreachable second-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "connecting"
+            }
+          }
+        ]
+      },
+      "screen": "connecting"
+    },
+    {
+      "name": "whose try failed",
+      "page": "timeout second-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "failed",
+              "problem": "notFinished"
+            }
+          }
+        ]
+      },
+      "problem": "notFinished",
+      "screen": "connect"
+    },
+    {
+      "name": "where only the browser is left",
+      "page": "unreachable second-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "browser",
+              "problem": "switchedOff"
+            }
+          }
+        ]
+      },
+      "problem": "switchedOff",
+      "screen": "connect"
+    },
+    {
+      "name": "whose node starts",
+      "page": "unreachable example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "starting"
+          }
+        ]
+      },
+      "screen": "connecting"
+    },
+    {
+      "name": "whose node failed",
+      "page": "unreachable example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "failed",
+            "failure": "key"
+          }
+        ]
+      },
+      "failure": "key",
+      "screen": "networkFailed"
+    },
+    {
+      "name": "whose Environment does not answer",
+      "page": "unreachable example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          },
+          {
+            "name": "second-org",
+            "domains": ["second-org.lazurio.io"],
+            "node": "waits",
+            "device": {
+              "step": "tap"
+            }
+          }
+        ]
+      },
+      "screen": "waiting"
+    },
+    {
+      "name": "or not in time",
+      "page": "timeout example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          }
+        ]
+      },
+      "screen": "waiting"
+    },
+    {
+      "name": "a page of a network the account does not have",
+      "page": "unreachable third-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          }
+        ]
+      },
+      "screen": "pageFailed"
+    },
+    {
+      "name": "a page that needs the sign-in",
+      "page": "signIn",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          }
+        ]
+      },
+      "screen": "signIn"
+    },
+    {
+      "name": "without the internet",
+      "page": "unreachable example-org",
+      "networks": {
+        "signedOut": false,
+        "listed": true,
+        "networks": [
+          {
+            "name": "example-org",
+            "domains": ["example-org.lazurio.io"],
+            "node": "running",
+            "device": {
+              "name": "lazurio-app-phone",
+              "code": "ABCD-1234"
+            }
+          }
+        ]
+      },
+      "online": false,
+      "screen": "offline"
+    }
+  ]
+}

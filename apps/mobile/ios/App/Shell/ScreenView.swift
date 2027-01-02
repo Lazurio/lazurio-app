@@ -7,8 +7,9 @@ struct ScreenText: Equatable {
         /// The person's tap that connects this device, and the same after a try that failed.
         case connect
         case connectAgain
-        case openNode
-        case startOver
+        case openNode(String)
+        case startOver(String)
+        case tryNetwork(String)
         case tryAgain
         case overview
         case openPlace
@@ -43,29 +44,31 @@ struct ScreenText: Equatable {
             title = "offline_title"
             lead = "offline_lead"
             first = .tryAgain
-        case .connect(let problem):
+        case .connect(.some, nil):
             title = "connect_title"
+            lead = "connect_unreachable"
+            first = .connectAgain
+        case .connect(let problem, let tailnet):
+            title = "connect_title"
+            let openNode = tailnet.map(Action.openNode)
             switch problem {
             case nil:
                 lead = "connect_lead"
                 first = .connect
             case .unreachable:
                 lead = "connect_unreachable"
-                (first, second) = (.connectAgain, .openNode)
+                (first, second) = (.connectAgain, openNode)
             case .refused:
                 lead = "connect_refused"
-                (first, second) = (.connectAgain, .openNode)
+                (first, second) = (.connectAgain, openNode)
             case .notFinished:
                 lead = "connect_not_finished"
-                (first, second) = (.connectAgain, .openNode)
+                (first, second) = (.connectAgain, openNode)
             case .switchedOff:
                 lead = "connect_switched_off"
-                first = .openNode
-            case .notListed:
-                lead = "connect_not_listed"
-                first = .openNode
+                first = openNode
             }
-        case .waitingForEnvironment(let device):
+        case .waitingForEnvironment(let device, let tailnet):
             title = "waiting_title"
             lead = "waiting_lead"
             let personal = device.personal == true
@@ -81,12 +84,12 @@ struct ScreenText: Equatable {
             (first, second) = (.tryAgain, .overview)
             if device.accountUnknown == true {
                 more.append("device_account_unknown")
-                second = .startOver
+                second = .startOver(tailnet)
             }
-        case .networkFailed(let reason):
+        case .networkFailed(let reason, let tailnet):
             title = "network_failed_title"
             lead = reason == .key ? "network_failed_key" : "network_failed_stopped"
-            (first, second) = (.tryAgain, .overview)
+            (first, second) = (tailnet.map(Action.tryNetwork) ?? .tryAgain, .overview)
         case .pageFailed(let named, let reason):
             let host = breakable(named)
             title = "page_failed_title"
@@ -134,7 +137,7 @@ extension ScreenText.Action {
         case .connect: "connect_action"
         case .openNode: "open_node"
         case .startOver: "start_over"
-        case .tryAgain, .connectAgain, .openPlace: "try_again"
+        case .tryAgain, .tryNetwork, .connectAgain, .openPlace: "try_again"
         case .overview: "to_overview"
         case .backToSignIn: "sign_in_provider_back"
         }

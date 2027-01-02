@@ -230,9 +230,7 @@ func TestSignInBehindTheBrowser(t *testing.T) {
 func TestSignInThatTakesLong(t *testing.T) {
 	const thinks = 100 * time.Second
 	auth(t, func(a *Auth) { a.thinks = thinks })
-	signedIn(t)
-	network.Sites.Auth.EndSessions()
-	toPrivate(t)
+	toPrivateSignedOut(t)
 	signsInAgain(t)
 	process := appProcess(t)
 	time.Sleep(thinks - 15*time.Second)

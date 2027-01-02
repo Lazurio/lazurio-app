@@ -8,12 +8,12 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths:
       - .github/workflows/phone-ios.yml
-      - apps/desktop/tailnets/**
       - apps/mobile/ios/**
       - apps/mobile/testnet/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
       - packages/shared/integrations/**
+      - packages/shared/networks/**
       - packages/shared/registration/**
       - proto/**
 
@@ -105,7 +105,7 @@ jobs:
           cache-dependency-path: |
             helpers/tailnet/go.sum
             apps/mobile/testnet/go.sum
-      - name: The app and its tests for a simulator, with the test network's list
+      - name: The app and its tests for a simulator
         id: build
         run: |
           xcodebuild -version
@@ -114,8 +114,7 @@ jobs:
           xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -derivedDataPath build \
             -onlyUsePackageVersionsFromResolvedFile -quiet \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json"
+            CURRENT_PROJECT_VERSION=${{ github.run_number }}
       - name: The app for a phone, unsigned
         run: |
           xcodebuild build -project LazurioApp.xcodeproj -scheme LazurioApp -configuration Release \
@@ -126,8 +125,9 @@ jobs:
         run: |
           app=build/Build/Products/Release-iphoneos/LazurioApp.app
           find "$app" -type f | sort
-          # Not the test network's list, and nothing of the driver or the tests.
-          cmp "$app/directory.json" ../../desktop/tailnets/directory.json
+          # The networks come from the person's account, so the computer's built-in one is nowhere in the app,
+          # and nothing of the driver or the tests is.
+          if grep -rl "$(jq -r '.[].tailnet' ../../desktop/tailnets/directory.json)" "$app"; then exit 1; fi
           strings "$app/LazurioApp" > strings.txt
           if grep -q lose-socket strings.txt; then exit 1; fi
           [ "$(lipo -archs "$app/LazurioApp")" = arm64 ]
@@ -155,6 +155,48 @@ jobs:
         if: always()
         with:
           name: phone-ios
+          path: apps/mobile/ios/out
+          retention-days: 7
+
+  # The update of the build people have today (TestUpdateKeepsTheDevice), for a pull request that gets the
+  # label. That build knew one network, which was built into it, here the test network's.
+  update:
+    if: github.event.action == 'labeled' && github.event.label.name == 'phone-ios-update'
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: a48257a722043f1f04e8192dd4e7731fdc79928a
+          path: earlier
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
+      - run: |
+          # A Mac that has just started knows no simulators for a while.
+          for _ in $(seq 20); do xcrun simctl list devices available | grep -q 'iPhone 17 (' && break; sleep 6; done
+          build() {
+            (cd "$1/apps/mobile/ios" && xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
+              -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -derivedDataPath build \
+              -onlyUsePackageVersionsFromResolvedFile -quiet "${@:2}")
+          }
+          build earlier CURRENT_PROJECT_VERSION=1 \
+            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/earlier/apps/mobile/testnet/tailnets/directory.json"
+          build . CURRENT_PROJECT_VERSION=${{ github.run_number }}
+      - run: >-
+          ../testnet/simulator.sh build/Build/Products "iPhone 17" 26.5 out -test.run '^TestUpdateKeepsTheDevice$'
+          -old "$GITHUB_WORKSPACE/earlier/apps/mobile/ios/build/Build/Products/Debug-iphonesimulator/LazurioApp.app"
+        working-directory: apps/mobile/ios
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: phone-ios-update
           path: apps/mobile/ios/out
           retention-days: 7
 
@@ -214,7 +256,7 @@ jobs:
             -destination 'platform=iOS Simulator,name=${{ matrix.device }},OS=${{ matrix.system }}' \
             -derivedDataPath build -onlyUsePackageVersionsFromResolvedFile -quiet \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json" ${{ matrix.settings }}
+            ${{ matrix.settings }}
       - run: ../testnet/simulator.sh build/Build/Products "${{ matrix.device }}" ${{ matrix.system }} out ${{ matrix.run }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()

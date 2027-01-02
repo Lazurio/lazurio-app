@@ -4,7 +4,8 @@
     "`handOvers`: what a page navigates to and whether the app takes it over; otherwise the address loads as in any browser. What a case leaves out is as in `handOver`. Both apps run these addresses too: each that the library could take has to reach it (`asksApp`).",
     "`services`: the address the Environment answers with, and whether the system's window opens it. `{return}` is this attempt's own address, `{state}` its state, both as they stand in a query.",
     "`returns`: what arrives at the port. `{state}` is the awaited state. Only a case with an `answer` is taken; the rest is answered 404 and the sign-in waits on.",
-    "`signIns`: whole sign-ins. `steps` happen in this order; `environment` lists what the Environment was asked for, `opened` and `closed` how many times the window was told to open and to close, `interrupted` whether the app tells the person, and `waits` whether the sign-in is still under way at the end."
+    "`signIns`: whole sign-ins. `steps` happen in this order; `environment` lists what the Environment was asked for, `opened` and `closed` how many times the window was told to open and to close, `interrupted` whether the app tells the person, and `waits` whether the sign-in is still under way at the end.",
+    "`networks`: the person has more networks than one, and the sign-in goes through the one of the Environment whose page began it, from its beginning to its end. `lists` are the networks of each account with their zones. `environment` is what was asked and through which network. Each step is the person's, the service's or Lazurio Auth's."
   ],
   "handOver": {
     "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef",
@@ -481,6 +482,179 @@
       "environment": ["start", "finish code"],
       "opened": 1,
       "closed": 1
+    }
+  ],
+  "networks": [
+    {
+      "name": "each network is the way of its own Environment",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the service answers"],
+      "environment": ["second-org start", "second-org finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the next one begins in the other network",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": [
+        "tap in second-org",
+        "the service answers",
+        "tap in first-org",
+        "the service answers"
+      ],
+      "environment": [
+        "second-org start",
+        "second-org finish code",
+        "first-org start",
+        "first-org finish code"
+      ],
+      "opened": 2,
+      "closed": 2
+    },
+    {
+      "name": "one in the other network takes its place, and each Environment hears its own",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "tap in first-org"],
+      "environment": ["first-org start", "second-org cancel", "second-org start"],
+      "opened": 2,
+      "closed": 0,
+      "waits": true
+    },
+    {
+      "name": "another network that leaves the account changes nothing",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account loses first-org", "the service answers"],
+      "environment": ["second-org start", "second-org finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "its own network leaves the account",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account loses second-org"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "its zone goes to another network, which never carries it",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account moves the zone of second-org to first-org"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "another account that has the same network",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        },
+        "second": {
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "another account signs in"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "another account without it",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        },
+        "second": {
+          "third-org": ["third-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "another account signs in"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the session ends",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account changes"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "one the system ended with the app is cancelled through its network",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the system ends the app", "the app starts"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 0,
+      "interrupted": true
+    },
+    {
+      "name": "but never by another account",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        },
+        "second": {
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": [
+        "tap in second-org",
+        "the system ends the app",
+        "the app starts without a network",
+        "another account signs in",
+        "the network is there"
+      ],
+      "environment": ["second-org start"],
+      "opened": 1,
+      "closed": 0,
+      "interrupted": true
     }
   ]
 }

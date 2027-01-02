@@ -28,7 +28,7 @@ struct WordsAndPicturesTests {
             }
         }
         let others: [LocalizedStringResource] =
-            [Notice.downloadStarted, .downloadDone, .downloadFailed, .browserMissing].map(\.text)
+            [Notice.downloadStarted, .downloadDone, .downloadFailed, .browserMissing, .joined("")].map(\.text)
             + ["back", "ok", "cancel", "integration_interrupted_title", "integration_interrupted_lead", "offline_short", "page_sign_in \("")"]
         for resource in others { #expect(english[resource.key] != nil, "\(resource.key)") }
     }

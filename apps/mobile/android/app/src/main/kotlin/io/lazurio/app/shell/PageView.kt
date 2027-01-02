@@ -60,9 +60,6 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
         /** Asks for the person's session at Lazurio Auth, which comes as [handedOver]. */
         fun handOver()
 
-        /** Whether only the Organization's network reaches the address. */
-        fun inNetwork(address: String): Boolean
-
         val proxy: ProxyAccess?
 
         fun chooseFiles(answer: ValueCallback<Array<Uri>>, wanted: WebChromeClient.FileChooserParams)
@@ -332,7 +329,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
                 if (state != PageState.Shown) become(PageState.InBrowser(host))
             }
             state != PageState.Shown ->
-                become(PageState.Failed(host, PageFailure.Other, inNetwork = false))
+                become(PageState.Failed(host, PageFailure.Other))
         }
     }
 
@@ -344,11 +341,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
             if (destinationOf(address) == Destination.Lazurio) address else place
         shell.pageFailed(code)
         become(
-            PageState.Failed(
-                WebAddress.parse(address)?.shownHost.orEmpty(),
-                reason,
-                shell.inNetwork(address),
-            )
+            PageState.Failed(WebAddress.parse(address)?.shownHost.orEmpty(), reason)
         )
     }
 
@@ -397,7 +390,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
                     view.stopLoading()
                     view.loadUrl("about:blank")
                     val host = WebAddress.parse(address)?.shownHost.orEmpty()
-                    become(PageState.Failed(host, PageFailure.Other, inNetwork = false))
+                    become(PageState.Failed(host, PageFailure.Other))
                     return
                 }
                 NavigationGuard.Shown.PageAfterSignIn -> view.clearHistory()

@@ -7,6 +7,8 @@ enum Notice: Equatable {
     case downloadDone
     case downloadFailed
     case browserMissing
+    /// This device joined networks that the account got later.
+    case joined(String)
 }
 
 /// What lives as long as the process: the node in the network, the page, and whether the app is in
@@ -17,7 +19,6 @@ final class AppModel {
     private static let askAgainEvery = Duration.seconds(15)
 
     @ObservationIgnored let events: any AppEvents
-    @ObservationIgnored let tailnet: Tailnet
     @ObservationIgnored private let version: String
     @ObservationIgnored private let store = WKWebsiteDataStore.default()
     @ObservationIgnored private let networks = PhoneNetworks()
@@ -28,15 +29,18 @@ final class AppModel {
     @ObservationIgnored private var joined = false
     @ObservationIgnored private var empties = false
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
-    @ObservationIgnored private(set) var nodeRunsSince: ContinuousClock.Instant?
+    /// Since when each network's node runs.
+    @ObservationIgnored private var runsSince: [String: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var askAgain: Task<Void, Never>?
     @ObservationIgnored private var noticeEnd: Task<Void, Never>?
 
     /// Nil until the proxy is set: a web view must not exist before it.
     private(set) var page: PageView?
     private(set) var network = PhoneNetwork.none
-    private(set) var status = NodeStatus.starting
-    private(set) var device = Device()
+    /// The networks of the account, or nil while the library has not said.
+    private(set) var tailnets: Tailnets?
+    /// Why the library itself does not run.
+    private(set) var failure: NodeFailure?
     private(set) var notice: Notice?
     /// A whole file that waits for the person to choose its place.
     var offered: URL?
@@ -47,11 +51,10 @@ final class AppModel {
         self.events = events
         self.version = version
         lastPlace = LastPlace(file: data.appending(path: "last-place", directoryHint: .notDirectory))
-        tailnet = Tailnet.ofApp()
         session = TailnetSession(
-            tailnet: tailnet, directory: data.appending(path: "tailnet", directoryHint: .isDirectory),
+            directory: data.appending(path: "tailnet", directoryHint: .isDirectory),
             hostname: nodeName(model: UIDevice.current.model),
-            key: StateKey(service: keyService, account: tailnet.name), listener: self)
+            key: StateKey(service: keyService), listener: self)
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) {
             [weak self] _ in MainActor.assumeIsolated { self?.left() }
@@ -63,9 +66,11 @@ final class AppModel {
 
     private var inFront: Bool { leftAt == nil }
 
+    /// The network the page's address belongs to, if any.
+    private var tailnet: Tailnet? { tailnets?.of(page?.address ?? start) }
+
     var screen: Screen {
-        screenOf(
-            page?.state ?? .loading, status, device, online: network.online, firstRun: session.firstRun)
+        screenOf(page?.state ?? .loading, tailnets, tailnet, library: failure, online: network.online)
     }
 
     /// Joins the network once the person opens the app, at the page they left it on, if any.
@@ -112,7 +117,7 @@ final class AppModel {
 
     /// The Environment the person was in, whose way back the library looks after.
     private var hostOnScreen: String? {
-        guard let page, tailnet.serves(page.address) else { return nil }
+        guard let page, tailnet != nil else { return nil }
         return WebAddress(page.address)?.host
     }
 
@@ -124,9 +129,11 @@ final class AppModel {
 
     func connect() { session.connect() }
 
-    func openNode() { session.openNode() }
+    func openNode(_ tailnet: String) { session.openNode(tailnet) }
 
-    func startOver() { session.startOver() }
+    func startOver(_ tailnet: String) { session.startOver(tailnet) }
+
+    func tryAgain(_ tailnet: String) { session.tryAgain(tailnet) }
 
     /// Makes the page, once there is nothing left in the web view of an account before this one.
     private func showPage() {
@@ -180,25 +187,32 @@ final class AppModel {
 }
 
 extension AppModel: TailnetSession.Listener {
-    func nodeChanged(_ status: NodeStatus) {
-        let (wasRunning, waited) = (self.status == .running, self.status == .needsSignIn)
-        self.status = status
-        events.nodeChanged(status)
-        // The person is done in the window when the node no longer waits for them. A node that only says
-        // once more that it runs closes nothing: the person may have been in another app for a code.
-        if waited, status != .needsSignIn { signIn.close() }
-        // Whatever the failed page waited for may be here now.
-        guard status == .running else { return nodeRunsSince = nil }
-        if !wasRunning {
-            nodeRunsSince = .now
+    func tailnetsChanged(_ next: Tailnets) {
+        let before = tailnets
+        tailnets = next
+        runsSince = runsSince.filter { name, _ in next.networks.contains { $0.name == name } }
+        for tailnet in next.networks {
+            guard tailnet.node != before?.networks.first(where: { $0.name == tailnet.name })?.node else { continue }
+            events.nodeChanged(tailnet.node)
+            guard tailnet.node == .running else {
+                runsSince[tailnet.name] = nil
+                continue
+            }
+            runsSince[tailnet.name] = .now
+            // Whatever the failed page waited for may be here now.
+            guard tailnet.name == self.tailnet?.name else { continue }
             page?.retryFailed(afresh: true)
+            page?.wake()
         }
-        // The library says it once more when the way is open again after a return.
-        page?.wake()
     }
 
-    func proxyChanged(_ proxy: ProxyAccess) {
-        WebProxy.use(proxy, for: tailnet.domains, in: store)
+    func libraryChanged(_ failure: NodeFailure?) {
+        self.failure = failure
+        events.nodeChanged(failure.map(NodeStatus.failed) ?? .starting)
+    }
+
+    func wayChanged(_ proxy: ProxyAccess, _ domains: [String]) {
+        WebProxy.use(proxy, for: domains, in: store)
         if let page {
             page.retryFailed()
             page.wake()
@@ -207,8 +221,17 @@ extension AppModel: TailnetSession.Listener {
         showPage()
     }
 
+    func wayOpen(_ tailnet: String) {
+        if tailnet == self.tailnet?.name { page?.wake() }
+    }
+
+    func joined(_ tailnet: String) {
+        if case .joined(let others) = notice { return say(.joined("\(others), \(tailnet)")) }
+        say(.joined(tailnet))
+    }
+
     func signInOpens(_ address: String) {
-        guard inFront, tailnet.mayOpenSignIn(address), let url = URL(string: address) else { return }
+        guard inFront, mayOpenSignIn(address), let url = URL(string: address) else { return }
         signIn.open(url)
     }
 
@@ -220,8 +243,6 @@ extension AppModel: TailnetSession.Listener {
     }
 
     func windowDone() { signIn.close() }
-
-    func deviceChanged(_ device: Device) { self.device = device }
 
     func handedOver(_ answer: HandOver) { page?.handedOver(answer) }
 
@@ -265,16 +286,26 @@ extension AppModel: PageView.Shell {
         }
     }
 
-    func pageFailed(_ code: Int) { events.pageFailed(code) }
+    func pageFailed(_ code: Int) {
+        events.pageFailed(code)
+        // Or the page belongs to a network the app has not heard of.
+        if tailnet == nil { session.readNetworks() }
+    }
+
+    func nodeRunsSince(_ address: String) -> ContinuousClock.Instant? {
+        tailnets?.of(address).flatMap { runsSince[$0.name] }
+    }
 
     func pageProcessGone() { events.pageProcessGone() }
 
     func placeChanged(_ address: String) {
         // Not of the account before, whose page may still be there.
         if !empties { lastPlace.keep(address) }
+        // The account may have got another network meanwhile, and the Overview leads into it.
+        if pageNameOf(address) == .overview { session.readNetworks() }
     }
 
-    func inNetwork(_ address: String) -> Bool { tailnet.serves(address) }
+    func inNetwork(_ address: String) -> Bool { tailnets?.of(address) != nil }
 
     func signInHandedOver(_ asked: IntegrationSignIn.Asked, cookies: String) {
         session.signInHandedOver(asked, cookies: cookies)

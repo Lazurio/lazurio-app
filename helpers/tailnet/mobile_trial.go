@@ -73,11 +73,11 @@ var trial = &trialObserver{now: time.Now, pathTo: func(string) string { return "
 func init() {
 	debug.SetTraceback("all") // A crash of the trial says what every part was doing.
 	afterReturn = trial.returned
-	routerOf = func(nodes *Nodes) Router {
+	routerOf = func(way ownWay) Router {
 		trial.mu.Lock()
-		trial.pathTo = nodes.pathTo
+		trial.pathTo = way.nodes.pathTo
 		trial.mu.Unlock()
-		return &trialRouter{router: ownWay{nodes}, observer: trial}
+		return &trialRouter{router: way, observer: trial}
 	}
 }
 

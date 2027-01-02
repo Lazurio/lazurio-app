@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	tailnetv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/tailnet/v1"
 )
 
 // The cases of packages/shared/integrations/sign-in-cases.json against a page, a service and an
@@ -44,6 +47,13 @@ type integrationCases struct {
 	SignIns []struct {
 		Name               string
 		EnvironmentIs      string
+		Steps, Environment []string
+		Opened, Closed     int
+		Interrupted, Waits bool
+	}
+	Networks []struct {
+		Name               string
+		Lists              map[string]map[string][]string
 		Steps, Environment []string
 		Opened, Closed     int
 		Interrupted, Waits bool
@@ -85,6 +95,13 @@ type carrier struct {
 	*integrations
 	given handOverCase
 	taps  int
+	// at are the Environments of the pages so far. With several networks the notes name the one a request came by.
+	at      []string
+	several bool
+	end     context.CancelFunc
+
+	// lists are the networks of each person with their zones, as Lazurio Auth answers.
+	lists map[string]map[string][]string
 
 	mu           sync.Mutex
 	is           string // what the Environment is like
@@ -97,25 +114,42 @@ type carrier struct {
 	opened       []string
 	said         []string
 	closed       int
+	windowDone   int // closed for a device's page
 	goesOn       int
 	interrupted  bool
 	set          []string
 	earlyAnswers int
+	running      map[string][]string // the nodes and the zones led through them
+	through      map[string]string   // a connection's own address: the network it goes through
+	reads        int                 // of the list
 }
 
-// toEnvironment leads the names of one network to the test's server.
+// The networks of the cases that are not about them.
+var oneOrganization = map[string]map[string][]string{"first": {
+	"exampleorganization": {"exampleorganization.lazurio.io"}, "example-env": {"example-env.lazurio.io"},
+}}
+
+// toEnvironment leads the names of the networks whose nodes run to the test's server.
 type toEnvironment struct {
 	*carrier
 	address string
 }
 
 func (e toEnvironment) DialerFor(host string) (DialFunc, bool) {
-	if !strings.HasSuffix(host, ".exampleorganization.lazurio.io") && host != "launchpad.example-env.lazurio.io" {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	through := ""
+	for name, zones := range e.running {
+		if slices.ContainsFunc(zones, func(zone string) bool { return within(host, zone) }) {
+			through = name
+		}
+	}
+	if through == "" {
 		return nil, false
 	}
 	return func(ctx context.Context, network, _ string) (net.Conn, error) {
 		e.mu.Lock()
-		offline := e.offline
+		offline := e.offline || e.running[through] == nil
 		if offline {
 			e.lost++
 		}
@@ -123,19 +157,87 @@ func (e toEnvironment) DialerFor(host string) (DialFunc, bool) {
 		if offline {
 			return nil, errNoPeer
 		}
-		return (&net.Dialer{}).DialContext(ctx, network, e.address)
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, e.address)
+		if err == nil {
+			e.mu.Lock()
+			e.through[conn.LocalAddr().String()] = through
+			e.mu.Unlock()
+		}
+		return conn, err
 	}, true
 }
 
-func newCarrier(t *testing.T, given handOverCase, is string) *carrier {
+// The nodes as the networks start and stop them (nodeHost). Each is in its network at once.
+
+func (e toEnvironment) start(network listedNetwork, _, _ string, _ []byte) (registrationNode, func(), bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.running[network.Tailnet] = network.Domains
+	node := joinedNode(network.Tailnet)
+	reports := e.person.networks
+	return node, func() { state, _ := node.look(context.Background()); reports.reported(state) }, false, nil
+}
+
+func (e toEnvironment) lead(networks []listedNetwork) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, network := range networks {
+		if e.running[network.Tailnet] != nil {
+			e.running[network.Tailnet] = network.Domains
+		}
+	}
+}
+
+func (e toEnvironment) stop(tailnet string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.running, tailnet)
+	return true
+}
+
+type joinedNode string
+
+func (n joinedNode) look(context.Context) (*tailnetv1.NodeState, error) {
+	return &tailnetv1.NodeState{Tailnet: string(n), State: &tailnetv1.NodeState_Running{Running: &tailnetv1.Running{NodeKey: "nodekey:00"}}}, nil
+}
+
+func (joinedNode) requestLogin(context.Context) error { return errNoSignInWaits }
+
+// RoundTrip is Lazurio Auth: a token for each scope, and the networks of whoever is signed in.
+func (c *carrier) RoundTrip(request *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if strings.HasSuffix(request.URL.Path, "/token") {
+		_ = request.ParseForm()
+		refresh := request.PostFormValue("refresh_token")
+		_ = json.NewEncoder(recorder).Encode(map[string]string{"access_token": refresh, "refresh_token": refresh})
+		return recorder.Result(), nil
+	}
+	person := "first"
+	if request.Header.Get("Authorization") == "Bearer "+tokenOf("second") {
+		person = "second"
+	}
+	listed := []map[string]any{}
+	for name, zones := range c.lists[person] {
+		listed = append(listed, map[string]any{"tailnet": name, "controlUrl": "https://headscale." + name + ".lazurio.io", "domains": zones})
+	}
+	c.reads++
+	_ = json.NewEncoder(recorder).Encode(map[string]any{"schema": directorySchema, "networks": listed})
+	return recorder.Result(), nil
+}
+
+func newCarrier(t *testing.T, given handOverCase, is string, lists map[string]map[string][]string) *carrier {
 	t.Helper()
-	c := &carrier{t: t, folder: t.TempDir(), log: &lockedBuffer{}, given: given, is: is}
+	c := &carrier{
+		t: t, folder: t.TempDir(), log: &lockedBuffer{}, given: given, is: is, through: map[string]string{}, lists: lists,
+	}
 	c.given.Cookies = secretCookies
 	c.server = httptest.NewTLSServer(http.HandlerFunc(c.environment))
 	t.Cleanup(c.server.Close)
 	c.start()
 	t.Cleanup(func() {
-		c.close()
+		c.ends()
 		if log := c.log.String(); strings.Contains(log, "secret-") || strings.Contains(log, strings.Repeat("1", 32)) {
 			t.Errorf("the log holds a secret: %s", log)
 		}
@@ -177,7 +279,10 @@ func (c *carrier) start() {
 	read, write := io.Pipe()
 	logger := slog.New(slog.NewTextHandler(c.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	person := newSignIn(c.folder, write, logger)
-	next := newIntegrations(person, toEnvironment{c, c.server.Listener.Addr().String()}, logger)
+	person.http.Transport = c
+	way := toEnvironment{c, c.server.Listener.Addr().String()}
+	person.networks.host = way
+	next := newIntegrations(person, way, logger)
 	roots := x509.NewCertPool()
 	roots.AddCert(c.server.Certificate())
 	next.http.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: "example.com", MinVersion: tls.VersionTLS12}
@@ -188,12 +293,18 @@ func (c *carrier) start() {
 		return time.Now().Round(0).Add(c.late)
 	}
 	c.integrations = next
+	c.mu.Lock()
+	c.running = map[string][]string{}
+	c.mu.Unlock()
 	person.open(bytes.Repeat([]byte{7}, stateKeySize))
 	if person.read().RefreshToken == "" {
-		if err := person.keep(session{RefreshToken: tokenOf("first"), Account: "first"}); err != nil {
+		if err := person.keep(session{RefreshToken: tokenOf("first"), Account: accountNamed("first")}); err != nil {
 			c.t.Fatal(err)
 		}
 	}
+	ctx, end := context.WithCancel(context.Background())
+	c.end = end
+	go person.networks.follow(ctx)
 	heard := make(chan struct{})
 	go func() {
 		defer close(heard)
@@ -202,7 +313,23 @@ func (c *carrier) start() {
 		}
 	}()
 	c.t.Cleanup(func() { _ = write.Close(); <-heard })
+	person.networks.open(appKey, "lazurio-app-phone", "")
+	c.eventually("the networks run", func() bool { return c.runs("first") })
 }
+
+// runs tells whether the nodes of the person's networks run, and no others. The library has a network
+// in its list a moment before its node, and until then no page of it could be tapped. The caller holds mu.
+func (c *carrier) runs(person string) bool {
+	return maps.EqualFunc(c.running, c.lists[person], slices.Equal)
+}
+
+// ends closes the conversation: the sign-in first, while the nodes still run.
+func (c *carrier) ends() {
+	c.close()
+	c.end()
+}
+
+func accountNamed(person string) string { return strings.Repeat(person, 10) }
 
 func tokenOf(subject string) string {
 	claims, _ := json.Marshal(map[string]string{"sub": subject})
@@ -217,6 +344,11 @@ func (c *carrier) hears(from *integrations, line string) {
 	}
 	said := event.Integration
 	if said == nil {
+		if event.Close {
+			c.mu.Lock()
+			c.windowDone++
+			c.mu.Unlock()
+		}
 		return
 	}
 	c.mu.Lock()
@@ -242,8 +374,12 @@ func (c *carrier) hears(from *integrations, line string) {
 
 // environment answers as the Launchpad does (src/launchpad/app-return.ts in LazurioPlatform).
 func (c *carrier) environment(w http.ResponseWriter, r *http.Request) {
-	environment := c.given.Address[:strings.Index(c.given.Address, "/api/")]
-	if r.Method != http.MethodPost || "https://"+r.Host != environment || r.Header.Get("Origin") != environment ||
+	c.mu.Lock()
+	environment := "https://" + r.Host
+	known := slices.Contains(c.at, environment)
+	through := c.through[r.RemoteAddr]
+	c.mu.Unlock()
+	if r.Method != http.MethodPost || !known || r.Header.Get("Origin") != environment ||
 		r.Header.Get("Sec-Fetch-Site") != "same-origin" || r.Header.Get("Cookie") != secretCookies ||
 		r.Header.Get("Content-Type") != "application/json" {
 		c.t.Errorf("the Environment refuses %s %s%s with %v", r.Method, r.Host, r.URL, r.Header)
@@ -263,6 +399,9 @@ func (c *carrier) environment(w http.ResponseWriter, r *http.Request) {
 	note := func(word string) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if c.several {
+			word = through + " " + word
+		}
 		c.asked = append(c.asked, word)
 	}
 	switch r.URL.Path {
@@ -369,6 +508,9 @@ func (c *carrier) settles() {
 func (c *carrier) tap() {
 	c.t.Helper()
 	asked := c.given.integrationAsked
+	c.mu.Lock()
+	c.at = append(c.at, asked.Address[:strings.Index(asked.Address, "/api/")])
+	c.mu.Unlock()
 	c.taps++
 	asked.Address = asked.Address[:len(asked.Address)-32] + strings.Repeat(fmt.Sprint(c.taps), 32)
 	c.mu.Lock()
@@ -380,6 +522,16 @@ func (c *carrier) tap() {
 
 func (c *carrier) step(step string) {
 	c.t.Helper()
+	if network, found := strings.CutPrefix(step, "tap in "); found {
+		c.settledOrHeld()
+		environment := "https://launchpad.bob." + network + ".lazurio.io"
+		c.given.Page, c.given.Address = environment+"/integrations", environment+handOverPath+"?session="+strings.Repeat("0", 32)
+		step = "tap"
+	}
+	if change, found := strings.CutPrefix(step, "the account "); found && change != "changes" {
+		c.listChanges(change)
+		return
+	}
 	answer := func(fields string) int {
 		c.mu.Lock()
 		to := c.returnTo
@@ -409,7 +561,15 @@ func (c *carrier) step(step string) {
 	case "the page is lost":
 		c.integrations.asked(integrationAsked{Lost: true})
 	case "the account changes":
-		c.person.forget("first")
+		c.person.forget(accountNamed("first"))
+	case "another account signs in":
+		c.person.mu.Lock()
+		err := c.person.begin(session{RefreshToken: tokenOf("second"), Account: accountNamed("second")})
+		c.person.mu.Unlock()
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		c.eventually("the networks of the other account", func() bool { return c.runs("second") })
 	case "9m pass", "11m pass":
 		minutes := map[string]time.Duration{"9m pass": 9, "11m pass": 11}[step]
 		c.mu.Lock()
@@ -418,9 +578,15 @@ func (c *carrier) step(step string) {
 	case "the app is back in front":
 		c.returned()
 	case "the port is taken away", "another app takes the port":
-		c.integrations.mu.Lock()
-		back := c.current.back
-		c.integrations.mu.Unlock()
+		var back *integrationReturn
+		c.eventually("a sign-in waits at its port", func() bool {
+			c.integrations.mu.Lock()
+			defer c.integrations.mu.Unlock()
+			if c.current != nil {
+				back = c.current.back
+			}
+			return back != nil
+		})
 		for _, server := range back.servers {
 			_ = server.Close()
 		}
@@ -442,8 +608,13 @@ func (c *carrier) step(step string) {
 		c.mu.Lock()
 		c.offline = false
 		c.mu.Unlock()
+	case "the network is there":
+		c.mu.Lock()
+		c.offline = false
+		c.mu.Unlock()
+		time.Sleep(5 * c.again) // Time enough for who would still ask.
 	case "the app ends":
-		c.close()
+		c.ends()
 	case "the system ends the app":
 		// Nothing it still says or asks comes through, as from a process that is gone.
 		c.settledOrHeld()
@@ -453,10 +624,10 @@ func (c *carrier) step(step string) {
 		c.person.sayMu.Lock()
 		c.person.out = io.Discard
 		c.person.sayMu.Unlock()
-		c.close()
-	case "the app starts":
+		c.ends()
+	case "the app starts", "the app starts without a network":
 		c.mu.Lock()
-		c.offline = false
+		c.offline = step != "the app starts"
 		c.mu.Unlock()
 		c.start()
 		c.recover()
@@ -475,12 +646,98 @@ func (c *carrier) settledOrHeld() {
 	}
 }
 
+// listChanges has Lazurio Auth answer with another list, "loses <network>" or "moves the zone of <one> to
+// <other>", and the app read it.
+func (c *carrier) listChanges(change string) {
+	c.t.Helper()
+	words := strings.Fields(change)
+	c.mu.Lock()
+	networks := maps.Clone(c.lists["first"])
+	if words[0] == "loses" {
+		delete(networks, words[1])
+	} else {
+		from, to := words[4], words[6]
+		networks[to] = append(slices.Clone(networks[to]), networks[from]...)
+		networks[from] = []string{"other." + from + ".lazurio.ai"}
+	}
+	c.lists = map[string]map[string][]string{"first": networks}
+	reads := c.reads
+	c.mu.Unlock()
+	c.person.networks.readSoon()
+	c.eventually("the list is taken", func() bool {
+		return c.reads > reads && maps.EqualFunc(c.running, networks, func(led, zones []string) bool {
+			return slices.Equal(slices.Sorted(slices.Values(led)), slices.Sorted(slices.Values(zones)))
+		})
+	})
+}
+
+// The sign-in goes through the network of the page's Environment and ends with it.
+func TestIntegrationNetworks(t *testing.T) {
+	cases := readIntegrationCases(t)
+	if len(cases.Networks) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, one := range cases.Networks {
+		t.Run(one.Name, func(t *testing.T) {
+			t.Parallel()
+			c := newCarrier(t, cases.HandOver, "", one.Lists)
+			c.several = true
+			for _, step := range one.Steps {
+				c.step(step)
+			}
+			if !one.Waits {
+				c.settles()
+			}
+			c.eventually("the window, the person and the Environment hear of it", func() bool {
+				return c.closed >= one.Closed && c.interrupted == one.Interrupted && len(c.asked) >= len(one.Environment)
+			})
+			time.Sleep(3 * c.again) // Nothing more comes.
+			c.mu.Lock()
+			if waits := !c.idle(); waits != one.Waits {
+				t.Errorf("the sign-in waits: %t", waits)
+			}
+			if one.Opened > 1 && one.Waits {
+				slices.Sort(c.asked) // Two sign-ins at once have no order between them.
+			}
+			if !slices.Equal(c.asked, one.Environment) {
+				t.Errorf("the Environments were asked for %q, want %q", c.asked, one.Environment)
+			}
+			if len(c.opened) != one.Opened || c.closed != one.Closed || c.goesOn != 0 {
+				t.Errorf("opened %d, closed %d, went on %d; want %+v", len(c.opened), c.closed, c.goesOn, one)
+			}
+			to := c.returnTo
+			c.mu.Unlock()
+			if !one.Waits {
+				c.closesPort(to)
+			}
+		})
+	}
+}
+
+// The window had the control server's page of a device before. A device that comes to run closes that page,
+// never the service's.
+func TestIntegrationKeepsItsWindow(t *testing.T) {
+	c := newCarrier(t, readIntegrationCases(t).HandOver, "", oneOrganization)
+	registration := c.person.networks.registrationOf("example-env")
+	registration.change(func() { registration.outside = true })
+	c.tap()
+	state, _ := joinedNode("example-env").look(t.Context())
+	registration.reported(state)
+	c.step("the service answers")
+	c.settles()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.windowDone > 0 || c.closed != 1 {
+		t.Errorf("the window is closed %d times by a device and %d times by the sign-in", c.windowDone, c.closed)
+	}
+}
+
 func TestIntegrationSignIns(t *testing.T) {
 	cases := readIntegrationCases(t)
 	for _, one := range cases.SignIns {
 		t.Run(one.Name, func(t *testing.T) {
 			t.Parallel()
-			c := newCarrier(t, cases.HandOver, one.EnvironmentIs)
+			c := newCarrier(t, cases.HandOver, one.EnvironmentIs, oneOrganization)
 			for _, step := range one.Steps {
 				c.step(step)
 			}
@@ -527,10 +784,11 @@ func TestIntegrationHandOvers(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run(one.Name, func(t *testing.T) {
-			c := newCarrier(t, one, "")
+			c := newCarrier(t, one, "", oneOrganization)
 			if !one.Account {
-				c.person.forget("first")
+				c.person.forget(accountNamed("first"))
 			}
+			c.at = []string{handOverForm.ReplaceAllString(c.given.Address, "$1")}
 			c.integrations.asked(c.given.integrationAsked)
 			c.eventually("an answer to the page", func() bool { return len(c.opened)+c.goesOn > 0 })
 			c.mu.Lock()

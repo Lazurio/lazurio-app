@@ -73,51 +73,51 @@ func (r *Registrations) Confirmed() []Confirmation {
 }
 
 // translate answers a node's request to register with addresses of Headscale's form.
-func (n *Network) translate(r *http.Request) (status int, retryAfter, answer string) {
+func (o *Organization) translate(r *http.Request) (status int, retryAfter, answer string) {
 	if r.URL.Path != "/machine/register" || r.Header.Get(alreadyTranslated) != "" {
 		return 0, "", ""
 	}
-	n.Registrations.mu.Lock()
-	paths := n.Registrations.paths
-	n.Registrations.mu.Unlock()
+	o.Registrations.mu.Lock()
+	paths := o.Registrations.paths
+	o.Registrations.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	asked := registrationPath.ReplaceAllStringFunc(string(body), func(path string) string {
-		n.Registrations.mu.Lock()
-		defer n.Registrations.mu.Unlock()
+		o.Registrations.mu.Lock()
+		defer o.Registrations.mu.Unlock()
 		return paths[strings.TrimPrefix(path, "/register/")]
 	})
 	inner := r.Clone(r.Context())
 	inner.Header.Set(alreadyTranslated, "yes")
 	inner.Body = io.NopCloser(strings.NewReader(asked))
 	recorder := httptest.NewRecorder()
-	n.Control.ServeHTTP(recorder, inner)
+	o.Control.ServeHTTP(recorder, inner)
 	return http.StatusOK, "", ownAddress.ReplaceAllStringFunc(recorder.Body.String(), func(address string) string {
 		path := ownAddress.FindStringSubmatch(address)[1]
 		sum := sha256.Sum256([]byte(path))
 		id := "hskey-authreq-" + base64.RawURLEncoding.EncodeToString(sum[:18])
-		n.Registrations.mu.Lock()
+		o.Registrations.mu.Lock()
 		paths[id] = path
-		n.Registrations.mu.Unlock()
-		return "https://" + controlHost + "/register/" + id
+		o.Registrations.mu.Unlock()
+		return "https://" + o.controlHost + "/register/" + id
 	})
 }
 
 // completes lets the node of the registration in.
-func (n *Network) completes(address string) bool {
+func (o *Organization) completes(address string) bool {
 	found := registrationPath.FindStringSubmatch(address)
 	if found == nil {
 		return false
 	}
-	n.Registrations.mu.Lock()
-	path := n.Registrations.paths[found[1]]
-	n.Registrations.mu.Unlock()
-	return path != "" && n.Control.CompleteAuth(path)
+	o.Registrations.mu.Lock()
+	path := o.Registrations.paths[found[1]]
+	o.Registrations.mu.Unlock()
+	return path != "" && o.Control.CompleteAuth(path)
 }
 
 // serveRegistration answers the control server's addresses for a person or an app, and tells whether
 // this was one.
-func (n *Network) serveRegistration(w http.ResponseWriter, r *http.Request) bool {
-	known := n.Registrations
+func (o *Organization) serveRegistration(w http.ResponseWriter, r *http.Request) bool {
+	known := o.Registrations
 	byApp := strings.HasPrefix(r.UserAgent(), "Go-http-client/")
 	id := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/register/"), "confirm/")
 	confirmPath := "/register/confirm/" + id
@@ -139,7 +139,7 @@ func (n *Network) serveRegistration(w http.ResponseWriter, r *http.Request) bool
 		}
 		state := r.URL.Query().Get("state")
 		cookie, err := r.Cookie("headscale_state")
-		person := n.Sites.Auth.signsIn(r.URL.Query().Get("code"))
+		person := o.world.Sites.Auth.signsIn(r.URL.Query().Get("code"))
 		known.mu.Lock()
 		defer known.mu.Unlock()
 		id := known.attempts[state]
@@ -176,9 +176,9 @@ func (n *Network) serveRegistration(w http.ResponseWriter, r *http.Request) bool
 			return true
 		}
 		// A new key gets a new time from a real control server; this one would copy the old key's.
-		n.setPhoneExpiry(time.Time{})
-		if n.completes("/register/" + id) {
-			n.SignIns.Add(1)
+		o.setPhoneExpiry(time.Time{})
+		if o.completes("/register/" + id) {
+			o.SignIns.Add(1)
 		}
 		if loses {
 			panic(http.ErrAbortHandler)
@@ -194,7 +194,7 @@ func (n *Network) serveRegistration(w http.ResponseWriter, r *http.Request) bool
 		state := random()
 		known.attempts[state] = id
 		http.SetCookie(w, &http.Cookie{Name: "headscale_state", Value: state, Path: "/oidc/callback", Secure: true, HttpOnly: true})
-		http.Redirect(w, r, signInAt("headscale", "https://"+controlHost+"/oidc/callback", state), http.StatusFound)
+		http.Redirect(w, r, signInAt("headscale", "https://"+o.controlHost+"/oidc/callback", state), http.StatusFound)
 	default:
 		return false
 	}
@@ -233,15 +233,24 @@ func (a *Auth) networks(w http.ResponseWriter, r *http.Request) {
 	if a.registers != "" {
 		allowed = `, "appRegistration": ` + a.registers
 	}
-	_, _ = fmt.Fprintf(w, `{"schema": "lazurio.network-directory.v1", "networks": [{"tailnet": "exampleorganization",
-		"controlUrl": "https://%s", "organizations": [], "domains": ["%s"]}]%s}`, controlHost, domain, allowed)
+	domains, known := a.networksOf[a.sessions[session]]
+	if !known {
+		domains = []string{domain}
+	}
+	entries := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		name, _, _ := strings.Cut(domain, ".")
+		entries = append(entries, fmt.Sprintf(
+			`{"tailnet": %q, "controlUrl": "https://headscale.%s", "organizations": [], "domains": [%q]}`, name, domain, domain))
+	}
+	_, _ = fmt.Fprintf(w, `{"schema": "lazurio.network-directory.v1", "networks": [%s]%s}`, strings.Join(entries, ","), allowed)
 }
 
 // phoneNode is the phone as the control server knows it, or nil. Of the devices the tests left behind
 // the newest is the one that runs.
-func (n *Network) phoneNode() *tailcfg.Node {
+func (o *Organization) phoneNode() *tailcfg.Node {
 	var newest *tailcfg.Node
-	for _, node := range n.Control.AllNodes() {
+	for _, node := range o.Control.AllNodes() {
 		if node.Hostinfo.Valid() && node.Hostinfo.Hostname() != environmentName && (newest == nil || node.ID > newest.ID) {
 			newest = node
 		}
@@ -251,12 +260,12 @@ func (n *Network) phoneNode() *tailcfg.Node {
 
 // RemovePhone makes the control server forget the phone, as an Admin does who removes it. The test's
 // control server has no such function, so this reaches for its maps. Only while the app is closed.
-func (n *Network) RemovePhone() {
-	node := n.phoneNode()
+func (o *Organization) RemovePhone() {
+	node := o.phoneNode()
 	if node == nil {
 		return
 	}
-	server := reflect.ValueOf(n.Control).Elem()
+	server := reflect.ValueOf(o.Control).Elem()
 	field := func(name string) reflect.Value {
 		found := server.FieldByName(name)
 		return reflect.NewAt(found.Type(), unsafe.Pointer(found.UnsafeAddr())).Elem() //nolint:gosec // A test's own server.

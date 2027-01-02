@@ -25,7 +25,6 @@ import (
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 
-	helperv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/helper/v1"
 	tailnetv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/tailnet/v1"
 )
 
@@ -59,14 +58,30 @@ type phoneEvent struct {
 	SignIn bool `json:"signIn"`
 	// A page needs a sign-in and waits for the session's cookies.
 	HandOver bool `json:"handOver"`
-	// The person's tap that connects this device (mobile_registration.go).
+	// What the library needs to open what it keeps, once the app has it. Only once.
+	Open *openEvent `json:"open"`
+	// The person's tap that connects this device to every network that waits for it (mobile_networks.go).
 	Connect bool `json:"connect"`
-	// The person wants the control server's own page of this device.
-	OpenNode bool `json:"openNode"`
-	// The person wants this device to connect as a new one.
-	StartOver bool `json:"startOver"`
+	// The name of the network whose control server's own page of this device the person wants.
+	OpenNode string `json:"openNode"`
+	// The name of the network to which this device is to connect as a new one.
+	StartOver string `json:"startOver"`
+	// The name of the network whose node failed and is to start again.
+	TryAgain string `json:"tryAgain"`
+	// The person came to a page where the networks may have changed: the Overview, or one the app knows no
+	// network for.
+	ReadNetworks bool `json:"readNetworks"`
 	// A page hands a sign-in to an Integration over, or something became of it (mobile_integration.go).
 	Integration *integrationAsked `json:"integration"`
+}
+
+type openEvent struct {
+	// The app's own key, which the Keychain or the Keystore keeps.
+	Key []byte `json:"key"`
+	// The nodes' name, which an Admin sees.
+	Hostname string `json:"hostname"`
+	// The folder of the one node the app had before it knew an account's networks.
+	EarlierNode string `json:"earlierNode"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -85,17 +100,13 @@ const awayLongEnough = 10 * time.Second
 // then starts a new conversation, with a new port and a new password.
 const failureProxyLost = "proxy_lost"
 
-// failureStartOver tells the app that the node and its state are gone, as the person wished. The app
-// then starts a new conversation, whose node has no state.
-const failureStartOver = "start_over"
-
 var (
 	// setDefaultInterface tells the node's network monitor which interface the system routes
 	// through, where the monitor cannot find it out itself (mobile_android.go).
 	setDefaultInterface = func(string) {}
 	// routerOf gives the proxy its way to the nodes. The trial's measurement goes in between
 	// (mobile_trial.go).
-	routerOf = func(nodes *Nodes) Router { return ownWay{nodes} }
+	routerOf = func(way ownWay) Router { return way }
 )
 
 // phoneNetworks is the last list of networks the app gave. It is the library's, not a
@@ -261,7 +272,7 @@ func (n *Nodes) renewConnections() {
 }
 
 // followPhone applies the phone's events until their pipe ends.
-func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
+func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, account *networks, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
 	for {
 		var event phoneEvent
 		if err := events.Decode(&event); err != nil {
@@ -276,7 +287,7 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		}
 		if event.Left {
 			back.left()
-			proxy.signIn.registration.left()
+			account.left()
 		}
 		if event.SignIn {
 			go proxy.signIn.start(ctx)
@@ -284,21 +295,27 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		if event.HandOver {
 			go proxy.signIn.handOver(ctx)
 		}
-		if event.Connect {
-			go proxy.signIn.connect(ctx)
+		if event.Open != nil {
+			account.open(event.Open.Key, event.Open.Hostname, event.Open.EarlierNode)
+			proxy.integrations.recover()
 		}
-		if event.OpenNode {
-			go proxy.signIn.openNode(ctx)
+		if event.Connect {
+			go account.connect(ctx)
+		}
+		if event.OpenNode != "" {
+			go account.openNode(ctx, event.OpenNode)
+		}
+		if event.StartOver != "" {
+			account.again(event.StartOver, true)
+		}
+		if event.TryAgain != "" {
+			account.again(event.TryAgain, false)
+		}
+		if event.ReadNetworks {
+			account.readForPage()
 		}
 		if event.Integration != nil {
 			proxy.integrations.asked(*event.Integration)
-		}
-		if event.StartOver {
-			if err := nodes.forget(); err != nil {
-				logger.Error("the node does not start over", "error", err)
-				continue
-			}
-			_ = out.Send(failure(0, failureStartOver, "the node is gone"))
 		}
 		if event.AwayMillis == nil {
 			continue
@@ -313,7 +330,7 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		} else {
 			nodes.networkChanged()
 		}
-		proxy.signIn.registration.returned()
+		account.returned()
 		proxy.integrations.returned()
 		if event.Host != "" {
 			back.returned(event.Host)
@@ -382,25 +399,24 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 	defer cancel()
 	outbox := NewOutbox(out)
 	person := newSignIn(first.Directory, said, logger)
-	nodes := NewNodes(func(state *tailnetv1.NodeState) {
-		person.registration.reported(state)
-		if err := outbox.Send(&helperv1.HelperMessage{
-			Kind: &helperv1.HelperMessage_NodeState{NodeState: state},
-		}); err != nil {
-			logger.Error("cannot report a node's state", "error", err)
-		}
-	}, logger)
+	account := person.networks
+	nodes := NewNodes(account.reported, logger)
+	account.host = ownNodes{nodes}
 	defer nodes.Close()
-	started, err := StartProxy(routerOf(nodes), logger)
+	way := ownWay{nodes: nodes, waits: account.waitsForPerson}
+	started, err := StartProxy(routerOf(way), logger)
 	if err != nil {
 		return err
 	}
 	person.port = started.Port()
-	integrations := newIntegrations(person, ownWay{nodes}, logger)
+	integrations := newIntegrations(person, way, logger)
 	proxy := &phoneProxy{proxy: started, signIn: person, integrations: integrations}
 	started.server.Handler = proxy // Nobody knows the port yet.
 	defer proxy.close()
-	back := &wayBack{nodes: nodes, nodeStays: &person.registration.nodeStays, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
+	back := &wayBack{
+		nodes: nodes, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience,
+		stays: account.stays, open: account.wayOpen,
+	}
 	defer back.close()
 	endpoint := &tailnetv1.ProxyEndpoint{
 		Host:     "127.0.0.1",
@@ -409,10 +425,22 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 		Password: started.password,
 	}
 	defer integrations.close() // While the nodes and the proxy still run.
-	go person.registration.follow(ctx)
-	go followPhone(ctx, events, nodes, proxy, back, outbox, logger)
-	return serve(bufio.NewReader(in), outbox, version, startsWithSignIn{nodes, person, integrations}, endpoint)
+	go account.follow(ctx)
+	go followPhone(ctx, events, nodes, account, proxy, back, outbox, logger)
+	return serve(bufio.NewReader(in), outbox, version, nodesOfTheAccount{}, endpoint)
 }
+
+// nodesOfTheAccount serves the requests for nodes, which only the desktop's app makes: a phone's library
+// knows the networks itself.
+type nodesOfTheAccount struct{}
+
+var errNodesOfTheAccount = errors.New("the library starts the nodes of the person's account itself")
+
+func (nodesOfTheAccount) Start(*tailnetv1.StartNode) (*tailnetv1.NodeState, func(), error) {
+	return nil, nil, errNodesOfTheAccount
+}
+
+func (nodesOfTheAccount) RequestLogin(context.Context, string) error { return errNodesOfTheAccount }
 
 // runLibraryOn runs a conversation over descriptors the app gave away, and closes them after it.
 // The log goes to standard error like the desktop helper's, which a phone throws away.

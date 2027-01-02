@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -22,8 +23,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	tailnetv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/tailnet/v1"
 )
 
 // fakeAuth plays Lazurio Auth for the app's client: one code, its tokens and the hand-over.
@@ -50,6 +49,9 @@ func newFakeAuth(t *testing.T) *fakeAuth {
 	mux.HandleFunc("GET /.well-known/openid-configuration", a.discovery)
 	mux.HandleFunc("POST /protocol/openid-connect/token", a.token)
 	mux.HandleFunc("/lazurio-session-handover/session", a.session)
+	mux.HandleFunc("GET /lazurio-network-directory/networks", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"schema": "lazurio.network-directory.v1", "networks": []}`)
+	})
 	a.Server = httptest.NewServer(mux)
 	t.Cleanup(a.Close)
 	return a
@@ -66,7 +68,7 @@ func (a *fakeAuth) discovery(w http.ResponseWriter, _ *http.Request) {
 	defer a.mu.Unlock()
 	scopes := []string{"openid"}
 	if a.offers {
-		scopes = append(scopes, handOverScope)
+		scopes = append(scopes, handOverScope, directoryScope)
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"scopes_supported": scopes})
 }
@@ -106,11 +108,12 @@ func (a *fakeAuth) token(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !a.offers:
 			refuse("invalid_scope")
-		case !a.alive[r.FormValue("refresh_token")] || r.FormValue("scope") != handOverScope:
+		case !a.alive[r.FormValue("refresh_token")]:
 			refuse("invalid_grant")
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]string{
-				"access_token": "secret-narrow", "refresh_token": r.FormValue("refresh_token"),
+				"access_token":  map[string]string{handOverScope: "secret-narrow", directoryScope: "secret-list"}[r.FormValue("scope")],
+				"refresh_token": r.FormValue("refresh_token"),
 			})
 		}
 	default:
@@ -144,35 +147,20 @@ type phoneSide struct {
 	t     *testing.T
 	auth  *fakeAuth
 	lines chan libraryEvent
-	log   *bytes.Buffer
+	log   *testLog
 	// How many times the app was told to close the window.
 	closed atomic.Int64
-}
-
-// nodeWaits has a node with a state of its own wait for a sign-in, so that only the system's window can
-// finish it, and gives its address.
-func (p *phoneSide) nodeWaits(number int) string {
-	const control = "https://headscale.example"
-	address := fmt.Sprintf("%s%shskey-authreq-%024d", control, registerPath, number)
-	p.registration.begin(nil, &tailnetv1.StartNode{Tailnet: "example", ControlUrl: control}, false)
-	p.registration.reported(needsLogin(address))
-	return address
-}
-
-func (p *phoneSide) nodeRuns() {
-	p.registration.reported(&tailnetv1.NodeState{State: &tailnetv1.NodeState_Running{Running: &tailnetv1.Running{}}})
 }
 
 func startSignIn(t *testing.T, auth *fakeAuth, directory string) *phoneSide {
 	t.Helper()
 	read, write := io.Pipe()
-	log := &bytes.Buffer{}
+	log := &testLog{}
 	logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	side := &phoneSide{signIn: newSignIn(directory, write, logger), t: t, auth: auth, log: log, lines: make(chan libraryEvent, 10)}
 	side.issuer = auth.URL
 	proxy := startPhoneProxy(t)
 	side.port, proxy.signIn, proxy.proxy.server.Handler = proxy.proxy.Port(), side.signIn, proxy
-	side.open(bytes.Repeat([]byte{7}, stateKeySize))
 	go func() {
 		for lines := bufio.NewScanner(read); lines.Scan(); {
 			var event libraryEvent
@@ -181,18 +169,56 @@ func startSignIn(t *testing.T, auth *fakeAuth, directory string) *phoneSide {
 			}
 			if event.Close {
 				side.closed.Add(1)
-			} else if event.Device == nil {
+			} else if event.Networks == nil {
 				side.lines <- event
 			}
 		}
 	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	side.networks.host = worldHost{newWorld(t)}
+	ended := make(chan struct{})
+	go func() {
+		side.networks.follow(ctx)
+		close(ended)
+	}()
+	side.networks.open(appKey, "lazurio-app-phone", "")
+	side.ready()
 	t.Cleanup(func() {
+		cancel()
+		<-ended
 		_ = write.Close()
 		if strings.Contains(log.String(), "secret-") {
 			t.Errorf("the log holds a secret: %s", log)
 		}
 	})
 	return side
+}
+
+// testLog is a log that some part of the library may still write to while the test reads it.
+type testLog struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *testLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(data)
+}
+
+func (l *testLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// ready waits until the library opened what it keeps.
+func (p *phoneSide) ready() {
+	for done := false; !done; time.Sleep(time.Millisecond) {
+		p.networks.mu.Lock()
+		done = p.networks.opened
+		p.networks.mu.Unlock()
+	}
 }
 
 func (p *phoneSide) next() libraryEvent {
@@ -215,7 +241,7 @@ func (p *phoneSide) window() url.Values {
 		p.t.Fatalf("the window opens %s", opened)
 	}
 	asked := opened.Query()
-	if asked.Get("scope") != "openid "+handOverScope || asked.Get("code_challenge_method") != "S256" ||
+	if asked.Get("scope") != "openid "+handOverScope+" "+directoryScope || asked.Get("code_challenge_method") != "S256" ||
 		asked.Get("client_id") != authClientID {
 		p.t.Fatalf("the sign-in asks for %v", asked)
 	}
@@ -258,12 +284,10 @@ func (p *phoneSide) emptiesPages() bool {
 func TestOneSignInForTheNodeAndThePages(t *testing.T) {
 	auth, folder := newFakeAuth(t), t.TempDir()
 	app := startSignIn(t, auth, folder)
-	app.nodeWaits(1)
 	if event := app.handsOver(); event.HandOver != "signIn" {
 		t.Fatalf("before the sign-in a page gets %+v", event)
 	}
 	response := app.signsIn()
-	// The node waits for the person's tap, and the window is done.
 	if response.StatusCode != http.StatusOK || response.Header.Get("Location") != "" {
 		t.Fatalf("the window goes on to %d %s", response.StatusCode, response.Header.Get("Location"))
 	}
@@ -298,7 +322,6 @@ func TestSignInOfAPageAloneEndsOnAPageOfTheApp(t *testing.T) {
 
 func TestASignInBehindTheWindowWithoutANetworkIsFinishedLater(t *testing.T) {
 	app := startSignIn(t, newFakeAuth(t), t.TempDir())
-	app.nodeWaits(1)
 	app.auth.set(func() { app.auth.lost = 2 })
 	// The app takes over once the person is back, so the node's address stays in it.
 	if response := app.signsIn(); response.StatusCode != http.StatusOK || response.Header.Get("Location") != "" {
@@ -311,7 +334,6 @@ func TestASignInBehindTheWindowWithoutANetworkIsFinishedLater(t *testing.T) {
 
 func TestAReturnIsTakenOnceAndOnlyWithItsState(t *testing.T) {
 	app := startSignIn(t, newFakeAuth(t), t.TempDir())
-	app.nodeWaits(1)
 	asked := app.window()
 	if response := app.comesBack(url.Values{"redirect_uri": {asked.Get("redirect_uri") + "x"}}, nil); response.StatusCode != http.StatusProxyAuthRequired {
 		t.Fatalf("another address answers %d", response.StatusCode)
@@ -341,26 +363,19 @@ func TestWithoutTheScopeEverybodySignsInAsBefore(t *testing.T) {
 	auth := newFakeAuth(t)
 	auth.offers = false
 	app := startSignIn(t, auth, t.TempDir())
-	node := app.nodeWaits(1)
-	app.start(t.Context())
-	if event := app.next(); event.Open != node {
-		t.Fatalf("the window opens %+v", event)
-	}
 	if event := app.handsOver(); event.HandOver != "page" {
 		t.Fatalf("a page gets %+v", event)
 	}
-	app.nodeRuns()
 	app.start(t.Context())
 	if event := app.next(); event.HandOver != "page" {
 		t.Fatalf("a tap without anything to sign in to gives %+v", event)
 	}
 
-	// Named and refused all the same: the window goes on to the network, and this run without it.
+	// Named and refused all the same: this run goes without it.
 	auth.set(func() { auth.offers = true })
-	node = app.nodeWaits(2)
 	asked := app.window()
 	response := app.comesBack(asked, url.Values{"error": {"invalid_scope"}, "state": {asked.Get("state")}})
-	if response.Header.Get("Location") != node {
+	if response.Header.Get("Location") != "" {
 		t.Fatalf("the refused scope leads to %q", response.Header.Get("Location"))
 	}
 	if event := app.handsOver(); event.HandOver != "page" {

@@ -93,6 +93,12 @@ func eventually(t *testing.T, limit time.Duration, what string, holds func() boo
 
 const chat = "https://" + chatHost + "/"
 
+// goesTo leaves whatever page is there for the address.
+func goesTo(t *testing.T, address string) {
+	t.Helper()
+	leave(t, pageOf(t, "https://"), "location.href = '"+address+"'")
+}
+
 // visits gives every page of the Chat an address of its own.
 var visits int
 

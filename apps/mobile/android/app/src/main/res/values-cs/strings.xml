@@ -22,7 +22,6 @@
     <string name="connect_refused">Nepovedlo se to. Zkuste to znovu, nebo připojení dokončete v prohlížeči.</string>
     <string name="connect_not_finished">Nepovedlo se to. Zkuste to znovu, nebo připojení dokončete v prohlížeči.</string>
     <string name="connect_switched_off">Dokončete připojení v prohlížeči.</string>
-    <string name="connect_not_listed">U vašeho účtu tuto Organizaci nevidíme. Pokud do ní patříte, napište svému Adminovi nebo dokončete připojení v prohlížeči.</string>
     <string name="waiting_title">Nejde se připojit</string>
     <string name="waiting_lead">Zkoušíme to znovu. Jakmile to půjde, otevře se to samo.</string>
     <string name="waiting_first_time">Jste na tomto telefonu poprvé? Nejdřív ho musí schválit váš Admin.</string>
@@ -56,6 +55,7 @@
     <string name="try_again">Zkusit znovu</string>
     <string name="to_overview">Zpět na Přehled</string>
 
+    <string name="network_joined">Přibylo připojení: %1$s. Nové zařízení musí nejdřív někdo schválit.</string>
     <string name="download_started">Soubor se ukládá…</string>
     <string name="download_done">Soubor je uložený.</string>
     <string name="download_failed">Soubor se nepodařilo uložit. Zkuste to znovu.</string>

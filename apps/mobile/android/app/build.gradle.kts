@@ -60,15 +60,9 @@ android {
     buildFeatures { buildConfig = true }
 
     sourceSets {
-        // The networks the app knows. The emulator's build takes the test network's list instead.
-        getByName("release") { assets.directories += "$repository/apps/desktop/tailnets" }
-        getByName("debug") {
-            assets.directories +=
-                providers.gradleProperty("testTailnet").getOrElse("$repository/apps/desktop/tailnets")
-        }
         getByName("test") {
             resources.directories += "$repository/packages/shared/navigation"
-            resources.directories += "$repository/packages/shared/registration"
+            resources.directories += "$repository/packages/shared/networks"
             resources.directories += "$repository/packages/shared/integrations"
         }
     }

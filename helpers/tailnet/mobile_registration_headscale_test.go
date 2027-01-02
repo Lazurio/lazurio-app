@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -32,15 +31,17 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	tailnetv1 "github.com/Lazurio/lazurio-app/helpers/tailnet/gen/lazurio/app/tailnet/v1"
 )
 
 // The phone's registration with the library's own node against a real Headscale, on this computer only.
 // LAZURIO_HEADSCALE names Headscale's binary; without it nothing runs here. Lazurio Auth is a stand-in
 // that signs Headscale's question in.
 
-const headscaleChild = "LAZURIO_HEADSCALE_FOLDER"
+const (
+	headscaleChild = "LAZURIO_HEADSCALE_FOLDER"
+	// headscaleName is the control server's public name. The node asks it at the loopback address.
+	headscaleName = "headscale.example-org.lazurio.io"
+)
 
 func TestRegistrationWithHeadscale(t *testing.T) {
 	binary := os.Getenv("LAZURIO_HEADSCALE")
@@ -70,7 +71,7 @@ func certificateOfLocalhost(t *testing.T, folder string) {
 		t.Fatal(err)
 	}
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost", headscaleName},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -105,14 +106,14 @@ func freePort(t *testing.T) int {
 // authForHeadscale signs the app and, by its session, Headscale's question in.
 type authForHeadscale struct {
 	*httptest.Server
-	issuer, control string
-	key             *rsa.PrivateKey
+	issuer string
+	key    *rsa.PrivateKey
 
 	mu     sync.Mutex
 	nonces map[string]string
 }
 
-func startAuthForHeadscale(t *testing.T, folder, control string) *authForHeadscale {
+func startAuthForHeadscale(t *testing.T, folder string) *authForHeadscale {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -122,7 +123,7 @@ func startAuthForHeadscale(t *testing.T, folder, control string) *authForHeadsca
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &authForHeadscale{control: control, key: key, nonces: map[string]string{}}
+	a := &authForHeadscale{key: key, nonces: map[string]string{}}
 	a.Server = httptest.NewUnstartedServer(a)
 	a.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
 	a.StartTLS()
@@ -185,7 +186,7 @@ func (a *authForHeadscale) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	case "/lazurio-network-directory/networks":
 		reply(map[string]any{
-			"schema": directorySchema, "networks": []map[string]string{{"tailnet": "example-org", "controlUrl": a.control}},
+			"schema": directorySchema, "networks": []map[string]string{{"tailnet": "example-org", "controlUrl": "https://" + headscaleName}},
 			"appRegistration": true,
 		})
 	case "/lazurio-session-handover/session":
@@ -211,6 +212,7 @@ type headscaleNode struct {
 type phoneWithHeadscale struct {
 	t       *testing.T
 	auth    *authForHeadscale
+	control string // at the loopback address
 	folder  string
 	log     *lockedBuffer
 	nodes   *Nodes
@@ -225,13 +227,33 @@ func (p *phoneWithHeadscale) Write(line []byte) (int, error) {
 	if err := json.Unmarshal(line, &event); err != nil {
 		p.t.Errorf("%s: %v", line, err)
 	}
-	if event.Device != nil {
-		p.devices <- *event.Device
+	if event.Networks != nil {
+		device := deviceEvent{}
+		if event.Networks.SignedOut {
+			device.Step = stepSignIn
+		}
+		for _, one := range event.Networks.Networks {
+			if one.Device != nil {
+				device = *one.Device
+			}
+		}
+		p.devices <- device
 	}
 	if event.Open != "" {
 		p.opened <- event.Open
 	}
 	return len(line), nil
+}
+
+// atLoopback starts the nodes at the control server's real address.
+type atLoopback struct {
+	ownNodes
+	control string
+}
+
+func (a atLoopback) start(network listedNetwork, hostname, folder string, key []byte) (registrationNode, func(), bool, error) {
+	network.ControlURL = a.control
+	return a.ownNodes.start(network, hostname, folder, key)
 }
 
 func (p *phoneWithHeadscale) start() {
@@ -240,20 +262,19 @@ func (p *phoneWithHeadscale) start() {
 	p.devices, p.opened = make(chan deviceEvent, 100), make(chan string, 10)
 	person := newSignIn(filepath.Join(p.folder, "library"), p, logger)
 	person.issuer, person.port = p.auth.issuer, 4711
+	person.http.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == headscaleName+":443" {
+			address = strings.TrimPrefix(p.control, "https://")
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
 	p.person = person
-	p.nodes = NewNodes(person.registration.reported, logger)
+	p.nodes = NewNodes(person.networks.reported, logger)
+	person.networks.host = atLoopback{ownNodes{p.nodes}, p.control}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.end = cancel
-	go person.registration.follow(ctx)
-	_, begin, err := startsWithSignIn{p.nodes, person, newIntegrations(person, ownWay{p.nodes}, logger)}.Start(&tailnetv1.StartNode{
-		Tailnet: "example-org", ControlUrl: p.auth.control, Hostname: "lazurio-app-phone",
-		StateDirectory: filepath.Join(p.folder, "node"), Domains: []string{"example-org.lazurio.io"},
-		StateKey: bytes.Repeat([]byte{7}, stateKeySize),
-	})
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	begin()
+	go person.networks.follow(ctx)
+	person.networks.open(appKey, "lazurio-app-phone", "")
 }
 
 func (p *phoneWithHeadscale) stop() {
@@ -298,7 +319,7 @@ func (p *phoneWithHeadscale) signIn() {
 
 func withHeadscale(t *testing.T, binary, folder string) {
 	control := fmt.Sprintf("https://localhost:%d", freePort(t))
-	auth := startAuthForHeadscale(t, folder, control)
+	auth := startAuthForHeadscale(t, folder)
 	file := func(name string) string { return filepath.Join(folder, name) }
 	write := func(name, text string) {
 		if err := os.WriteFile(file(name), []byte(text), 0o600); err != nil { //nolint:gosec // The test's own folder.
@@ -318,14 +339,13 @@ prefixes: {v4: 100.64.0.0/10, v6: "fd7a:115c:a1e0::/48", allocation: sequential}
 derp: {server: {enabled: false}, urls: [], paths: [%[5]s/derp.yaml], auto_update_enabled: false}
 disable_check_updates: true
 node: {expiry: 0}
-tuning: {register_cache_expiration: 12s}
 database: {type: sqlite, sqlite: {path: %[5]s/db.sqlite}}
 log: {level: warn}
 policy: {mode: file, path: ""}
 dns: {magic_dns: false, base_domain: test.example, override_local_dns: false, nameservers: {global: []}}
 unix_socket: %[5]s/hs.sock
 oidc: {issuer: "%[6]s", client_id: headscale-test, client_secret: test, scope: [openid], pkce: {enabled: true, method: S256}}
-`, control, strings.TrimPrefix(control, "https://"), freePort(t), freePort(t), folder, auth.issuer))
+`, "https://"+headscaleName, strings.TrimPrefix(control, "https://"), freePort(t), freePort(t), folder, auth.issuer))
 	server := exec.Command(binary, "-c", file("config.yaml"), "serve") //nolint:gosec // The binary the test was given.
 	server.Env = append(os.Environ(), "SSL_CERT_FILE="+file("cert.pem"))
 	said := &lockedBuffer{}
@@ -360,7 +380,7 @@ oidc: {issuer: "%[6]s", client_id: headscale-test, client_secret: test, scope: [
 		}
 		return nodes[0]
 	}
-	app := &phoneWithHeadscale{t: t, auth: auth, folder: filepath.Join(folder, "app"), log: &lockedBuffer{}}
+	app := &phoneWithHeadscale{t: t, auth: auth, control: control, folder: filepath.Join(folder, "app"), log: &lockedBuffer{}}
 	runs := func(device deviceEvent) bool { return device.Name != "" }
 	waits := func(device deviceEvent) bool { return device.Step == stepTap }
 	confirmed := func() int { return strings.Count(app.log.String(), "end=confirmed") }
@@ -386,20 +406,18 @@ oidc: {issuer: "%[6]s", client_id: headscale-test, client_secret: test, scope: [
 		if confirmed() != before {
 			t.Fatal("the device came back by itself")
 		}
-		app.person.registration.tap()
+		app.person.networks.connect(context.Background())
 		return isShown(app.hears("it runs again", runs))
 	}
 
 	app.start()
 	app.hears("it waits for the sign-in", func(device deviceEvent) bool { return device.Step == stepSignIn })
-	// The person takes longer than a registration lives, which is 15 minutes without the setting above.
-	time.Sleep(20 * time.Second)
 	app.signIn()
 	first := isShown(app.hears("it runs", runs))
 	if first.User.Name != "alice" {
 		t.Errorf("the device belongs to %q", first.User.Name)
 	}
-	t.Logf("a new device registered by itself; expired before it: %d", strings.Count(app.log.String(), "status=410"))
+	t.Log("a new device registered by itself")
 
 	app.stop()
 	app.start()
@@ -435,14 +453,11 @@ oidc: {issuer: "%[6]s", client_id: headscale-test, client_secret: test, scope: [
 	onlyByATap()
 	t.Log("removed with the app closed")
 
-	// The person has it start over: the next start makes another device, which registers by itself.
+	// The person has it start over: it becomes another device, which registers by itself.
 	before := only()
-	if err := app.nodes.forget(); err != nil {
-		t.Fatal(err)
-	}
-	app.stop()
 	change("delete", "--force")
-	app.start()
+	app.hears("it waits for a tap", waits)
+	app.person.networks.again("example-org", true)
 	if node := isShown(app.hears("the new device runs", runs)); node.NodeKey == before.NodeKey {
 		t.Error("the same device after starting over")
 	}

@@ -23,7 +23,7 @@ cd apps/mobile/android
 
 The release build is unsigned. The workflow **Phone (Android)** keeps it as the artifact `lazurio-app-trial-unsigned`, and [`sign-trial.sh`](android/sign-trial.sh) signs it with a key of the computer that installs it. The artifact also has the same app as a bundle for Google Play; [`sign-bundle.sh`](android/sign-bundle.sh) signs it with the upload key, and Google signs what people install. [`QA.md`](android/QA.md) leads through the trial on a real phone.
 
-The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheSignIn` needs an earlier build signed with the same key (`-old`) and is skipped without one.
+The tests in the emulator run only in the workflow (`testnet/emulator.sh`). `TestUpdateKeepsTheDevice` needs an earlier build (`-old`), on Android signed with the same key, and is skipped without one: on iPhone it runs for a pull request that gets the label `phone-ios-update`.
 
 The checksums of the libraries and plugins were written on Linux; a Mac needs a few more, for its own `protoc` and `aapt2`. After a change of a library or a plugin, write them again with an empty cache, because Gradle leaves out what an old one already holds, and read the difference:
 
@@ -101,7 +101,7 @@ Testers can also run the iPad app on a Mac with Apple silicon: the group in Test
 `helpers/tailnet/mobile_sign_in.go` signs the person in once for the app, its node and its pages ([ADR 0010](../../docs/adr/0010-phone-app.md), point 5):
 
 1. The app sends `{"signIn": true}`, and the library answers `{"open": "<address at Lazurio Auth>"}`. The app opens it in the system's window.
-2. The window returns to `http://127.0.0.1:<port of the proxy>/callback/<random>`. The library exchanges the code (PKCE), seals the session with the node's key and says `{"signedIn": true}`. Then it says `{"close": true}`, the app closes the window and registers its device by itself (below). Only where Lazurio Auth does not let it, the return sends the same window on to the control server, which asks Lazurio Auth again and gets an answer without a form. The app then closes the window once the node waits no more.
+2. The window returns to `http://127.0.0.1:<port of the proxy>/callback/<random>`. The library exchanges the code (PKCE), seals the session with the app's key and says `{"signedIn": true}`. Then it says `{"close": true}`, the app closes the window, and the library goes on with the networks of the account (below).
 3. A page that asks Lazurio Auth who the person is waits while the app sends `{"handOver": true}`. The answer comes within 5 seconds: the session's cookies for the web view, `signIn` (the app shows its sign-in screen and starts the page's way again afterwards) or `page` (Lazurio Auth offers no hand-over, so the page shows its own form). `PageSignIn` in both apps holds these rules.
 
 The return works without any change of Lazurio Auth: its client `lazurio-app` allows `http://127.0.0.1/callback/*` on every port. On Android the app stands behind the browser's window meanwhile, and the system takes the network from such an app after five seconds and freezes it after a minute. The browser therefore holds on to the app's empty service `KeptAwake` for as long as its window is open (`SignInWindow.kt`, with `androidx.browser`). A browser that does not do that still finishes the sign-in once the person comes back to the app. An address of the app's own (`io.lazurio.app:/…`) as a second return at Lazurio Auth would not need any of it. No token, code or cookie reaches a log or the result of the trial.
@@ -116,10 +116,11 @@ A person taps Connect in the Integrations of an Environment and signs in to the 
 2. The library takes the sign-in or says `{"integration": {"goesOn": true}}`. The address then loads as in any browser.
 3. It opens its port, asks the Environment for the service's address with the page's own session over the app's own network, checks it, and says `{"integration": {"open": …}}`. The page learns nothing of it.
 4. The service's answer closes the window and goes to the Environment once. The page, which asks the Environment how it goes, shows the outcome.
-5. The page's end, the window's end, another account, ten minutes or the end of the app end the sign-in: the port closes and the Environment hears of it.
+5. The page's end, the window's end, another account, the end of its network in this app, ten minutes or the end of the app end the sign-in: the port closes and the Environment hears of it.
 
 `packages/shared/integrations/sign-in-cases.json` is the one table for both phones: what is taken over, which address opens, what the port takes and how whole sign-ins end. The library runs it. `TestIntegration…` in `testnet` go the same way in the whole app; `testnet/integrations.go` plays the Launchpad and the service.
 
+- **It belongs to one network:** the one its page's Environment is in when it begins, whichever others the person has. When the account loses that network, or its zone goes to another one, the library ends the sign-in first, gives its last word up to two seconds, and only then stops the node. No other network and no other account ever carries a part of it, not even the cancellation of a sign-in that an earlier run of the app left behind. The cases are `networks` in the table, and `TestNetworksIntegration…` in `testnet`.
 - **Behind the window.** On Android the browser holds on to the app's `KeptAwake`, so the port answers also after minutes. On an iPhone the window is a part of the app. Both stand still together while the person is in another app, and the library looks after its port at the return.
 - **When the system ends the app meanwhile,** no page is left to say so. The library keeps the handle of the open sign-in, sealed with the session and without the service's address, state or code. The next start tells the person to connect again, and the Environment to stop waiting. It asks with the gateway's cookie, which lasts for days and so outlives the app in the web view; without it the Environment ends the sign-in by itself after ten minutes. On Android the browser's window outlives the app. Whoever finishes there sees the browser's own page that nothing answers, and the message once they are back.
 - **Android does not say which frame of a page asks.** Once the page has loaded a frame (`NavigationGuard.framed`), the app asks the page itself whether any of its frames may take the window away (`FRAMES_STAY` in `PageView.kt`): each has to be an iframe with a `sandbox` that does not allow it. The Platform's frames, Buddy's window among them, are all such. With any other frame the app takes nothing over, and the sign-in goes on as in any browser. WebKit names the frame, so an iPhone needs none of this.
@@ -127,13 +128,37 @@ A person taps Connect in the Integrations of an Environment and signs in to the 
 
 ### This device in the network
 
-After the sign-in the library registers the phone's own node in the person's network without a page (`helpers/tailnet/mobile_registration.go`; the walk with every check of an address is in `mobile_registration_walk.go`). [ADR 0010](../../docs/adr/0010-phone-app.md), point 5, says what holds, and ADR 0011 why. An Admin still approves the device.
+After the sign-in the library registers the phone's own node in each of the person's networks without a page (`helpers/tailnet/mobile_registration.go`; the walk with every check of an address is in `mobile_registration_walk.go`). [ADR 0010](../../docs/adr/0010-phone-app.md), point 5, says what holds, and ADR 0011 why. An Admin still approves the device.
 
-- The library tells the app how the device stands: `{"device": {"step": "tap"}}` while the network waits for it, and its name, comparison code and address once the node runs. `Device` in both apps holds it, and `screenOf` makes a screen of it.
-- The app answers with `{"connect": true}` (the person's tap), `{"openNode": true}` (the control server's page in the system's window) or `{"startOver": true}` (a new device in place of this one).
-- `packages/shared/registration/phone-cases.json` is the one table for both phones. The library runs its registrations against a control server and a Lazurio Auth in memory, with hours passing in no time; both apps run its screens.
+- The library tells the app how the device stands in each network: `"device": {"step": "tap"}` while the network waits for it, and its name, comparison code and address once the node runs.
+- The app answers with `{"connect": true}` (the person's tap, for every network that waits), `{"openNode": "<network>"}` (the control server's page in the system's window) or `{"startOver": "<network>"}` (a new device in place of this one).
+- The window closes by itself once a device that somebody confirmed on that page runs.
+- `packages/shared/registration/phone-cases.json` is the one table for both phones. The library runs it against a control server and a Lazurio Auth in memory, with hours passing in no time.
 - `TestRegister…` in `testnet` go the same way in the whole app. `testnet/registration.go` answers as Headscale does.
 - `TestRegistrationWithHeadscale` runs the library against a real Headscale: a new device, one that expired and one that was removed, with the app open and closed, and starting over. It needs `LAZURIO_HEADSCALE=<binary>`; the workflow downloads the version the networks run. Headscale does not promise to keep these paths, so the test has to pass before a network moves to another version.
+
+### Several networks
+
+The app has no network built in. `helpers/tailnet/mobile_directory.go` reads the networks of the person's account from Lazurio Auth, and `mobile_networks.go` keeps a node for each. [ADR 0010](../../docs/adr/0010-phone-app.md), point 5, says what holds.
+
+- **At the start** the app sends `{"open": {"key": "<its key>", "hostname": "<name>", "earlierNode": "<folder>"}}`. `earlierNode` is the folder of the one node that builds before this had; the library takes it over when it belongs to the account.
+- **The library then says all it knows, whole, after each change:** `{"networks": {"signedOut": …, "listed": …, "problem": …, "networks": [{"name": …, "domains": […], "node": "running", "device": {…}}]}}`. `screenOf` in both apps makes a screen of it and of the network the page's address belongs to; no other network has a say.
+- `{"joined": "<network>"}` is a network that came later and runs now, which the app says in a short message. `{"wayOpen": "<network>"}` is the way to the Environment on the screen after a return.
+- The app asks for the list anew by `{"readNetworks": true}` and starts a failed node again by `{"tryAgain": "<network>"}`.
+- **On disk** each node has a folder of its own, `networks/<account>/<network>`, sealed by a key of its own. The keys and the list are sealed beside the session, by the app's key from the Keychain or Keystore. To remove the keys is therefore enough to end an account's devices here; the folders follow.
+- `packages/shared/networks/phone-cases.json` is the one table: which lists are taken (the library), what happens to several networks (the library, with a control server for each), and the screens (both apps). `TestNetworks…` in `testnet` go the same way in the whole app, with two control servers.
+
+**Why every network runs.** The other way was to start a network only when a page needs it. Two runs measured the app at rest with nodes in one, three and five networks (an emulator, and a simulator on a shared Mac):
+
+|                                                          | 1 network   | 3 networks  | 5 networks |
+| -------------------------------------------------------- | ----------- | ----------- | ---------- |
+| Android, memory at rest                                  | 122 MB      | 128 MB      | 130 MB     |
+| iPhone, memory at rest                                   | 69 MB       | 72 MB       | 74–76 MB   |
+| Android, slowest of 13 short returns                     | 4.9 s       | 5.1 s       | 4.1 s      |
+| iPhone, slowest of 13 short returns                      | 9.8 s       | 6.9 s       | 5.6 s      |
+| iPhone, 15 minutes of sleep, six returns: mean (slowest) | 4.1 (7.6) s | 5.2 (8.4) s | –          |
+
+The limit is 10 seconds from the return to the front until the connection works. With three networks an iPhone keeps it by less than two seconds on that Mac, so a real phone decides. A battery cannot be measured there at all.
 
 ### The way to an Environment
 
@@ -158,11 +183,13 @@ A new start of the node alone is enough for one that got stuck. `ios/library/stu
 
 Of the 14.4 seconds, 10 are the attempt before it, 1 is the wait for the stuck node and 3 are the new one's start. The measurement runs for a pull request that gets the label `phone-ios-stuck-node`.
 
+The library renews the connections of every network at once, and searches only the way to the Environment on the screen. Renewing the open Environment's network first and the others after it was measured with three networks, on a build from before the networks of the account, with 15 minutes of sleep and six returns each way in a simulator of an iPhone: the slowest return took 7.4 s either way, and the mean was 4.4 s instead of 5.4 s, which so few returns do not tell from chance. In an emulator of Android, after one minute, both took 0.5 to 0.8 s. So the simpler way stays.
+
 An app takes part with two events in the third pipe and one habit:
 
 - `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
 - `{"left": true}` when it leaves the front, so that the time it stands still does not count.
-- It wakes the page at every `Running` of the node, also when the node ran before: the library says it once more when the way is open.
+- It wakes the page when the library says `{"wayOpen": "<network>"}` for the network the page is in, and when that network's node comes to run.
 
 Both apps do this.
 
