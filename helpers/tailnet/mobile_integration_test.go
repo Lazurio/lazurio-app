@@ -332,6 +332,16 @@ func visit(address string) (int, string) {
 	return response.StatusCode, string(page)
 }
 
+// closesPort waits until nobody answers at the port any more. Another test beside this one may get it
+// next, for a moment, so the state is nobody's.
+func (c *carrier) closesPort(to string) {
+	c.t.Helper()
+	c.eventually("the port is closed", func() bool {
+		status, _ := visit(to + "?state=nobodys&code=late")
+		return status == 0
+	})
+}
+
 func (c *carrier) eventually(what string, holds func() bool) {
 	c.t.Helper()
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
@@ -502,9 +512,7 @@ func TestIntegrationSignIns(t *testing.T) {
 			c.close()
 			// The port is closed, so a late answer reaches nothing.
 			if to != "" && one.Name != "another app has the port" {
-				if status, _ := visit(to + "?state=" + secretState + "&code=late"); status != 0 {
-					t.Errorf("after the end the port answers %d", status)
-				}
+				c.closesPort(to)
 			}
 		})
 	}
