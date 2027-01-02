@@ -32,6 +32,7 @@ describe("pageProblem", () => {
       { kind: "sign-in-external", host: "sso.corp.example", canReturn: false },
       { kind: "sign-in-required" },
       { kind: "sign-in-callback-refused" },
+      { kind: "sign-in-left" },
       { kind: "crashed" },
       { kind: "crashed", host: "deals.example-org.lazurio.app" },
     ];
@@ -46,6 +47,14 @@ describe("pageProblem", () => {
     assert.isUndefined(problemOf(""));
     assert.isUndefined(problemOf("?problem=other"));
     assert.isUndefined(problemOf("?problem=failed&code=x"));
+  });
+
+  it("keeps whether the network ran at the failure and showed a page before", () => {
+    const failed = { kind: "waiting", code: -111, host: "a.lazurio.io", tailnet: "a" } as const;
+    for (const more of [{}, { ran: true }, { ran: true, reached: true }] as const) {
+      const problem = { ...failed, ...more };
+      assert.deepStrictEqual(problemOf(problemQuery(problem)), problem);
+    }
   });
 
   it("keeps the tailnet that serves a waiting page, also before any failure", () => {

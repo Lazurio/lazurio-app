@@ -9,6 +9,10 @@ export type PageProblem =
       readonly host: string;
       // The tailnet that serves the page, whose state the page shows (shared/waitingStep.ts).
       readonly tailnet?: string;
+      // The network ran when the load failed. Without it the page was only not tried since then.
+      readonly ran?: true;
+      // A page of this network showed in this run, so nobody has to approve this computer first.
+      readonly reached?: true;
     }
   | { readonly kind: "failed"; readonly code: number; readonly host: string }
   // A main-frame navigation neither committed nor failed within the wait threshold.
@@ -29,6 +33,9 @@ export type PageProblem =
   | { readonly kind: "sign-in-required" }
   // An Environment's oauth2-proxy callback returned HTTP 403; Retry reloads the target Environment.
   | { readonly kind: "sign-in-callback-refused" }
+  // The sign-in of a session that ended could not be taken out of the window, so it opens no page
+  // (WindowSignIn.Hold); Retry and the way back try to take it out again.
+  | { readonly kind: "sign-in-left" }
   | { readonly kind: "crashed"; readonly host?: string };
 
 // What kind of Lazurio page a host belongs to, for the cover's heading (never a look-alike).
@@ -67,7 +74,11 @@ export const problemQuery = (problem: PageProblem): string => {
   const query = new URLSearchParams({ problem: problem.kind });
   if (problem.kind === "crashed") {
     if (problem.host !== undefined && problem.host !== "") query.set("host", problem.host);
-  } else if (problem.kind !== "sign-in-required" && problem.kind !== "sign-in-callback-refused") {
+  } else if (
+    problem.kind !== "sign-in-required" &&
+    problem.kind !== "sign-in-callback-refused" &&
+    problem.kind !== "sign-in-left"
+  ) {
     query.set("host", problem.host);
   }
   if (problem.kind === "failed" || problem.kind === "waiting" || problem.kind === "network") {
@@ -76,6 +87,8 @@ export const problemQuery = (problem: PageProblem): string => {
   if (problem.kind === "waiting" && problem.tailnet !== undefined) {
     query.set("tailnet", problem.tailnet);
   }
+  if (problem.kind === "waiting" && problem.ran === true) query.set("ran", "1");
+  if (problem.kind === "waiting" && problem.reached === true) query.set("reached", "1");
   if (problem.kind === "sign-in-external" && problem.canReturn) {
     query.set("back", "1");
   }
@@ -99,7 +112,14 @@ export const problemOf = (search: string): PageProblem | undefined => {
       const code = Number(query.get("code"));
       const tailnet = query.get("tailnet");
       if (!Number.isInteger(code)) return undefined;
-      return tailnet === null ? { kind, code, host } : { kind, code, host, tailnet };
+      return {
+        kind,
+        code,
+        host,
+        ...(tailnet === null ? {} : { tailnet }),
+        ...(query.get("ran") === "1" ? { ran: true as const } : {}),
+        ...(query.get("reached") === "1" ? { reached: true as const } : {}),
+      };
     }
     case "failed":
     case "network": {
@@ -116,6 +136,7 @@ export const problemOf = (search: string): PageProblem | undefined => {
       return { kind, host, canReturn: query.get("back") === "1" };
     case "sign-in-required":
     case "sign-in-callback-refused":
+    case "sign-in-left":
       return { kind };
     case "crashed":
       return host === "" ? { kind } : { kind, host };

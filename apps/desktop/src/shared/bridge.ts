@@ -305,6 +305,9 @@ export interface AppStatus {
   // app could not keep it (AuthClient.signOutUnrevoked): "retrying" while this run still tries,
   // "expires" once nothing will and the session at Auth ends on its own.
   readonly signOutUnrevoked?: "retrying" | "expires";
+  // Lazurio Auth refused to sign the window in from the app's sign-in (WindowSignIn), so the label
+  // offers the account's sign-in; absent otherwise.
+  readonly windowSignInRefused?: true;
   // Where the tailnets come from: the computer's IT policy, the person's own setting, the person's
   // directory at Lazurio Auth (after a sign-in), the list built into the app, or development's.
   readonly tailnetSource: "policy" | "user-setting" | "lazurio-auth" | "built-in" | "development";
@@ -319,6 +322,9 @@ export interface AppStatus {
   // The networks of the latest read the app left out: no zones and a control server of another
   // form, or a personal network without its own suffixes. The others are used.
   readonly networksSkipped: ReadonlyArray<string>;
+  // The personal networks of the latest read: they have no Organization and no Admin. Absent until
+  // the person's networks were read in this run.
+  readonly networksPersonal?: ReadonlyArray<string>;
   // True while a sign-in with the Lazurio account is already under way in any local view.
   readonly signingIn?: boolean;
   // The account's sign-in under way has handed its address to the browser, so it can be copied.

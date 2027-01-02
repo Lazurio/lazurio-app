@@ -109,6 +109,20 @@ describe("networkBubbleSentence", () => {
     }
   });
 
+  it("says of a refused window's sign-in nothing about the networks", () => {
+    for (const text of [messages.cs, messages.en]) {
+      assert.strictEqual(
+        networkBubbleSentence(
+          "window-sign-in",
+          quiet,
+          { ...status, account: "signed-in", windowSignInRefused: true },
+          text,
+        ),
+        text.networkBarSteps.notReadBecause.unauthorized,
+      );
+    }
+  });
+
   it("does not say the app is signed out, which a session without the scope is not", () => {
     assert.notMatch(messages.cs.tabs.bubble.networkSignIn, /není přihlášen|nepřihlášen/iu);
     assert.notMatch(messages.en.tabs.bubble.networkSignIn, /not signed in|signed out/iu);

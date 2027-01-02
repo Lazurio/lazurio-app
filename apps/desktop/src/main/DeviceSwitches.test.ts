@@ -54,11 +54,15 @@ const fakeAuth = (initial: AuthState) =>
     const signOutAnswers: Array<"ok" | "not-removed"> = [];
     let issued = 0;
     const shape: AuthClientShape = {
+      sessionHandover: Effect.succeedNone,
+      authorizationEndpoint: Effect.succeedNone,
+      sessionHandoverGranted: Effect.succeed(false),
       state: SubscriptionRef.get(state),
       sessionId: SubscriptionRef.get(state).pipe(
         Effect.map((now) => (now === "signedIn" ? Option.some("test-session") : Option.none())),
       ),
       // The ID token's name, once signed in.
+      accountSubject: Effect.succeedNone,
       accountName: SubscriptionRef.get(state).pipe(
         Effect.map((now) => (now === "signedIn" ? Option.some("Bob Novák") : Option.none())),
       ),
@@ -823,6 +827,8 @@ describe("DeviceSwitches", () => {
       assert.isNull(switches.current().addable);
       switches.pageShown("https://dashboard.lazurio.ai/orgs/example");
       assert.isNull(switches.current().addable);
+      switches.pageShown("https://t3code.bob.example-org.lazurio.io/lazurio/apps");
+      assert.strictEqual(switches.current().addable, ORIGIN);
       switches.pageShown(`${ORIGIN}/settings/tools`);
       assert.strictEqual(switches.current().addable, ORIGIN);
       const refusedAdd = yield* switches.addEnvironment(OTHER).pipe(Effect.flip);

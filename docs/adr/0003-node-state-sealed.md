@@ -32,6 +32,10 @@ The whole state does not fit everywhere a keystore takes secrets. A Windows cred
    - A node keeps its identity and needs no new sign-in.
    - A take-over can stop after sealing and before the removal. The next start then finds both files: it removes the clear one, and a node whose clear file cannot go does not start.
    - The sealed state wins. A build that kept the state in the clear may have written that file in between, and its state is discarded.
+5. **A node's identity belongs to an account, not to one session** (2026-12-27, for [#360](https://github.com/Lazurio/lazurio-app/issues/360)).
+   - **Kept.** A session that ended by itself (Lazurio Auth refused its refresh, it expired, or its sealed file does not open) keeps the networks' list, keys and states. The app starts again so that the nodes stop, and starts none until a sign-in. After the same account's sign-in the same nodes start, and their approvals still apply.
+   - **Removed.** The person's own sign-out removes all of it ([#258](https://github.com/Lazurio/lazurio-app/issues/258)), and so does the sign-in of another account. Before that account's session counts, the account before loses its note and its sealed session, and the networks are removed or at least marked. The app compares the accounts by the fingerprint in `auth/last-account`. An account it cannot compare counts as another.
+   - **Finished.** `networks-to-remove` in `userData` marks a removal before it begins. A start that finds the mark removes the networks before any can start. While the networks or the mark stay, or the mark cannot be read, it starts none. A mark of the person's own sign-out, or one whose write was cut off, also ends a session that a quit left, even one that does not open at that start, and stays until its sealed file is gone. Another account's sign-in fails when the networks can be neither removed nor marked. A sign-out then removes the account's note, so the next sign-in has to remove them first.
 
 ## Why the app's keystore and not the helper's own
 
@@ -64,5 +68,9 @@ What the helper keeps on disk is useless without the app's keystore.
 
   The node then signs in again as a new Device and needs approval again: a reviewed revision of the Organization's approved Devices. The old Device should be removed from the tailnet. The node never changes its identity unnoticed.
 
+- **A stolen computer, or a person whose access ended, is cut off by the network's server, never by this app.**
+  - An ended session leaves the node's sealed state on the disk. Whoever can unlock the person's system account can open the app's keystore, and with it start the node again outside the app. The node reaches what its network's policy still allows that Device, until the server refuses it. Disk encryption and the system's lock protect the state while the computer is locked or off.
+  - The removal at the end of a session (0.1.15) never closed this. It ran only when the app itself asked Lazurio Auth and was refused, or started without a session. A computer kept offline and a copy of the files taken earlier kept a working key.
+  - So for a lost computer or an ended access, the network's operator withdraws the Device's approval and deletes its node on the control server. Lazurio Auth alone does not do that. Ending the person's session there stops the app's own networks at its next refresh, not the key, and ending a membership may leave the session as it is. A node has no expiry of its own unless its control server sets one.
 - **Without a keystore** (`no-keystore`), the window asks the person to unlock it, the Keychain on a Mac, and to start the app again. No file is deleted.
 - **The removal of `tailscaled.state` is no secure erase.** On an SSD the old bytes may stay on the medium until it overwrites them. A node whose old state may have been copied should be removed from the tailnet and signed in again.
