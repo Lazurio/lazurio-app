@@ -213,9 +213,38 @@ func TestASlowPageOpensAfterAll(t *testing.T) {
 	find(t, pageShown)
 }
 
+// Five seconds after the browser's window covered the app, the system takes the network from an app
+// that nobody needs. The first sign-in then ends without the app: not even the node hears of it. Here
+// the browser has to start for it, too.
+func TestSignInBehindTheBrowser(t *testing.T) {
+	auth(t, func(a *Auth) { a.thinks = 15 * time.Second })
+	network.Sites.Auth.EndSessions()
+	emptied(t)
+	shell(t, "am force-stop com.android.chrome")
+	signIn(t)
+	privatePage(t)
+}
+
+// A person looks for a password and a code while the app is behind the browser's window, where the
+// system stops an app that nobody needs. The return of the sign-in still finds it.
+func TestSignInThatTakesLong(t *testing.T) {
+	const thinks = 100 * time.Second
+	auth(t, func(a *Auth) { a.thinks = thinks })
+	signedIn(t)
+	network.Sites.Auth.EndSessions()
+	toPrivate(t)
+	signsInAgain(t)
+	process := appProcess(t)
+	time.Sleep(thinks - 15*time.Second)
+	t.Logf("behind the window: importance %s", shell(t, "cat /proc/"+process+"/oom_score_adj; dumpsys activity processes | grep -i 'frozen\\|freeze' | head -5"))
+	if _, err := network.Sites.Page(within(t, 90*time.Second), chatPrivate); err != nil {
+		t.Fatal(err)
+	}
+	find(t, pageShown)
+}
+
 func TestFiles(t *testing.T) {
-	TestWebSignIn(t) // The file is only for the page's own session.
-	page := inChat(t)
+	page := privatePage(t) // The file is only for the page's own session.
 	shell(t, "rm -f /sdcard/Download/trial*.bin")
 	leave(t, page, "location.href = '/file.bin'")
 	tapInPicker(t, "SAVE")

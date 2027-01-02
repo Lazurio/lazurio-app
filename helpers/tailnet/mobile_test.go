@@ -50,7 +50,7 @@ func startLibrary(t *testing.T) *library {
 	phoneRead, phoneWrite := io.Pipe()
 	l := &library{toLibrary: inWrite, phone: phoneWrite, messages: bufio.NewReader(outRead), ended: make(chan error, 1)}
 	go func() {
-		err := runLibrary(inRead, outWrite, phoneRead, slog.New(slog.DiscardHandler))
+		err := runLibrary(inRead, outWrite, phoneRead, io.Discard, slog.New(slog.DiscardHandler))
 		_ = outWrite.Close()
 		l.ended <- err
 	}()
@@ -281,7 +281,7 @@ func TestAppLearnsThatTheProxysPortIsTaken(t *testing.T) {
 	phoneRead, phoneWrite := io.Pipe()
 	defer func() { _ = phoneWrite.Close() }()
 	nodes := NewNodes(nil, slog.New(slog.DiscardHandler))
-	go followPhone(json.NewDecoder(phoneRead), nodes, p, &wayBack{}, NewOutbox(outWrite), slog.New(slog.DiscardHandler))
+	go followPhone(t.Context(), json.NewDecoder(phoneRead), nodes, p, &wayBack{}, NewOutbox(outWrite), slog.New(slog.DiscardHandler))
 	go func() { _, _ = io.WriteString(phoneWrite, `{"awayMillis":60000}`+"\n") }()
 	message := &helperv1.HelperMessage{}
 	if err := protodelim.UnmarshalFrom(bufio.NewReader(outRead), message); err != nil {
@@ -295,15 +295,15 @@ func TestAppLearnsThatTheProxysPortIsTaken(t *testing.T) {
 // The entry the phone calls: over real pipes, with every descriptor closed after an orderly end.
 func TestLibraryTakesDescriptorsAndClosesThem(t *testing.T) {
 	builtForUse(t)
-	pipes := make([][2]int, 3)
+	pipes := make([][2]int, 4)
 	for i := range pipes {
 		if err := syscall.Pipe(pipes[i][:]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	in, out, phone := pipes[0], pipes[1], pipes[2]
+	in, out, phone, said := pipes[0], pipes[1], pipes[2], pipes[3]
 	ended := make(chan int, 1)
-	go func() { ended <- runLibraryOn(in[0], out[1], phone[0]) }()
+	go func() { ended <- runLibraryOn(in[0], out[1], phone[0], said[1]) }()
 	if _, err := syscall.Write(phone[1], []byte(oneNetwork)); err != nil {
 		t.Fatal(err)
 	}
@@ -328,6 +328,10 @@ func TestLibraryTakesDescriptorsAndClosesThem(t *testing.T) {
 		t.Fatalf("the pipe of the phone's events is still open: %v", err)
 	}
 	_ = syscall.Close(phone[1])
+	if n, err := syscall.Read(said[0], make([]byte, 1)); n != 0 || err != nil {
+		t.Fatalf("the pipe of the library's own words did not end: %d, %v", n, err)
+	}
+	_ = syscall.Close(said[0])
 }
 
 // What Go says when an error ends the app is kept in the library's folder.

@@ -10,6 +10,22 @@ enum NodeStatus: Equatable {
     case failed(NodeFailure)
 }
 
+extension NodeStatus {
+    var waitsForSignIn: Bool {
+        if case .needsSignIn = self { true } else { false }
+    }
+}
+
+/// What a page that needs a sign-in gets from the library.
+enum HandOver: Equatable {
+    /// The Set-Cookie lines of Lazurio Auth, which sign the web view in.
+    case cookies([String])
+    /// The person has to sign in, in the system's window.
+    case signIn
+    /// Lazurio Auth offers no hand-over, so the pages show forms of their own.
+    case forms
+}
+
 enum NodeFailure: Equatable {
     /// The phone could not open the node's key or its saved state.
     case key
@@ -27,6 +43,14 @@ final class TailnetSession {
 
         /// A new proxy, on another port and with another password than one before.
         func proxyChanged(_ proxy: ProxyAccess)
+
+        /// The person's sign-in is to open in the system's window.
+        func signInOpens(_ address: String)
+
+        /// Lazurio Auth signed the person in.
+        func signedIn()
+
+        func handedOver(_ answer: HandOver)
     }
 
     private let tailnet: Tailnet
@@ -43,12 +67,17 @@ final class TailnetSession {
     /// Whether this phone has never had a node, so a sign-in is about to be asked for.
     private(set) var firstRun: Bool
 
+    /// There while the pages are to be emptied, because another account signed in
+    /// (helpers/tailnet/mobile_sign_in.go). Whoever empties them removes it.
+    let emptyPages: URL
+
     init(tailnet: Tailnet, directory: URL, hostname: String, key: StateKey, listener: Listener) {
         self.tailnet = tailnet
         self.directory = directory
         self.hostname = hostname
         self.key = key
         self.listener = listener
+        emptyPages = directory.appending(path: "library/empty-pages")
         firstRun = !FileManager.default.fileExists(atPath: directory.appending(path: "node").path)
     }
 
@@ -57,7 +86,7 @@ final class TailnetSession {
         self.network = network
         let library = directory.appending(path: "library").path
         guard let next = Conversation(received: { [weak self] in self?.received($1, from: $0) },
-            ended: { [weak self] in self?.ended($0) })
+            heard: { [weak self] in self?.heard($1, from: $0) }, ended: { [weak self] in self?.ended($0) })
         else { return report(.failed(.stopped)) }
         conversation = next
         next.tell(PhoneEvent(network, directory: library))
@@ -77,6 +106,17 @@ final class TailnetSession {
     /// that the way to the host opens, with a new node behind the same proxy when nothing else helps.
     func returned(awayMillis: Int64, to host: String?) {
         conversation?.tell(PhoneEvent(awayMillis: awayMillis, host: host))
+    }
+
+    /// Asks for the address of the person's sign-in, which comes as `signInOpens`.
+    func signIn() {
+        conversation?.tell(PhoneEvent(signIn: true))
+    }
+
+    /// Asks for the session a page needs. The answer comes in any case.
+    func handOver() {
+        guard let conversation else { return handedOver(.signIn) }
+        conversation.tell(PhoneEvent(handOver: true))
     }
 
     /// Starts over with a new conversation, once the old one has let go of the node's state.
@@ -140,6 +180,20 @@ final class TailnetSession {
         }
     }
 
+    private func heard(_ event: LibraryEvent, from sender: Conversation) {
+        guard sender === conversation, !restartWanted else { return }
+        if let address = event.open { listener?.signInOpens(address) }
+        if event.signedIn == true { listener?.signedIn() }
+        switch event.handOver {
+        case "cookies": handedOver(.cookies(event.cookies ?? []))
+        case "page": handedOver(.forms)
+        case nil: break
+        default: handedOver(.signIn)
+        }
+    }
+
+    private func handedOver(_ answer: HandOver) { listener?.handedOver(answer) }
+
     private func nodeChanged(_ state: Lazurio_App_Tailnet_V1_NodeState) {
         switch state.state {
         case .starting: report(.starting)
@@ -160,6 +214,8 @@ final class TailnetSession {
         guard sender === conversation else { return }
         conversation = nil
         proxy = nil
+        // Nobody answers a page that still waits.
+        handedOver(.signIn)
         if restartWanted {
             restartWanted = false
             start(network)
@@ -177,6 +233,8 @@ struct PhoneEvent: Encodable, Equatable {
     var awayMillis: Int64?
     var host: String?
     var left: Bool?
+    var signIn: Bool?
+    var handOver: Bool?
 
     init(_ network: PhoneNetwork, directory: String? = nil) {
         networks = network.interfaces
@@ -192,4 +250,20 @@ struct PhoneEvent: Encodable, Equatable {
     init(left: Bool) {
         self.left = left
     }
+
+    init(signIn: Bool) {
+        self.signIn = signIn
+    }
+
+    init(handOver: Bool) {
+        self.handOver = handOver
+    }
+}
+
+/// One event of the library's fourth pipe (helpers/tailnet/mobile_sign_in.go, libraryEvent).
+struct LibraryEvent: Decodable, Equatable {
+    var open: String?
+    var signedIn: Bool?
+    var handOver: String?
+    var cookies: [String]?
 }

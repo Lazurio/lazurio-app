@@ -19,18 +19,25 @@ xcrun simctl shutdown all
 udid="$(xcrun simctl create trial "$device" "com.apple.CoreSimulator.SimRuntime.iOS-${system//./-}")"
 xcrun simctl boot "$udid" &
 # The names of the test world that are not in its tailnet. The simulator asks the Mac for names.
-echo "127.0.0.1 headscale.exampleorganization.lazurio.io dashboard.lazurio.ai auth.lazurio.ai github.com accounts.google.com attacker.example phone.attacker.example" |
+echo "127.0.0.1 headscale.exampleorganization.lazurio.io dashboard.lazurio.ai auth.lazurio.ai github.com accounts.google.com appleid.apple.com attacker.example phone.attacker.example" |
   sudo tee -a /etc/hosts > /dev/null
 go test -c -o "$out/phone.test" .
 xcrun simctl bootstatus "$udid" -b > /dev/null
 # A new simulator goes on with its own work for minutes after its start, and nothing it is asked for
 # meanwhile comes in time.
-for _ in $(seq 30); do
+# The Mac's own search looks at every file of the simulator meanwhile.
+sudo mdutil -a -i off > /dev/null 2>&1 || true
+# The service for push notifications tries to connect over and over there, and whoever keeps the log has
+# more to write than the Mac can. No test needs it.
+xcrun simctl spawn "$udid" launchctl bootout system/com.apple.apsd 2>&1 | head -n 2 || true
+sudo launchctl bootout system/com.apple.apsd 2>&1 | head -n 2 || true
+for _ in $(seq 60); do
   load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
   [ "$load" -lt 6 ] && break
   sleep 10
 done
-echo "the Mac's load is $load after $SECONDS s"
+echo "the Mac's load is $load after $SECONDS s, with $(sysctl -n hw.ncpu) processors. What works the most:"
+ps -Aro %cpu,comm | sed 's|/.*/||' | head -n 12 || true
 # A person's keyboard is on the screen.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl install "$udid" "$products"/Debug-iphonesimulator/LazurioApp.app

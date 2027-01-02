@@ -26,6 +26,7 @@ final class AppModel {
     @ObservationIgnored private let lastPlace: LastPlace
     @ObservationIgnored private var start = overviewAddress
     @ObservationIgnored private var joined = false
+    @ObservationIgnored private var empties = false
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
     @ObservationIgnored private(set) var nodeRunsSince: ContinuousClock.Instant?
     @ObservationIgnored private var askAgain: Task<Void, Never>?
@@ -119,9 +120,31 @@ final class AppModel {
         if case .networkFailed = screen { session.restart() } else { page?.retryFailed() }
     }
 
-    func openSignIn() {
-        guard case .needsSignIn(let address) = status, let url = URL(string: address) else { return }
-        signIn.open(url)
+    func openSignIn() { session.signIn() }
+
+    /// Makes the page, once there is nothing left in the web view of an account before this one.
+    private func showPage() {
+        guard page == nil, !empties else { return }
+        if FileManager.default.fileExists(atPath: session.emptyPages.path) { return emptyPages() }
+        let page = PageView(store: store, version: version, start: start, shell: self)
+        self.page = page
+        page.open(start)
+        askAgainLater()
+    }
+
+    private func emptyPages() {
+        empties = true
+        start = overviewAddress
+        lastPlace.forget()
+        placed(nil)
+        Task {
+            await store.removeData(
+                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+            // While it stays, no page opens: the one before could still be there.
+            try? FileManager.default.removeItem(at: session.emptyPages)
+            empties = false
+            if !FileManager.default.fileExists(atPath: session.emptyPages.path) { showPage() }
+        }
     }
 
     // The Admin approves the phone, or somebody starts the Environment, without the app hearing of
@@ -152,11 +175,12 @@ final class AppModel {
 
 extension AppModel: TailnetSession.Listener {
     func nodeChanged(_ status: NodeStatus) {
-        let wasRunning = self.status == .running
+        let (wasRunning, waited) = (self.status == .running, self.status.waitsForSignIn)
         self.status = status
         events.nodeChanged(status)
-        // The person is done in the window when the node no longer waits for them.
-        if case .needsSignIn = status {} else { signIn.close() }
+        // The person is done in the window when the node no longer waits for them. A node that only says
+        // once more that it runs closes nothing: the person may have been in another app for a code.
+        if waited, !status.waitsForSignIn { signIn.close() }
         // Whatever the failed page waited for may be here now.
         guard status == .running else { return nodeRunsSince = nil }
         if !wasRunning {
@@ -174,14 +198,29 @@ extension AppModel: TailnetSession.Listener {
             page.wake()
             return
         }
-        let page = PageView(store: store, version: version, start: start, shell: self)
-        self.page = page
-        page.open(start)
-        askAgainLater()
+        showPage()
     }
+
+    func signInOpens(_ address: String) {
+        guard inFront, tailnet.mayOpenSignIn(address), let url = URL(string: address) else { return }
+        signIn.open(url)
+    }
+
+    func signedIn() {
+        // Otherwise the window goes on to the network's sign-in.
+        if !status.waitsForSignIn { signIn.close() }
+        guard FileManager.default.fileExists(atPath: session.emptyPages.path) else { return page?.signedIn() ?? () }
+        page?.close()
+        page = nil
+        showPage()
+    }
+
+    func handedOver(_ answer: HandOver) { page?.handedOver(answer) }
 }
 
 extension AppModel: PageView.Shell {
+    func handOver() { session.handOver() }
+
     func openInBrowser(_ address: String) {
         // A page in the background opens nothing.
         guard inFront, let url = URL(string: address) else { return }

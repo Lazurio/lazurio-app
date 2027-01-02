@@ -35,11 +35,17 @@ func within(t *testing.T, limit time.Duration) context.Context {
 	return ctx
 }
 
+// pageOf waits for the page. A page of another site gets a process of its own, and a busy Mac once took
+// 42 seconds to start one that it starts in one otherwise.
 func pageOf(t *testing.T, address string) *Page {
 	t.Helper()
-	page, err := network.Sites.Page(within(t, 40*time.Second), address)
+	began := time.Now()
+	page, err := network.Sites.Page(within(t, 90*time.Second), address)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 20*time.Second {
+		t.Logf("SLOW: %s was there after %.0f s", address, took.Seconds())
 	}
 	return page
 }
@@ -69,7 +75,9 @@ func leave(t *testing.T, page *Page, code string) {
 func tapped(t *testing.T, page *Page, code string) {
 	t.Helper()
 	runIn(t, page, "window.tapped = () => { window.tapped = undefined; "+code+" }")
-	tap(t, "Test page")
+	// Its one button fills the page. On Android the page is found by its title: at times uiautomator
+	// reads nothing inside a web view.
+	tap(t, pageShown)
 }
 
 // eventually waits until the condition holds.

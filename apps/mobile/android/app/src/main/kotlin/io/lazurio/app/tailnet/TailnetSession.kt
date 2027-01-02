@@ -28,6 +28,18 @@ sealed interface NodeStatus {
     data class Failed(val reason: NodeFailure) : NodeStatus
 }
 
+/** What a page that needs a sign-in gets from the library. */
+sealed interface HandOver {
+    /** The Set-Cookie lines of Lazurio Auth, which sign the web view in. */
+    class Cookies(val lines: List<String>) : HandOver
+
+    /** The person has to sign in, in the system's window. */
+    data object SignIn : HandOver
+
+    /** Lazurio Auth offers no hand-over, so the pages show forms of their own. */
+    data object Forms : HandOver
+}
+
 enum class NodeFailure {
     /** The phone could not open the node's key or its saved state. */
     Key,
@@ -53,7 +65,21 @@ class TailnetSession(
 
         /** A new proxy, on another port and with another password than one before. */
         fun proxyChanged(proxy: ProxyAccess)
+
+        /** The person's sign-in is to open in the system's window. */
+        fun signInOpens(address: String)
+
+        /** Lazurio Auth signed the person in. */
+        fun signedIn()
+
+        fun handedOver(answer: HandOver)
     }
+
+    /**
+     * There while the pages are to be emptied, because another account signed in
+     * (helpers/tailnet/mobile_sign_in.go). Whoever empties them removes it.
+     */
+    val emptyPages = File(directory, "library/empty-pages")
 
     private val main = Handler(Looper.getMainLooper())
     private val keys = StateKeys(File(directory, "state-key"))
@@ -95,6 +121,17 @@ class TailnetSession(
         conversation?.tell(JSONObject().put("awayMillis", awayMillis).putOpt("host", host))
     }
 
+    /** Asks for the address of the person's sign-in, which comes as [Listener.signInOpens]. */
+    fun signIn() {
+        conversation?.tell(JSONObject().put("signIn", true))
+    }
+
+    /** Asks for the session a page needs. The answer comes in any case. */
+    fun handOver() {
+        val running = conversation ?: return listener.handedOver(HandOver.SignIn)
+        running.tell(JSONObject().put("handOver", true))
+    }
+
     /** Starts over with a new conversation, once the old one has let go of the node's state. */
     fun restart() {
         report(NodeStatus.Starting)
@@ -116,6 +153,7 @@ class TailnetSession(
         private val toLibrary = ParcelFileDescriptor.createPipe()
         private val fromLibrary = ParcelFileDescriptor.createPipe()
         private val phone = ParcelFileDescriptor.createPipe()
+        private val said = ParcelFileDescriptor.createPipe()
         private val requests = ParcelFileDescriptor.AutoCloseOutputStream(toLibrary[1])
         private val events = ParcelFileDescriptor.AutoCloseOutputStream(phone[1])
         private val writer = Executors.newSingleThreadExecutor { Thread(it, "tailnet-writer") }
@@ -125,8 +163,9 @@ class TailnetSession(
             val input = toLibrary[0].detachFd()
             val output = fromLibrary[1].detachFd()
             val phoneEvents = phone[0].detachFd()
+            val libraryEvents = said[1].detachFd()
             thread(name = "tailnet") {
-                TailnetLibrary.serve(input, output, phoneEvents)
+                TailnetLibrary.serve(input, output, phoneEvents, libraryEvents)
                 main.post(::ended)
             }
             thread(name = "tailnet-reader") {
@@ -138,6 +177,14 @@ class TailnetSession(
                         }
                     } catch (_: InvalidProtocolBufferException) {
                         // Cut off in the middle: the library ended, which ended() reports.
+                    }
+                }
+            }
+            thread(name = "tailnet-events") {
+                ParcelFileDescriptor.AutoCloseInputStream(said[0]).bufferedReader().use { lines ->
+                    lines.forEachLine { line ->
+                        val event = JSONObject(line)
+                        main.post { heard(event) }
                     }
                 }
             }
@@ -216,6 +263,24 @@ class TailnetSession(
             }
         }
 
+        /** One event of the library's fourth pipe (helpers/tailnet/mobile_sign_in.go, libraryEvent). */
+        private fun heard(event: JSONObject) {
+            if (conversation !== this || restartWanted) return
+            if (event.has("open")) listener.signInOpens(event.getString("open"))
+            if (event.optBoolean("signedIn")) listener.signedIn()
+            when (event.optString("handOver")) {
+                "" -> Unit
+                "cookies" -> {
+                    val cookies = event.getJSONArray("cookies")
+                    listener.handedOver(
+                        HandOver.Cookies(List(cookies.length(), cookies::getString))
+                    )
+                }
+                "page" -> listener.handedOver(HandOver.Forms)
+                else -> listener.handedOver(HandOver.SignIn)
+            }
+        }
+
         private fun nodeChanged(state: NodeState) {
             when (state.stateCase) {
                 NodeState.StateCase.STARTING -> report(NodeStatus.Starting)
@@ -245,6 +310,8 @@ class TailnetSession(
             if (conversation !== this) return
             conversation = null
             proxy = null
+            // Nobody answers a page that still waits.
+            listener.handedOver(HandOver.SignIn)
             if (restartWanted) {
                 restartWanted = false
                 start(network)

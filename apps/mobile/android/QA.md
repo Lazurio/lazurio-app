@@ -12,7 +12,7 @@ Ask for these ahead. Nobody types a password, a code or an account through adb, 
 | ------------------------------------------------------------- | ----------------------------------------- |
 | Allow USB debugging and confirm this computer                 | the phone's holder                        |
 | Unlock the phone, when it has a PIN                           | the phone's holder                        |
-| Sign in: the network in the browser, then Lazurio in the app  | the person whose Lazurio account it is    |
+| Sign in, once, in the window of the browser                   | the person whose Lazurio account it is    |
 | Approve the phone in the Organization's network               | an Admin of the Organization              |
 | Take the phone's access away, and give it back                | an Admin of the Organization              |
 | Pull the cable out for the night, and put it back             | someone at the phone                      |
@@ -82,6 +82,16 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
    ```
 
 4. Open the app and let the person sign in and the Admin approve the phone. While the phone waits for the approval, the app says "Prostředí zatím neodpovídá" and opens the Environment by itself afterwards.
+
+   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether the network asked if this device is meant, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
+
+   No test can try a passkey, so a person with one saved for GitHub does, on a phone with a screen lock:
+
+   1. In the sign-in's window, choose **Sign in with a passkey** on GitHub's page.
+   2. The phone offers the passkey. Confirm it with a finger, the face or the screen lock. One saved on another phone comes with a QR code, which that phone scans; both need Bluetooth on.
+   3. The window closes by itself and the Overview opens without another sign-in.
+
+   When the phone offers no passkey, write down what it showed and which browser is its default one.
 
    <!-- emulator: open -->
 
@@ -345,7 +355,7 @@ Do this last, because the phone has to sign in again afterwards. Keep the Chat o
    adb shell date -u +%H:%M:%S
    ```
 
-2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should ask for a new sign-in by itself ("Přihlaste se k síti Organizace").
+2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should ask for a new sign-in by itself ("Přihlaste se do Lazuria").
 
 ### 10. Memory and battery
 

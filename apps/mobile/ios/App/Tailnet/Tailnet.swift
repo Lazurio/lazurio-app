@@ -17,11 +17,12 @@ struct Tailnet: Decodable, Equatable {
         return domains.contains { isUnder(host, $0) }
     }
 
-    /// The sign-in's window opens a node's sign-in only on the network's own control server.
+    /// The sign-in's window opens only at Lazurio Auth or at the network's own control server.
     func mayOpenSignIn(_ address: String) -> Bool {
         guard let signIn = WebAddress(address), let control = WebAddress(controlUrl) else {
             return false
         }
+        if WebAddress.plainHttps(address)?.host == lazurioAuthHost { return true }
         return signIn.https && !signIn.hasCredentials && signIn.host == control.host
             && signIn.port == control.port
     }

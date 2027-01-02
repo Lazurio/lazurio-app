@@ -6,7 +6,10 @@ enum PageState: Equatable {
     case failed(host: String, PageFailure, inNetwork: Bool)
     /// The page went on in the system's browser and nothing was here before it.
     case inBrowser(host: String)
-    /// The sign-in wanted to go on at Google or Apple.
+    /// The page goes on after the person signed in, in the system's window.
+    case signIn
+    /// Only where Lazurio Auth offers no hand-over and a page shows its own form (Pages/PageSignIn.swift):
+    /// the sign-in wanted to go on at Google or Apple.
     case signInAtProvider(host: String)
     /// GitHub sent the sign-in to another host.
     case signInElsewhere(host: String)
@@ -52,6 +55,11 @@ func screenOf(_ page: PageState, _ node: NodeStatus, online: Bool, firstRun: Boo
     if firstRun, node == .starting { return online ? .connecting : .offline }
     if page == .shown { return .none }
     if !online { return .offline }
+    if page == .signIn {
+        // It is the library that signs the person in.
+        if case .failed(let reason) = node { return .networkFailed(reason) }
+        return .signIn
+    }
     if case .failed(let host, let reason, let inNetwork) = page {
         return inNetwork ? inNetworkScreen(host, reason, node) : .pageFailed(host: host, reason)
     }

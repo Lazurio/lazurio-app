@@ -14,11 +14,21 @@ Nepotřebujete kabel ani počítač. Nikdo se k vašemu telefonu nepřipojuje.
 
 1. Nainstalujte si z App Storu aplikaci **TestFlight** od Applu.
 2. Otevřete na telefonu e-mail s pozvánkou a klepněte na odkaz. TestFlight nabídne **Lazurio App zkouška**, zvolte **Instalovat**. Na ploše se jmenuje **Lazurio zkouška**.
-3. Otevřete App a klepněte na **Přihlásit se**. Telefon se zeptá, jestli App smí otevřít přihlášení, zvolte **Pokračovat**. Po přihlášení se okno zavře samo.
+3. Otevřete App a klepněte na **Přihlásit se**. Telefon se zeptá, jestli App smí otevřít přihlášení, zvolte **Pokračovat**. Otevře se okno prohlížeče. Přihlaste se v něm tak, jak jste zvyklí: heslem, přes Google, přes Apple nebo přístupovým klíčem (Face ID, Touch ID). Síť Organizace se může ještě zeptat, jestli chcete připojit právě tento telefon, potvrďte to. Okno se pak zavře samo.
 4. Může se objevit „Prostředí zatím neodpovídá“. Znamená to, že váš telefon musí schválit Admin Organizace. Napište mu. Po schválení se stránka načte sama.
-5. Otevřete své Prostředí a v něm Chat. Podruhé se přihlásíte přímo na stránce. V této zkoušce jsou přihlášení dvě.
+5. Otevřete své Prostředí a v něm Chat. Znovu se už přihlašovat nemáte. Kdyby si App o přihlášení řekla podruhé, zapište si to.
 
 Zpět se vrátíte tahem prstu od levého okraje obrazovky, na Macu nebo s klávesnicí zkratkou ⌘[.
+
+### Přihlášení přístupovým klíčem
+
+Zkuste ho jen tehdy, když na svém účtu GitHub už přístupový klíč máte. Uložený je v Heslech od Applu nebo na jiném telefonu.
+
+1. V okně přihlášení zvolte na stránce GitHubu **Sign in with a passkey**.
+2. Telefon nabídne uložený klíč. Potvrďte ho pomocí Face ID, Touch ID nebo kódu telefonu. Klíč z jiného telefonu nabídne přes QR kód, který tím druhým telefonem načtete. Oba telefony k tomu potřebují zapnutý Bluetooth.
+3. Okno se má samo zavřít a Přehled se má otevřít bez dalšího přihlášení.
+
+Když telefon klíč nenabídne, zapište si, co se na obrazovce objevilo, a přihlaste se jinak.
 
 ## Na Macu
 
@@ -52,7 +62,8 @@ Když se Chat neozve ani za minutu, zapište si čas a co jste před tím dělal
 ## Když něco nejde
 
 - **App hlásí, že se síť Organizace nespustila:** klepněte na **Zkusit znovu**. Když to nepomůže, App zavřete v přepínači a otevřete.
-- **Přihlášení přes Google nebo Apple nefunguje:** na přihlášení GitHubu použijte e-mail a heslo k GitHubu.
+- **App znovu nabízí Přihlásit se:** přihlášení skončilo, třeba po odhlášení na stránce. Klepněte na tlačítko a přihlaste se znovu ve stejném okně. App vás pak vrátí tam, kam jste šli.
+- **Chcete se přihlásit jiným účtem:** okno si pamatuje účet z prohlížeče Safari. Nejdřív se v Safari odhlaste z GitHubu a z Lazuria. Po přihlášení jiným účtem začne App na Přehledu a ze stránek předchozího účtu v ní nic nezůstane.
 - **Mikrofon a kamera na stránkách nefungují:** v této zkoušce jsou vypnuté. Fotku můžete vyfotit při výběru souboru.
 
 ## Po zkoušce

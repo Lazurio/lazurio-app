@@ -1,6 +1,7 @@
 package io.lazurio.app.tailnet
 
 import android.content.Context
+import io.lazurio.app.pages.LAZURIO_AUTH_HOST
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.isUnder
 import org.json.JSONArray
@@ -13,10 +14,11 @@ data class Tailnet(val name: String, val controlUrl: String, val domains: List<S
         return domains.any { isUnder(host, it) }
     }
 
-    /** The system's browser opens a node's sign-in only on the network's own control server. */
+    /** The sign-in's window opens only at Lazurio Auth or at the network's own control server. */
     fun mayOpenSignIn(address: String): Boolean {
         val signIn = WebAddress.parse(address) ?: return false
         val control = WebAddress.parse(controlUrl) ?: return false
+        if (WebAddress.plainHttps(address)?.host == LAZURIO_AUTH_HOST) return true
         return signIn.https &&
             !signIn.hasCredentials &&
             signIn.host == control.host &&

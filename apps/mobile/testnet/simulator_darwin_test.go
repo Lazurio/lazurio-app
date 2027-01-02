@@ -89,7 +89,7 @@ func picture(t *testing.T) {
 			return
 		}
 		t.Logf("the pages lately:\n%s", network.Sites.Lately())
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		name := strings.ReplaceAll(t.Name(), "/", "-")
 		phone.Picture(ctx, name)
@@ -98,9 +98,18 @@ func picture(t *testing.T) {
 				_ = os.WriteFile(filepath.Join(*outDir, name+"-"+app+".txt"), []byte(texts), 0o600)
 			}
 		}
+		saveLog(ctx, name)
 		// The next test starts from the first page, wherever this one got stuck.
 		_, _ = phone.Simctl(ctx, "terminate", appID)
 	})
+}
+
+// saveLog keeps what the app logged just now: the log at the end of the run no longer holds an early test.
+func saveLog(ctx context.Context, name string) {
+	if said, err := phone.Simctl(ctx, "spawn", "log", "show", "--last", "4m", "--style", "compact", "--predicate",
+		`process == "LazurioApp" AND subsystem != "com.apple.dt.xctest"`); err == nil {
+		_ = os.WriteFile(filepath.Join(*outDir, name+".log"), []byte(said), 0o600)
+	}
 }
 
 // crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
@@ -182,10 +191,10 @@ func signedIn(t *testing.T) {
 	if network.SignIns.Load() > 0 {
 		return
 	}
-	find(t, "Sign in to your Organization")
+	find(t, "Sign in to Lazurio")
 	phone.Picture(t.Context(), "sign-in")
 	openSignIn(t)
-	eventually(t, time.Minute, "the sign-in's page in the window", func() bool {
+	eventually(t, 2*time.Minute, "the sign-in's page in the window", func() bool {
 		return network.SignIns.Load() == 1
 	})
 	// Nobody closes the window: the app does, once the node is in the network.
@@ -193,11 +202,36 @@ func signedIn(t *testing.T) {
 	find(t, pageShown)
 }
 
-// openSignIn also answers the system, which asks whether the app may open a sign-in.
+func endApp(t *testing.T) {
+	t.Helper()
+	simctl(t, "terminate", appID)
+}
+
+// openSignIn also answers the system, which asks whether the app may open a sign-in, once the app asked
+// Lazurio Auth.
 func openSignIn(t *testing.T) {
 	t.Helper()
+	asked := func() int {
+		return len(network.Sites.Seen(func(r Request) bool {
+			return r.Host == authHost && strings.HasSuffix(r.Path, "/.well-known/openid-configuration")
+		}))
+	}
+	before := asked()
 	tap(t, "Sign in")
+	eventually(t, 40*time.Second, "the app asks Lazurio Auth after the tap", func() bool { return asked() > before })
 	tapIn(t, springboard, "Continue")
+}
+
+// toOverview leaves a screen of the app by its button.
+func toOverview(t *testing.T, button string) {
+	t.Helper()
+	seen := func() int {
+		return len(network.Sites.Seen(func(r Request) bool { return r.App && r.Host == overviewHost && r.Path == "/" }))
+	}
+	before := seen()
+	tap(t, button)
+	eventually(t, 90*time.Second, "the Overview after the tap", func() bool { return seen() > before })
+	pageOf(t, "https://"+overviewHost+"/")
 }
 
 func goBack(t *testing.T) {

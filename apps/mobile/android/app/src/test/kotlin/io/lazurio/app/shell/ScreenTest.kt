@@ -36,6 +36,16 @@ class ScreenTest {
     }
 
     @Test
+    fun `a page that needs a sign-in waits for the person`() {
+        check(Screen.SignIn, PageState.SignIn, NodeStatus.Running)
+        check(Screen.SignIn, PageState.SignIn, NodeStatus.Starting)
+        check(Screen.Connecting, PageState.SignIn, NodeStatus.Starting, firstRun = true)
+        check(Screen.Offline, PageState.SignIn, NodeStatus.Running, online = false)
+        // Nobody could sign in without the library.
+        check(Screen.NetworkFailed(NodeFailure.Stopped), PageState.SignIn, stopped)
+    }
+
+    @Test
     fun `an Environment that fails says what it waits for`() {
         check(Screen.Offline, unreachable, NodeStatus.Running, online = false)
         check(Screen.Connecting, unreachable, NodeStatus.Starting)

@@ -14,6 +14,9 @@ linters:
         # These tests drive adb and read files of this repository; that is all they do.
         - G204
         - G304
+        # The test world's sites lead a browser from one to another, as a sign-in does.
+        - G124
+        - G710
 
 formatters:
   enable:

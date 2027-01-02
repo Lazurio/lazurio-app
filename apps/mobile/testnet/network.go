@@ -58,6 +58,7 @@ const (
 	authHost     = "auth.lazurio.ai"
 	gitHubHost   = "github.com"
 	googleHost   = "accounts.google.com"
+	appleHost    = "appleid.apple.com"
 	foreignHost  = "attacker.example"
 	loopbackHost = "phone.attacker.example" // resolves to the phone itself
 )
@@ -217,7 +218,7 @@ func answerName(question []byte, find func(name string) (netip.Addr, bool)) ([]b
 func (n *Network) serveInternet() error {
 	certificate, err := n.Leaf(
 		[]string{
-			controlHost, overviewHost, authHost, gitHubHost, googleHost, foreignHost,
+			controlHost, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost,
 			"*." + foreignHost, "www.google.com", "connectivitycheck.gstatic.com",
 		}, []net.IP{n.bind.AsSlice()})
 	if err != nil {
@@ -252,11 +253,14 @@ func (n *Network) serveInternet() error {
 
 func (n *Network) serveControl(w http.ResponseWriter, r *http.Request) {
 	switch {
-	// The page a person signs in on. Opening it is enough here.
+	// The address a person signs a node in at. Lazurio Auth says who they are, and that is enough here:
+	// the real server asks once more whether this device is meant.
 	case strings.HasPrefix(r.URL.Path, "/auth/"):
+		http.Redirect(w, r, signInAt("headscale", "https://"+controlHost+"/oidc/callback", r.URL.Path), http.StatusFound)
+	case r.URL.Path == "/oidc/callback":
 		// A new key gets a new time from a real control server; this one would copy the old key's.
 		n.setPhoneExpiry(time.Time{})
-		if n.Control.CompleteAuth(r.URL.Path) {
+		if n.Control.CompleteAuth(r.URL.Query().Get("state")) {
 			n.SignIns.Add(1)
 		}
 		_, _ = fmt.Fprint(w, "signed in")

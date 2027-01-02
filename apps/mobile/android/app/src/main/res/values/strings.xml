@@ -9,8 +9,8 @@
     <string name="loading_title">Loading…</string>
     <string name="connecting_title">Connecting to your Organization’s network</string>
     <string name="connecting_lead">This takes a moment. The page loads by itself once the network is connected.</string>
-    <string name="sign_in_title">Sign in to your Organization’s network</string>
-    <string name="sign_in_lead">The sign-in opens in your browser. Sign in with the Lazurio account your Admin added to the Organization, then come back here.</string>
+    <string name="sign_in_title">Sign in to Lazurio</string>
+    <string name="sign_in_lead">The sign-in opens in a browser window. Sign in with the Lazurio account your Admin added to the Organization. Once you are done, come back here if the window does not close by itself.</string>
     <string name="sign_in_action">Sign in with the browser</string>
     <string name="offline_title">You are offline</string>
     <string name="offline_lead">The phone has no connection to the internet. The page loads by itself once the phone is back online.</string>
@@ -29,8 +29,8 @@
     <string name="in_browser_title">The page continues in your browser</string>
     <string name="in_browser_lead">%1$s opened in your browser. When you are done there, try again here.</string>
     <string name="sign_in_provider_title">Signing in through %1$s does not work in the app</string>
-    <string name="sign_in_provider_lead">%1$s does not let people sign in inside another app. Go back to GitHub’s sign-in and use your GitHub e-mail and password.</string>
-    <string name="sign_in_elsewhere_lead">GitHub sent the sign-in to %1$s, which the app does not open. If your account allows it, go back to GitHub and use your e-mail and password. Otherwise turn to your Organization’s Admin.</string>
+    <string name="sign_in_provider_lead">%1$s does not let people sign in inside an app, and this page cannot use the browser window right now. If you have a GitHub password, go back and sign in with it. Otherwise try again later or turn to your Organization’s Admin.</string>
+    <string name="sign_in_elsewhere_lead">GitHub sent the sign-in to %1$s. The app does not open that address, and this page cannot use the browser window right now. If you have a GitHub password, go back and sign in with it. Otherwise try again later or turn to your Organization’s Admin.</string>
     <string name="sign_in_provider_back">Back to GitHub’s sign-in</string>
     <string name="web_view_title">Update Android System WebView</string>
     <string name="web_view_lead">This phone has an older version that the app cannot use safely. Update Android System WebView in the app store, then try again.</string>

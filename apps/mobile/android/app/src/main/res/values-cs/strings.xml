@@ -8,8 +8,8 @@
     <string name="loading_title">Načítá se…</string>
     <string name="connecting_title">Připojuje se k síti Organizace</string>
     <string name="connecting_lead">Chvíli to potrvá. Jakmile bude síť připojená, stránka se načte sama.</string>
-    <string name="sign_in_title">Přihlaste se k síti Organizace</string>
-    <string name="sign_in_lead">Přihlášení se otevře ve vašem prohlížeči. Přihlaste se Lazurio účtem, se kterým vás Admin přidal do Organizace, a pak se vraťte sem.</string>
+    <string name="sign_in_title">Přihlaste se do Lazuria</string>
+    <string name="sign_in_lead">Přihlášení se otevře v okně prohlížeče. Přihlaste se Lazurio účtem, se kterým vás Admin přidal do Organizace. Až to bude hotové, vraťte se sem, pokud se okno nezavře samo.</string>
     <string name="sign_in_action">Přihlásit se v prohlížeči</string>
     <string name="offline_title">Jste bez připojení</string>
     <string name="offline_lead">Telefon není připojený k internetu. Až se připojí, stránka se načte sama.</string>
@@ -28,8 +28,8 @@
     <string name="in_browser_title">Stránka pokračuje v prohlížeči</string>
     <string name="in_browser_lead">Adresa %1$s se otevřela ve vašem prohlížeči. Až tam budete hotovi, zkuste to tady znovu.</string>
     <string name="sign_in_provider_title">Přihlášení přes %1$s v aplikaci nefunguje</string>
-    <string name="sign_in_provider_lead">%1$s nedovolí přihlásit se uvnitř jiné aplikace. Vraťte se na přihlášení GitHubu a použijte e-mail a heslo k GitHubu.</string>
-    <string name="sign_in_elsewhere_lead">GitHub při přihlášení přesměroval na %1$s a tuto adresu aplikace neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a použijte e-mail a heslo. Jinak se obraťte na Admina své Organizace.</string>
+    <string name="sign_in_provider_lead">%1$s nedovolí přihlásit se uvnitř aplikace a okno prohlížeče teď tato stránka použít nemůže. Máte-li heslo ke GitHubu, vraťte se a přihlaste se jím. Jinak to zkuste později nebo se obraťte na Admina své Organizace.</string>
+    <string name="sign_in_elsewhere_lead">GitHub při přihlášení přesměroval na %1$s. Tuto adresu aplikace neotevírá a okno prohlížeče teď tato stránka použít nemůže. Máte-li heslo ke GitHubu, vraťte se a přihlaste se jím. Jinak to zkuste později nebo se obraťte na Admina své Organizace.</string>
     <string name="sign_in_provider_back">Zpět na přihlášení GitHubu</string>
     <string name="web_view_title">Aktualizujte Android System WebView</string>
     <string name="web_view_lead">V tomto telefonu je starší verze, se kterou aplikace nemůže bezpečně pracovat. Aktualizujte Android System WebView v obchodě s aplikacemi a zkuste to znovu.</string>

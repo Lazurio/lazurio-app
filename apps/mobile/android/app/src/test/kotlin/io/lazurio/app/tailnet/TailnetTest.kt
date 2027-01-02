@@ -25,8 +25,10 @@ class TailnetTest {
     @Test
     fun `the sign-in opens only on the network's control server`() {
         assertTrue(tailnet.mayOpenSignIn("https://headscale.example.lazurio.io/register/abc"))
+        assertTrue(tailnet.mayOpenSignIn("https://auth.lazurio.ai/realms/workspace/protocol?a=b"))
         for (address in
             listOf(
+                "http://auth.lazurio.ai/",
                 "http://headscale.example.lazurio.io/register/abc",
                 "https://headscale.example.lazurio.io:8443/register/abc",
                 "https://user@headscale.example.lazurio.io/register/abc",

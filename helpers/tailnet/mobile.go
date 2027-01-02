@@ -38,7 +38,8 @@ import (
 //
 // What only a phone needs comes over a third pipe, the phone's own events: its networks, which
 // Android hides from the library, and each return of the app to the front. It is no part of the
-// helper protocol, because the desktop app has nothing to say there.
+// helper protocol, because the desktop app has nothing to say there. A fourth pipe carries what only a
+// phone has to hear: the person's sign-in (mobile_sign_in.go).
 
 // phoneEvent is one JSON object on the pipe of the phone's events.
 type phoneEvent struct {
@@ -55,6 +56,10 @@ type phoneEvent struct {
 	Host string `json:"host"`
 	// The app left the front.
 	Left bool `json:"left"`
+	// The person asked for the sign-in's window.
+	SignIn bool `json:"signIn"`
+	// A page needs a sign-in and waits for the session's cookies.
+	HandOver bool `json:"handOver"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -147,6 +152,14 @@ func (p phoneInterface) forMonitor() netmon.Interface {
 type phoneProxy struct {
 	mu    sync.Mutex
 	proxy *Proxy
+	// signIn takes its return on the same port: the app opens this one again after the system took it.
+	signIn *signIn
+}
+
+func (p *phoneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if p.signIn == nil || !p.signIn.take(w, r) {
+		p.proxy.ServeHTTP(w, r)
+	}
 }
 
 // listening knocks on the proxy's port and looks whether this proxy answers. The system would tell
@@ -182,7 +195,7 @@ func (p *phoneProxy) keepListening() error {
 	if err != nil {
 		return fmt.Errorf("take the proxy's port again: %w", err)
 	}
-	server := &http.Server{Handler: p.proxy, ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
 	p.proxy.listener, p.proxy.server = listener, server
 	go func() { _ = server.Serve(listener) }()
 	return nil
@@ -266,7 +279,7 @@ func signInAgain(ctx context.Context, server *tsnet.Server, logger *slog.Logger)
 }
 
 // followPhone applies the phone's events until their pipe ends.
-func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
+func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wayBack, out *Outbox, logger *slog.Logger) {
 	for {
 		var event phoneEvent
 		if err := events.Decode(&event); err != nil {
@@ -281,6 +294,12 @@ func followPhone(events *json.Decoder, nodes *Nodes, proxy *phoneProxy, back *wa
 		}
 		if event.Left {
 			back.left()
+		}
+		if event.SignIn {
+			go proxy.signIn.start(ctx)
+		}
+		if event.HandOver {
+			go proxy.signIn.handOver(ctx)
 		}
 		if event.AwayMillis == nil {
 			continue
@@ -341,7 +360,7 @@ func keepCrash(path string) error {
 // finds no way out, and then serves in and out exactly as main does. It never calls
 // closeInheritedFDs: the open descriptors of this process are the app's. It returns when the app
 // ends the conversation, with every node and the proxy stopped.
-func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logger) error {
+func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, logger *slog.Logger) error {
 	if err := checkBuild(missingOmissions()); err != nil {
 		return err
 	}
@@ -382,7 +401,10 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logge
 	if err != nil {
 		return err
 	}
-	proxy := &phoneProxy{proxy: started}
+	person := newSignIn(first.Directory, said, logger)
+	person.port, person.nodeAddress = started.Port(), nodes.signInAddress
+	proxy := &phoneProxy{proxy: started, signIn: person}
+	started.server.Handler = proxy // Nobody knows the port yet.
 	defer proxy.close()
 	back := &wayBack{nodes: nodes, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
 	defer back.close()
@@ -392,16 +414,16 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, logger *slog.Logge
 		Username: started.username,
 		Password: started.password,
 	}
-	go followPhone(events, nodes, proxy, back, outbox, logger)
-	return serve(bufio.NewReader(in), outbox, version, nodes, endpoint)
+	go followPhone(ctx, events, nodes, proxy, back, outbox, logger)
+	return serve(bufio.NewReader(in), outbox, version, startsWithSignIn{nodes, person}, endpoint)
 }
 
 // runLibraryOn runs a conversation over descriptors the app gave away, and closes them after it.
 // The log goes to standard error like the desktop helper's, which a phone throws away.
-func runLibraryOn(in, out, phone int) int {
+func runLibraryOn(in, out, phone, said int) int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	files := make([]*os.File, 0, 3)
-	for _, fd := range []int{in, out, phone} {
+	files := make([]*os.File, 0, 4)
+	for _, fd := range []int{in, out, phone, said} {
 		// Only a non-blocking descriptor lets Close end a read that waits on it.
 		if err := syscall.SetNonblock(fd, true); err != nil {
 			logger.Error("library stopped", "error", err)
@@ -411,7 +433,7 @@ func runLibraryOn(in, out, phone int) int {
 		defer func() { _ = file.Close() }()
 		files = append(files, file)
 	}
-	if err := runLibrary(files[0], files[1], files[2], logger); err != nil {
+	if err := runLibrary(files[0], files[1], files[2], files[3], logger); err != nil {
 		logger.Error("library stopped", "error", err)
 		return 1
 	}

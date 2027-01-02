@@ -1,47 +1,48 @@
 import Foundation
 import SwiftProtobuf
 
-/// One conversation with the tailnet library over three pipes, from its start to its end. It is
+/// One conversation with the tailnet library over four pipes, from its start to its end. It is
 /// used from the main thread, where its answers come too; its own threads touch only descriptors.
 final class Conversation: Sendable {
     typealias Received = @MainActor @Sendable (Conversation, Lazurio_App_Helper_V1_HelperMessage) -> Void
+    typealias Heard = @MainActor @Sendable (Conversation, LibraryEvent) -> Void
     typealias Ended = @MainActor @Sendable (Conversation) -> Void
 
     private let received: Received
+    private let heard: Heard
     private let ended: Ended
     private let toLibrary: Pipe
     private let fromLibrary: Pipe
     private let phone: Pipe
+    private let said: Pipe
     private let writer = DispatchQueue(label: "tailnet-writer")
     private let requests: Writer
     private let events: Writer
 
     /// Nil when the system gives no pipe.
-    init?(received: @escaping Received, ended: @escaping Ended) {
-        guard let toLibrary = Pipe() else { return nil }
-        guard let fromLibrary = Pipe() else {
-            toLibrary.close()
-            return nil
-        }
-        guard let phone = Pipe() else {
-            toLibrary.close()
-            fromLibrary.close()
-            return nil
+    init?(received: @escaping Received, heard: @escaping Heard, ended: @escaping Ended) {
+        var pipes: [Pipe] = []
+        while pipes.count < 4 {
+            guard let next = Pipe() else {
+                pipes.forEach { $0.close() }
+                return nil
+            }
+            pipes.append(next)
         }
         self.received = received
+        self.heard = heard
         self.ended = ended
-        self.toLibrary = toLibrary
-        self.fromLibrary = fromLibrary
-        self.phone = phone
+        (toLibrary, fromLibrary, phone, said) = (pipes[0], pipes[1], pipes[2], pipes[3])
         requests = Writer(toLibrary.write)
         events = Writer(phone.write)
     }
 
     func begin() {
-        let (input, output, phoneEvents) = (toLibrary.read, fromLibrary.write, phone.read)
+        let (input, output) = (toLibrary.read, fromLibrary.write)
+        let (phoneEvents, libraryEvents) = (phone.read, said.write)
         Thread.detachNewThread {
             Thread.current.name = "tailnet"
-            _ = LazurioTailnetServe(input, output, phoneEvents)
+            _ = LazurioTailnetServe(input, output, phoneEvents, libraryEvents)
             self.writer.async {
                 self.requests.close()
                 self.events.close()
@@ -59,6 +60,14 @@ final class Conversation: Sendable {
                 DispatchQueue.main.async { self.received(self, message) }
             }
             Darwin.close(answers)
+        }
+        let lines = said.read
+        Thread.detachNewThread {
+            Thread.current.name = "tailnet-events"
+            eachLine(of: lines) { line in
+                guard let event = try? JSONDecoder().decode(LibraryEvent.self, from: line) else { return }
+                DispatchQueue.main.async { self.heard(self, event) }
+            }
         }
     }
 
@@ -106,6 +115,21 @@ private struct Pipe {
         Darwin.close(read)
         Darwin.close(write)
     }
+}
+
+/// Reads the descriptor to its end, line by line, and closes it.
+func eachLine(of descriptor: Int32, _ take: (Data) -> Void) {
+    guard let stream = fdopen(descriptor, "r") else {
+        Darwin.close(descriptor)
+        return
+    }
+    var line: UnsafeMutablePointer<CChar>?
+    var room = 0
+    while case let length = getline(&line, &room, stream), length > 0, let start = line {
+        take(Data(bytes: start, count: length))
+    }
+    free(line)
+    fclose(stream)
 }
 
 /// The app's end of a pipe. Only the conversation's queue uses it.

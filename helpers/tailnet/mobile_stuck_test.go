@@ -36,7 +36,7 @@ func TestLibraryProcess(t *testing.T) {
 		t.Skip("a process of TestReturnOfAStuckNode")
 	}
 	netns.SetEnabled(false) // The test tailnet is on this computer's own address.
-	err := runLibrary(os.NewFile(3, "requests"), os.NewFile(4, "answers"), os.NewFile(5, "phone"),
+	err := runLibrary(os.NewFile(3, "requests"), os.NewFile(4, "answers"), os.NewFile(5, "phone"), io.Discard,
 		slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	if err != nil {
 		t.Fatal(err)

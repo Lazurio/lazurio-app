@@ -25,6 +25,8 @@ var pageHTML []byte
 const (
 	sessionCookie = "session"
 	fileSize      = 3 << 20
+	// chatPrivate opens only with a session of the Environment.
+	chatPrivate = "https://" + chatHost + "/private"
 )
 
 // Request is what a site saw. App tells the app's own web view from the phone's browser by the
@@ -54,6 +56,7 @@ type answer struct {
 // Sites serves every site of the test world: any address gives the same page, unless it is one of
 // the few below or a test has set a redirect there.
 type Sites struct {
+	Auth      *Auth
 	mu        sync.Mutex
 	requests  []Request
 	redirects map[string]redirect
@@ -73,7 +76,7 @@ func (s *Sites) note(format string, values ...any) {
 }
 
 // Lately is what the app's pages did last: what they asked for and when their connections began
-// and ended.
+// and ended. Also what the app itself or a browser asked Lazurio Auth.
 func (s *Sites) Lately() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -90,7 +93,7 @@ func newSites() *Sites {
 	for i := range file {
 		file[i] = byte(i * 7 >> 3)
 	}
-	return &Sites{redirects: map[string]redirect{}, file: file}
+	return &Sites{Auth: newAuth(), redirects: map[string]redirect{}, file: file}
 }
 
 // FileSum is the SHA-256 of the file every site offers.
@@ -140,15 +143,19 @@ func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body []byte
 	if r.URL.Path != "/upload" {
 		body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<16))
+		again(r, body)
 	}
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{
 		Host: r.Host, Path: r.URL.RequestURI(), Method: r.Method, Body: string(body),
-		App:      strings.Contains(r.UserAgent(), "LazurioApp/"),
+		App:      fromApp(r),
 		Document: strings.HasPrefix(r.Header.Get("Accept"), "text/html"),
 	})
 	if last := s.requests[len(s.requests)-1]; last.App {
 		s.note("%s %s%s", last.Method, last.Host, last.Path)
+	} else if r.Host == authHost {
+		// Tells whether a tap on "Sign in" did anything at all.
+		s.note("%s %s%s, not by a page of the app", r.Method, r.Host, r.URL.Path)
 	}
 	target, moved := s.redirects[r.Host+r.URL.Path]
 	session, wait := s.session, s.waits[r.Host+r.URL.Path]
@@ -163,13 +170,18 @@ func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	switch {
 	case moved:
-		if r.URL.Path == "/oauth2/callback" {
-			http.SetCookie(w, &http.Cookie{
-				Name: sessionCookie, Value: strconv.Itoa(session), Path: "/", Domain: envHost,
-				MaxAge: 7 * 24 * 3600, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-			})
-		}
 		http.Redirect(w, r, target.to, target.status)
+	case r.Host == envHost && r.URL.Path == "/oauth2/callback":
+		if !s.Auth.page(r) {
+			http.Error(w, "no sign-in", http.StatusForbidden)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: sessionCookie, Value: strconv.Itoa(session), Path: "/", Domain: envHost,
+			MaxAge: 7 * 24 * 3600, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		})
+		http.Redirect(w, r, chatPrivate, http.StatusFound)
+	case s.Auth.serve(w, r):
 	case r.URL.Path == "/generate_204" || r.URL.Path == "/favicon.ico":
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/private" && !s.hasSession(r):
@@ -234,7 +246,7 @@ func (s *Sites) upload(w http.ResponseWriter, r *http.Request) {
 
 // live keeps the connection of a page and passes the answers to the test's code.
 func (s *Sites) live(w http.ResponseWriter, r *http.Request) {
-	if !strings.Contains(r.UserAgent(), "LazurioApp/") {
+	if !fromApp(r) {
 		http.Error(w, "only the app's pages", http.StatusForbidden)
 		return
 	}

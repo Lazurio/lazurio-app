@@ -34,6 +34,15 @@ struct ScreenTests {
         check(.none, .shown, stopped)
     }
 
+    @Test func aPageThatNeedsASignInWaitsForThePerson() {
+        check(.signIn, .signIn, .running)
+        check(.signIn, .signIn, .starting)
+        check(.connecting, .signIn, .starting, firstRun: true)
+        check(.offline, .signIn, .running, online: false)
+        // Nobody could sign in without the library.
+        check(.networkFailed(.stopped), .signIn, stopped)
+    }
+
     @Test func anEnvironmentThatFailsSaysWhatItWaitsFor() {
         check(.offline, unreachable(), .running, online: false)
         check(.connecting, unreachable(), .starting)
