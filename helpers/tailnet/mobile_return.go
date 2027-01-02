@@ -250,14 +250,15 @@ func (n *Nodes) renew(host string) error {
 		})
 		return err
 	}
+	renewed := &node{tailnet: old.tailnet, domains: old.domains, server: server, cancel: cancel, reports: &reports{}}
 	n.mu.Lock()
-	n.nodes[old.tailnet] = &node{tailnet: old.tailnet, domains: old.domains, server: server, cancel: cancel}
+	n.nodes[old.tailnet] = renewed
 	n.mu.Unlock()
 	n.emit(&tailnetv1.NodeState{
 		Tailnet: old.tailnet,
 		State:   &tailnetv1.NodeState_Starting{Starting: &tailnetv1.Starting{}},
 	})
-	go n.watch(ctx, old.tailnet, server, n.logger.With("tailnet", old.tailnet))
+	go n.watch(ctx, renewed, n.logger.With("tailnet", old.tailnet))
 	return nil
 }
 
