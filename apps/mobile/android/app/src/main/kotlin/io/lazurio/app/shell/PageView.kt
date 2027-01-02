@@ -184,14 +184,27 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
             integration.asked(
                 address,
                 page,
-                // Android does not say which frame asks, so a page with frames is never taken for one.
                 top = !guard.framed,
                 signingIn = guard.signingIn,
                 now = SystemClock.elapsedRealtime(),
             ) ?: return false
-        shell.signInHandedOver(asked, CookieManager.getInstance().getCookie(address).orEmpty())
+        if (!guard.framed) {
+            handOver(asked)
+            return true
+        }
+        // Android does not say which frame asks. The page itself knows whether any of its frames may take
+        // the window away; where none may, only the page can have asked.
+        web.evaluateJavascript(FRAMES_STAY) { stay ->
+            if (this.address == page) handOver(asked.copy(top = stay == "true"))
+        }
         return true
     }
+
+    private fun handOver(asked: IntegrationSignIn.Asked) =
+        shell.signInHandedOver(
+            asked,
+            CookieManager.getInstance().getCookie(asked.address).orEmpty(),
+        )
 
     /** The app does not take the sign-in over: the address loads as in any browser. */
     fun signInGoesOn() {
@@ -558,6 +571,27 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
         const val ASK =
             "fetch('/favicon.ico', {method: 'HEAD', cache: 'no-store', redirect: 'manual'})" +
                 ".catch(() => {})"
+
+        /**
+         * Whether none of the page's frames may navigate the window: each is a sandboxed iframe without
+         * that permission. Any other frame counts as one that may. `window.length` also tells of an
+         * object or an embed with a document, but of nothing in a shadow root. Only a closed root hides
+         * its frames from this; the Platform's are open.
+         */
+        const val FRAMES_STAY =
+            """
+            (() => {
+              let known = 0;
+              const look = (root) => [...root.querySelectorAll('*')].every((element) => {
+                if (element.shadowRoot && !look(element.shadowRoot)) return false;
+                if (element.localName !== 'iframe' || !element.contentWindow) return true;
+                if (root === document) known += 1;
+                const sandbox = element.getAttribute('sandbox');
+                return sandbox !== null && !/allow-top-navigation/i.test(sandbox);
+              });
+              return look(document) && known === window.length;
+            })()
+            """
 
         /** A frame's document, by what the web view asks for: only a document asks for HTML first. */
         val WebResourceRequest.asksForDocument: Boolean

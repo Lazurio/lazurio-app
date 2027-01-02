@@ -75,8 +75,8 @@ func goes(t *testing.T, session string, limit time.Duration, want ...string) []I
 	return asked
 }
 
-// stays checks that the page is the very same one and that it saw nothing of the sign-in.
-func stays(t *testing.T, page *Page, session string) {
+// pageStays checks that the page is the very same one and that it saw nothing of the sign-in.
+func pageStays(t *testing.T, page *Page, session string) {
 	t.Helper()
 	find(t, pageShown)
 	if now := runIn(t, page, "return location.href"); now != page.Address {
@@ -100,7 +100,7 @@ func TestIntegrationComesBack(t *testing.T) {
 	if answer := asked[1].Answer; !strings.HasPrefix(answer["code"], codeSign) || answer["error"] != "" {
 		t.Errorf("the Environment gets %v", answer)
 	}
-	stays(t, page, session)
+	pageStays(t, page, session)
 	phone.Picture(t.Context(), "integration-back")
 	// Nothing of the service is on the disk of the app.
 	for _, secret := range network.Sites.Integrations.Secrets() {
@@ -110,7 +110,22 @@ func TestIntegrationComesBack(t *testing.T) {
 	}
 	// The next one works as well.
 	goes(t, connects(t, page), time.Minute, "start", "finish")
-	stays(t, page, session)
+	pageStays(t, page, session)
+}
+
+// Buddy's window is a frame of the page, in a shadow root and without the right to take the page away. Who
+// had it open connects a service all the same.
+func TestIntegrationWithBuddyOpen(t *testing.T) {
+	service(t, "", time.Second)
+	page := onIntegrations(t)
+	runIn(t, page, `const host = document.createElement('div'); document.body.append(host);
+		const f = document.createElement('iframe'); f.style = 'position:fixed;right:0;bottom:0;width:40px;height:40px';
+		f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
+		const shown = new Promise((done) => { f.onload = done });
+		f.src = '`+chat+`buddy'; host.attachShadow({mode: 'open'}).append(f); await shown;`)
+	session := connects(t, page)
+	goes(t, session, time.Minute, "start", "finish")
+	pageStays(t, page, session)
 }
 
 func TestIntegrationRefusedByTheService(t *testing.T) {
@@ -121,7 +136,7 @@ func TestIntegrationRefusedByTheService(t *testing.T) {
 	if answer := asked[1].Answer; answer["error"] != "access_denied" || answer["code"] != "" {
 		t.Errorf("the Environment gets %v", answer)
 	}
-	stays(t, page, session)
+	pageStays(t, page, session)
 }
 
 // A person who looks for a password or a code takes longer than the system lets an app run behind
@@ -133,7 +148,7 @@ func TestIntegrationAfterALongSignIn(t *testing.T) {
 	session := connects(t, page)
 	elsewhere(t, 40*time.Second)
 	goes(t, session, thinks+time.Minute, "start", "finish")
-	stays(t, page, session)
+	pageStays(t, page, session)
 }
 
 func TestIntegrationWindowClosed(t *testing.T) {
@@ -142,7 +157,7 @@ func TestIntegrationWindowClosed(t *testing.T) {
 	session := connects(t, page)
 	closeWindow(t)
 	goes(t, session, time.Minute, "start", "cancel")
-	stays(t, page, session)
+	pageStays(t, page, session)
 }
 
 // The page is gone, so the window closes too: what came back would reach nobody.

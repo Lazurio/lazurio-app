@@ -39,7 +39,7 @@ class NavigationGuard {
     private var nextAsked = false
     private var nextFramed = false
 
-    /** Whether the page that is shown loaded any frame, which Android never says of a navigation. */
+    /** Whether the page that is shown loaded any frame. Android never says which one navigates the window. */
     @get:Synchronized
     var framed = false
         private set
