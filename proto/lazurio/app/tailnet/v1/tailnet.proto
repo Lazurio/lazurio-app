@@ -32,6 +32,17 @@ message StartNode {
   bytes state_key = 6;
 }
 
+// Asks the control server for a new sign-in of a node that runs and waits for one, without starting
+// the node again: a node whose key expired, or that was removed from its tailnet, waits without an
+// address until something asks. The helper answers LoginRequested, and the address follows in a
+// NodeState of its own.
+message RequestLogin {
+  string tailnet = 1;
+}
+
+// The helper asked for the sign-in. It says nothing of the address.
+message LoginRequested {}
+
 // The state of one node.
 message NodeState {
   string tailnet = 1;
@@ -45,17 +56,32 @@ message NodeState {
 }
 
 // The node is connecting to its control server.
-message Starting {}
+message Starting {
+  // Only in the reply to StartNode: the node had no state at all before this start, neither the
+  // sealed one nor the earlier one in the clear, so it was never registered. The app finishes the
+  // registration of such a node by itself (docs/adr/0011). A helper that does not know says false.
+  bool had_no_state = 1;
+}
 
-// The person has to sign in before the node can join; the app opens the address in the system's
-// browser. Approval of the Device follows the Organization's rules and is not reported here.
+// The person has to sign in before the node can join. The app finishes the registration itself or
+// offers the address (docs/adr/0011). Approval of the Device follows the Organization's rules and is
+// not reported here.
 message NeedsLogin {
+  // The address of the newest sign-in, which replaces every earlier one. Empty when the node waits
+  // for a sign-in and has no address: then an earlier one no longer counts (see RequestLogin).
   string login_url = 1;
 }
 
-// The node is part of the tailnet.
+// The node is part of the tailnet. Sent again when any of it changes.
 message Running {
   repeated string addresses = 1;
+
+  // The node's name in the tailnet, as its control server gave it.
+  string name = 2;
+
+  // The node's current public key, "nodekey:" and 64 lower-case hexadecimal digits. The app shows
+  // the code an Admin compares, which is made from it.
+  string node_key = 3;
 }
 
 // The node stopped, with a reason for the log.

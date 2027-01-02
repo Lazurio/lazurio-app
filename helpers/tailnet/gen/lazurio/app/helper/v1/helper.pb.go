@@ -43,6 +43,7 @@ type AppMessage struct {
 	//	*AppMessage_Ping
 	//	*AppMessage_Shutdown
 	//	*AppMessage_StartNode
+	//	*AppMessage_RequestLogin
 	//	*AppMessage_ConfigureDevice
 	//	*AppMessage_StartChannel
 	//	*AppMessage_StopChannel
@@ -125,6 +126,15 @@ func (x *AppMessage) GetStartNode() *v1.StartNode {
 	return nil
 }
 
+func (x *AppMessage) GetRequestLogin() *v1.RequestLogin {
+	if x != nil {
+		if x, ok := x.Kind.(*AppMessage_RequestLogin); ok {
+			return x.RequestLogin
+		}
+	}
+	return nil
+}
+
 func (x *AppMessage) GetConfigureDevice() *v11.ConfigureDevice {
 	if x != nil {
 		if x, ok := x.Kind.(*AppMessage_ConfigureDevice); ok {
@@ -196,6 +206,10 @@ type AppMessage_StartNode struct {
 	StartNode *v1.StartNode `protobuf:"bytes,10,opt,name=start_node,json=startNode,proto3,oneof"`
 }
 
+type AppMessage_RequestLogin struct {
+	RequestLogin *v1.RequestLogin `protobuf:"bytes,11,opt,name=request_login,json=requestLogin,proto3,oneof"`
+}
+
 type AppMessage_ConfigureDevice struct {
 	// The Device helper (lazurio.app.device.v1).
 	ConfigureDevice *v11.ConfigureDevice `protobuf:"bytes,20,opt,name=configure_device,json=configureDevice,proto3,oneof"`
@@ -227,6 +241,8 @@ func (*AppMessage_Shutdown) isAppMessage_Kind() {}
 
 func (*AppMessage_StartNode) isAppMessage_Kind() {}
 
+func (*AppMessage_RequestLogin) isAppMessage_Kind() {}
+
 func (*AppMessage_ConfigureDevice) isAppMessage_Kind() {}
 
 func (*AppMessage_StartChannel) isAppMessage_Kind() {}
@@ -251,6 +267,7 @@ type HelperMessage struct {
 	//	*HelperMessage_Failure
 	//	*HelperMessage_NodeState
 	//	*HelperMessage_ProxyEndpoint
+	//	*HelperMessage_LoginRequested
 	//	*HelperMessage_DeviceReady
 	//	*HelperMessage_ChannelState
 	//	*HelperMessage_LockState
@@ -350,6 +367,15 @@ func (x *HelperMessage) GetProxyEndpoint() *v1.ProxyEndpoint {
 	return nil
 }
 
+func (x *HelperMessage) GetLoginRequested() *v1.LoginRequested {
+	if x != nil {
+		if x, ok := x.Kind.(*HelperMessage_LoginRequested); ok {
+			return x.LoginRequested
+		}
+	}
+	return nil
+}
+
 func (x *HelperMessage) GetDeviceReady() *v11.DeviceReady {
 	if x != nil {
 		if x, ok := x.Kind.(*HelperMessage_DeviceReady); ok {
@@ -420,6 +446,10 @@ type HelperMessage_ProxyEndpoint struct {
 	ProxyEndpoint *v1.ProxyEndpoint `protobuf:"bytes,11,opt,name=proxy_endpoint,json=proxyEndpoint,proto3,oneof"`
 }
 
+type HelperMessage_LoginRequested struct {
+	LoginRequested *v1.LoginRequested `protobuf:"bytes,12,opt,name=login_requested,json=loginRequested,proto3,oneof"`
+}
+
 type HelperMessage_DeviceReady struct {
 	// The Device helper (lazurio.app.device.v1).
 	DeviceReady *v11.DeviceReady `protobuf:"bytes,20,opt,name=device_ready,json=deviceReady,proto3,oneof"`
@@ -450,6 +480,8 @@ func (*HelperMessage_Failure) isHelperMessage_Kind() {}
 func (*HelperMessage_NodeState) isHelperMessage_Kind() {}
 
 func (*HelperMessage_ProxyEndpoint) isHelperMessage_Kind() {}
+
+func (*HelperMessage_LoginRequested) isHelperMessage_Kind() {}
 
 func (*HelperMessage_DeviceReady) isHelperMessage_Kind() {}
 
@@ -711,7 +743,7 @@ var File_lazurio_app_helper_v1_helper_proto protoreflect.FileDescriptor
 
 const file_lazurio_app_helper_v1_helper_proto_rawDesc = "" +
 	"\n" +
-	"\"lazurio/app/helper/v1/helper.proto\x12\x15lazurio.app.helper.v1\x1a\"lazurio/app/device/v1/device.proto\x1a$lazurio/app/tailnet/v1/tailnet.proto\"\xaf\x05\n" +
+	"\"lazurio/app/helper/v1/helper.proto\x12\x15lazurio.app.helper.v1\x1a\"lazurio/app/device/v1/device.proto\x1a$lazurio/app/tailnet/v1/tailnet.proto\"\xfc\x05\n" +
 	"\n" +
 	"AppMessage\x12\x1d\n" +
 	"\n" +
@@ -720,7 +752,8 @@ const file_lazurio_app_helper_v1_helper_proto_rawDesc = "" +
 	"\bshutdown\x18\x03 \x01(\v2\x1f.lazurio.app.helper.v1.ShutdownH\x00R\bshutdown\x12B\n" +
 	"\n" +
 	"start_node\x18\n" +
-	" \x01(\v2!.lazurio.app.tailnet.v1.StartNodeH\x00R\tstartNode\x12S\n" +
+	" \x01(\v2!.lazurio.app.tailnet.v1.StartNodeH\x00R\tstartNode\x12K\n" +
+	"\rrequest_login\x18\v \x01(\v2$.lazurio.app.tailnet.v1.RequestLoginH\x00R\frequestLogin\x12S\n" +
 	"\x10configure_device\x18\x14 \x01(\v2&.lazurio.app.device.v1.ConfigureDeviceH\x00R\x0fconfigureDevice\x12J\n" +
 	"\rstart_channel\x18\x15 \x01(\v2#.lazurio.app.device.v1.StartChannelH\x00R\fstartChannel\x12G\n" +
 	"\fstop_channel\x18\x16 \x01(\v2\".lazurio.app.device.v1.StopChannelH\x00R\vstopChannel\x12A\n" +
@@ -728,7 +761,7 @@ const file_lazurio_app_helper_v1_helper_proto_rawDesc = "" +
 	"stop_agent\x18\x17 \x01(\v2 .lazurio.app.device.v1.StopAgentH\x00R\tstopAgent\x12N\n" +
 	"\x0fhold_for_update\x18\x18 \x01(\v2$.lazurio.app.device.v1.HoldForUpdateH\x00R\rholdForUpdate\x12G\n" +
 	"\flist_history\x18\x19 \x01(\v2\".lazurio.app.device.v1.ListHistoryH\x00R\vlistHistoryB\x06\n" +
-	"\x04kind\"\xdf\x05\n" +
+	"\x04kind\"\xb2\x06\n" +
 	"\rHelperMessage\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x124\n" +
@@ -738,7 +771,8 @@ const file_lazurio_app_helper_v1_helper_proto_rawDesc = "" +
 	"\n" +
 	"node_state\x18\n" +
 	" \x01(\v2!.lazurio.app.tailnet.v1.NodeStateH\x00R\tnodeState\x12N\n" +
-	"\x0eproxy_endpoint\x18\v \x01(\v2%.lazurio.app.tailnet.v1.ProxyEndpointH\x00R\rproxyEndpoint\x12G\n" +
+	"\x0eproxy_endpoint\x18\v \x01(\v2%.lazurio.app.tailnet.v1.ProxyEndpointH\x00R\rproxyEndpoint\x12Q\n" +
+	"\x0flogin_requested\x18\f \x01(\v2&.lazurio.app.tailnet.v1.LoginRequestedH\x00R\x0eloginRequested\x12G\n" +
 	"\fdevice_ready\x18\x14 \x01(\v2\".lazurio.app.device.v1.DeviceReadyH\x00R\vdeviceReady\x12J\n" +
 	"\rchannel_state\x18\x15 \x01(\v2#.lazurio.app.device.v1.ChannelStateH\x00R\fchannelState\x12A\n" +
 	"\n" +
@@ -783,45 +817,49 @@ var file_lazurio_app_helper_v1_helper_proto_goTypes = []any{
 	(*Shutdown)(nil),            // 5: lazurio.app.helper.v1.Shutdown
 	(*Failure)(nil),             // 6: lazurio.app.helper.v1.Failure
 	(*v1.StartNode)(nil),        // 7: lazurio.app.tailnet.v1.StartNode
-	(*v11.ConfigureDevice)(nil), // 8: lazurio.app.device.v1.ConfigureDevice
-	(*v11.StartChannel)(nil),    // 9: lazurio.app.device.v1.StartChannel
-	(*v11.StopChannel)(nil),     // 10: lazurio.app.device.v1.StopChannel
-	(*v11.StopAgent)(nil),       // 11: lazurio.app.device.v1.StopAgent
-	(*v11.HoldForUpdate)(nil),   // 12: lazurio.app.device.v1.HoldForUpdate
-	(*v11.ListHistory)(nil),     // 13: lazurio.app.device.v1.ListHistory
-	(*v1.NodeState)(nil),        // 14: lazurio.app.tailnet.v1.NodeState
-	(*v1.ProxyEndpoint)(nil),    // 15: lazurio.app.tailnet.v1.ProxyEndpoint
-	(*v11.DeviceReady)(nil),     // 16: lazurio.app.device.v1.DeviceReady
-	(*v11.ChannelState)(nil),    // 17: lazurio.app.device.v1.ChannelState
-	(*v11.LockState)(nil),       // 18: lazurio.app.device.v1.LockState
-	(*v11.HistoryPage)(nil),     // 19: lazurio.app.device.v1.HistoryPage
-	(*v11.DeviceStopped)(nil),   // 20: lazurio.app.device.v1.DeviceStopped
+	(*v1.RequestLogin)(nil),     // 8: lazurio.app.tailnet.v1.RequestLogin
+	(*v11.ConfigureDevice)(nil), // 9: lazurio.app.device.v1.ConfigureDevice
+	(*v11.StartChannel)(nil),    // 10: lazurio.app.device.v1.StartChannel
+	(*v11.StopChannel)(nil),     // 11: lazurio.app.device.v1.StopChannel
+	(*v11.StopAgent)(nil),       // 12: lazurio.app.device.v1.StopAgent
+	(*v11.HoldForUpdate)(nil),   // 13: lazurio.app.device.v1.HoldForUpdate
+	(*v11.ListHistory)(nil),     // 14: lazurio.app.device.v1.ListHistory
+	(*v1.NodeState)(nil),        // 15: lazurio.app.tailnet.v1.NodeState
+	(*v1.ProxyEndpoint)(nil),    // 16: lazurio.app.tailnet.v1.ProxyEndpoint
+	(*v1.LoginRequested)(nil),   // 17: lazurio.app.tailnet.v1.LoginRequested
+	(*v11.DeviceReady)(nil),     // 18: lazurio.app.device.v1.DeviceReady
+	(*v11.ChannelState)(nil),    // 19: lazurio.app.device.v1.ChannelState
+	(*v11.LockState)(nil),       // 20: lazurio.app.device.v1.LockState
+	(*v11.HistoryPage)(nil),     // 21: lazurio.app.device.v1.HistoryPage
+	(*v11.DeviceStopped)(nil),   // 22: lazurio.app.device.v1.DeviceStopped
 }
 var file_lazurio_app_helper_v1_helper_proto_depIdxs = []int32{
 	3,  // 0: lazurio.app.helper.v1.AppMessage.ping:type_name -> lazurio.app.helper.v1.Ping
 	5,  // 1: lazurio.app.helper.v1.AppMessage.shutdown:type_name -> lazurio.app.helper.v1.Shutdown
 	7,  // 2: lazurio.app.helper.v1.AppMessage.start_node:type_name -> lazurio.app.tailnet.v1.StartNode
-	8,  // 3: lazurio.app.helper.v1.AppMessage.configure_device:type_name -> lazurio.app.device.v1.ConfigureDevice
-	9,  // 4: lazurio.app.helper.v1.AppMessage.start_channel:type_name -> lazurio.app.device.v1.StartChannel
-	10, // 5: lazurio.app.helper.v1.AppMessage.stop_channel:type_name -> lazurio.app.device.v1.StopChannel
-	11, // 6: lazurio.app.helper.v1.AppMessage.stop_agent:type_name -> lazurio.app.device.v1.StopAgent
-	12, // 7: lazurio.app.helper.v1.AppMessage.hold_for_update:type_name -> lazurio.app.device.v1.HoldForUpdate
-	13, // 8: lazurio.app.helper.v1.AppMessage.list_history:type_name -> lazurio.app.device.v1.ListHistory
-	2,  // 9: lazurio.app.helper.v1.HelperMessage.hello:type_name -> lazurio.app.helper.v1.Hello
-	4,  // 10: lazurio.app.helper.v1.HelperMessage.pong:type_name -> lazurio.app.helper.v1.Pong
-	6,  // 11: lazurio.app.helper.v1.HelperMessage.failure:type_name -> lazurio.app.helper.v1.Failure
-	14, // 12: lazurio.app.helper.v1.HelperMessage.node_state:type_name -> lazurio.app.tailnet.v1.NodeState
-	15, // 13: lazurio.app.helper.v1.HelperMessage.proxy_endpoint:type_name -> lazurio.app.tailnet.v1.ProxyEndpoint
-	16, // 14: lazurio.app.helper.v1.HelperMessage.device_ready:type_name -> lazurio.app.device.v1.DeviceReady
-	17, // 15: lazurio.app.helper.v1.HelperMessage.channel_state:type_name -> lazurio.app.device.v1.ChannelState
-	18, // 16: lazurio.app.helper.v1.HelperMessage.lock_state:type_name -> lazurio.app.device.v1.LockState
-	19, // 17: lazurio.app.helper.v1.HelperMessage.history_page:type_name -> lazurio.app.device.v1.HistoryPage
-	20, // 18: lazurio.app.helper.v1.HelperMessage.device_stopped:type_name -> lazurio.app.device.v1.DeviceStopped
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	8,  // 3: lazurio.app.helper.v1.AppMessage.request_login:type_name -> lazurio.app.tailnet.v1.RequestLogin
+	9,  // 4: lazurio.app.helper.v1.AppMessage.configure_device:type_name -> lazurio.app.device.v1.ConfigureDevice
+	10, // 5: lazurio.app.helper.v1.AppMessage.start_channel:type_name -> lazurio.app.device.v1.StartChannel
+	11, // 6: lazurio.app.helper.v1.AppMessage.stop_channel:type_name -> lazurio.app.device.v1.StopChannel
+	12, // 7: lazurio.app.helper.v1.AppMessage.stop_agent:type_name -> lazurio.app.device.v1.StopAgent
+	13, // 8: lazurio.app.helper.v1.AppMessage.hold_for_update:type_name -> lazurio.app.device.v1.HoldForUpdate
+	14, // 9: lazurio.app.helper.v1.AppMessage.list_history:type_name -> lazurio.app.device.v1.ListHistory
+	2,  // 10: lazurio.app.helper.v1.HelperMessage.hello:type_name -> lazurio.app.helper.v1.Hello
+	4,  // 11: lazurio.app.helper.v1.HelperMessage.pong:type_name -> lazurio.app.helper.v1.Pong
+	6,  // 12: lazurio.app.helper.v1.HelperMessage.failure:type_name -> lazurio.app.helper.v1.Failure
+	15, // 13: lazurio.app.helper.v1.HelperMessage.node_state:type_name -> lazurio.app.tailnet.v1.NodeState
+	16, // 14: lazurio.app.helper.v1.HelperMessage.proxy_endpoint:type_name -> lazurio.app.tailnet.v1.ProxyEndpoint
+	17, // 15: lazurio.app.helper.v1.HelperMessage.login_requested:type_name -> lazurio.app.tailnet.v1.LoginRequested
+	18, // 16: lazurio.app.helper.v1.HelperMessage.device_ready:type_name -> lazurio.app.device.v1.DeviceReady
+	19, // 17: lazurio.app.helper.v1.HelperMessage.channel_state:type_name -> lazurio.app.device.v1.ChannelState
+	20, // 18: lazurio.app.helper.v1.HelperMessage.lock_state:type_name -> lazurio.app.device.v1.LockState
+	21, // 19: lazurio.app.helper.v1.HelperMessage.history_page:type_name -> lazurio.app.device.v1.HistoryPage
+	22, // 20: lazurio.app.helper.v1.HelperMessage.device_stopped:type_name -> lazurio.app.device.v1.DeviceStopped
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_lazurio_app_helper_v1_helper_proto_init() }
@@ -833,6 +871,7 @@ func file_lazurio_app_helper_v1_helper_proto_init() {
 		(*AppMessage_Ping)(nil),
 		(*AppMessage_Shutdown)(nil),
 		(*AppMessage_StartNode)(nil),
+		(*AppMessage_RequestLogin)(nil),
 		(*AppMessage_ConfigureDevice)(nil),
 		(*AppMessage_StartChannel)(nil),
 		(*AppMessage_StopChannel)(nil),
@@ -846,6 +885,7 @@ func file_lazurio_app_helper_v1_helper_proto_init() {
 		(*HelperMessage_Failure)(nil),
 		(*HelperMessage_NodeState)(nil),
 		(*HelperMessage_ProxyEndpoint)(nil),
+		(*HelperMessage_LoginRequested)(nil),
 		(*HelperMessage_DeviceReady)(nil),
 		(*HelperMessage_ChannelState)(nil),
 		(*HelperMessage_LockState)(nil),
