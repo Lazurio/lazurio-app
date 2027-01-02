@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         super.onCreate(savedInstanceState)
         files = Files(this, app.tailnet) { app.session.proxy }
         start = savedInstanceState?.getString(PLACE) ?: OVERVIEW_ADDRESS
-        if (WebProxy.supported) {
+        if (WebProxy.supported && PagePolicy.supported) {
             page = PageView(this, this)
         }
         dress()

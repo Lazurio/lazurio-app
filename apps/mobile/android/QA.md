@@ -112,6 +112,26 @@ After a return the app also makes one attempt of its own, and the line ends with
 
 Take the numbers from the line of each test, not from the summary at the top ("První data po návratu"). The summary counts every return, also the ones from the browser during the first sign-in, which wait for the person. "Pryč" starts when the window is gone from the screen.
 
+### How often, and against which limits
+
+One good return says little, so the plan asks for more, and **every attempt goes into the result, the bad ones too**. The limits are proposed; the product owner confirms them after seeing the numbers.
+
+| What                                                   | Attempts             | Proposed limit                                                                                                   |
+| ------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| One minute asleep                                      | 10                   | the first data within 10 s of the return, in every attempt                                                       |
+| A quarter of an hour in Doze                           | 10                   | the same                                                                                                         |
+| An hour in Doze                                        | 10                   | the same                                                                                                         |
+| Wi-Fi to mobile data, and back                         | 10 each way          | the first data within 10 s of the network's return, in every attempt                                             |
+| Airplane mode for 30 s                                 | 10                   | the same                                                                                                         |
+| A night with the Chat open                             | 3                    | the first data within 10 s of the return, in every attempt                                                       |
+| A night without the app, on the same phone             | 1, better 3          | with the app at most 3 percentage points more battery                                                            |
+| Memory after an hour of work, and after ten returns    | 1 series of 5 numbers| the system never ends the app in front, and the memory no longer grows                                           |
+| Messages over all of it                                | all                  | none is lost and none comes twice; no page that does not come back by itself                                     |
+
+Between two attempts use the Chat for a minute, so that each begins with a connection that works. Run the block of a test again for each attempt. Write the numbers down as you go: the app's own record keeps them, but a new installation starts it anew.
+
+To see a lost or a doubled message, let an agent write numbered lines into the Chat while the phone is away, and compare them after the return.
+
 ### 1. One minute asleep
 
 <!-- emulator: sleep-minute -->
@@ -146,6 +166,8 @@ adb shell wm dismiss-keyguard
 
 `get deep` must print `IDLE`. If it prints anything else, the phone was not in Doze: write that down.
 
+**For the hour** run the same block with `sleep 3600` instead of `sleep 900`.
+
 ### 3. A night
 
 The real thing, without a cable, and the test the safety net was made for. The build must know it: its result has the line "Pojistka zasáhla" at the top. Builds up to 9 have not, and a night with one of them says nothing about this one. Charge the phone above 60 % first and leave the Chat open.
@@ -170,6 +192,8 @@ adb shell dumpsys batterystats --charged io.lazurio.app.trial | grep -m 5 -E 'Es
 ```
 
 The line of the return says how long the phone really slept ("z toho spánek telefonu") and whether the safety net acted.
+
+**The night to compare with** is the same phone in the same place, with the same other apps and about as long, but after test 7 has ended the app. Run the same two blocks, and start the app again only after the second one. What counts is the drop of the level per hour asleep. Without this night the battery of the others says nothing.
 
 ### 4. Wi-Fi and mobile data
 
@@ -261,7 +285,7 @@ Do this last, because the phone has to sign in again afterwards. Keep the Chat o
 
 ### 10. Memory and battery
 
-Once with the Chat in front, and once after ten minutes in the background:
+Five times with the Chat in front: right after the start, after the fifth and after the tenth return of test 1, after an hour of work in the Chat, and after one more hour. Once more after ten minutes in the background. One high number is no fault; a number that rises at each step is one.
 
 <!-- emulator: memory -->
 

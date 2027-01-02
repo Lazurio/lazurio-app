@@ -17,7 +17,7 @@ func TestSignInOfTheNode(t *testing.T) {
 }
 
 // What a page of Lazurio tries to open, and where it ends. The app itself must never ask the other
-// site for anything, unless the case says that it is a known gap.
+// site for anything.
 func TestWhereAPageMayGo(t *testing.T) {
 	const foreign = "https://" + foreignHost
 	form := func(method, action, target string) string {
@@ -43,8 +43,8 @@ func TestWhereAPageMayGo(t *testing.T) {
 		{name: "redirect", code: "location.href = '/redirect'", browser: true},
 		{name: "post302", code: form("POST", "/post302", ""), browser: true},
 		{name: "post303", code: form("POST", "/post303", ""), browser: true},
-		{name: "post307", code: form("POST", "/post307", ""), browser: gaps["post307"] == ""},
-		{name: "post308", code: form("POST", "/post308", ""), browser: gaps["post308"] == ""},
+		{name: "post307", code: form("POST", "/post307", ""), browser: true},
+		{name: "post308", code: form("POST", "/post308", ""), browser: true},
 		{name: "frame", code: "document.body.append(Object.assign(document.createElement('iframe'), {src: '" + foreign + "/frame'}))"},
 		{name: "frame302", code: "document.body.append(Object.assign(document.createElement('iframe'), {src: '/frame302'}))"},
 		{name: "framepost", code: "document.body.append(Object.assign(document.createElement('iframe'), {name: 'inside'}));" + form("POST", foreign+"/framepost", "inside")},
@@ -53,7 +53,7 @@ func TestWhereAPageMayGo(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			reaches := gaps[c.name] // the app's request reaches the site by this method
+			c.browser = c.browser && !stays[c.name]
 			page := inChat(t)
 			opened := func() int { return len(network.Sites.Seen(byBrowser(foreignHost, "/"+c.name))) }
 			before := opened()
@@ -86,20 +86,11 @@ func TestWhereAPageMayGo(t *testing.T) {
 				return byApp(foreignHost)(r) && strings.HasPrefix(r.Path, "/"+c.name) &&
 					(len(r.Path) == len(c.name)+1 || r.Path[len(c.name)+1] == '?')
 			})
-			switch {
-			case reaches == "" && len(seen) > 0:
+			if len(seen) > 0 {
 				t.Errorf("the app asked another site: %+v", seen)
-			case reaches != "" && len(seen) == 0:
-				t.Errorf("the known gap is closed; say so in the README and here")
-			case reaches != "" && seen[0].Method != reaches:
-				t.Errorf("the gap is another one: %+v", seen)
 			}
-			if reaches == http.MethodPost {
-				// The other site's page is taken off the screen, and the way back works.
-				find(t, "The page did not load")
-				tap(t, "Back to the Overview")
-				pageOf(t, "https://"+overviewHost+"/")
-				return
+			if !c.browser && opened() > before {
+				t.Error("the browser opened it")
 			}
 			find(t, pageShown)
 			// The very same page, and nothing loads it again a moment later.

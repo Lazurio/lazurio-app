@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -172,11 +171,10 @@ func goBack(t *testing.T) {
 	shell(t, "input keyevent BACK")
 }
 
-// gaps are the pages of TestWhereAPageMayGo whose request Android's web view sends to another site
-// before the app hears of it, and its method. README.md says why.
-var gaps = map[string]string{
-	"post307": http.MethodPost, "post308": http.MethodPost, "frame302": http.MethodGet,
-}
+// stays are the forms of TestWhereAPageMayGo that lead nowhere, because the page's policy refuses a form
+// whose answer leads to another site (PagePolicy.kt). Without it the web view would send the last two to
+// the other site before the app heard of them.
+var stays = map[string]bool{"post302": true, "post303": true, "post307": true, "post308": true}
 
 // pageShown is on the screen while no screen of the app's own covers the page.
 const pageShown = pageTitle

@@ -33,10 +33,9 @@ GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 tes
 
 ### Where Android's web view leaves a gap
 
-Android tells an app about fewer loads than Electron does, so the guard stands in three places (`NavigationGuard.kt`). What still passes, as the emulator's tests show:
+Android tells an app about fewer loads than Electron does, so the guard stands in three places (`NavigationGuard.kt`). It tells of no redirect that repeats a POST (307 and 308) and of no redirect inside a frame. So every page of Lazurio gets one more content policy before its first script runs (`PagePolicy.kt`): its frames and its forms stay in Lazurio, also when a server redirects them, and the request to the other site never leaves. What remains:
 
-- **A server of Lazurio that redirects a POST with status 307 or 308** to another site. The request with its form reaches that site. The app then takes the page off the screen. A page alone cannot do this: its form is refused when it leads to another site directly.
-- **A server of Lazurio that redirects a frame inside its page** to another site. The frame shows that site. The site gets no more than any framed page: no password, no way to the app and no way to move the whole window.
+- **A form whose answer leads to another site** opens nowhere, not even in the system's browser as on the desktop. The Dashboard and the Launchpad forbid such forms themselves; only a sign-in's form may go on at GitHub.
 - **A `blob:` or `data:` file**, which a page made itself, cannot be saved. It would need a script in the page that hands the bytes to the app, and pages have no way to the app. The app says so.
 
 ## What the library does for both phones
