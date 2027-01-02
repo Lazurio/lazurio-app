@@ -321,6 +321,9 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   readonly firstAddress: string;
   readonly servedByTailnet: (address: string) => boolean;
   readonly servingTailnet: (address: string) => string | undefined;
+  readonly tailnetRuns: (tailnet: string) => boolean;
+  // The tailnets that showed a page in this run, in any tab.
+  readonly reached: Set<string>;
   readonly networkMissing: () => boolean;
   readonly held: () => boolean;
   readonly release: () => Promise<void>;
@@ -572,6 +575,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       }
     }
     lastShown = address;
+    const shownBy = options.servingTailnet(address);
+    if (shownBy !== undefined) options.reached.add(shownBy);
     lastShownOutcome = { outcome: "shown", responseCode };
     pending = undefined;
     retryAddress = undefined;
@@ -625,10 +630,17 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       retryAddress = address;
       uncoverOnRetry = false;
       const tailnet = options.servingTailnet(address);
-      const problem = { kind: "waiting" as const, code, host };
-      showCover(
-        `${LOCAL_ENTRY}${problemQuery(tailnet === undefined ? problem : { ...problem, tailnet })}#waiting`,
-      );
+      const problem: PageProblem = {
+        kind: "waiting",
+        code,
+        host,
+        ...(tailnet === undefined ? {} : { tailnet }),
+        ...(tailnet !== undefined && options.tailnetRuns(tailnet) ? { ran: true as const } : {}),
+        ...(tailnet !== undefined && options.reached.has(tailnet)
+          ? { reached: true as const }
+          : {}),
+      };
+      showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
       options.outcome({ outcome: "waiting", code });
       return;
     }
@@ -848,6 +860,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let waiting: Electron.WebContentsView | undefined;
   // The address the app's page in a tab's place has loaded, and the one it loads now.
   let coverLoaded: string | undefined;
+  const reachedTailnets = new Set<string>();
   let coverLoading: string | undefined;
   const firstAddress = Option.getOrUndefined(options.remoteUrl);
   // Until the app's sign-in is handed to the window, no page loads and each tab says it loads.
@@ -1145,6 +1158,11 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           firstAddress: firstAddress ?? startAddress,
           servedByTailnet: options.servedByTailnet,
           servingTailnet: options.servingTailnet,
+          tailnetRuns: (tailnet) =>
+            options
+              .status()
+              .tailnets.some((status) => status.tailnet === tailnet && status.state === "running"),
+          reached: reachedTailnets,
           networkMissing: options.networkMissing,
           held: options.held,
           release: options.release,

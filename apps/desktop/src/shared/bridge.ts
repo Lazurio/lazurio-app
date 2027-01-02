@@ -322,6 +322,9 @@ export interface AppStatus {
   // The networks of the latest read the app left out: no zones and a control server of another
   // form, or a personal network without its own suffixes. The others are used.
   readonly networksSkipped: ReadonlyArray<string>;
+  // The personal networks of the latest read: they have no Organization and no Admin. Absent until
+  // the person's networks were read in this run.
+  readonly networksPersonal?: ReadonlyArray<string>;
   // True while a sign-in with the Lazurio account is already under way in any local view.
   readonly signingIn?: boolean;
   // The account's sign-in under way has handed its address to the browser, so it can be copied.
