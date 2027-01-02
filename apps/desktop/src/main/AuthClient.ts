@@ -22,6 +22,13 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { Locale } from "../ui/messages.ts";
+import {
+  EnvironmentDirectoryResponse,
+  LEGACY_PERSONAL_HEADER,
+  LEGACY_PERSONAL_VERSION,
+  legacyRoutesAddUp,
+  routesConfirmed,
+} from "./LegacyPersonalRoutes.ts";
 import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
 import { NO_KEYSTORE, type Keystore } from "./NodeKeys.ts";
 import { SIGN_IN_PAGE_HEADERS, signInPage, type SignInOutcome } from "./SignInPage.ts";
@@ -37,6 +44,10 @@ export const DEVICE_ENTRY_SCOPE = "lazurio-device-entry";
 // The optional scope whose access token Lazurio Auth takes for the person's network directory
 // (Auth, docs/network-directory-read.md).
 export const NETWORK_DIRECTORY_SCOPE = "lazurio-network-directory";
+// The optional scope whose access token Lazurio Auth takes for the list of the person's
+// Environments (Auth, docs/app-environment-directory-read.md). The app reads it only to confirm the
+// route of an older Personal Environment, and asks for it only where Auth offers it.
+export const ENVIRONMENT_DIRECTORY_SCOPE = "lazurio-environment-directory";
 // The optional scope whose access token Lazurio Auth issues for native Chat pairing with an
 // Environment's Launchpad. Requested only when nativeChatEnabled is true; kept in main process.
 export const NATIVE_CHAT_PAIRING_SCOPE = "lazurio-native-chat-pairing";
@@ -365,12 +376,24 @@ const decodeSubject = Schema.decodeUnknownOption(
 
 const NetworkDirectoryResponse = Schema.Struct({
   schema: Schema.Literal(NETWORK_DIRECTORY_SCHEMA),
+  // Auth's confirmation that it read the request for the older Personal Environments; none from
+  // one that does not know it.
+  legacyPersonal: Schema.optional(Schema.Literal(LEGACY_PERSONAL_VERSION)),
   networks: Schema.Array(
     Schema.Struct({
       tailnet: Schema.String,
       controlUrl: Schema.String,
       organizations: Schema.Array(Schema.Struct({ id: Schema.String })),
       domains: Schema.optional(Schema.Array(Schema.String)),
+      legacyPersonalRoutes: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            baseHost: Schema.String,
+            pairingOrigin: Schema.String,
+          }),
+        ),
+      ),
     }),
   ),
   // The personal networks where the person has a Personal Environment (task-2026-11-28-701): no
@@ -385,6 +408,7 @@ const NetworkDirectoryResponse = Schema.Struct({
     ),
   ),
 });
+const decodeEnvironmentDirectoryResponse = Schema.decodeUnknownOption(EnvironmentDirectoryResponse);
 const decodeNetworkDirectoryResponse = Schema.decodeUnknownOption(NetworkDirectoryResponse);
 const decodeNetworkDirectoryRefusal = Schema.decodeUnknownOption(
   Schema.Struct({ error: Schema.String }),
@@ -489,6 +513,8 @@ interface Endpoints {
   readonly revocation: string | undefined;
   // Whether Lazurio Auth names the window's hand-over among its scopes.
   readonly sessionHandover: boolean;
+  // Whether it names the list of the person's Environments among them.
+  readonly environmentDirectory: boolean;
 }
 
 interface Session {
@@ -589,12 +615,15 @@ export const layer = (options: AuthClientOptions) =>
         DEVICE_ENTRY_SCOPE,
         NETWORK_DIRECTORY_SCOPE,
         ...(nativeChatEnabled ? [NATIVE_CHAT_PAIRING_SCOPE] : []),
+        ENVIRONMENT_DIRECTORY_SCOPE,
         SESSION_HANDOVER_SCOPE,
       ];
       const requestedScopes = options.scopes ?? defaultScopes;
       // Lazurio Auth names the hand-over's scope but refused it to this client, as between creating
       // the scope and adding it to the client: this run then signs in without it.
       let sessionHandoverRefused = false;
+      // The same for the list of the person's Environments.
+      let environmentDirectoryRefused = false;
       const revocationWithin = Duration.fromInputUnsafe(
         options.revocationWithin ?? REVOCATION_WITHIN,
       );
@@ -653,6 +682,9 @@ export const layer = (options: AuthClientOptions) =>
           token: document.value.token_endpoint,
           revocation: document.value.revocation_endpoint,
           sessionHandover: (document.value.scopes_supported ?? []).includes(SESSION_HANDOVER_SCOPE),
+          environmentDirectory: (document.value.scopes_supported ?? []).includes(
+            ENVIRONMENT_DIRECTORY_SCOPE,
+          ),
         };
         endpoints = Option.some(found);
         return found;
@@ -1031,6 +1063,42 @@ export const layer = (options: AuthClientOptions) =>
         }),
       );
 
+      // The first read for the older Personal Environments. `not-offered` leaves the app's networks
+      // as they were before it: the sign-in lacks the scope, or this Auth does not know the request.
+      const environmentCatalog: Effect.Effect<
+        EnvironmentDirectoryResponse | "not-offered" | "not-read",
+        SignedOutError
+      > = Effect.gen(function* () {
+        if (
+          Option.isNone(session) ||
+          !scopesOf(session.value.scope).has(ENVIRONMENT_DIRECTORY_SCOPE)
+        ) {
+          return "not-offered";
+        }
+        const token = yield* scopedToken(ENVIRONMENT_DIRECTORY_SCOPE).pipe(
+          Effect.catchTags({
+            AuthUnreachableError: () => Effect.succeed("not-read" as const),
+          }),
+        );
+        if (token === "not-read") return "not-read";
+        if (Option.isNone(token)) return "not-offered";
+        const response = yield* send(
+          HttpClientRequest.get(`${issuer}/lazurio-environment-directory/environments`).pipe(
+            HttpClientRequest.bearerToken(token.value),
+            HttpClientRequest.setHeader(LEGACY_PERSONAL_HEADER, LEGACY_PERSONAL_VERSION),
+          ),
+        ).pipe(Effect.option);
+        if (Option.isNone(response) || response.value.status !== 200) {
+          yield* Effect.logWarning("auth: the list of Environments was not read", {
+            status: Option.getOrUndefined(Option.map(response, ({ status }) => status)),
+          });
+          return "not-read";
+        }
+        const answer = decodeEnvironmentDirectoryResponse(yield* jsonOf(response.value));
+        if (Option.isNone(answer)) return "not-read";
+        return answer.value.legacyPersonal === undefined ? "not-offered" : answer.value;
+      });
+
       const exchange = Effect.fn("AuthClient.exchange")(function* (
         found: Endpoints,
         code: string,
@@ -1117,7 +1185,10 @@ export const layer = (options: AuthClientOptions) =>
 
         const scopes = requestedScopes.filter(
           (scope) =>
-            scope !== SESSION_HANDOVER_SCOPE || (found.sessionHandover && !sessionHandoverRefused),
+            (scope !== SESSION_HANDOVER_SCOPE ||
+              (found.sessionHandover && !sessionHandoverRefused)) &&
+            (scope !== ENVIRONMENT_DIRECTORY_SCOPE ||
+              (found.environmentDirectory && !environmentDirectoryRefused)),
         );
         const authorize = new URL(found.authorization);
         for (const [name, value] of Object.entries({
@@ -1153,7 +1224,19 @@ export const layer = (options: AuthClientOptions) =>
         if (query.has("iss") && query.get("iss") !== issuer) {
           return yield* new SignInError({ reason: "invalid-callback" });
         }
-        if (query.get("error") === "invalid_scope" && scopes.includes(SESSION_HANDOVER_SCOPE)) {
+        // Auth does not say which scope it refused, so the next sign-in leaves one out at a time.
+        if (
+          query.get("error") === "invalid_scope" &&
+          scopes.includes(ENVIRONMENT_DIRECTORY_SCOPE)
+        ) {
+          environmentDirectoryRefused = true;
+          yield* Effect.logWarning(
+            "auth: Lazurio Auth refused the list of Environments, so the next sign-in goes without it",
+          );
+        } else if (
+          query.get("error") === "invalid_scope" &&
+          scopes.includes(SESSION_HANDOVER_SCOPE)
+        ) {
           sessionHandoverRefused = true;
           yield* Effect.logWarning(
             "auth: Lazurio Auth refused the window's hand-over, so the next sign-in goes without it",
@@ -1502,11 +1585,17 @@ export const layer = (options: AuthClientOptions) =>
           if (!scopesOf(session.value.scope).has(NETWORK_DIRECTORY_SCOPE)) {
             return yield* new NetworkDirectoryError({ reason: "scope-not-granted" });
           }
-          // One GET with the bearer only: no cookie, no origin and no query (the read's check 1).
+          // The older Personal Environments take two reads (Auth's docs/legacy-personal-opt-in.md,
+          // 2.3), the networks last. Without the first one's scope the app does not ask for them.
+          const catalog = yield* environmentCatalog;
+          // One GET with the bearer: no cookie, no origin and no query (the read's check 1).
           const token = yield* networkDirectoryToken;
           const response = yield* send(
             HttpClientRequest.get(`${issuer}/lazurio-network-directory/networks`).pipe(
               HttpClientRequest.bearerToken(token),
+              catalog === "not-offered"
+                ? (request) => request
+                : HttpClientRequest.setHeader(LEGACY_PERSONAL_HEADER, LEGACY_PERSONAL_VERSION),
             ),
           ).pipe(Effect.mapError(() => new AuthUnreachableError({ operation: "networks" })));
           const refused = (reason: NetworkDirectoryError["reason"]) =>
@@ -1527,6 +1616,26 @@ export const layer = (options: AuthClientOptions) =>
           const answer = decodeNetworkDirectoryResponse(yield* jsonOf(response));
           if (Option.isNone(answer)) return yield* refused("unexpected");
           const personal = answer.value.personalNetworks ?? [];
+          // Checked on the answer as Auth sent it, before its suffixes become routes.
+          if (
+            !legacyRoutesAddUp(
+              answer.value.legacyPersonal === LEGACY_PERSONAL_VERSION,
+              answer.value.networks,
+              personal.flatMap((network) => network.domains ?? []),
+            )
+          ) {
+            return yield* refused("unexpected");
+          }
+          // A route the first read did not confirm never replaces the last list. An answer without
+          // one does, whatever the first read said, so its outage never keeps a lost membership.
+          if (answer.value.networks.some((network) => network.legacyPersonalRoutes !== undefined)) {
+            if (catalog === "not-offered" || catalog === "not-read") {
+              return yield* refused("unavailable");
+            }
+            if (!routesConfirmed(catalog, answer.value.networks)) {
+              return yield* refused("unexpected");
+            }
+          }
           yield* Effect.logInfo("auth: network directory read", {
             networks: answer.value.networks.length,
             personalNetworks: personal.length,
