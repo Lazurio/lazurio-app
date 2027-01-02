@@ -62,6 +62,14 @@ nonisolated struct Lazurio_App_Helper_V1_AppMessage: Sendable {
     set {kind = .startNode(newValue)}
   }
 
+  var requestLogin: Lazurio_App_Tailnet_V1_RequestLogin {
+    get {
+      if case .requestLogin(let v)? = kind {return v}
+      return Lazurio_App_Tailnet_V1_RequestLogin()
+    }
+    set {kind = .requestLogin(newValue)}
+  }
+
   /// The Device helper (lazurio.app.device.v1).
   var configureDevice: Lazurio_App_Device_V1_ConfigureDevice {
     get {
@@ -118,6 +126,7 @@ nonisolated struct Lazurio_App_Helper_V1_AppMessage: Sendable {
     case shutdown(Lazurio_App_Helper_V1_Shutdown)
     /// The tailnet helper (lazurio.app.tailnet.v1).
     case startNode(Lazurio_App_Tailnet_V1_StartNode)
+    case requestLogin(Lazurio_App_Tailnet_V1_RequestLogin)
     /// The Device helper (lazurio.app.device.v1).
     case configureDevice(Lazurio_App_Device_V1_ConfigureDevice)
     case startChannel(Lazurio_App_Device_V1_StartChannel)
@@ -183,6 +192,14 @@ nonisolated struct Lazurio_App_Helper_V1_HelperMessage: Sendable {
     set {kind = .proxyEndpoint(newValue)}
   }
 
+  var loginRequested: Lazurio_App_Tailnet_V1_LoginRequested {
+    get {
+      if case .loginRequested(let v)? = kind {return v}
+      return Lazurio_App_Tailnet_V1_LoginRequested()
+    }
+    set {kind = .loginRequested(newValue)}
+  }
+
   /// The Device helper (lazurio.app.device.v1).
   var deviceReady: Lazurio_App_Device_V1_DeviceReady {
     get {
@@ -233,6 +250,7 @@ nonisolated struct Lazurio_App_Helper_V1_HelperMessage: Sendable {
     /// The tailnet helper (lazurio.app.tailnet.v1).
     case nodeState(Lazurio_App_Tailnet_V1_NodeState)
     case proxyEndpoint(Lazurio_App_Tailnet_V1_ProxyEndpoint)
+    case loginRequested(Lazurio_App_Tailnet_V1_LoginRequested)
     /// The Device helper (lazurio.app.device.v1).
     case deviceReady(Lazurio_App_Device_V1_DeviceReady)
     case channelState(Lazurio_App_Device_V1_ChannelState)
@@ -325,7 +343,7 @@ fileprivate nonisolated let _protobuf_package = "lazurio.app.helper.v1"
 
 nonisolated extension Lazurio_App_Helper_V1_AppMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".AppMessage"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}ping\0\u{1}shutdown\0\u{4}\u{7}start_node\0\u{4}\u{a}configure_device\0\u{3}start_channel\0\u{3}stop_channel\0\u{3}stop_agent\0\u{3}hold_for_update\0\u{3}list_history\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}ping\0\u{1}shutdown\0\u{4}\u{7}start_node\0\u{3}request_login\0\u{4}\u{9}configure_device\0\u{3}start_channel\0\u{3}stop_channel\0\u{3}stop_agent\0\u{3}hold_for_update\0\u{3}list_history\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -371,6 +389,19 @@ nonisolated extension Lazurio_App_Helper_V1_AppMessage: SwiftProtobuf.Message, S
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .startNode(v)
+        }
+      }()
+      case 11: try {
+        var v: Lazurio_App_Tailnet_V1_RequestLogin?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .requestLogin(let m) = current {v = m; self.kind = nil}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .requestLogin(v)
         }
       }()
       case 20: try {
@@ -477,6 +508,10 @@ nonisolated extension Lazurio_App_Helper_V1_AppMessage: SwiftProtobuf.Message, S
       guard case .startNode(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
     }()
+    case .requestLogin?: try {
+      guard case .requestLogin(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+    }()
     case .configureDevice?: try {
       guard case .configureDevice(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
@@ -516,7 +551,7 @@ nonisolated extension Lazurio_App_Helper_V1_AppMessage: SwiftProtobuf.Message, S
 
 nonisolated extension Lazurio_App_Helper_V1_HelperMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".HelperMessage"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}hello\0\u{1}pong\0\u{1}failure\0\u{4}\u{6}node_state\0\u{3}proxy_endpoint\0\u{4}\u{9}device_ready\0\u{3}channel_state\0\u{3}lock_state\0\u{3}history_page\0\u{3}device_stopped\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}hello\0\u{1}pong\0\u{1}failure\0\u{4}\u{6}node_state\0\u{3}proxy_endpoint\0\u{3}login_requested\0\u{4}\u{8}device_ready\0\u{3}channel_state\0\u{3}lock_state\0\u{3}history_page\0\u{3}device_stopped\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -588,6 +623,19 @@ nonisolated extension Lazurio_App_Helper_V1_HelperMessage: SwiftProtobuf.Message
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.kind = .proxyEndpoint(v)
+        }
+      }()
+      case 12: try {
+        var v: Lazurio_App_Tailnet_V1_LoginRequested?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .loginRequested(let m) = current {v = m; self.kind = nil}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .loginRequested(v)
         }
       }()
       case 20: try {
@@ -688,6 +736,10 @@ nonisolated extension Lazurio_App_Helper_V1_HelperMessage: SwiftProtobuf.Message
     case .proxyEndpoint?: try {
       guard case .proxyEndpoint(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+    }()
+    case .loginRequested?: try {
+      guard case .loginRequested(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
     }()
     case .deviceReady?: try {
       guard case .deviceReady(let v)? = self.kind else { preconditionFailure() }
