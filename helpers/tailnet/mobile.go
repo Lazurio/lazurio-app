@@ -65,6 +65,8 @@ type phoneEvent struct {
 	OpenNode bool `json:"openNode"`
 	// The person wants this device to connect as a new one.
 	StartOver bool `json:"startOver"`
+	// A page hands a sign-in to an Integration over, or something became of it (mobile_integration.go).
+	Integration *integrationAsked `json:"integration"`
 }
 
 // phoneInterface is a network's interface as the system describes it to the app.
@@ -162,7 +164,8 @@ type phoneProxy struct {
 	mu    sync.Mutex
 	proxy *Proxy
 	// signIn takes its return on the same port: the app opens this one again after the system took it.
-	signIn *signIn
+	signIn       *signIn
+	integrations *integrations
 }
 
 func (p *phoneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +290,9 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		if event.OpenNode {
 			go proxy.signIn.openNode(ctx)
 		}
+		if event.Integration != nil {
+			proxy.integrations.asked(*event.Integration)
+		}
 		if event.StartOver {
 			if err := nodes.forget(); err != nil {
 				logger.Error("the node does not start over", "error", err)
@@ -308,6 +314,7 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 			nodes.networkChanged()
 		}
 		proxy.signIn.registration.returned()
+		proxy.integrations.returned()
 		if event.Host != "" {
 			back.returned(event.Host)
 		}
@@ -389,7 +396,8 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 		return err
 	}
 	person.port = started.Port()
-	proxy := &phoneProxy{proxy: started, signIn: person}
+	integrations := newIntegrations(person, ownWay{nodes}, logger)
+	proxy := &phoneProxy{proxy: started, signIn: person, integrations: integrations}
 	started.server.Handler = proxy // Nobody knows the port yet.
 	defer proxy.close()
 	back := &wayBack{nodes: nodes, nodeStays: &person.registration.nodeStays, proxy: proxy, online: phoneOnline, logger: logger, patience: reachPatience}
@@ -400,9 +408,10 @@ func runLibrary(in io.Reader, out io.Writer, phone io.Reader, said io.Writer, lo
 		Username: started.username,
 		Password: started.password,
 	}
+	defer integrations.close() // While the nodes and the proxy still run.
 	go person.registration.follow(ctx)
 	go followPhone(ctx, events, nodes, proxy, back, outbox, logger)
-	return serve(bufio.NewReader(in), outbox, version, startsWithSignIn{nodes, person}, endpoint)
+	return serve(bufio.NewReader(in), outbox, version, startsWithSignIn{nodes, person, integrations}, endpoint)
 }
 
 // runLibraryOn runs a conversation over descriptors the app gave away, and closes them after it.

@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import com.google.protobuf.ByteString
 import com.google.protobuf.InvalidProtocolBufferException
+import io.lazurio.app.pages.IntegrationSignIn
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -91,6 +92,35 @@ sealed interface HandOver {
     data object Forms : HandOver
 }
 
+/** What the library says of a sign-in to an Integration (helpers/tailnet/mobile_integration.go). */
+class IntegrationSaid(
+    /** The app does not take it over, so the page goes on by itself. */
+    val goesOn: Boolean = false,
+    /** The service's address, for the system's window. Never for a log. */
+    val open: String? = null,
+    /** The window has nothing more to do. */
+    val close: Boolean = false,
+    /** What the Environment sets in the web view. */
+    val cookies: List<String> = emptyList(),
+    val environment: String? = null,
+    /** It ended and no page tells the person. With [environment] the library waits for its cookies. */
+    val interrupted: Boolean = false,
+) {
+    companion object {
+        fun parse(event: JSONObject): IntegrationSaid {
+            val cookies = event.optJSONArray("cookies")
+            return IntegrationSaid(
+                goesOn = event.optBoolean("goesOn"),
+                open = event.optString("open").ifEmpty { null },
+                close = event.optBoolean("close"),
+                cookies = List(cookies?.length() ?: 0) { cookies!!.getString(it) },
+                environment = event.optString("environment").ifEmpty { null },
+                interrupted = event.optBoolean("interrupted"),
+            )
+        }
+    }
+}
+
 enum class NodeFailure {
     /** The phone could not open the node's key or its saved state. */
     Key,
@@ -129,6 +159,8 @@ class TailnetSession(
         fun deviceChanged(device: Device)
 
         fun handedOver(answer: HandOver)
+
+        fun integration(said: IntegrationSaid)
     }
 
     /**
@@ -201,6 +233,37 @@ class TailnetSession(
     fun handOver() {
         val running = conversation ?: return listener.handedOver(HandOver.SignIn)
         running.tell(JSONObject().put("handOver", true))
+    }
+
+    /** A page hands a sign-in to an Integration over. The library takes it or lets it go on. */
+    fun signInHandedOver(asked: IntegrationSignIn.Asked, cookies: String) {
+        val running =
+            conversation ?: return listener.integration(IntegrationSaid(goesOn = true))
+        val event =
+            JSONObject()
+                .put("address", asked.address)
+                .put("page", asked.page)
+                .put("top", asked.top)
+                .putOpt("inputMillis", asked.inputMillis)
+                .put("signingIn", asked.signingIn)
+                .put("cookies", cookies)
+        running.tell(JSONObject().put("integration", event))
+    }
+
+    /** The page of that sign-in is gone. */
+    fun signInsPageLeft(bySystem: Boolean) = integration(if (bySystem) "lost" else "left", true)
+
+    /** The person closed the system's window, or it did not open. */
+    fun windowClosed() = integration("closed", true)
+
+    /** The cookies for a sign-in an earlier run of the app left behind, which the library ends. */
+    fun endInterrupted(environment: String, cookies: String) {
+        val event = JSONObject().put("interrupted", environment).put("cookies", cookies)
+        conversation?.tell(JSONObject().put("integration", event))
+    }
+
+    private fun integration(what: String, value: Any) {
+        conversation?.tell(JSONObject().put("integration", JSONObject().put(what, value)))
     }
 
     /** Starts over with a new conversation, once the old one has let go of the node's state. */
@@ -342,6 +405,9 @@ class TailnetSession(
             if (event.optBoolean("signedIn")) listener.signedIn()
             if (event.optBoolean("close")) listener.windowDone()
             event.optJSONObject("device")?.let { listener.deviceChanged(Device.parse(it)) }
+            event.optJSONObject("integration")?.let {
+                listener.integration(IntegrationSaid.parse(it))
+            }
             when (event.optString("handOver")) {
                 "" -> Unit
                 "cookies" -> {
@@ -382,6 +448,7 @@ class TailnetSession(
             proxy = null
             // Nobody answers a page that still waits.
             listener.handedOver(HandOver.SignIn)
+            listener.integration(IntegrationSaid(goesOn = true))
             if (restartWanted) {
                 restartWanted = false
                 start(network)

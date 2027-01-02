@@ -2,6 +2,7 @@ package io.lazurio.app.shell
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -9,6 +10,7 @@ import android.system.Os
 import io.lazurio.app.BuildConfig
 import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.HandOver
+import io.lazurio.app.tailnet.IntegrationSaid
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.PhoneNetwork
 import io.lazurio.app.tailnet.PhoneNetworks
@@ -44,6 +46,8 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         fun signedIn()
 
         fun handedOver(answer: HandOver)
+
+        fun integration(said: IntegrationSaid)
 
         /** The Environment the person is in, if any, whose way back the library looks after. */
         val host: String?
@@ -135,6 +139,23 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
     override fun handedOver(answer: HandOver) {
         window?.handedOver(answer)
     }
+
+    /** A sign-in that was interrupted while there was no window to say so; the next one does. */
+    private var unheard: IntegrationSaid? = null
+
+    override fun integration(said: IntegrationSaid) {
+        val window = window
+        if (window != null) return window.integration(said)
+        // The system ended the window below the browser's and kept the process.
+        if (said.interrupted) unheard = said
+        if (said.close || said.interrupted) {
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun takeUnheard(): IntegrationSaid? = unheard.also { unheard = null }
 
     /** Counts the app's windows in front, so one of its windows over another is no departure. */
     private inner class Front : ActivityLifecycleCallbacks {

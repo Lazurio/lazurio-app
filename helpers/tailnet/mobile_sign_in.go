@@ -78,6 +78,8 @@ type libraryEvent struct {
 	Cookies []string `json:"cookies,omitempty"`
 	// What the app shows of this device (mobile_registration.go).
 	Device *deviceEvent `json:"device,omitempty"`
+	// What becomes of a sign-in to an Integration (mobile_integration.go).
+	Integration *integrationSaid `json:"integration,omitempty"`
 }
 
 var (
@@ -124,6 +126,8 @@ type signIn struct {
 	refused atomic.Bool
 	// signIns counts the sign-ins and the ends of a session, so a change in between is seen.
 	signIns atomic.Int64
+	// changed hears of each of them.
+	changed func()
 
 	returnMu sync.Mutex
 	awaited  *awaitedReturn
@@ -137,7 +141,7 @@ type awaitedReturn struct {
 func newSignIn(directory string, out io.Writer, logger *slog.Logger) *signIn {
 	person := &signIn{
 		issuer: lazurioAuthIssuer, directory: directory, out: out, logger: logger,
-		opened: make(chan struct{}),
+		opened: make(chan struct{}), changed: func() {},
 		http: &http.Client{
 			Timeout: authWithin,
 			// A connection kept over the app's sleep would be dead.
@@ -210,6 +214,7 @@ func (s *signIn) keep(next session) error {
 // forget keeps only whose sign-in the pages hold.
 func (s *signIn) forget(account string) {
 	s.signIns.Add(1)
+	s.changed()
 	if err := s.keep(session{Account: account}); err != nil {
 		s.logger.Error("sign-in: the ended session stays", "error", err)
 	}
@@ -456,6 +461,7 @@ func (s *signIn) finish(ctx context.Context, awaited *awaitedReturn, query url.V
 		return fmt.Errorf("the session cannot be kept: %w", err)
 	}
 	s.signIns.Add(1)
+	s.changed()
 	s.logger.Info("sign-in: signed in")
 	s.say(libraryEvent{SignedIn: true})
 	return nil
@@ -616,11 +622,13 @@ func (s *signIn) handOverRequest(ctx context.Context, access string) (*http.Requ
 // startsWithSignIn is the node's service with the sealed session opened by the same key.
 type startsWithSignIn struct {
 	*Nodes
-	signIn *signIn
+	signIn       *signIn
+	integrations *integrations
 }
 
 func (n startsWithSignIn) Start(request *tailnetv1.StartNode) (*tailnetv1.NodeState, func(), error) {
 	n.signIn.open(request.GetStateKey())
+	n.integrations.recover()
 	state, begin, err := n.Nodes.Start(request)
 	if err == nil {
 		n.signIn.registration.begin(

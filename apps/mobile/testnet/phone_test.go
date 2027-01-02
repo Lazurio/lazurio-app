@@ -226,6 +226,26 @@ func endApp(t *testing.T) {
 	shell(t, "am force-stop "+appID)
 }
 
+// killApp ends the app's process alone, as the system does when it needs memory: the browser's window
+// stays over what was the app.
+func killApp(t *testing.T) {
+	t.Helper()
+	process := strings.TrimSpace(shell(t, "pidof "+appID))
+	shell(t, "su 0 kill -9 "+process)
+}
+
+// allowWindow is nothing on Android: the system does not ask whether the app may open a sign-in.
+func allowWindow(*testing.T) {}
+
+// closeWindow closes the browser's window over the app.
+func closeWindow(t *testing.T) {
+	t.Helper()
+	goBack(t)
+}
+
+// elsewhere stays in the window: the app is behind it, which is what Android freezes an app for.
+func elsewhere(*testing.T, time.Duration) {}
+
 func openSignIn(t *testing.T) {
 	t.Helper()
 	tap(t, "Sign in with the browser")

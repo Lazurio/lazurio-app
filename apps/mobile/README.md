@@ -108,6 +108,23 @@ The return works without any change of Lazurio Auth: its client `lazurio-app` al
 
 The tests play Lazurio Auth, GitHub, Google and Apple (`testnet/auth.go`) with redirects and with a POST from one site to another. Real accounts, passkeys and the control server's own question need a person ([`ios/NAVOD.md`](ios/NAVOD.md), [`android/QA.md`](android/QA.md)). A passkey of a page **inside** the web view is another matter and is not promised (ADR 0010, point 4).
 
+### A sign-in to an Integration
+
+A person taps Connect in the Integrations of an Environment and signs in to the service in the system's window. That window belongs to the browser, which reaches no Environment, so the service returns to a port of the library (`helpers/tailnet/mobile_integration.go` and `mobile_integration_return.go`). It is the phone's side of the contract the desktop app has in `IntegrationSignIn.ts` (LazurioPlatform, `docs/integrations.md`, "A sign-in Lazurio App carries"), and it knows no service by name.
+
+1. The page navigates to `/api/integrations/app-return?session=…`. The app stops that and tells the library the address, the page, whether the page's main frame asked, how long ago the person touched it, and the web view's cookies for the Environment: `{"integration": {"address": …}}`. They stay in memory.
+2. The library takes the sign-in or says `{"integration": {"goesOn": true}}`. The address then loads as in any browser.
+3. It opens its port, asks the Environment for the service's address with the page's own session over the app's own network, checks it, and says `{"integration": {"open": …}}`. The page learns nothing of it.
+4. The service's answer closes the window and goes to the Environment once. The page, which asks the Environment how it goes, shows the outcome.
+5. The page's end, the window's end, another account, ten minutes or the end of the app end the sign-in: the port closes and the Environment hears of it.
+
+`packages/shared/integrations/sign-in-cases.json` is the one table for both phones: what is taken over, which address opens, what the port takes and how whole sign-ins end. The library runs it. `TestIntegration…` in `testnet` go the same way in the whole app; `testnet/integrations.go` plays the Launchpad and the service.
+
+- **Behind the window.** On Android the browser holds on to the app's `KeptAwake`, so the port answers also after minutes. On an iPhone the window is a part of the app. Both stand still together while the person is in another app, and the library looks after its port at the return.
+- **When the system ends the app meanwhile,** no page is left to say so. The library keeps the handle of the open sign-in, sealed with the session and without the service's address, state or code. The next start tells the person to connect again, and the Environment to stop waiting. It asks with the gateway's cookie, which lasts for days and so outlives the app in the web view; without it the Environment ends the sign-in by itself after ten minutes. On Android the browser's window outlives the app. Whoever finishes there sees the browser's own page that nothing answers, and the message once they are back.
+- **Android does not say which frame of a page asks.** Once the page has loaded a frame (`NavigationGuard.framed`), the app asks the page itself whether any of its frames may take the window away (`FRAMES_STAY` in `PageView.kt`): each has to be an iframe with a `sandbox` that does not allow it. The Platform's frames, Buddy's window among them, are all such. With any other frame the app takes nothing over, and the sign-in goes on as in any browser. WebKit names the frame, so an iPhone needs none of this.
+- **A screen reader's double tap is no touch** to either system. The sign-in then goes on as in any browser, whose return does not reach the Environment.
+
 ### This device in the network
 
 After the sign-in the library registers the phone's own node in the person's network without a page (`helpers/tailnet/mobile_registration.go`; the walk with every check of an address is in `mobile_registration_walk.go`). [ADR 0010](../../docs/adr/0010-phone-app.md), point 5, says what holds, and ADR 0011 why. An Admin still approves the device.

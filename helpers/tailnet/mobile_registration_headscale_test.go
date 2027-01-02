@@ -245,7 +245,7 @@ func (p *phoneWithHeadscale) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	p.end = cancel
 	go person.registration.follow(ctx)
-	_, begin, err := startsWithSignIn{p.nodes, person}.Start(&tailnetv1.StartNode{
+	_, begin, err := startsWithSignIn{p.nodes, person, newIntegrations(person, ownWay{p.nodes}, logger)}.Start(&tailnetv1.StartNode{
 		Tailnet: "example-org", ControlUrl: p.auth.control, Hostname: "lazurio-app-phone",
 		StateDirectory: filepath.Join(p.folder, "node"), Domains: []string{"example-org.lazurio.io"},
 		StateKey: bytes.Repeat([]byte{7}, stateKeySize),

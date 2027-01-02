@@ -1,6 +1,7 @@
 package io.lazurio.app.shell
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -10,6 +11,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.widget.Button
@@ -21,6 +23,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import io.lazurio.app.R
 import io.lazurio.app.pages.Destination
+import io.lazurio.app.pages.IntegrationSignIn
 import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
 import io.lazurio.app.pages.WebAddress
@@ -28,6 +31,7 @@ import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.HandOver
+import io.lazurio.app.tailnet.IntegrationSaid
 import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.ProxyAccess
@@ -47,6 +51,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private var wasRunning = false
     private var shown: Screen? = null
     private var dressedFor = Configuration()
+    private var interrupted: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +75,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         app.join()
         app.session.proxy?.let(::proxyChanged)
         changed()
+        app.takeUnheard()?.let(::integration)
     }
 
     /** Builds the app's own part of the window around the page, which stays as it is. */
@@ -112,6 +118,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun onStart() {
         super.onStart()
         inFront = true
+        if (signInWindow.cameBack()) app.session.windowClosed()
         page?.returned()
         askAgainLater()
     }
@@ -125,6 +132,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
 
     override fun onDestroy() {
         if (app.window === this) app.window = null
+        interrupted?.dismiss()
         files.close()
         signInWindow.close()
         page?.close()
@@ -190,6 +198,42 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     }
 
     override fun handOver() = app.session.handOver()
+
+    override fun signInHandedOver(asked: IntegrationSignIn.Asked, cookies: String) =
+        app.session.signInHandedOver(asked, cookies)
+
+    override fun signInsPageLeft(bySystem: Boolean) = app.session.signInsPageLeft(bySystem)
+
+    override fun integration(said: IntegrationSaid) {
+        val cookies = CookieManager.getInstance()
+        said.environment?.let { site -> said.cookies.forEach { cookies.setCookie("$site/", it) } }
+        if (said.goesOn) page?.signInGoesOn()
+        said.open?.let(::openService)
+        if (said.close || said.interrupted) closeSignIn()
+        if (!said.interrupted || isDestroyed) return
+        said.environment?.let {
+            app.session.endInterrupted(it, cookies.getCookie("$it/api/integrations/cancel").orEmpty())
+        }
+        interrupted?.dismiss()
+        interrupted =
+            AlertDialog.Builder(this)
+                .setTitle(R.string.integration_interrupted_title)
+                .setMessage(R.string.integration_interrupted_lead)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+    }
+
+    /** The library checked the address. A window nobody sees would leave the page waiting. */
+    private fun openService(address: String) {
+        var opened = false
+        if (inFront) {
+            orSayThatNoBrowserIsThere {
+                signInWindow.open(address)
+                opened = true
+            }
+        }
+        if (!opened) app.session.windowClosed()
+    }
 
     override fun returned() {
         page?.retryFailed()

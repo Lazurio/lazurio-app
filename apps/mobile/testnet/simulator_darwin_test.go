@@ -108,9 +108,11 @@ func picture(t *testing.T) {
 }
 
 // saveLog keeps what the app logged just now: the log at the end of the run no longer holds an early test.
+// The window where a person places a file is another process, and only its log tells what became of a tap.
 func saveLog(ctx context.Context, name string) {
 	if said, err := phone.Simctl(ctx, "spawn", "log", "show", "--last", "4m", "--style", "compact", "--predicate",
-		`process == "LazurioApp" AND subsystem != "com.apple.dt.xctest"`); err == nil {
+		`(process == "LazurioApp" OR process CONTAINS "DocumentManager" OR process == "fileproviderd") `+
+			`AND subsystem != "com.apple.dt.xctest"`); err == nil {
 		_ = os.WriteFile(filepath.Join(*outDir, name+".log"), []byte(said), 0o600)
 	}
 }
@@ -241,6 +243,33 @@ func endApp(t *testing.T) {
 	simctl(t, "terminate", appID)
 }
 
+// killApp ends the app as the system does when it needs memory. The window is a part of the app here.
+func killApp(t *testing.T) {
+	t.Helper()
+	endApp(t)
+}
+
+// allowWindow answers the system, which asks whether the app may open a sign-in.
+func allowWindow(t *testing.T) {
+	t.Helper()
+	tapIn(t, springboard, "Continue")
+}
+
+// closeWindow closes the system's window over the app.
+func closeWindow(t *testing.T) {
+	t.Helper()
+	tap(t, "Cancel\nClose")
+}
+
+// elsewhere goes to another app for the time, for a code or a password. The app stands still meanwhile,
+// and the window with it.
+func elsewhere(t *testing.T, limit time.Duration) {
+	t.Helper()
+	home(t)
+	time.Sleep(limit)
+	front(t)
+}
+
 // lastPlace is the file in which the app keeps the page it was left on.
 func lastPlace(ctx context.Context) (string, error) {
 	data, err := phone.Simctl(ctx, "get_app_container", appID, "data")
@@ -271,7 +300,7 @@ func openSignIn(t *testing.T) {
 	before := asked()
 	tap(t, "Sign in")
 	eventually(t, 40*time.Second, "the app asks Lazurio Auth after the tap", func() bool { return asked() > before })
-	tapIn(t, springboard, "Continue")
+	allowWindow(t)
 }
 
 // toOverview leaves a screen of the app by its button.

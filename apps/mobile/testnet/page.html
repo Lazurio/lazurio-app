@@ -34,6 +34,11 @@
       };
   </script>
   <script>
+    // A frame gets the code for its one tap with its address, because a test cannot reach into it.
+    if (window !== window.top && location.hash.startsWith("#tapped=")) {
+      const code = decodeURIComponent(location.hash.slice("#tapped=".length));
+      window.tapped = () => (0, eval)(code);
+    }
     // The page keeps one connection open, as the Chat does, asks something every second and opens
     // the connection again when no answer comes. Over the same connection a test runs its code.
     const id = crypto.randomUUID();
