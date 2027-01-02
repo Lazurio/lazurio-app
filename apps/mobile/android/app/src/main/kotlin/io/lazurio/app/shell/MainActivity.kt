@@ -29,8 +29,9 @@ import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.NodeFailure
-import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.ProxyAccess
+import io.lazurio.app.tailnet.Tailnet
+import io.lazurio.app.tailnet.mayOpenSignIn
 
 /** The app's one window: the page, and during a sign-in a strip above it that names the site. */
 class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Shell {
@@ -44,13 +45,12 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private var opened = false
     private var inFront = false
     private var wasOnline = false
-    private var wasRunning = false
     private var shown: Screen? = null
     private var dressedFor = Configuration()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        files = Files(this, app.tailnet) { app.session.proxy }
+        files = Files(this, { app.session.tailnets?.of(it) != null }) { app.session.proxy }
         val last = app.lastPlace.read()
         if (last != null && destinationOf(last) == Destination.Lazurio) start = last
         if (WebProxy.supported) {
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         signInWindow.prepare()
         app.window = this
         app.join()
-        app.session.proxy?.let(::proxyChanged)
+        app.session.proxy?.let { wayChanged(it, app.session.tailnets?.domains.orEmpty(), true) }
         changed()
     }
 
@@ -131,12 +131,12 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         super.onDestroy()
     }
 
-    override fun proxyChanged(proxy: ProxyAccess) {
-        WebProxy.use(proxy, app.tailnet.domains, mainExecutor) {
+    override fun wayChanged(proxy: ProxyAccess, domains: List<String>, sameProxy: Boolean) {
+        WebProxy.use(proxy, domains, mainExecutor) {
             val page = page ?: return@use
             if (opened) {
                 page.retryFailed()
-                page.wake(newProxy = true)
+                if (!sameProxy) page.wake(newProxy = true)
             } else {
                 openFirst()
             }
@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override fun windowDone() = closeSignIn()
 
     override fun signInOpens(address: String) {
-        if (!inFront || !app.tailnet.mayOpenSignIn(address)) return
+        if (!inFront || !mayOpenSignIn(address)) return
         orSayThatNoBrowserIsThere { signInWindow.open(address) }
     }
 
@@ -195,23 +195,34 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         page?.retryFailed()
     }
 
-    override fun wayOpen() {
-        page?.wake()
+    /** The network the page's address belongs to, if any. */
+    private val tailnet: Tailnet?
+        get() = (page?.address ?: start).let { app.session.tailnets?.of(it) }
+
+    override fun wayOpen(tailnet: String) {
+        if (this.tailnet?.name == tailnet) page?.wake()
+    }
+
+    override fun tailnetRuns(tailnet: Tailnet) {
+        // Whatever the failed page waited for may be here now.
+        if (this.tailnet?.name == tailnet.name) page?.retryFailed()
+    }
+
+    override fun joined(tailnet: String) {
+        Toast.makeText(this, getString(R.string.network_joined, tailnet), Toast.LENGTH_LONG).show()
     }
 
     override val host: String?
         get() {
             val address = page?.takeIf { opened }?.address ?: start
-            return if (app.tailnet.serves(address)) WebAddress.parse(address)?.host else null
+            return if (app.session.tailnets?.of(address) != null) WebAddress.parse(address)?.host else null
         }
 
     override fun changed() {
         val online = app.network.online
-        val running = app.session.status == NodeStatus.Running
         // Whatever the failed page waited for may be here now.
-        if ((online && !wasOnline) || (running && !wasRunning)) page?.retryFailed()
+        if (online && !wasOnline) page?.retryFailed()
         wasOnline = online
-        wasRunning = running
         show()
     }
 
@@ -224,10 +235,10 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             else
                 screenOf(
                     page.state,
-                    app.session.status,
-                    app.device,
+                    app.session.tailnets,
+                    tailnet,
+                    app.session.failure,
                     app.network.online,
-                    app.session.firstRun,
                 )
         val name = pageNameOf(page?.address ?: OVERVIEW_ADDRESS)
         val signIn = (name as? PageName.SignIn)?.host?.takeIf { screen != Screen.SignIn }
@@ -298,13 +309,14 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
             is Screen.Connect ->
                 getString(R.string.connect_title) to
                     getString(
-                        when (screen.problem) {
-                            null -> R.string.connect_lead
+                        when (screen.problem.takeIf { screen.tailnet != null }) {
+                            null ->
+                                if (screen.problem == null) R.string.connect_lead
+                                else R.string.connect_unreachable
                             Device.Problem.Unreachable -> R.string.connect_unreachable
                             Device.Problem.Refused -> R.string.connect_refused
                             Device.Problem.NotFinished -> R.string.connect_not_finished
                             Device.Problem.SwitchedOff -> R.string.connect_switched_off
-                            Device.Problem.NotListed -> R.string.connect_not_listed
                         }
                     )
             is Screen.WaitingForEnvironment ->
@@ -380,31 +392,32 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     private fun actionsOf(screen: Screen): Pair<Action?, Action?> {
         val again = Action(R.string.try_again) { page?.retryFailed() }
         val overview = Action(R.string.to_overview) { page?.open(OVERVIEW_ADDRESS) }
-        val openNode = Action(R.string.open_node) { app.session.openNode() }
         return when (screen) {
             Screen.None,
             Screen.Loading,
             Screen.Connecting -> null to null
             Screen.SignIn -> Action(R.string.sign_in_action) { app.session.signIn() } to null
             Screen.Offline -> again to null
-            is Screen.Connect ->
+            is Screen.Connect -> {
+                val connect = { app.session.connect() }
+                val openNode =
+                    screen.tailnet?.let { Action(R.string.open_node) { app.session.openNode(it) } }
                 when (screen.problem) {
-                    null -> Action(R.string.connect_action) { app.session.connect() } to null
-                    Device.Problem.Unreachable,
-                    Device.Problem.Refused,
-                    Device.Problem.NotFinished ->
-                        Action(R.string.try_again) { app.session.connect() } to openNode
-                    Device.Problem.SwitchedOff,
-                    Device.Problem.NotListed -> openNode to null
+                    null -> Action(R.string.connect_action, connect) to null
+                    Device.Problem.SwitchedOff -> openNode to null
+                    else -> Action(R.string.try_again, connect) to openNode
                 }
+            }
             is Screen.WaitingForEnvironment ->
                 again to
                     if (screen.device.accountUnknown)
-                        Action(R.string.start_over) { app.session.startOver() }
+                        Action(R.string.start_over) { app.session.startOver(screen.tailnet) }
                     else overview
             is Screen.PageFailed -> again to overview
             is Screen.NetworkFailed ->
-                Action(R.string.try_again) { app.session.restart() } to overview
+                Action(R.string.try_again) {
+                    screen.tailnet?.let(app.session::tryAgain) ?: app.session.restart()
+                } to overview
             is Screen.InBrowser -> Action(R.string.try_again) { page?.openPlace() } to overview
             is Screen.SignInAtProvider,
             is Screen.SignInElsewhere ->
@@ -431,8 +444,6 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
     override val proxy: ProxyAccess?
         get() = app.session.proxy
 
-    override fun inNetwork(address: String): Boolean = app.tailnet.serves(address)
-
     override fun openInBrowser(address: String) {
         // A page in the background opens nothing.
         if (!inFront) return
@@ -449,7 +460,11 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         }
     }
 
-    override fun pageFailed(code: Int) = app.events.pageFailed(code)
+    override fun pageFailed(code: Int) {
+        app.events.pageFailed(code)
+        // Or the page belongs to a network the app has not heard of.
+        if (tailnet == null) app.session.readNetworks()
+    }
 
     override fun pageProcessGone(crashed: Boolean) = app.events.pageProcessGone(crashed)
 
@@ -460,7 +475,11 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
 
     override fun download(download: Download) = files.offer(download)
 
-    override fun placeChanged(address: String) = app.lastPlace.keep(address)
+    override fun placeChanged(address: String) {
+        app.lastPlace.keep(address)
+        // The account may have got another network meanwhile, and the Overview leads into it.
+        if (pageNameOf(address) == PageName.Overview) app.session.readNetworks()
+    }
 
     private companion object {
         /** The changes after which the app's own views look different. Android 11 never names bold. */

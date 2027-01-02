@@ -717,7 +717,7 @@ func (w *world) do(step string) {
 			account.returned()
 		}
 	case step == "the Overview":
-		account.readSoon()
+		account.readForPage()
 	case step == "app ends":
 		change(func() {
 			w.end()

@@ -13,15 +13,11 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The key that seals a node's state (docs/adr/0003), itself kept only sealed by a key that never
+ * The key that seals what the library keeps (docs/adr/0003), itself kept only sealed by a key that never
  * leaves the Android Keystore. Without that key the file is useless, so a copy of the app's data on
  * another phone is no way into the network.
  */
 class StateKeys(private val file: File) {
-    /** Whether this phone ever had a node. */
-    val exists: Boolean
-        get() = file.exists()
-
     /** The key, made on the first use. A key that cannot be opened is an error and never replaced. */
     @Throws(GeneralSecurityException::class, IOException::class)
     fun open(): ByteArray {

@@ -1581,7 +1581,7 @@
     {
       "name": "nothing is known yet",
       "page": "loading",
-      "screen": "connecting"
+      "screen": "loading"
     },
     {
       "name": "nobody is signed in",

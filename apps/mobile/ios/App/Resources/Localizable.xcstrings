@@ -103,23 +103,6 @@
         }
       }
     },
-    "connect_not_listed": {
-      "extractionState": "manual",
-      "localizations": {
-        "cs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "U vašeho účtu tuto Organizaci nevidíme. Pokud do ní patříte, napište svému Adminovi nebo dokončete připojení v prohlížeči."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "We do not see this Organization with your account. If you belong to it, write to your Admin or finish it in the browser."
-          }
-        }
-      }
-    },
     "connect_refused": {
       "extractionState": "manual",
       "localizations": {
@@ -456,6 +439,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can’t connect"
+          }
+        }
+      }
+    },
+    "network_joined %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Přibylo připojení: %@. Nové zařízení musí nejdřív někdo schválit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New connection: %@. Somebody has to approve a new device first."
           }
         }
       }

@@ -1,14 +1,34 @@
 import Foundation
 
-/// An Organization's network, as apps/desktop/tailnets/directory.json lists it.
+/// One network of the person's account, as the library says it (helpers/tailnet/mobile_networks.go,
+/// networkEvent).
 struct Tailnet: Decodable, Equatable {
     let name: String
-    let controlUrl: String
     let domains: [String]
+    let node: NodeStatus
+    let device: Device
 
     private enum CodingKeys: String, CodingKey {
-        case name = "tailnet"
-        case controlUrl, domains
+        case name, domains, node, failure, device
+    }
+
+    init(name: String, domains: [String], node: NodeStatus, device: Device = Device()) {
+        (self.name, self.domains, self.node, self.device) = (name, domains, node, device)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let entry = try decoder.container(keyedBy: CodingKeys.self)
+        name = try entry.decode(String.self, forKey: .name)
+        domains = try entry.decode([String].self, forKey: .domains)
+        device = try entry.decodeIfPresent(Device.self, forKey: .device) ?? Device()
+        node =
+            switch try entry.decode(String.self, forKey: .node) {
+            case "running": .running
+            case "waits": .needsSignIn
+            case "failed":
+                .failed(try entry.decodeIfPresent(String.self, forKey: .failure) == "key" ? .key : .stopped)
+            default: .starting
+            }
     }
 
     /// Whether only this network reaches the address.
@@ -16,28 +36,29 @@ struct Tailnet: Decodable, Equatable {
         guard let host = WebAddress(address)?.host else { return false }
         return domains.contains { isUnder(host, $0) }
     }
+}
 
-    /// The sign-in's window opens only at Lazurio Auth or at the network's own control server.
-    func mayOpenSignIn(_ address: String) -> Bool {
-        guard let signIn = WebAddress(address), let control = WebAddress(controlUrl) else {
-            return false
-        }
-        if WebAddress.plainHttps(address)?.host == lazurioAuthHost { return true }
-        return signIn.https && !signIn.hasCredentials && signIn.host == control.host
-            && signIn.port == control.port
-    }
+/// The networks of the person's account (networksEvent there).
+struct Tailnets: Decodable, Equatable {
+    /// Nobody is signed in, so no network runs.
+    var signedOut = false
+    /// Lazurio Auth gave a complete list, now or earlier.
+    var listed = true
+    /// Without a list: why, or nil while it is being read.
+    var problem: Device.Problem?
+    var networks: [Tailnet] = []
 
-    /// The trial knows one network, the first of the directory the app was built with.
-    static func ofApp() -> Tailnet {
-        guard let file = Bundle.main.url(forResource: "directory", withExtension: "json"),
-            let data = try? Data(contentsOf: file), let first = parse(data)
-        else { fatalError("the app was built without directory.json") }
-        return first
-    }
+    /// The network that alone reaches the address, if any.
+    func of(_ address: String) -> Tailnet? { networks.first { $0.serves(address) } }
 
-    static func parse(_ directory: Data) -> Tailnet? {
-        (try? JSONDecoder().decode([Tailnet].self, from: directory))?.first
-    }
+    var domains: [String] { networks.flatMap(\.domains).sorted() }
+}
+
+/// The sign-in's window opens only at Lazurio Auth or at a control server of Lazurio.
+func mayOpenSignIn(_ address: String) -> Bool {
+    guard let host = WebAddress.plainHttps(address)?.host else { return false }
+    return host == lazurioAuthHost
+        || (host.hasPrefix("headscale.") && (isUnder(host, "lazurio.io") || isUnder(host, "lazurio.ai")))
 }
 
 /// The way through the node for the web view: a proxy on this phone, with a password.

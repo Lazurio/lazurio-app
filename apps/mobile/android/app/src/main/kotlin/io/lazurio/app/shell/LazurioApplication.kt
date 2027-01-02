@@ -7,14 +7,15 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
 import io.lazurio.app.BuildConfig
-import io.lazurio.app.tailnet.Device
 import io.lazurio.app.tailnet.HandOver
+import io.lazurio.app.tailnet.NodeFailure
 import io.lazurio.app.tailnet.NodeStatus
 import io.lazurio.app.tailnet.PhoneNetwork
 import io.lazurio.app.tailnet.PhoneNetworks
 import io.lazurio.app.tailnet.ProxyAccess
 import io.lazurio.app.tailnet.Tailnet
 import io.lazurio.app.tailnet.TailnetSession
+import io.lazurio.app.tailnet.Tailnets
 import java.io.File
 import java.io.FileOutputStream
 
@@ -27,12 +28,19 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
     interface Window {
         fun changed()
 
-        fun proxyChanged(proxy: ProxyAccess)
+        /** [sameProxy] when only the domains are others. */
+        fun wayChanged(proxy: ProxyAccess, domains: List<String>, sameProxy: Boolean)
 
         fun returned()
 
-        /** The node carries connections. The library says it once more after each return. */
-        fun wayOpen()
+        /** A network carries connections, also again after each return. */
+        fun wayOpen(tailnet: String)
+
+        /** A network that is not the same any more: what its page waited for may be here now. */
+        fun tailnetRuns(tailnet: Tailnet)
+
+        /** This device joined a network that the account got later. */
+        fun joined(tailnet: String)
 
         /** The person is done in the system's window: the node waits no more, or the app goes on. */
         fun windowDone()
@@ -50,9 +58,6 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
     }
 
     var window: Window? = null
-
-    lateinit var tailnet: Tailnet
-        private set
 
     lateinit var session: TailnetSession
         private set
@@ -73,10 +78,9 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         if (BuildConfig.DEBUG) {
             FileOutputStream(File(cacheDir, "tailnet.log"), true).use { Os.dup2(it.fd, 2) }
         }
-        tailnet = Tailnet.ofApp(this)
         lastPlace = LastPlace(File(noBackupFilesDir, "last-place"))
         session =
-            TailnetSession(tailnet, File(noBackupFilesDir, "tailnet"), nodeName(Build.MODEL), this)
+            TailnetSession(File(noBackupFilesDir, "tailnet"), nodeName(Build.MODEL), this)
         networks =
             PhoneNetworks(this) {
                 events.networkChanged(it.kind, front.isFront)
@@ -96,13 +100,22 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         session.start(networks.current)
     }
 
-    private var waited = false
+    override fun tailnetsChanged(before: Tailnets?) {
+        val now = session.tailnets ?: return
+        for (tailnet in now.all) {
+            val earlier = before?.all?.find { it.name == tailnet.name }?.node
+            if (tailnet.node == earlier) continue
+            events.nodeChanged(tailnet.node)
+            if (tailnet.node == NodeStatus.Running) {
+                window?.tailnetRuns(tailnet)
+                window?.wayOpen(tailnet.name)
+            }
+        }
+        window?.changed()
+    }
 
-    var device = Device()
-        private set
-
-    override fun deviceChanged(device: Device) {
-        this.device = device
+    override fun libraryChanged(failure: NodeFailure?) {
+        events.nodeChanged(failure?.let(NodeStatus::Failed) ?: NodeStatus.Starting)
         window?.changed()
     }
 
@@ -110,18 +123,20 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
         window?.windowDone()
     }
 
-    override fun nodeChanged(status: NodeStatus) {
-        events.nodeChanged(status)
-        window?.changed()
-        // Not each time a node says that it runs: the person may be in another app for a code.
-        val waits = status == NodeStatus.NeedsSignIn
-        if (waited && !waits) window?.windowDone()
-        waited = waits
-        if (status == NodeStatus.Running) window?.wayOpen()
+    private var proxy: ProxyAccess? = null
+
+    override fun wayChanged(proxy: ProxyAccess, domains: List<String>) {
+        val same = proxy === this.proxy
+        this.proxy = proxy
+        window?.wayChanged(proxy, domains, same)
     }
 
-    override fun proxyChanged(proxy: ProxyAccess) {
-        window?.proxyChanged(proxy)
+    override fun wayOpen(tailnet: String) {
+        window?.wayOpen(tailnet)
+    }
+
+    override fun joined(tailnet: String) {
+        window?.joined(tailnet)
     }
 
     override fun signInOpens(address: String) {

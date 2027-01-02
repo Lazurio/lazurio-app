@@ -23,7 +23,6 @@
     <string name="connect_refused">It did not work. Try again, or finish it in the browser.</string>
     <string name="connect_not_finished">It did not work. Try again, or finish it in the browser.</string>
     <string name="connect_switched_off">Finish it in the browser.</string>
-    <string name="connect_not_listed">We do not see this Organization with your account. If you belong to it, write to your Admin or finish it in the browser.</string>
     <string name="waiting_title">Can’t connect</string>
     <string name="waiting_lead">We’re trying again. Your Environment will open by itself once it works.</string>
     <string name="waiting_first_time">First time on this phone? Your Admin has to approve it first.</string>
@@ -57,6 +56,7 @@
     <string name="try_again">Try again</string>
     <string name="to_overview">Back to the Overview</string>
 
+    <string name="network_joined">New connection: %1$s. Somebody has to approve a new device first.</string>
     <string name="download_started">Saving the file…</string>
     <string name="download_done">The file is saved.</string>
     <string name="download_failed">The file could not be saved. Try it again.</string>

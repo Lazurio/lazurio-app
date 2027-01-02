@@ -308,7 +308,7 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, accoun
 			account.again(event.TryAgain, false)
 		}
 		if event.ReadNetworks {
-			account.readSoon()
+			account.readForPage()
 		}
 		if event.AwayMillis == nil {
 			continue

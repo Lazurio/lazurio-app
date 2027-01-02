@@ -79,17 +79,21 @@ final class Conversation: Sendable {
         }
     }
 
-    /// Sends the message, which is made on the conversation's own queue.
-    func ask<Refused: Error>(
-        _ make: @escaping @Sendable () throws(Refused) -> Lazurio_App_Helper_V1_AppMessage,
-        refused: @escaping @MainActor @Sendable () -> Void
+    /// Gives the library what it needs to open what it keeps. The Keychain may take its time, so it is
+    /// asked here.
+    func open(
+        _ key: StateKey, hostname: String, earlierNode: String, refused: @escaping @MainActor @Sendable () -> Void
     ) {
         writer.async {
-            guard let message = try? make(), let bytes: Data = try? message.serializedBytes() else {
+            guard let data = try? key.open(),
+                var line = try? JSONEncoder().encode(
+                    PhoneEvent(open: .init(key: data, hostname: hostname, earlierNode: earlierNode)))
+            else {
                 DispatchQueue.main.async(execute: refused)
                 return
             }
-            self.requests.write(delimited(bytes))
+            line.append(UInt8(ascii: "\n"))
+            self.events.write(line)
         }
     }
 

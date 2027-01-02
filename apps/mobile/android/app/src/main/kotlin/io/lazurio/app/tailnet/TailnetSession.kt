@@ -3,20 +3,17 @@ package io.lazurio.app.tailnet
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import com.google.protobuf.ByteString
+import android.util.Base64
 import com.google.protobuf.InvalidProtocolBufferException
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
-import lazurio.app.helper.v1.Helper.AppMessage
 import lazurio.app.helper.v1.Helper.HelperMessage
-import lazurio.app.tailnet.v1.Tailnet.NodeState
-import lazurio.app.tailnet.v1.Tailnet.StartNode
 import org.json.JSONObject
 
-/** What the app knows of its node in the Organization's network. */
+/** What the app knows of its node in one network. */
 sealed interface NodeStatus {
     data object Starting : NodeStatus
 
@@ -60,7 +57,6 @@ data class Device(
         Refused("refused"),
         NotFinished("notFinished"),
         SwitchedOff("switchedOff"),
-        NotListed("notListed"),
     }
 
     companion object {
@@ -106,16 +102,28 @@ class ProxyAccess(val port: Int, val username: String, val password: String)
  * Everything here runs on the main thread, except the writes, the reads and the library itself.
  */
 class TailnetSession(
-    private val tailnet: Tailnet,
     private val directory: File,
     private val hostname: String,
     private val listener: Listener,
 ) {
     interface Listener {
-        fun nodeChanged(status: NodeStatus)
+        /** The networks of the account, or their nodes and devices, are others now. */
+        fun tailnetsChanged(before: Tailnets?)
 
-        /** A new proxy, on another port and with another password than one before. */
-        fun proxyChanged(proxy: ProxyAccess)
+        /** The library itself failed, or starts over when [failure] is null. */
+        fun libraryChanged(failure: NodeFailure?)
+
+        /**
+         * The way for the web view: a proxy and the domains it is for. A new proxy is on another port and
+         * has another password than one before.
+         */
+        fun wayChanged(proxy: ProxyAccess, domains: List<String>)
+
+        /** The way into the network is open again after a return. */
+        fun wayOpen(tailnet: String)
+
+        /** This device joined a network that the account got later. */
+        fun joined(tailnet: String)
 
         /** The person's sign-in is to open in the system's window. */
         fun signInOpens(address: String)
@@ -125,8 +133,6 @@ class TailnetSession(
 
         /** The system's window has nothing more to do. */
         fun windowDone()
-
-        fun deviceChanged(device: Device)
 
         fun handedOver(answer: HandOver)
     }
@@ -143,14 +149,15 @@ class TailnetSession(
     private var restartWanted = false
     private var network = PhoneNetwork.None
 
-    var status: NodeStatus = NodeStatus.Starting
+    /** The networks of the account, or null while the library has not said. */
+    var tailnets: Tailnets? = null
+        private set
+
+    /** Why the library itself does not run. */
+    var failure: NodeFailure? = null
         private set
 
     var proxy: ProxyAccess? = null
-        private set
-
-    /** Whether this phone has never had a node, so a sign-in is about to be asked for. */
-    var firstRun: Boolean = !keys.exists
         private set
 
     fun start(network: PhoneNetwork) {
@@ -182,19 +189,29 @@ class TailnetSession(
         conversation?.tell(JSONObject().put("signIn", true))
     }
 
-    /** The person's tap: this device may connect. */
+    /** The person's tap: this device may connect, to every network that waits for it. */
     fun connect() {
         conversation?.tell(JSONObject().put("connect", true))
     }
 
     /** Asks for the control server's own page of this device, which comes as [Listener.signInOpens]. */
-    fun openNode() {
-        conversation?.tell(JSONObject().put("openNode", true))
+    fun openNode(tailnet: String) {
+        conversation?.tell(JSONObject().put("openNode", tailnet))
     }
 
-    /** The device is to connect as a new one. The library ends its node and then starts over. */
-    fun startOver() {
-        conversation?.tell(JSONObject().put("startOver", true))
+    /** The device is to connect to the network as a new one. */
+    fun startOver(tailnet: String) {
+        conversation?.tell(JSONObject().put("startOver", tailnet))
+    }
+
+    /** Starts the network's node, which failed, again. */
+    fun tryAgain(tailnet: String) {
+        conversation?.tell(JSONObject().put("tryAgain", tailnet))
+    }
+
+    /** The person came to where the networks of their account may have changed. */
+    fun readNetworks() {
+        conversation?.tell(JSONObject().put("readNetworks", true))
     }
 
     /** Asks for the session a page needs. The answer comes in any case. */
@@ -205,7 +222,7 @@ class TailnetSession(
 
     /** Starts over with a new conversation, once the old one has let go of the node's state. */
     fun restart() {
-        report(NodeStatus.Starting)
+        report(null)
         val running = conversation
         if (running == null) {
             start(network)
@@ -215,9 +232,9 @@ class TailnetSession(
         }
     }
 
-    private fun report(next: NodeStatus) {
-        status = next
-        listener.nodeChanged(next)
+    private fun report(failure: NodeFailure?) {
+        this.failure = failure
+        listener.libraryChanged(failure)
     }
 
     private inner class Conversation {
@@ -227,6 +244,7 @@ class TailnetSession(
         private val said = ParcelFileDescriptor.createPipe()
         private val requests = ParcelFileDescriptor.AutoCloseOutputStream(toLibrary[1])
         private val events = ParcelFileDescriptor.AutoCloseOutputStream(phone[1])
+        private var access: ProxyAccess? = null
         private val writer = Executors.newSingleThreadExecutor { Thread(it, "tailnet-writer") }
 
         fun begin() {
@@ -281,7 +299,8 @@ class TailnetSession(
                 }
             }
 
-        private fun startNode() =
+        /** Gives the library what it needs to open what it keeps. */
+        private fun openLibrary() =
             write {
                 val key =
                     try {
@@ -296,39 +315,39 @@ class TailnetSession(
                     main.post { failed(NodeFailure.Key) }
                     return@write
                 }
-                val start =
-                    StartNode.newBuilder()
-                        .setTailnet(tailnet.name)
-                        .setControlUrl(tailnet.controlUrl)
-                        .setHostname(hostname)
-                        .setStateDirectory(File(directory, "node").path)
-                        .addAllDomains(tailnet.domains)
-                        .setStateKey(ByteString.copyFrom(key))
-                AppMessage.newBuilder()
-                    .setRequestId(START_REQUEST)
-                    .setStartNode(start)
-                    .build()
-                    .writeDelimitedTo(requests)
-                requests.flush()
+                val open =
+                    JSONObject()
+                        .put("key", Base64.encodeToString(key, Base64.NO_WRAP))
+                        .put("hostname", hostname)
+                        // Where the app before this one kept its only node.
+                        .put("earlierNode", File(directory, "node").path)
+                events.write((JSONObject().put("open", open).toString() + "\n").toByteArray())
+                events.flush()
             }
+
+        private fun tailnetsChanged(next: Tailnets) {
+            val before = tailnets
+            tailnets = next
+            val access = access
+            // The web view gets the way before it may open a page that needs it.
+            if (access != null && (proxy !== access || before?.domains != next.domains)) {
+                proxy = access
+                listener.wayChanged(access, next.domains)
+            }
+            listener.tailnetsChanged(before)
+        }
 
         private fun received(message: HelperMessage) {
             if (conversation !== this || restartWanted) return
             when (message.kindCase) {
                 HelperMessage.KindCase.PROXY_ENDPOINT -> {
                     val endpoint = message.proxyEndpoint
-                    val access =
-                        ProxyAccess(endpoint.port, endpoint.username, endpoint.password)
-                    proxy = access
-                    listener.proxyChanged(access)
-                    startNode()
+                    access = ProxyAccess(endpoint.port, endpoint.username, endpoint.password)
+                    openLibrary()
                 }
-                HelperMessage.KindCase.NODE_STATE -> nodeChanged(message.nodeState)
                 HelperMessage.KindCase.FAILURE ->
                     when (message.failure.code) {
-                        "proxy_lost",
-                        "start_over" -> restart()
-                        "state_unreadable" -> failed(NodeFailure.Key)
+                        "proxy_lost" -> restart()
                         else -> failed(NodeFailure.Stopped)
                     }
                 else -> Unit
@@ -341,7 +360,9 @@ class TailnetSession(
             if (event.has("open")) listener.signInOpens(event.getString("open"))
             if (event.optBoolean("signedIn")) listener.signedIn()
             if (event.optBoolean("close")) listener.windowDone()
-            event.optJSONObject("device")?.let { listener.deviceChanged(Device.parse(it)) }
+            event.optJSONObject("networks")?.let { tailnetsChanged(Tailnets.parse(it)) }
+            if (event.has("joined")) listener.joined(event.getString("joined"))
+            if (event.has("wayOpen")) listener.wayOpen(event.getString("wayOpen"))
             when (event.optString("handOver")) {
                 "" -> Unit
                 "cookies" -> {
@@ -355,22 +376,8 @@ class TailnetSession(
             }
         }
 
-        private fun nodeChanged(state: NodeState) {
-            when (state.stateCase) {
-                NodeState.StateCase.STARTING -> report(NodeStatus.Starting)
-                NodeState.StateCase.RUNNING -> {
-                    // A node that starts anew later on is no first sign-in.
-                    firstRun = false
-                    report(NodeStatus.Running)
-                }
-                NodeState.StateCase.NEEDS_LOGIN -> report(NodeStatus.NeedsSignIn)
-                NodeState.StateCase.STOPPED -> failed(NodeFailure.Stopped)
-                else -> Unit
-            }
-        }
-
         private fun failed(reason: NodeFailure) {
-            if (conversation === this) report(NodeStatus.Failed(reason))
+            if (conversation === this) report(reason)
         }
 
         private fun ended() {
@@ -386,12 +393,8 @@ class TailnetSession(
                 restartWanted = false
                 start(network)
             } else {
-                report(NodeStatus.Failed(NodeFailure.Stopped))
+                report(NodeFailure.Stopped)
             }
         }
-    }
-
-    private companion object {
-        const val START_REQUEST = 1L
     }
 }

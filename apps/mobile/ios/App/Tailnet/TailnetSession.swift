@@ -1,7 +1,7 @@
 import Foundation
 import SwiftProtobuf
 
-/// What the app knows of its node in the Organization's network.
+/// What the app knows of its node in one network.
 enum NodeStatus: Equatable {
     case starting
     /// The network waits for this device. What the person can do about it is in `Device`.
@@ -24,7 +24,7 @@ struct Device: Decodable, Equatable {
     }
 
     enum Problem: String, Decodable {
-        case unreachable, refused, notFinished, switchedOff, notListed
+        case unreachable, refused, notFinished, switchedOff
     }
 
     var step: Step?
@@ -62,10 +62,21 @@ enum NodeFailure: Equatable {
 final class TailnetSession {
     @MainActor
     protocol Listener: AnyObject {
-        func nodeChanged(_ status: NodeStatus)
+        /// The networks of the account, or their nodes and devices, are others now.
+        func tailnetsChanged(_ next: Tailnets)
 
-        /// A new proxy, on another port and with another password than one before.
-        func proxyChanged(_ proxy: ProxyAccess)
+        /// The library itself failed, or starts over when there is no reason.
+        func libraryChanged(_ failure: NodeFailure?)
+
+        /// The way for the web view: a proxy and the domains it is for. A new proxy is on another port and
+        /// has another password than one before.
+        func wayChanged(_ proxy: ProxyAccess, _ domains: [String])
+
+        /// The way into the network is open again after a return.
+        func wayOpen(_ tailnet: String)
+
+        /// This device joined a network that the account got later.
+        func joined(_ tailnet: String)
 
         /// The person's sign-in is to open in the system's window.
         func signInOpens(_ address: String)
@@ -76,12 +87,9 @@ final class TailnetSession {
         /// The system's window has nothing more to do.
         func windowDone()
 
-        func deviceChanged(_ device: Device)
-
         func handedOver(_ answer: HandOver)
     }
 
-    private let tailnet: Tailnet
     private let directory: URL
     private let hostname: String
     private let key: StateKey
@@ -90,23 +98,20 @@ final class TailnetSession {
     private var restartWanted = false
     private var network = PhoneNetwork.none
 
-    private(set) var status = NodeStatus.starting
-    private(set) var proxy: ProxyAccess?
-    /// Whether this phone has never had a node, so a sign-in is about to be asked for.
-    private(set) var firstRun: Bool
+    /// The proxy of the running conversation, and the way the web view has.
+    private var access: ProxyAccess?
+    private var way: (proxy: ProxyAccess, domains: [String])?
 
     /// There while the pages are to be emptied, because another account signed in
     /// (helpers/tailnet/mobile_sign_in.go). Whoever empties them removes it.
     let emptyPages: URL
 
-    init(tailnet: Tailnet, directory: URL, hostname: String, key: StateKey, listener: Listener) {
-        self.tailnet = tailnet
+    init(directory: URL, hostname: String, key: StateKey, listener: Listener) {
         self.directory = directory
         self.hostname = hostname
         self.key = key
         self.listener = listener
         emptyPages = directory.appending(path: "library/empty-pages")
-        firstRun = !FileManager.default.fileExists(atPath: directory.appending(path: "node").path)
     }
 
     func start(_ network: PhoneNetwork) {
@@ -115,7 +120,7 @@ final class TailnetSession {
         let library = directory.appending(path: "library").path
         guard let next = Conversation(received: { [weak self] in self?.received($1, from: $0) },
             heard: { [weak self] in self?.heard($1, from: $0) }, ended: { [weak self] in self?.ended($0) })
-        else { return report(.failed(.stopped)) }
+        else { return failed(.stopped) }
         conversation = next
         next.tell(PhoneEvent(network, directory: library))
         next.begin()
@@ -141,19 +146,29 @@ final class TailnetSession {
         conversation?.tell(PhoneEvent(signIn: true))
     }
 
-    /// The person's tap: this device may connect.
+    /// The person's tap: this device may connect, to every network that waits for it.
     func connect() {
         conversation?.tell(PhoneEvent(connect: true))
     }
 
     /// Asks for the control server's own page of this device, which comes as `signInOpens`.
-    func openNode() {
-        conversation?.tell(PhoneEvent(openNode: true))
+    func openNode(_ tailnet: String) {
+        conversation?.tell(PhoneEvent(openNode: tailnet))
     }
 
-    /// The device is to connect as a new one. The library ends its node and then starts over.
-    func startOver() {
-        conversation?.tell(PhoneEvent(startOver: true))
+    /// The device is to connect to the network as a new one.
+    func startOver(_ tailnet: String) {
+        conversation?.tell(PhoneEvent(startOver: tailnet))
+    }
+
+    /// Starts the network's node, which failed, again.
+    func tryAgain(_ tailnet: String) {
+        conversation?.tell(PhoneEvent(tryAgain: tailnet))
+    }
+
+    /// The person came to where the networks of their account may have changed.
+    func readNetworks() {
+        conversation?.tell(PhoneEvent(readNetworks: true))
     }
 
     /// Asks for the session a page needs. The answer comes in any case.
@@ -164,7 +179,7 @@ final class TailnetSession {
 
     /// Starts over with a new conversation, once the old one has let go of the node's state.
     func restart() {
-        report(.starting)
+        listener?.libraryChanged(nil)
         if let conversation {
             restartWanted = true
             conversation.end()
@@ -173,30 +188,15 @@ final class TailnetSession {
         }
     }
 
-    private func report(_ next: NodeStatus) {
-        status = next
-        listener?.nodeChanged(next)
-    }
+    private func failed(_ reason: NodeFailure) { listener?.libraryChanged(reason) }
 
-    private func startNode() {
+    private func openLibrary() {
         guard let conversation else { return }
-        let key = key
-        var start = Lazurio_App_Tailnet_V1_StartNode()
-        start.tailnet = tailnet.name
-        start.controlURL = tailnet.controlUrl
-        start.hostname = hostname
-        start.stateDirectory = directory.appending(path: "node").path
-        start.domains = tailnet.domains
-        // The Keychain may take its time, so it is asked on the conversation's own queue.
-        conversation.ask { [start] () throws(StateKey.Refused) in
-            var message = Lazurio_App_Helper_V1_AppMessage()
-            message.requestID = 1
-            message.startNode = start
-            message.startNode.stateKey = try key.open()
-            return message
-        } refused: { [weak self, weak conversation] in
+        // Where the app before this one kept its only node.
+        let earlierNode = directory.appending(path: "node").path
+        conversation.open(key, hostname: hostname, earlierNode: earlierNode) { [weak self, weak conversation] in
             guard let self, conversation === self.conversation else { return }
-            self.report(.failed(.key))
+            self.failed(.key)
         }
     }
 
@@ -204,19 +204,14 @@ final class TailnetSession {
         guard sender === conversation, !restartWanted else { return }
         switch message.kind {
         case .proxyEndpoint(let endpoint):
-            let access = ProxyAccess(
+            access = ProxyAccess(
                 port: UInt16(clamping: endpoint.port), username: endpoint.username,
                 password: endpoint.password)
-            proxy = access
-            listener?.proxyChanged(access)
-            startNode()
-        case .nodeState(let state):
-            nodeChanged(state)
+            openLibrary()
         case .failure(let failure):
             switch failure.code {
-            case "proxy_lost", "start_over": restart()
-            case "state_unreadable": report(.failed(.key))
-            default: report(.failed(.stopped))
+            case "proxy_lost": restart()
+            default: failed(.stopped)
             }
         default:
             break
@@ -228,7 +223,9 @@ final class TailnetSession {
         if let address = event.open { listener?.signInOpens(address) }
         if event.signedIn == true { listener?.signedIn() }
         if event.close == true { listener?.windowDone() }
-        if let device = event.device { listener?.deviceChanged(device) }
+        if let next = event.networks { tailnetsChanged(next) }
+        if let tailnet = event.joined { listener?.joined(tailnet) }
+        if let tailnet = event.wayOpen { listener?.wayOpen(tailnet) }
         switch event.handOver {
         case "cookies": handedOver(.cookies(event.cookies ?? []))
         case "page": handedOver(.forms)
@@ -239,30 +236,26 @@ final class TailnetSession {
 
     private func handedOver(_ answer: HandOver) { listener?.handedOver(answer) }
 
-    private func nodeChanged(_ state: Lazurio_App_Tailnet_V1_NodeState) {
-        switch state.state {
-        case .starting: report(.starting)
-        case .running:
-            // A node that starts anew later on is no first sign-in.
-            firstRun = false
-            report(.running)
-        case .needsLogin: report(.needsSignIn)
-        case .stopped: report(.failed(.stopped))
-        case nil: break
+    private func tailnetsChanged(_ next: Tailnets) {
+        // The web view gets the way before it may open a page that needs it.
+        if let access, way?.proxy != access || way?.domains != next.domains {
+            way = (access, next.domains)
+            listener?.wayChanged(access, next.domains)
         }
+        listener?.tailnetsChanged(next)
     }
 
     private func ended(_ sender: Conversation) {
         guard sender === conversation else { return }
         conversation = nil
-        proxy = nil
+        access = nil
         // Nobody answers a page that still waits.
         handedOver(.signIn)
         if restartWanted {
             restartWanted = false
             start(network)
         } else {
-            report(.failed(.stopped))
+            failed(.stopped)
         }
     }
 }
@@ -277,9 +270,18 @@ struct PhoneEvent: Encodable, Equatable {
     var left: Bool?
     var signIn: Bool?
     var handOver: Bool?
+    var open: Open?
     var connect: Bool?
-    var openNode: Bool?
-    var startOver: Bool?
+    var openNode: String?
+    var startOver: String?
+    var tryAgain: String?
+    var readNetworks: Bool?
+
+    struct Open: Encodable, Equatable {
+        let key: Data
+        let hostname: String
+        let earlierNode: String
+    }
 
     init(_ network: PhoneNetwork, directory: String? = nil) {
         networks = network.interfaces
@@ -308,12 +310,24 @@ struct PhoneEvent: Encodable, Equatable {
         self.connect = connect
     }
 
-    init(openNode: Bool) {
+    init(open: Open) {
+        self.open = open
+    }
+
+    init(openNode: String) {
         self.openNode = openNode
     }
 
-    init(startOver: Bool) {
+    init(startOver: String) {
         self.startOver = startOver
+    }
+
+    init(tryAgain: String) {
+        self.tryAgain = tryAgain
+    }
+
+    init(readNetworks: Bool) {
+        self.readNetworks = readNetworks
     }
 }
 
@@ -322,7 +336,9 @@ struct LibraryEvent: Decodable, Equatable {
     var open: String?
     var signedIn: Bool?
     var close: Bool?
-    var device: Device?
+    var networks: Tailnets?
+    var joined: String?
+    var wayOpen: String?
     var handOver: String?
     var cookies: [String]?
 }

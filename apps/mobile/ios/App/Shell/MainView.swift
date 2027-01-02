@@ -99,8 +99,9 @@ struct MainView: View {
         switch action {
         case .signIn: model.openSignIn()
         case .connect, .connectAgain: model.connect()
-        case .openNode: model.openNode()
-        case .startOver: model.startOver()
+        case .openNode(let tailnet): model.openNode(tailnet)
+        case .startOver(let tailnet): model.startOver(tailnet)
+        case .tryNetwork(let tailnet): model.tryAgain(tailnet)
         case .tryAgain: model.retry()
         case .overview: model.page?.open(overviewAddress)
         case .openPlace: model.page?.openPlace()
@@ -133,6 +134,7 @@ extension Notice {
         case .downloadDone: "download_done"
         case .downloadFailed: "download_failed"
         case .browserMissing: "browser_missing"
+        case .joined(let tailnet): "network_joined \(tailnet)"
         }
     }
 }

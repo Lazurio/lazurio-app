@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// The key that seals a node's state (docs/adr/0003), kept in the Keychain for this device only.
+/// The key that seals what the library keeps (docs/adr/0003), kept in the Keychain for this device only.
 /// It leaves the device neither with a backup nor with a transfer to a new phone, so a copy of the
 /// app's data somewhere else is no way into the network.
 struct StateKey {
@@ -12,13 +12,13 @@ struct StateKey {
     static let bytes = 32
 
     let service: String
-    let account: String
 
+    /// The app has one. An earlier app named it after the one network it knew, so it is looked for
+    /// without a name.
     private var item: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
             kSecUseDataProtectionKeychain as String: true,
         ]
@@ -39,6 +39,7 @@ struct StateKey {
         guard made == errSecSuccess else { throw Refused(status: made) }
         let fresh = item.merging([
             kSecValueData as String: key,
+            kSecAttrAccount as String: "app",
             // A node may have to start again while the phone is locked in a pocket, after its first
             // unlock. ThisDeviceOnly keeps the key out of backups.
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,

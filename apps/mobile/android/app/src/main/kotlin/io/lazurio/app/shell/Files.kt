@@ -18,7 +18,6 @@ import io.lazurio.app.R
 import io.lazurio.app.pages.Destination
 import io.lazurio.app.pages.destinationOf
 import io.lazurio.app.tailnet.ProxyAccess
-import io.lazurio.app.tailnet.Tailnet
 import java.io.IOException
 import java.util.concurrent.Executors
 import okhttp3.Request
@@ -35,7 +34,7 @@ class Download(
 /** Files between a page and the phone, each chosen or placed by the person in the system's picker. */
 class Files(
     private val activity: ComponentActivity,
-    private val tailnet: Tailnet,
+    private val inNetwork: (String) -> Boolean,
     private val proxy: () -> ProxyAccess?,
 ) {
     private var waitingAnswer: ValueCallback<Array<Uri>>? = null
@@ -138,7 +137,7 @@ class Files(
         repeat(MAX_REDIRECTS) {
             if (destinationOf(address) != Destination.Lazurio) throw IOException("a foreign address")
             val access =
-                if (tailnet.serves(address)) proxy() ?: throw IOException("no way into the network")
+                if (inNetwork(address)) proxy() ?: throw IOException("no way into the network")
                 else null
             val request =
                 Request.Builder().url(address).header("User-Agent", download.userAgent)

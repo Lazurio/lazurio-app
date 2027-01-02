@@ -38,6 +38,8 @@ const (
 
 	// stopWithin is how long a node has to stop before its folder may go or it may start again.
 	stopWithin = 10 * time.Second
+	// readApart keeps the reads for pages apart.
+	readApart = 10 * time.Second
 	// readAgainAfterAway is how old the list may be when the person comes back to the app.
 	readAgainAfterAway = 10 * time.Minute
 )
@@ -233,6 +235,16 @@ func (n *networks) follow(ctx context.Context) {
 // readSoon reads the list now, and again after readAgainAfter.
 func (n *networks) readSoon() {
 	n.change(func() { n.readAt, n.waits, n.failures = n.now(), readAgainAfter, 0 })
+}
+
+// readForPage is readSoon for a page the person came to, but not twice within moments.
+func (n *networks) readForPage() {
+	n.change(func() {
+		n.readAt, n.waits = n.now(), readAgainAfter
+		if again := n.lastRead.Add(readApart); again.After(n.readAt) {
+			n.readAt = again
+		}
+	})
 }
 
 // readNext plans the next read; the caller holds mu.

@@ -102,7 +102,6 @@
 				1A0000000000000000000043 /* Sources */,
 				1A0000000000000000000041 /* Frameworks */,
 				1A0000000000000000000044 /* Resources */,
-				1A0000000000000000000045 /* Networks */,
 			);
 			buildRules = (
 			);
@@ -228,22 +227,6 @@
 			shellPath = /bin/bash;
 			shellScript = "exec \"$SRCROOT/library/build-library.sh\"\n";
 		};
-		1A0000000000000000000045 /* Networks */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-				"$(LAZURIO_NETWORKS)",
-			);
-			name = Networks;
-			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/directory.json",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "cp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
-		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -355,7 +338,6 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LAZURIO_LIBRARY_DIR = "$(TARGET_TEMP_DIR)/tailnet";
-				LAZURIO_NETWORKS = "$(SRCROOT)/../../desktop/tailnets/directory.json";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				LIBRARY_SEARCH_PATHS = "$(inherited) $(LAZURIO_LIBRARY_DIR)";
 				OTHER_LDFLAGS = "$(inherited) -llazurio_tailnet -lresolv -framework CoreFoundation -framework Security";
@@ -378,7 +360,6 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LAZURIO_LIBRARY_DIR = "$(TARGET_TEMP_DIR)/tailnet";
-				LAZURIO_NETWORKS = "$(SRCROOT)/../../desktop/tailnets/directory.json";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				LIBRARY_SEARCH_PATHS = "$(inherited) $(LAZURIO_LIBRARY_DIR)";
 				OTHER_LDFLAGS = "$(inherited) -llazurio_tailnet -lresolv -framework CoreFoundation -framework Security";
