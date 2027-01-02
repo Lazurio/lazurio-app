@@ -61,10 +61,10 @@ const problemShown = async (kind: string) => {
 };
 
 describe("Lazurio App GEN4 without the Organization's network", () => {
-  it("says that the network is not set up when an Environment does not load", async () => {
+  it("says that the person is not connected to their Organization when an Environment does not load", async () => {
     const text = await problemShown("network");
-    assert.match(text, /not set up yet|zatím není nastavená/u);
-    assert.match(text, /starts again by itself|sama se spustí znovu/u);
+    assert.match(text, /not connected to your Organization|Nejste připojeni ke své Organizaci/u);
+    assert.match(text, /does the rest|Zbytek udělá/u);
     const page = app.windows().find((window) => window.url().includes("#waiting"));
     if (page === undefined) throw new Error("no cover page");
     const heading = await page.locator('main[data-problem="network"] h1').innerText();
@@ -89,6 +89,6 @@ describe("Lazurio App GEN4 without the Organization's network", () => {
       void remote?.webContents.loadURL(address).catch(() => undefined);
     }, other);
     const text = await problemShown("failed");
-    assert.notMatch(text, /not set up yet|zatím není nastavená/u);
+    assert.notMatch(text, /not connected to your Organization|Nejste připojeni ke své Organizaci/u);
   });
 });

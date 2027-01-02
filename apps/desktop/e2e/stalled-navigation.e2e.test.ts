@@ -208,7 +208,7 @@ describe("Lazurio App GEN4 when a navigation stalls", () => {
     await cover.locator('main[data-problem="slow"]').waitFor();
     const text = await cover.locator("main").innerText();
     assert.match(text, /taking longer than usual|načítá déle než obvykle/u);
-    assert.match(text, /has not answered yet|zatím neodpověděla/u);
+    assert.match(text, /Please wait a little longer|Ještě chvíli počkejte/u);
     assert.include(text, "127.0.0.1");
     assert.deepStrictEqual((await column.evaluate(() => window.lazurio.status())).page, {
       outcome: "slow",
