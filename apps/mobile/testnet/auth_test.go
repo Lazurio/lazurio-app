@@ -39,6 +39,7 @@ func auth(t *testing.T, change func(*Auth)) {
 			}
 			a.problems, a.offers, a.deaf, a.through, a.thinks, a.registers = nil, true, false, throughGitHub, 0, "true"
 			a.listless = false
+			clear(a.networksOf)
 		})
 	})
 }
