@@ -314,14 +314,13 @@ func (c *carrier) start() {
 	}()
 	c.t.Cleanup(func() { _ = write.Close(); <-heard })
 	person.networks.open(appKey, "lazurio-app-phone", "")
-	c.eventually("the networks run", func() bool { return person.networks.runs() == len(c.lists["first"]) })
+	c.eventually("the networks run", func() bool { return c.runs("first") })
 }
 
-// runs is how many networks the library has nodes in.
-func (n *networks) runs() int {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return len(n.members)
+// runs tells whether the nodes of the person's networks run, and no others. The library has a network
+// in its list a moment before its node, and until then no page of it could be tapped. The caller holds mu.
+func (c *carrier) runs(person string) bool {
+	return maps.EqualFunc(c.running, c.lists[person], slices.Equal)
 }
 
 // ends closes the conversation: the sign-in first, while the nodes still run.
@@ -560,7 +559,7 @@ func (c *carrier) step(step string) {
 		if err != nil {
 			c.t.Fatal(err)
 		}
-		c.eventually("the networks of the other account", func() bool { return c.person.networks.runs() == len(c.lists["second"]) })
+		c.eventually("the networks of the other account", func() bool { return c.runs("second") })
 	case "9m pass", "11m pass":
 		minutes := map[string]time.Duration{"9m pass": 9, "11m pass": 11}[step]
 		c.mu.Lock()
@@ -569,9 +568,15 @@ func (c *carrier) step(step string) {
 	case "the app is back in front":
 		c.returned()
 	case "the port is taken away", "another app takes the port":
-		c.integrations.mu.Lock()
-		back := c.current.back
-		c.integrations.mu.Unlock()
+		var back *integrationReturn
+		c.eventually("a sign-in waits at its port", func() bool {
+			c.integrations.mu.Lock()
+			defer c.integrations.mu.Unlock()
+			if c.current != nil {
+				back = c.current.back
+			}
+			return back != nil
+		})
 		for _, server := range back.servers {
 			_ = server.Close()
 		}
