@@ -47,6 +47,7 @@ import {
 } from "./Downloads.ts";
 import type { Document, HandOver } from "./IntegrationSignIn.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
+import * as NetworkReturn from "./NetworkReturn.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { windowLayout } from "./windowLayout.ts";
 import {
@@ -299,6 +300,8 @@ interface PageWatch {
   readonly waitsForNetwork: (address: string) => void;
   // A download took over the pending navigation: cancel the stall timer so no false cover shows.
   readonly downloadStarted: () => void;
+  // The computer woke up: a first page that waits for the network loads again.
+  readonly woke: () => void;
   readonly hold: () => void;
   readonly released: () => void;
 }
@@ -387,6 +390,21 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     }),
   );
 
+  // A first page without a network loads again by itself, behind the reason and Retry.
+  const networkReturn = yield* NetworkReturn.make({
+    online: () => Electron.net.isOnline(),
+    load: Effect.suspend(() => {
+      // The person's own Retry is under way: that is the attempt.
+      if (contents.isDestroyed() || contents.isLoadingMainFrame() || options.held()) {
+        return Effect.void;
+      }
+      return Effect.tryPromise({
+        try: () => contents.loadURL(options.firstAddress),
+        catch: (failure) => new RemoteLoadError({ code: codeOf(failure) }),
+      }).pipe(Effect.ignore);
+    }),
+  });
+
   const uncover = () => {
     slowCovered = false;
     heldCovered = false;
@@ -402,6 +420,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   };
   const showProblem = (problem: PageProblem, outcome: PageOutcome, retry: string) => {
     pending = undefined;
+    networkReturn.over();
     retryAddress = retry;
     uncoverOnRetry =
       ((problem.kind === "sign-in-provider" || problem.kind === "sign-in-required") &&
@@ -570,6 +589,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     if (shownBy !== undefined) options.reached.add(shownBy);
     lastShownOutcome = { outcome: "shown", responseCode };
     pending = undefined;
+    networkReturn.over();
     retryAddress = undefined;
     log(Effect.logInfo("page shown", { host, responseCode }));
     if (
@@ -641,6 +661,17 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     // public Dashboard's for one, keeps its own reason (review of #84).
     const kind = options.networkMissing() && isOrganizationHost(host) ? "network" : "failed";
     showProblem({ kind, code, host }, { outcome: "failed", code }, address);
+    if (
+      kind === "failed" &&
+      NetworkReturn.loadsAgain({
+        code,
+        address,
+        firstAddress: options.firstAddress,
+        shownBefore: lastShown !== undefined,
+      })
+    ) {
+      networkReturn.failed();
+    }
   });
   contents.on("did-stop-loading", () => {
     if (activeNavigation !== undefined && !contents.isLoadingMainFrame()) {
@@ -743,6 +774,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       finishNavigation("download");
       restoreSlowCover();
     },
+    woke: networkReturn.woke,
     // An empty page needs no request, so it takes the page's place and ends what it still does.
     hold: () => {
       if (contents.isDestroyed()) return;
@@ -1454,6 +1486,16 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     publish();
   }
   window.on("hide", () => pending?.abort());
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const woke = () => {
+        for (const tab of tabs.values()) tab.watch?.woke();
+      };
+      Electron.powerMonitor.on("resume", woke);
+      return woke;
+    }),
+    (woke) => Effect.sync(() => Electron.powerMonitor.off("resume", woke)),
+  );
   options.controls({
     accountChanged: () => {
       const session = choices.current();
