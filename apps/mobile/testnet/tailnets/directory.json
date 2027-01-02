@@ -1,0 +1,7 @@
+[
+  {
+    "tailnet": "exampleorganization",
+    "controlUrl": "https://headscale.exampleorganization.lazurio.io",
+    "domains": ["exampleorganization.lazurio.io"]
+  }
+]

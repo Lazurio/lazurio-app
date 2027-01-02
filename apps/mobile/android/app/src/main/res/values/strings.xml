@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lazurio's vocabulary: Environment, Organization, Lazurio account (AGENTS.md). -->
+<resources>
+    <string name="app_name">Lazurio App</string>
+
+    <string name="page_sign_in">Signing in at %1$s</string>
+    <string name="offline_short">Offline</string>
+
+    <string name="loading_title">Loading…</string>
+    <string name="connecting_title">Connecting to your Organization’s network</string>
+    <string name="connecting_lead">This takes a moment. The page loads by itself once the network is connected.</string>
+    <string name="sign_in_title">Sign in to your Organization’s network</string>
+    <string name="sign_in_lead">The sign-in opens in your browser. Sign in with the Lazurio account your Admin added to the Organization, then come back here.</string>
+    <string name="sign_in_action">Sign in with the browser</string>
+    <string name="offline_title">You are offline</string>
+    <string name="offline_lead">The phone has no connection to the internet. The page loads by itself once the phone is back online.</string>
+    <string name="waiting_title">The Environment does not answer yet</string>
+    <string name="waiting_lead">This phone is in the network. If it waits for the approval of your Organization’s Admin, the Environment opens by itself once approved.</string>
+    <string name="network_failed_title">Your Organization’s network did not start</string>
+    <string name="network_failed_key">The app could not open the network’s key or its saved state on this phone. If trying again does not help, delete the app’s data in the phone’s settings and sign in again.</string>
+    <string name="network_failed_stopped">The connection to the network ended. If trying again does not help, close the app and open it again.</string>
+    <string name="page_failed_title">The page did not load</string>
+    <string name="page_failed_certificate">The secure connection to %1$s could not be verified.</string>
+    <string name="page_failed_connection">The connection to %1$s broke or could not be made.</string>
+    <string name="page_failed_redirects">The page at %1$s keeps redirecting elsewhere.</string>
+    <string name="page_failed_not_found">The address %1$s could not be found.</string>
+    <string name="page_failed_timeout">%1$s did not answer in time.</string>
+    <string name="page_failed_other">The page at %1$s could not be loaded.</string>
+    <string name="in_browser_title">The page continues in your browser</string>
+    <string name="in_browser_lead">%1$s opened in your browser. When you are done there, try again here.</string>
+    <string name="sign_in_provider_title">Signing in through %1$s does not work in the app</string>
+    <string name="sign_in_provider_lead">%1$s does not let people sign in inside another app. Go back to GitHub’s sign-in and use your GitHub e-mail and password.</string>
+    <string name="sign_in_elsewhere_lead">GitHub sent the sign-in to %1$s, which the app does not open. If your account allows it, go back to GitHub and use your e-mail and password. Otherwise turn to your Organization’s Admin.</string>
+    <string name="sign_in_provider_back">Back to GitHub’s sign-in</string>
+    <string name="web_view_title">Update Android System WebView</string>
+    <string name="web_view_lead">This phone has an older version that the app cannot use safely. Update Android System WebView in the app store, then try again.</string>
+
+    <string name="try_again">Try again</string>
+    <string name="to_overview">Back to the Overview</string>
+
+    <string name="download_started">Saving the file…</string>
+    <string name="download_done">The file is saved.</string>
+    <string name="download_failed">The file could not be saved. Try it again.</string>
+    <string name="download_in_page">The app cannot save this file yet. Open the page in a browser on your computer.</string>
+    <string name="browser_missing">The browser could not be opened. Check that this phone has one.</string>
+</resources>

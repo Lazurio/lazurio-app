@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/window"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <!-- Only during a sign-in. A page of Lazurio says itself where the person is. -->
+    <LinearLayout
+        android:id="@+id/strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- The end of a sign-in's host is what tells it from another, so the start gives way. -->
+        <TextView
+            android:id="@+id/strip_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:ellipsize="middle"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:paddingHorizontal="16dp"
+            android:singleLine="true"
+            android:textColor="@color/text"
+            android:textFontWeight="500"
+            android:textSize="15sp"
+            tools:text="@string/page_sign_in" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/line" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/page"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <ScrollView
+            android:id="@+id/screen"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/surface"
+            android:clickable="true"
+            android:fillViewport="true"
+            android:focusable="false"
+            tools:ignore="UselessParent">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="24dp">
+
+                <ProgressBar
+                    android:id="@+id/screen_progress"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginBottom="24dp"
+                    android:indeterminate="true" />
+
+                <TextView
+                    android:id="@+id/screen_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:accessibilityLiveRegion="polite"
+                    android:gravity="center"
+                    android:maxWidth="400dp"
+                    android:textColor="@color/text"
+                    android:textFontWeight="600"
+                    android:textSize="22sp"
+                    tools:text="@string/sign_in_title" />
+
+                <TextView
+                    android:id="@+id/screen_lead"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center"
+                    android:lineSpacingMultiplier="1.2"
+                    android:maxWidth="400dp"
+                    android:textColor="@color/muted"
+                    android:textSize="16sp"
+                    tools:text="@string/sign_in_lead" />
+
+                <Button
+                    android:id="@+id/screen_first"
+                    style="@style/Lazurio.Button.First"
+                    android:layout_width="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:minWidth="240dp"
+                    tools:text="@string/sign_in_action" />
+
+                <Button
+                    android:id="@+id/screen_second"
+                    style="@style/Lazurio.Button.Second"
+                    android:layout_width="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:minWidth="240dp"
+                    tools:text="@string/to_overview" />
+            </LinearLayout>
+        </ScrollView>
+
+        <TextView
+            android:id="@+id/offline"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_margin="8dp"
+            android:accessibilityLiveRegion="polite"
+            android:background="@drawable/offline"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="@string/offline_short"
+            android:textColor="@color/attention"
+            android:textSize="14sp"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

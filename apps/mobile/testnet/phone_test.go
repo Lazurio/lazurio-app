@@ -1,0 +1,240 @@
+//go:build !darwin
+
+package testnet
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The tests need a running emulator that asks the test network for names
+// (.github/workflows/phone-android.yml), and the emulator's build of the app.
+var (
+	appFile = flag.String("app", "", "the debug APK; without it every test is skipped")
+	bind    = flag.String("bind", "172.17.0.1", "this computer's address for the test network")
+	serial  = flag.String("serial", "emulator-5554", "the emulator")
+	outDir  = flag.String("out", "", "folder for pictures and logs")
+	oldFile = flag.String("old", "", "an earlier build with the same key, for TestUpdateKeepsTheSignIn")
+)
+
+var (
+	phone Phone
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if *appFile == "" {
+		fmt.Println("no emulator: skipped")
+		os.Exit(0)
+	}
+	os.Exit(run(m))
+}
+
+func run(m *testing.M) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "testnet")
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if network, err = Start(ctx, *bind, dir); err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer network.Close()
+	phone = Phone{Serial: *serial, Out: *outDir}
+	if err := phone.Trust(ctx, dir+"/ca.pem"); err != nil {
+		log.Print(err)
+		return 1
+	}
+	if _, err := phone.ADB(ctx, "install", "-r", *appFile); err != nil {
+		log.Print(err)
+		return 1
+	}
+	return m.Run()
+}
+
+func picture(t *testing.T) {
+	if !firstPicture(t) {
+		return
+	}
+	before := crash()
+	t.Cleanup(func() {
+		if now := crash(); now != before && now != "" {
+			t.Errorf("the library ended the app:\n%s", strings.TrimPrefix(now, before))
+		}
+		if t.Failed() {
+			t.Logf("the pages lately:\n%s", network.Sites.Lately())
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			phone.Picture(ctx, strings.ReplaceAll(t.Name(), "/", "-"))
+			// The next test starts from the first page, wherever this one got stuck.
+			_, _ = phone.Shell(ctx, "am force-stop "+appID)
+		}
+	})
+}
+
+const crashFile = "crash"
+
+// crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
+func crash() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	said, err := phone.Shell(ctx, "run-as "+appID+" cat no_backup/tailnet/library/"+crashFile)
+	if err != nil {
+		return "" // The app never ran, or everything was taken from it.
+	}
+	return said
+}
+
+func shell(t *testing.T, command string) string {
+	t.Helper()
+	output, err := phone.Shell(within(t, time.Minute), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+func find(t *testing.T, text string) {
+	t.Helper()
+	if _, err := phone.Find(within(t, 40*time.Second), text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tap(t *testing.T, text string) {
+	t.Helper()
+	if err := phone.Tap(within(t, 40*time.Second), text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tapInPicker taps once, when the system's picker is ready for it: its window has the focus
+// and the text stands where it stood a moment ago. While it opens, a tap is lost.
+func tapInPicker(t *testing.T, text string) {
+	t.Helper()
+	var before string
+	eventually(t, time.Minute, "the picker at rest with "+text, func() bool {
+		ctx := within(t, 10*time.Second)
+		focus, err := phone.Shell(ctx, "dumpsys window | grep mCurrentFocus")
+		if err != nil || !strings.Contains(focus, "documentsui") {
+			before = ""
+			return false
+		}
+		found, err := phone.Find(ctx, text)
+		if err != nil {
+			return false
+		}
+		last := before
+		before = found.Bounds
+		return last == before
+	})
+	tap(t, text)
+}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it: on a busy computer the system ends a browser that starts too slowly.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		shell(t, "am start -W -a android.intent.action.VIEW -d https://"+foreignHost+address+" com.android.chrome")
+		for range 30 {
+			if len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0 {
+				return true
+			}
+			time.Sleep(time.Second)
+		}
+		return false
+	})
+	time.Sleep(2 * time.Second) // Its window is drawn, and the system no longer waits for it.
+	front(t)
+}
+
+// front brings the app to the front as the launcher does.
+func front(t *testing.T) {
+	t.Helper()
+	shell(t, "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "+appStart)
+}
+
+// signedIn opens the app and signs its node in when it asks, the way a person does.
+func signedIn(t *testing.T) {
+	t.Helper()
+	picture(t)
+	front(t)
+	if network.SignIns.Load() == 0 {
+		signIn(t)
+	}
+}
+
+// anew takes everything from the app, as after its removal, and signs its node in again.
+func anew(t *testing.T) {
+	t.Helper()
+	picture(t)
+	if network.SignIns.Load() > 0 {
+		asked++
+	}
+	shell(t, "pm clear "+appID)
+	front(t)
+	signIn(t)
+}
+
+func signIn(t *testing.T) {
+	t.Helper()
+	before := network.SignIns.Load()
+	find(t, "Sign in to your Organization")
+	openSignIn(t)
+	eventually(t, time.Minute, "the sign-in's page in the browser", func() bool {
+		return network.SignIns.Load() == before+1
+	})
+	front(t)
+	pageOf(t, "https://"+overviewHost+"/")
+	find(t, pageShown)
+	// Otherwise crash would find nothing without a word.
+	shell(t, "run-as "+appID+" ls no_backup/tailnet/library/"+crashFile)
+}
+
+func openSignIn(t *testing.T) {
+	t.Helper()
+	tap(t, "Sign in with the browser")
+}
+
+func goBack(t *testing.T) {
+	t.Helper()
+	shell(t, "input keyevent BACK")
+}
+
+// stays are the forms of TestWhereAPageMayGo that lead nowhere: the page's policy stops them, as the web
+// view would send them to the other site before the app heard of it (PagePolicy.kt).
+var stays = map[string]bool{"post307": true, "post308": true}
+
+// pageShown is on the screen while no screen of the app's own covers the page.
+const pageShown = pageTitle
+
+func openResult(t *testing.T) {
+	t.Helper()
+	if err := phone.HoldAtTheTop(within(t, 40*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// result reads the trial's screen.
+func result(t *testing.T) string {
+	t.Helper()
+	openResult(t)
+	found, err := phone.Find(within(t, 30*time.Second), "Všechny časy jsou v UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell(t, "input keyevent BACK")
+	return found.Text
+}

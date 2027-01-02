@@ -1,0 +1,1285 @@
+{
+  "destinations": [
+    {
+      "address": "https://lazurio.io/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://launchpad.example-env.lazurio.io/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://t3code.bob.exampleorganization.lazurio.io/thread/1?x=1#y",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://notes.bob.exampleorganization.lazurio.io./today",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://LAUNCHPAD.example-env.LAZURIO.io/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://launchpad.example-env.lazurio.io:8443/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://lazurio.app/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://deals.example-org.lazurio.app/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://deals.example-org.lazurio.app./pipeline",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://auth.lazurio.ai./realms/workspace",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://dashboard.lazurio.ai/",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://dashboard.lazurio.ai/orgs/example/applications",
+      "opens": "Lazurio"
+    },
+    {
+      "address": "https://lazurio.ai/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://www.lazurio.ai/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://evil.lazurio.ai/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://auth.lazurio.ai.attacker.example/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://evil-lazurio.ai/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://evil-lazurio.io/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://lazurio.io.attacker.example/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://evil-lazurio.app/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://lazurio.app.attacker.example/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://deals.example-org.lazurio.apps/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://attacker.example/?next=https://lazurio.io/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://attacker.example/#https://lazurio.io/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://github.com/login",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://github.com/Lazurio/lazurio-app",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://dashboard.composio.dev/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://127.0.0.1:43123/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://localhost/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://[::1]:43123/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "http://lazurio.io/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "http://auth.lazurio.ai/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "http://launchpad.example-env.lazurio.io/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "http://127.0.0.1:43123/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "http://localhost:8080/",
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://user@auth.lazurio.ai/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "https://user:password@launchpad.example-env.lazurio.io/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "https://lazurio.io@attacker.example/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "https://user@attacker.example/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "http://user:password@attacker.example/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "file:///etc/hosts",
+      "opens": "Blocked"
+    },
+    {
+      "address": "javascript:alert(1)",
+      "opens": "Blocked"
+    },
+    {
+      "address": "data:text/html,hello",
+      "opens": "Blocked"
+    },
+    {
+      "address": "about:blank",
+      "opens": "Blocked"
+    },
+    {
+      "address": "about:srcdoc",
+      "opens": "Blocked"
+    },
+    {
+      "address": "blob:https://launchpad.example-env.lazurio.io/2f1c",
+      "opens": "Blocked"
+    },
+    {
+      "address": "mailto:someone@attacker.example",
+      "opens": "Blocked"
+    },
+    {
+      "address": "tel:+420000000000",
+      "opens": "Blocked"
+    },
+    {
+      "address": "intent://scan/#Intent;scheme=zxing;end",
+      "opens": "Blocked"
+    },
+    {
+      "address": "content://media/external/file/1",
+      "opens": "Blocked"
+    },
+    {
+      "address": "chrome://settings/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "ftp://attacker.example/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "ws://launchpad.example-env.lazurio.io/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "wss://launchpad.example-env.lazurio.io/",
+      "opens": "Blocked"
+    },
+    {
+      "address": "not an address",
+      "opens": "Blocked"
+    },
+    {
+      "address": "",
+      "opens": "Blocked"
+    }
+  ],
+  "frames": [
+    {
+      "address": "https://launchpad.example-env.lazurio.io/",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": true
+    },
+    {
+      "address": "https://auth.lazurio.ai/realms/workspace",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": true
+    },
+    {
+      "address": "about:blank",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/login",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "https://attacker.example/",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "http://lazurio.io/",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "blob:https://lazurio.io/1",
+      "frame": "main",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": true
+    },
+    {
+      "address": "https://github.com/login/oauth/authorize?client_id=1",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": true
+    },
+    {
+      "address": "https://github.com./login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": true
+    },
+    {
+      "address": "https://github.com/session",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": true
+    },
+    {
+      "address": "https://github.com/sessions/two-factor/app",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": true
+    },
+    {
+      "address": "https://github.com/",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/loginx",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/sessions",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/session/x",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/settings/profile",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com:8443/login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "http://github.com/login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://user@github.com/login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com.attacker.example/login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://gist.github.com/login",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://accounts.google.com/o/oauth2/auth",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://attacker.example/",
+      "frame": "main",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "about:blank",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": true
+    },
+    {
+      "address": "about:srcdoc",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": true
+    },
+    {
+      "address": "https://launchpad.example-env.lazurio.io/frame",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": true
+    },
+    {
+      "address": "https://attacker.example/",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/login",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "data:text/html,hello",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "http://127.0.0.1:43123/",
+      "frame": "sub",
+      "signingIn": false,
+      "allowed": false
+    },
+    {
+      "address": "https://github.com/login",
+      "frame": "sub",
+      "signingIn": true,
+      "allowed": false
+    },
+    {
+      "address": "https://attacker.example/",
+      "frame": "sub",
+      "signingIn": true,
+      "allowed": false
+    }
+  ],
+  "windows": [
+    {
+      "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+      "signingIn": false,
+      "opens": "Tab"
+    },
+    {
+      "address": "about:blank",
+      "signingIn": false,
+      "opens": "Tab"
+    },
+    {
+      "address": "https://auth.lazurio.ai/",
+      "signingIn": false,
+      "opens": "Tab"
+    },
+    {
+      "address": "https://attacker.example/",
+      "signingIn": false,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://github.com/login",
+      "signingIn": false,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "http://lazurio.io/",
+      "signingIn": false,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://accounts.google.com/o/oauth2/auth",
+      "signingIn": false,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "javascript:alert(1)",
+      "signingIn": false,
+      "opens": "Refused"
+    },
+    {
+      "address": "https://user@lazurio.io/",
+      "signingIn": false,
+      "opens": "Refused"
+    },
+    {
+      "address": "about:srcdoc",
+      "signingIn": false,
+      "opens": "Refused"
+    },
+    {
+      "address": "intent://scan/#Intent;end",
+      "signingIn": false,
+      "opens": "Refused"
+    },
+    {
+      "address": "https://launchpad.example-env.lazurio.io/",
+      "signingIn": true,
+      "opens": "Refused"
+    },
+    {
+      "address": "about:blank",
+      "signingIn": true,
+      "opens": "Refused"
+    },
+    {
+      "address": "https://user@attacker.example/",
+      "signingIn": true,
+      "opens": "Refused"
+    },
+    {
+      "address": "https://github.com/join",
+      "signingIn": true,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://attacker.example/",
+      "signingIn": true,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://accounts.google.com/help",
+      "signingIn": true,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://appleid.apple.com/",
+      "signingIn": true,
+      "opens": "SystemBrowser"
+    },
+    {
+      "address": "https://accounts.google.com/o/oauth2/v2/auth?x=1",
+      "signingIn": true,
+      "opens": "SignInProvider"
+    },
+    {
+      "address": "https://accounts.google.com/v3/signin/identifier",
+      "signingIn": true,
+      "opens": "SignInProvider"
+    },
+    {
+      "address": "https://accounts.google.com/ServiceLogin",
+      "signingIn": true,
+      "opens": "SignInProvider"
+    },
+    {
+      "address": "https://appleid.apple.com/auth/authorize",
+      "signingIn": true,
+      "opens": "SignInProvider"
+    }
+  ],
+  "navigations": [
+    {
+      "name": "a whole sign-in, from the Environment through GitHub and back",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://bob.exampleorganization.lazurio.io/oauth2/start",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/login",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/session",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/session",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/sessions/two-factor/app",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/sessions/two-factor/app",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/sessions/two-factor",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/sessions/two-factor",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login/oauth/authorize",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://auth.lazurio.ai/realms/workspace/broker/github/endpoint?code=1",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://bob.exampleorganization.lazurio.io/oauth2/callback?code=1",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": true,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "GitHub's form without a sign-in goes to the system's browser",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a page redirects to GitHub's form without Lazurio Auth",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a page of Lazurio Auth starts a sign-in",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/login",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a navigation to Lazurio Auth that ends on an error page starts nothing",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "ShowError",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a navigation to Lazurio Auth that shows no page starts nothing",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a page redirects to a foreign address",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://attacker.example/",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a sign-in never reaches another page of GitHub",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://bob.exampleorganization.lazurio.io/oauth2/start",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/login",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/settings",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/settings",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "a link of the sign-in to Google is refused with its reason",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://bob.exampleorganization.lazurio.io/oauth2/start",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/login",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://accounts.google.com/o/oauth2/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://accounts.google.com/o/oauth2/auth",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": "provider"
+        }
+      ]
+    },
+    {
+      "name": "GitHub redirects the sign-in to an Organization's own provider",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://bob.exampleorganization.lazurio.io/oauth2/start",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/login",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/login/sso",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/login/sso",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://sso.attacker.example/",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": "external"
+        }
+      ]
+    },
+    {
+      "name": "frames of a page stay on Lazurio",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://attacker.example/",
+          "frame": "sub",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://attacker.example/",
+          "frame": "sub",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "sub",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://attacker.example/",
+          "frame": "sub",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "about:srcdoc",
+          "frame": "sub",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    },
+    {
+      "name": "an error page ends a sign-in",
+      "steps": [
+        {
+          "step": "Start",
+          "address": "https://t3code.bob.exampleorganization.lazurio.io/",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://bob.exampleorganization.lazurio.io/oauth2/start",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://auth.lazurio.ai/realms/workspace/protocol/openid-connect/auth",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Redirect",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Show",
+          "address": "https://github.com/login",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/session",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": true,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "ShowError",
+          "address": "https://github.com/session",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": true,
+          "signInRefusal": null
+        },
+        {
+          "step": "Start",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": true,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        },
+        {
+          "step": "Navigate",
+          "address": "https://github.com/login",
+          "frame": "main",
+          "allowed": false,
+          "signingIn": false,
+          "signInEnded": false,
+          "signInRefusal": null
+        }
+      ]
+    }
+  ]
+}

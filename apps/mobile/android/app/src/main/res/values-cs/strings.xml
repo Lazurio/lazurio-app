@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lazurio App</string>
+
+    <string name="page_sign_in">Přihlašujete se na %1$s</string>
+    <string name="offline_short">Bez připojení</string>
+
+    <string name="loading_title">Načítá se…</string>
+    <string name="connecting_title">Připojuje se k síti Organizace</string>
+    <string name="connecting_lead">Chvíli to potrvá. Jakmile bude síť připojená, stránka se načte sama.</string>
+    <string name="sign_in_title">Přihlaste se k síti Organizace</string>
+    <string name="sign_in_lead">Přihlášení se otevře ve vašem prohlížeči. Přihlaste se Lazurio účtem, se kterým vás Admin přidal do Organizace, a pak se vraťte sem.</string>
+    <string name="sign_in_action">Přihlásit se v prohlížeči</string>
+    <string name="offline_title">Jste bez připojení</string>
+    <string name="offline_lead">Telefon není připojený k internetu. Až se připojí, stránka se načte sama.</string>
+    <string name="waiting_title">Prostředí zatím neodpovídá</string>
+    <string name="waiting_lead">Telefon je v síti. Když čeká na schválení Adminem Organizace, Prostředí se po něm otevře samo.</string>
+    <string name="network_failed_title">Síť Organizace se nespustila</string>
+    <string name="network_failed_key">Aplikace nemohla v tomto telefonu otevřít klíč nebo uložený stav sítě. Když nepomůže zkusit to znovu, smažte data aplikace v nastavení telefonu a přihlaste se znovu.</string>
+    <string name="network_failed_stopped">Spojení se sítí skončilo. Když nepomůže zkusit to znovu, zavřete aplikaci a otevřete ji znovu.</string>
+    <string name="page_failed_title">Stránka se nenačetla</string>
+    <string name="page_failed_certificate">Zabezpečené spojení s %1$s se nepodařilo ověřit.</string>
+    <string name="page_failed_connection">Spojení s %1$s se přerušilo nebo nevzniklo.</string>
+    <string name="page_failed_redirects">Stránka na %1$s se pořád přesměrovává jinam.</string>
+    <string name="page_failed_not_found">Adresu %1$s se nepodařilo najít.</string>
+    <string name="page_failed_timeout">Adresa %1$s neodpověděla včas.</string>
+    <string name="page_failed_other">Stránku na %1$s se nepodařilo načíst.</string>
+    <string name="in_browser_title">Stránka pokračuje v prohlížeči</string>
+    <string name="in_browser_lead">Adresa %1$s se otevřela ve vašem prohlížeči. Až tam budete hotovi, zkuste to tady znovu.</string>
+    <string name="sign_in_provider_title">Přihlášení přes %1$s v aplikaci nefunguje</string>
+    <string name="sign_in_provider_lead">%1$s nedovolí přihlásit se uvnitř jiné aplikace. Vraťte se na přihlášení GitHubu a použijte e-mail a heslo k GitHubu.</string>
+    <string name="sign_in_elsewhere_lead">GitHub při přihlášení přesměroval na %1$s a tuto adresu aplikace neotevírá. Pokud to váš účet dovoluje, vraťte se na GitHub a použijte e-mail a heslo. Jinak se obraťte na Admina své Organizace.</string>
+    <string name="sign_in_provider_back">Zpět na přihlášení GitHubu</string>
+    <string name="web_view_title">Aktualizujte Android System WebView</string>
+    <string name="web_view_lead">V tomto telefonu je starší verze, se kterou aplikace nemůže bezpečně pracovat. Aktualizujte Android System WebView v obchodě s aplikacemi a zkuste to znovu.</string>
+
+    <string name="try_again">Zkusit znovu</string>
+    <string name="to_overview">Zpět na Přehled</string>
+
+    <string name="download_started">Soubor se ukládá…</string>
+    <string name="download_done">Soubor je uložený.</string>
+    <string name="download_failed">Soubor se nepodařilo uložit. Zkuste to znovu.</string>
+    <string name="download_in_page">Tento soubor aplikace zatím uložit neumí. Otevřete stránku v prohlížeči na počítači.</string>
+    <string name="browser_missing">Prohlížeč se nepodařilo otevřít. Zkontrolujte, že v telefonu nějaký je.</string>
+</resources>

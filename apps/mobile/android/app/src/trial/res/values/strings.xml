@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The trial is for a few people of one team, so its own screen is only in Czech. -->
+<resources>
+    <string name="trial_app_name" translatable="false">Lazurio App zkouška</string>
+    <string name="trial_title" translatable="false">Výsledek zkoušky</string>
+    <string name="trial_share" translatable="false">Sdílet</string>
+    <string name="trial_back" translatable="false">Zpět</string>
+</resources>
