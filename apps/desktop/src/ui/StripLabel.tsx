@@ -50,6 +50,8 @@ const networkState = (step: NetworkBarStep, failed: boolean, text: Text): string
       return text.networkBarSteps.signOutUnfinished;
     case "other-account":
       return text.networkBarSteps.otherAccount;
+    case "window-sign-in":
+      return words.windowNotSignedIn;
     case "sign-in":
     case "sign-in-again":
       return words.notSignedIn;
@@ -222,7 +224,9 @@ export function StripLabel({
     if (status !== undefined && step !== undefined && networkBarShown(status)) {
       items.push(
         <li key="network" data-bubble-item="network">
-          <strong>{bubble.networkTitle}</strong>
+          <strong>
+            {step === "window-sign-in" ? text.tabs.apps["sign-in"] : bubble.networkTitle}
+          </strong>
           <p>
             {!network.signingIn && step === "other-account"
               ? text.networkBarSteps.otherAccountHelp.replace(
@@ -248,14 +252,16 @@ export function StripLabel({
           ) : (
             networkActionFor(false)
           )}
-          <button
-            type="button"
-            className="tabs__link"
-            data-action="network-help"
-            onClick={() => void window.lazurio.showNetworkHelp()}
-          >
-            {bubble.whatToDo}
-          </button>
+          {step === "window-sign-in" ? null : (
+            <button
+              type="button"
+              className="tabs__link"
+              data-action="network-help"
+              onClick={() => void window.lazurio.showNetworkHelp()}
+            >
+              {bubble.whatToDo}
+            </button>
+          )}
         </li>,
       );
     }

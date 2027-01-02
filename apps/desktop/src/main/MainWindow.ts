@@ -30,6 +30,7 @@ import {
   hardenSession,
   hostOf,
   isSigningIn,
+  onIntegrationSignIn,
   onMainFrameRefused,
   onOpenTab,
   registerView,
@@ -44,6 +45,7 @@ import {
   type DownloadShown,
   type DownloadState,
 } from "./Downloads.ts";
+import type { Document, HandOver } from "./IntegrationSignIn.ts";
 import { LOCAL_ENTRY } from "./LocalScheme.ts";
 import { tabTitleOf } from "./TabTitle.ts";
 import { windowLayout } from "./windowLayout.ts";
@@ -86,6 +88,12 @@ export interface MainWindowOptions {
   // Reads the app's current status whenever a local window asks.
   readonly status: () => AppStatus;
   readonly remoteUrl: Option.Option<string>;
+  // Carries an Integration's sign-in a page asked for (IntegrationSignIn.ts), as long as it runs.
+  // None while the app has no account to name to the Environment.
+  readonly integrationSignIn: (
+    handOver: HandOver,
+    document: Document,
+  ) => Effect.Effect<void> | undefined;
   // Waits until the remote page's tailnet can reach it (Tailnet.Tailnets.whenReachable).
   readonly whenReachable: (url: string) => Effect.Effect<void>;
   // Learns each page the remote view's main frame shows (Agent Desktop offers to add its
@@ -103,6 +111,10 @@ export interface MainWindowOptions {
   // Whether the Organization's network is missing (a stable build without a setting): a failed
   // load then says that, not a host that cannot be found (#81).
   readonly networkMissing: () => boolean;
+  // Whether the window may still hold an ended session's sign-in (WindowSignIn.Hold): no page shows
+  // then, whatever loaded it. And one more try to take it out.
+  readonly held: () => boolean;
+  readonly release: () => Promise<void>;
   // The window, as soon as it exists, so the tray, a second start or the Dock can show it.
   readonly created: (window: Electron.BaseWindow) => void;
   // Whether the window shows once its page loaded: not at a start with --hidden, unless a second
@@ -144,6 +156,10 @@ export interface MainWindowControls {
   readonly retryPage: () => Promise<void>;
   // Loads the window's first page, the Overview, instead (#68); settles like retryPage.
   readonly firstPage: () => Promise<void>;
+  // Every tab's page goes, and the app's page says why; `released` loads the first page in the tabs
+  // that say so.
+  readonly hold: () => void;
+  readonly released: () => void;
   // Whether the window has tabs (it has a page), for the menu's tab items.
   readonly tabs: () => { readonly open: boolean };
   // What a tab's key or menu item does (Tabs.TabKey).
@@ -267,6 +283,8 @@ const loadRemote = Effect.fn("MainWindow.loadRemote")(function* (
 // or the network is not up): NETWORK_CHANGED, CONNECTION_REFUSED, NAME_NOT_RESOLVED,
 // ADDRESS_UNREACHABLE, TUNNEL_CONNECTION_FAILED, CONNECTION_TIMED_OUT, PROXY_CONNECTION_FAILED.
 const UNREACHABLE: ReadonlySet<number> = new Set([-21, -102, -105, -109, -111, -118, -130]);
+// Chromium's error for a request the app cancelled, as every one of a held window.
+const BLOCKED_BY_CLIENT = -20;
 // How often a waiting page tries its address again.
 const RETRY_EVERY = "5 seconds";
 // How long a main-frame navigation may stay pending without committing or failing before the
@@ -281,6 +299,8 @@ interface PageWatch {
   readonly waitsForNetwork: (address: string) => void;
   // A download took over the pending navigation: cancel the stall timer so no false cover shows.
   readonly downloadStarted: () => void;
+  readonly hold: () => void;
+  readonly released: () => void;
 }
 
 // The page never stays blank (#36): an unreachable tailnet's page waits and loads again every few
@@ -295,7 +315,12 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   readonly firstAddress: string;
   readonly servedByTailnet: (address: string) => boolean;
   readonly servingTailnet: (address: string) => string | undefined;
+  readonly tailnetRuns: (tailnet: string) => boolean;
+  // The tailnets that showed a page in this run, in any tab.
+  readonly reached: Set<string>;
   readonly networkMissing: () => boolean;
+  readonly held: () => boolean;
+  readonly release: () => Promise<void>;
   readonly outcome: (outcome: PageOutcome) => void;
   // The app's page that says why the page does not show, to show in its place; none for the page.
   readonly coverChanged: (address: string | undefined) => void;
@@ -320,6 +345,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   let lastShown: string | undefined;
   let lastShownOutcome: PageOutcome | undefined;
   let slowCovered = false;
+  // The cover says that an ended session's sign-in stayed in the window.
+  let heldCovered = false;
   let stoppingToReload = false;
   // When an in-window sign-in shows a cover over GitHub's loaded sign-in page, Retry uncovers
   // that intact page directly instead of reloading it.
@@ -362,12 +389,14 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
 
   const uncover = () => {
     slowCovered = false;
+    heldCovered = false;
     uncoverOnRetry = false;
     covered = undefined;
     options.coverChanged(undefined);
   };
   const showCover = (address: string) => {
     slowCovered = false;
+    heldCovered = false;
     covered = address;
     options.coverChanged(address);
   };
@@ -381,6 +410,19 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
     slowCovered = problem.kind === "slow";
     options.outcome(outcome);
+  };
+  // Retry then goes to the first page: the page before was the ended session's.
+  const showHeld = () => {
+    lastShown = undefined;
+    lastShownOutcome = undefined;
+    signInExplained = false;
+    signInTarget = undefined;
+    showProblem(
+      { kind: "sign-in-left" },
+      { outcome: "failed", code: BLOCKED_BY_CLIENT },
+      options.firstAddress,
+    );
+    heldCovered = true;
   };
   const restoreSlowCover = () => {
     if (!slowCovered || lastShownOutcome === undefined) return;
@@ -429,6 +471,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   // an in-window sign-in left for Google/Apple or another foreign domain, or in place of nothing /
   // the app's cover page where the reason must show.
   onMainFrameRefused(contents, (refused) => {
+    if (refused.takenOver) return finishNavigation("taken over");
     finishNavigation("refused");
     if (refused.signInRefusal !== undefined) {
       const host = hostOf(refused.address);
@@ -474,7 +517,20 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     activeNavigation.address = event.url;
     activeNavigation.host = nextHost;
   });
+  // A held window's page cannot refuse to leave (beforeunload).
+  contents.on("will-prevent-unload", (event) => {
+    if (options.held()) event.preventDefault();
+  });
   contents.on("did-navigate", (_event, address, responseCode) => {
+    // The empty page of `hold`, or one from a service worker or the history. Back must not return
+    // to the ended session's pages.
+    if (options.held()) {
+      finishNavigation("held");
+      contents.navigationHistory.clear();
+      options.historyCleared();
+      showHeld();
+      return;
+    }
     const host = hostOf(address);
     // The tailnet helper's proxy answered instead of the page: never an Environment's own page.
     if (responseCode === 407) {
@@ -510,6 +566,8 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       }
     }
     lastShown = address;
+    const shownBy = options.servingTailnet(address);
+    if (shownBy !== undefined) options.reached.add(shownBy);
     lastShownOutcome = { outcome: "shown", responseCode };
     pending = undefined;
     retryAddress = undefined;
@@ -542,6 +600,17 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       }
       return;
     }
+    if (options.held()) {
+      finishNavigation("held");
+      showHeld();
+      return;
+    }
+    // Cancelled during a clearing that has worked since.
+    if (code === BLOCKED_BY_CLIENT) {
+      finishNavigation("held");
+      void first();
+      return;
+    }
     signInExplained = false;
     signInTarget = undefined;
     const host = hostOf(address);
@@ -552,10 +621,17 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       retryAddress = address;
       uncoverOnRetry = false;
       const tailnet = options.servingTailnet(address);
-      const problem = { kind: "waiting" as const, code, host };
-      showCover(
-        `${LOCAL_ENTRY}${problemQuery(tailnet === undefined ? problem : { ...problem, tailnet })}#waiting`,
-      );
+      const problem: PageProblem = {
+        kind: "waiting",
+        code,
+        host,
+        ...(tailnet === undefined ? {} : { tailnet }),
+        ...(tailnet !== undefined && options.tailnetRuns(tailnet) ? { ran: true as const } : {}),
+        ...(tailnet !== undefined && options.reached.has(tailnet)
+          ? { reached: true as const }
+          : {}),
+      };
+      showCover(`${LOCAL_ENTRY}${problemQuery(problem)}#waiting`);
       options.outcome({ outcome: "waiting", code });
       return;
     }
@@ -574,6 +650,11 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
   });
   contents.on("render-process-gone", (_event, details) => {
     if (details.reason === "clean-exit") return;
+    if (options.held()) {
+      finishNavigation("held");
+      showHeld();
+      return;
+    }
     finishNavigation("crashed");
     lastShownOutcome = undefined;
     signInExplained = false;
@@ -623,8 +704,20 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
       stallWaiters.add(done);
       void contents.loadURL(address).then(done, done);
     });
+  const first = async () => {
+    if (contents.isDestroyed()) return;
+    // A release that works loads the first page itself (released).
+    if (options.held()) return options.release();
+    pending = undefined;
+    retryAddress = undefined;
+    uncoverOnRetry = false;
+    signInExplained = false;
+    signInTarget = undefined;
+    await loadUntilSettledOrStalled(options.firstAddress);
+  };
   const retry = async () => {
     if (contents.isDestroyed()) return;
+    if (options.held()) return options.release();
     if (uncoverOnRetry && lastShown !== undefined) {
       uncover();
       return;
@@ -636,15 +729,7 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     retry,
     // The Environment is left: its address no longer loads again by itself, so a slow first page
     // is not cut off by the next attempt (review of #70).
-    first: async () => {
-      if (contents.isDestroyed()) return;
-      pending = undefined;
-      retryAddress = undefined;
-      uncoverOnRetry = false;
-      signInExplained = false;
-      signInTarget = undefined;
-      await loadUntilSettledOrStalled(options.firstAddress);
-    },
+    first,
     reload: () => {
       if (contents.isDestroyed()) return;
       if (covered !== undefined) void retry();
@@ -657,6 +742,15 @@ const watchPage = Effect.fn("MainWindow.watchPage")(function* (options: {
     downloadStarted: () => {
       finishNavigation("download");
       restoreSlowCover();
+    },
+    // An empty page needs no request, so it takes the page's place and ends what it still does.
+    hold: () => {
+      if (contents.isDestroyed()) return;
+      showHeld();
+      void contents.loadURL("about:blank").catch(() => undefined);
+    },
+    released: () => {
+      if (heldCovered) void first();
     },
   } satisfies PageWatch;
 });
@@ -755,6 +849,7 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
   let waiting: Electron.WebContentsView | undefined;
   // The address the app's page in a tab's place has loaded, and the one it loads now.
   let coverLoaded: string | undefined;
+  const reachedTailnets = new Set<string>();
   let coverLoading: string | undefined;
   const firstAddress = Option.getOrUndefined(options.remoteUrl);
 
@@ -1003,6 +1098,22 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     contents.on("did-stop-loading", publish);
     catchKeys(contents);
     onOpenTab(contents, openFromPage);
+    onIntegrationSignIn(contents, (handOver) => {
+      const document: Document = {
+        contents,
+        frame: contents.mainFrame,
+        address: contents.getURL(),
+        documentId: tab.documentId,
+        currentDocumentId: () => tab.documentId,
+      };
+      const signIn = options.integrationSignIn(handOver, document);
+      if (signIn === undefined) return false;
+      const start = () => runFork(signIn.pipe(Effect.forkIn(scope)));
+      // Electron still counts the stopped navigation as loading here. A page that another
+      // navigation replaced meanwhile has a new document id, and the sign-in ends.
+      contents.once("did-stop-loading", start);
+      return true;
+    });
     // A page closes its own tab (window.close() of a window it opened), as in a browser.
     // The window's last tab gives its place to a new tab with the window's first page, so the
     // window never keeps a tab without a page (review of #96). After the page is gone: Chromium
@@ -1033,7 +1144,14 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
           firstAddress: firstAddress ?? startAddress,
           servedByTailnet: options.servedByTailnet,
           servingTailnet: options.servingTailnet,
+          tailnetRuns: (tailnet) =>
+            options
+              .status()
+              .tailnets.some((status) => status.tailnet === tailnet && status.state === "running"),
+          reached: reachedTailnets,
           networkMissing: options.networkMissing,
+          held: options.held,
+          release: options.release,
           // Copy status tells how the front tab's page ended.
           outcome: (outcome) => {
             tab.outcome = outcome;
@@ -1356,6 +1474,12 @@ export const open = Effect.fn("MainWindow.open")(function* (options: MainWindowO
     },
     retryPage: () => front()?.watch?.retry() ?? Promise.resolve(),
     firstPage: () => front()?.watch?.first() ?? Promise.resolve(),
+    hold: () => {
+      for (const tab of tabs.values()) tab.watch?.hold();
+    },
+    released: () => {
+      for (const tab of tabs.values()) tab.watch?.released();
+    },
     tabs: () => ({ open: list !== undefined }),
     tabKey,
   });

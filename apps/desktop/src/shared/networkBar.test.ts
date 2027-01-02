@@ -184,6 +184,26 @@ describe("networkBarShown", () => {
     );
   });
 
+  it("offers the sign-in when Auth refused the window's, whatever the networks' source", () => {
+    const refused = {
+      ...joined,
+      account: "signed-in" as const,
+      windowSignInRefused: true as const,
+    };
+    assert.isTrue(networkBarShown(refused));
+    for (const tailnetSource of ["policy", "lazurio-auth"] as const) {
+      const step = networkBarStep({ tailnetSource, ...refused });
+      assert.strictEqual(step, "window-sign-in");
+      assert.isTrue(offersSignIn(step));
+      // The person first checks which account signed in.
+      assert.strictEqual(
+        networkBarStep({ tailnetSource, ...refused, otherAccount: "Someone" }),
+        "other-account",
+      );
+    }
+    assert.isFalse(networkBarShown({ ...joined, account: "needs-sign-in" }));
+  });
+
   it("shows the bar for a read not taken while the saved networks stay joined", () => {
     const failed = {
       ...joined,

@@ -1,6 +1,8 @@
 // End-to-end tests only (main.ts, LAZURIO_APP_E2E_TAILNET_HELPER): lazurio-tailnet's protocol without
 // tsnet. A node needs a sign-in at once and runs once a GET of LAZURIO_FAKE_RUNNING_URL answers.
 // With LAZURIO_FAKE_UPSTREAM its proxy tunnels every CONNECT there, as the real one does.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The test compares state keys by digest.
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test's switch is a file on disk.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The fake proxy is a plain HTTP server.
@@ -19,6 +21,8 @@ let failNextConnect = process.env["LAZURIO_FAKE_FAIL_FIRST_CONNECT"] === "true";
 // LAZURIO_FAKE_REFUSE_WHILE: every tunnel fails while this file exists, as a node's whose Device
 // the Organization has not approved yet, and works once the test removes it.
 const refuseWhile = process.env["LAZURIO_FAKE_REFUSE_WHILE"];
+// LAZURIO_FAKE_STARTED_FILE: a line for each node started, its tailnet and its state key's SHA-256.
+const startedFile = process.env["LAZURIO_FAKE_STARTED_FILE"];
 const CREDENTIALS = `Basic ${btoa("e2e:e2e")}`;
 // LAZURIO_FAKE_SLOW_PLAIN_CHALLENGE_MS: the challenge to a plain HTTP request comes this late.
 const slowPlainChallenge = Number(process.env["LAZURIO_FAKE_SLOW_PLAIN_CHALLENGE_MS"] ?? "0");
@@ -122,7 +126,11 @@ for await (const message of decodeFrames(AppMessageSchema, process.stdin)) {
       process.exit(0);
       break;
     case "startNode": {
-      const { tailnet, controlUrl } = message.kind.value;
+      const { tailnet, controlUrl, stateKey } = message.kind.value;
+      if (startedFile !== undefined) {
+        const digest = NodeCrypto.createHash("sha256").update(stateKey).digest("hex");
+        NodeFS.appendFileSync(startedFile, `${tailnet} ${digest}\n`);
+      }
       send({
         requestId: message.requestId,
         kind: { case: "nodeState", value: { tailnet, state: { case: "starting", value: {} } } },

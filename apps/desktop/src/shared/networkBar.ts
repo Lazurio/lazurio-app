@@ -26,6 +26,7 @@ export interface NetworksProblem {
 export type NetworkBarStep =
   | "sign-out-unfinished"
   | "other-account"
+  | "window-sign-in"
   | "sign-in"
   | "sign-in-again"
   | "reading"
@@ -46,6 +47,7 @@ export const networkBarStep = (
     | "networksWaitForSignIn"
     | "otherAccount"
     | "signOutUnrevoked"
+    | "windowSignInRefused"
   >,
 ): NetworkBarStep => {
   // A sign-out the Lazurio account did not end yet: the label says so, and its action is still the
@@ -58,6 +60,11 @@ export const networkBarStep = (
   // Another account than the last one on this computer signed in: the person checks it first,
   // whatever the networks' source.
   if (status.account === "signed-in" && status.otherAccount !== undefined) return "other-account";
+  // Lazurio Auth refused to sign the window in from the app's sign-in (WindowSignIn): a new sign-in
+  // of the account, whatever the networks' source.
+  if (status.account === "signed-in" && status.windowSignInRefused === true) {
+    return "window-sign-in";
+  }
   if (status.tailnetSource !== "built-in" && status.tailnetSource !== "lazurio-auth") {
     return "help";
   }
@@ -74,7 +81,8 @@ export const networkBarStep = (
 };
 
 // Whether the strip's label says something about the networks: the Organization's network is missing, or the
-// account's latest read was not taken or left networks out, even while other networks are joined.
+// account's latest read was not taken or left networks out, even while other networks are joined; or
+// Lazurio Auth refused the window's sign-in.
 export const networkBarShown = (
   status: Pick<
     AppStatus,
@@ -85,12 +93,14 @@ export const networkBarShown = (
     | "networksWaitForSignIn"
     | "otherAccount"
     | "signOutUnrevoked"
+    | "windowSignInRefused"
   >,
 ): boolean =>
   status.networkMissing ||
   (status.account === "signed-out" && status.signOutUnrevoked !== undefined) ||
   status.networksWaitForSignIn === true ||
-  (status.account === "signed-in" && status.otherAccount !== undefined) ||
+  (status.account === "signed-in" &&
+    (status.otherAccount !== undefined || status.windowSignInRefused === true)) ||
   (status.account === "signed-in" &&
     (status.networksProblem !== null || status.networksSkipped.length > 0));
 
@@ -98,6 +108,7 @@ export const networkBarShown = (
 // once the Admin added the person.
 export const offersSignIn = (step: NetworkBarStep): boolean =>
   step === "sign-out-unfinished" ||
+  step === "window-sign-in" ||
   step === "sign-in" ||
   step === "sign-in-again" ||
   step === "not-read" ||

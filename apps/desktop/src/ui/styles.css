@@ -276,6 +276,16 @@ body {
   margin-top: 16px;
 }
 
+/* What to do when it does not help, quieter than what happens now. */
+.waiting__help {
+  margin-top: 28px;
+}
+
+.waiting .waiting__help p {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
 .waiting button:disabled {
   opacity: 0.6;
   cursor: default;

@@ -95,7 +95,7 @@ jobs:
         run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
       # Gradle checks every library and plugin against gradle/verification-metadata.xml.
       - run: >-
-          ./gradlew --no-daemon testTrialDebugUnitTest lintTrialRelease assembleTrialDebug assembleTrialRelease
+          ./gradlew --no-daemon testTrialDebugUnitTest lintTrialRelease assembleTrialDebug assembleTrialRelease bundleTrialRelease
           -PtrialBuild=${{ github.run_number }} -PtestTailnet=${{ github.workspace }}/apps/mobile/testnet/tailnets
       - name: What is in the app for a phone
         run: |
@@ -120,6 +120,10 @@ jobs:
               "$(sha256sum "$2" | cut -d ' ' -f 1)" > "$1/trial-build.txt"
           }
           pack out/phone app/build/outputs/apk/trial/release/app-trial-release-unsigned.apk
+          # The same app in the form Google Play takes.
+          bundle=app/build/outputs/bundle/trialRelease/app-trial-release.aab
+          cp "$bundle" out/phone/lazurio-app-trial-unsigned.aab
+          printf 'bundle_sha256=%s\n' "$(sha256sum "$bundle" | cut -d ' ' -f 1)" >> out/phone/trial-build.txt
           pack out/emulator app/build/outputs/apk/trial/debug/app-trial-debug-unsigned.apk
           { echo '### The app for a phone, unsigned'; echo '```'; cat out/phone/trial-build.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

@@ -49,6 +49,7 @@ export const networkHelpOf = (
     | "networksWaitForSignIn"
     | "otherAccount"
     | "signOutUnrevoked"
+    | "windowSignInRefused"
   >,
   text: Text,
 ): { readonly message: string; readonly detail: string } => {
@@ -65,6 +66,13 @@ export const networkHelpOf = (
     return {
       message: text.networkBarSteps.otherAccount,
       detail: text.networkBarSteps.otherAccountHelp.replace("{name}", name),
+    };
+  }
+  // The networks are fine; Lazurio Auth did not accept the sign-in for the window.
+  if (step === "window-sign-in") {
+    return {
+      message: text.tabs.label.windowNotSignedIn,
+      detail: text.networkBarSteps.notReadBecause.unauthorized,
     };
   }
   if (step === "not-read" && status.networksProblem !== null) {
@@ -105,7 +113,9 @@ export const networkBubbleSentence = (
   text: Text,
 ): string => {
   if (network.signingIn) return text.networkBarSteps.signingIn;
-  if (step === "sign-out-unfinished") return networkHelpOf(status, text).detail;
+  if (step === "sign-out-unfinished" || step === "window-sign-in") {
+    return networkHelpOf(status, text).detail;
+  }
   if ((step === "sign-in" || step === "sign-in-again") && !network.failed) {
     return text.tabs.bubble.networkSignIn;
   }
