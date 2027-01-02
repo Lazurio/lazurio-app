@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file lazurio/app/tailnet/v1/tailnet.proto.
  */
 export const file_lazurio_app_tailnet_v1_tailnet: GenFile = /*@__PURE__*/
-  fileDesc("CiRsYXp1cmlvL2FwcC90YWlsbmV0L3YxL3RhaWxuZXQucHJvdG8SFmxhenVyaW8uYXBwLnRhaWxuZXQudjEigAEKCVN0YXJ0Tm9kZRIPCgd0YWlsbmV0GAEgASgJEhMKC2NvbnRyb2xfdXJsGAIgASgJEhAKCGhvc3RuYW1lGAMgASgJEhcKD3N0YXRlX2RpcmVjdG9yeRgEIAEoCRIPCgdkb21haW5zGAUgAygJEhEKCXN0YXRlX2tleRgGIAEoDCL+AQoJTm9kZVN0YXRlEg8KB3RhaWxuZXQYASABKAkSNAoIc3RhcnRpbmcYAiABKAsyIC5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlN0YXJ0aW5nSAASOQoLbmVlZHNfbG9naW4YAyABKAsyIi5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLk5lZWRzTG9naW5IABIyCgdydW5uaW5nGAQgASgLMh8ubGF6dXJpby5hcHAudGFpbG5ldC52MS5SdW5uaW5nSAASMgoHc3RvcHBlZBgFIAEoCzIfLmxhenVyaW8uYXBwLnRhaWxuZXQudjEuU3RvcHBlZEgAQgcKBXN0YXRlIgoKCFN0YXJ0aW5nIh8KCk5lZWRzTG9naW4SEQoJbG9naW5fdXJsGAEgASgJIhwKB1J1bm5pbmcSEQoJYWRkcmVzc2VzGAEgAygJIhkKB1N0b3BwZWQSDgoGcmVhc29uGAEgASgJIk8KDVByb3h5RW5kcG9pbnQSDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgNEhAKCHVzZXJuYW1lGAMgASgJEhAKCHBhc3N3b3JkGAQgASgJQlVaU2dpdGh1Yi5jb20vTGF6dXJpby9sYXp1cmlvLWFwcC9oZWxwZXJzL3RhaWxuZXQvZ2VuL2xhenVyaW8vYXBwL3RhaWxuZXQvdjE7dGFpbG5ldHYxYgZwcm90bzM");
+  fileDesc("CiRsYXp1cmlvL2FwcC90YWlsbmV0L3YxL3RhaWxuZXQucHJvdG8SFmxhenVyaW8uYXBwLnRhaWxuZXQudjEigAEKCVN0YXJ0Tm9kZRIPCgd0YWlsbmV0GAEgASgJEhMKC2NvbnRyb2xfdXJsGAIgASgJEhAKCGhvc3RuYW1lGAMgASgJEhcKD3N0YXRlX2RpcmVjdG9yeRgEIAEoCRIPCgdkb21haW5zGAUgAygJEhEKCXN0YXRlX2tleRgGIAEoDCIfCgxSZXF1ZXN0TG9naW4SDwoHdGFpbG5ldBgBIAEoCSIQCg5Mb2dpblJlcXVlc3RlZCL+AQoJTm9kZVN0YXRlEg8KB3RhaWxuZXQYASABKAkSNAoIc3RhcnRpbmcYAiABKAsyIC5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLlN0YXJ0aW5nSAASOQoLbmVlZHNfbG9naW4YAyABKAsyIi5sYXp1cmlvLmFwcC50YWlsbmV0LnYxLk5lZWRzTG9naW5IABIyCgdydW5uaW5nGAQgASgLMh8ubGF6dXJpby5hcHAudGFpbG5ldC52MS5SdW5uaW5nSAASMgoHc3RvcHBlZBgFIAEoCzIfLmxhenVyaW8uYXBwLnRhaWxuZXQudjEuU3RvcHBlZEgAQgcKBXN0YXRlIiAKCFN0YXJ0aW5nEhQKDGhhZF9ub19zdGF0ZRgBIAEoCCIfCgpOZWVkc0xvZ2luEhEKCWxvZ2luX3VybBgBIAEoCSI8CgdSdW5uaW5nEhEKCWFkZHJlc3NlcxgBIAMoCRIMCgRuYW1lGAIgASgJEhAKCG5vZGVfa2V5GAMgASgJIhkKB1N0b3BwZWQSDgoGcmVhc29uGAEgASgJIk8KDVByb3h5RW5kcG9pbnQSDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgNEhAKCHVzZXJuYW1lGAMgASgJEhAKCHBhc3N3b3JkGAQgASgJQlVaU2dpdGh1Yi5jb20vTGF6dXJpby9sYXp1cmlvLWFwcC9oZWxwZXJzL3RhaWxuZXQvZ2VuL2xhenVyaW8vYXBwL3RhaWxuZXQvdjE7dGFpbG5ldHYxYgZwcm90bzM");
 
 /**
  * Starts the node of one tailnet. The helper answers with the node's state at once, and sends
@@ -77,6 +77,43 @@ export const StartNodeSchema: GenMessage<StartNode> = /*@__PURE__*/
   messageDesc(file_lazurio_app_tailnet_v1_tailnet, 0);
 
 /**
+ * Asks the control server for a new sign-in of a node that runs and waits for one, without starting
+ * the node again: a node whose key expired, or that was removed from its tailnet, waits without an
+ * address until something asks. The helper answers LoginRequested, and the address follows in a
+ * NodeState of its own.
+ *
+ * @generated from message lazurio.app.tailnet.v1.RequestLogin
+ */
+export type RequestLogin = Message<"lazurio.app.tailnet.v1.RequestLogin"> & {
+  /**
+   * @generated from field: string tailnet = 1;
+   */
+  tailnet: string;
+};
+
+/**
+ * Describes the message lazurio.app.tailnet.v1.RequestLogin.
+ * Use `create(RequestLoginSchema)` to create a new message.
+ */
+export const RequestLoginSchema: GenMessage<RequestLogin> = /*@__PURE__*/
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 1);
+
+/**
+ * The helper asked for the sign-in. It says nothing of the address.
+ *
+ * @generated from message lazurio.app.tailnet.v1.LoginRequested
+ */
+export type LoginRequested = Message<"lazurio.app.tailnet.v1.LoginRequested"> & {
+};
+
+/**
+ * Describes the message lazurio.app.tailnet.v1.LoginRequested.
+ * Use `create(LoginRequestedSchema)` to create a new message.
+ */
+export const LoginRequestedSchema: GenMessage<LoginRequested> = /*@__PURE__*/
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 2);
+
+/**
  * The state of one node.
  *
  * @generated from message lazurio.app.tailnet.v1.NodeState
@@ -122,7 +159,7 @@ export type NodeState = Message<"lazurio.app.tailnet.v1.NodeState"> & {
  * Use `create(NodeStateSchema)` to create a new message.
  */
 export const NodeStateSchema: GenMessage<NodeState> = /*@__PURE__*/
-  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 1);
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 3);
 
 /**
  * The node is connecting to its control server.
@@ -130,6 +167,14 @@ export const NodeStateSchema: GenMessage<NodeState> = /*@__PURE__*/
  * @generated from message lazurio.app.tailnet.v1.Starting
  */
 export type Starting = Message<"lazurio.app.tailnet.v1.Starting"> & {
+  /**
+   * Only in the reply to StartNode: the node had no state at all before this start, neither the
+   * sealed one nor the earlier one in the clear, so it was never registered. The app finishes the
+   * registration of such a node by itself (docs/adr/0011). A helper that does not know says false.
+   *
+   * @generated from field: bool had_no_state = 1;
+   */
+  hadNoState: boolean;
 };
 
 /**
@@ -137,16 +182,20 @@ export type Starting = Message<"lazurio.app.tailnet.v1.Starting"> & {
  * Use `create(StartingSchema)` to create a new message.
  */
 export const StartingSchema: GenMessage<Starting> = /*@__PURE__*/
-  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 2);
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 4);
 
 /**
- * The person has to sign in before the node can join; the app opens the address in the system's
- * browser. Approval of the Device follows the Organization's rules and is not reported here.
+ * The person has to sign in before the node can join. The app finishes the registration itself or
+ * offers the address (docs/adr/0011). Approval of the Device follows the Organization's rules and is
+ * not reported here.
  *
  * @generated from message lazurio.app.tailnet.v1.NeedsLogin
  */
 export type NeedsLogin = Message<"lazurio.app.tailnet.v1.NeedsLogin"> & {
   /**
+   * The address of the newest sign-in, which replaces every earlier one. Empty when the node waits
+   * for a sign-in and has no address: then an earlier one no longer counts (see RequestLogin).
+   *
    * @generated from field: string login_url = 1;
    */
   loginUrl: string;
@@ -157,10 +206,10 @@ export type NeedsLogin = Message<"lazurio.app.tailnet.v1.NeedsLogin"> & {
  * Use `create(NeedsLoginSchema)` to create a new message.
  */
 export const NeedsLoginSchema: GenMessage<NeedsLogin> = /*@__PURE__*/
-  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 3);
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 5);
 
 /**
- * The node is part of the tailnet.
+ * The node is part of the tailnet. Sent again when any of it changes.
  *
  * @generated from message lazurio.app.tailnet.v1.Running
  */
@@ -169,6 +218,21 @@ export type Running = Message<"lazurio.app.tailnet.v1.Running"> & {
    * @generated from field: repeated string addresses = 1;
    */
   addresses: string[];
+
+  /**
+   * The node's name in the tailnet, as its control server gave it.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * The node's current public key, "nodekey:" and 64 lower-case hexadecimal digits. The app shows
+   * the code an Admin compares, which is made from it.
+   *
+   * @generated from field: string node_key = 3;
+   */
+  nodeKey: string;
 };
 
 /**
@@ -176,7 +240,7 @@ export type Running = Message<"lazurio.app.tailnet.v1.Running"> & {
  * Use `create(RunningSchema)` to create a new message.
  */
 export const RunningSchema: GenMessage<Running> = /*@__PURE__*/
-  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 4);
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 6);
 
 /**
  * The node stopped, with a reason for the log.
@@ -195,7 +259,7 @@ export type Stopped = Message<"lazurio.app.tailnet.v1.Stopped"> & {
  * Use `create(StoppedSchema)` to create a new message.
  */
 export const StoppedSchema: GenMessage<Stopped> = /*@__PURE__*/
-  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 5);
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 7);
 
 /**
  * The local proxy of the helper. Sent once, unsolicited, right after Hello. It listens only on
@@ -231,5 +295,5 @@ export type ProxyEndpoint = Message<"lazurio.app.tailnet.v1.ProxyEndpoint"> & {
  * Use `create(ProxyEndpointSchema)` to create a new message.
  */
 export const ProxyEndpointSchema: GenMessage<ProxyEndpoint> = /*@__PURE__*/
-  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 6);
+  messageDesc(file_lazurio_app_tailnet_v1_tailnet, 8);
 
