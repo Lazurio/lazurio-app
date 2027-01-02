@@ -106,6 +106,7 @@ export type ReadOutcome =
       readonly kind: "read";
       readonly byControlServer: ReadonlyArray<string>;
       readonly skipped: ReadonlyArray<string>;
+      readonly personal: ReadonlyArray<string>;
     }
   | { readonly kind: "needs-sign-in" }
   | { readonly kind: "not-read"; readonly problem: NetworksProblem };
@@ -275,6 +276,9 @@ const readOnce = Effect.fn("NetworkDirectory.readOnce")(function* (
     kind: "read",
     byControlServer: routes.byControlServer,
     skipped: routes.skipped,
+    personal: networks.value.flatMap(({ tailnet, personal }) =>
+      personal === true ? [tailnet] : [],
+    ),
   });
   if (Option.isNone(options.inUse) || options.inUse.value !== text) yield* options.changed;
 });

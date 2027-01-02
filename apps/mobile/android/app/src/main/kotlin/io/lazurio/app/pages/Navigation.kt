@@ -33,20 +33,19 @@ enum class SignInRefusal {
     External,
 }
 
-private const val LAZURIO_DOMAIN = "lazurio.io"
-private const val LAZURIO_APPS_DOMAIN = "lazurio.app"
 const val LAZURIO_AUTH_HOST = "auth.lazurio.ai"
 const val OVERVIEW_HOST = "dashboard.lazurio.ai"
 const val OVERVIEW_ADDRESS = "https://$OVERVIEW_HOST/"
 const val GITHUB_HOST = "github.com"
+
+/** Lazurio's domains with everything under them, and its single hosts. */
+val LAZURIO_DOMAINS = listOf("lazurio.io", "lazurio.app")
+val LAZURIO_HOSTS = listOf(LAZURIO_AUTH_HOST, OVERVIEW_HOST)
 private const val GOOGLE_SIGN_IN_HOST = "accounts.google.com"
 private const val APPLE_SIGN_IN_HOST = "appleid.apple.com"
 
 private fun isLazurioHost(name: String): Boolean =
-    isUnder(name, LAZURIO_DOMAIN) ||
-        isUnder(name, LAZURIO_APPS_DOMAIN) ||
-        name == LAZURIO_AUTH_HOST ||
-        name == OVERVIEW_HOST
+    LAZURIO_DOMAINS.any { isUnder(name, it) } || name in LAZURIO_HOSTS
 
 fun destinationOf(address: String): Destination {
     val parsed = WebAddress.parse(address)

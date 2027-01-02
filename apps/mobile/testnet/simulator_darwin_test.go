@@ -115,18 +115,6 @@ func saveLog(ctx context.Context, name string) {
 	}
 }
 
-// didNothing records a tap the app did not act on, before the test taps once more as a person would.
-// One run on an overloaded Mac failed so twice; some 2,000 taps made to find the cause all worked.
-func didNothing(t *testing.T, text string) {
-	t.Helper()
-	t.Logf("LOST TAP: %q did nothing at %s; once more", text, time.Now().UTC().Format("15:04:05"))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	name := "lost-tap-" + strings.ReplaceAll(t.Name(), "/", "-")
-	phone.Picture(ctx, name)
-	saveLog(ctx, name)
-}
-
 // crash is what Go said when an error in the library ended the app (helpers/tailnet/mobile.go).
 func crash() string {
 	home, _ := os.UserHomeDir()
@@ -271,8 +259,8 @@ func leftOn(t *testing.T, address string) {
 	}
 }
 
-// openSignIn also answers the system, which asks whether the app may open a sign-in. Once the app
-// asked Lazurio Auth, the window has to come from that one tap.
+// openSignIn also answers the system, which asks whether the app may open a sign-in, once the app asked
+// Lazurio Auth.
 func openSignIn(t *testing.T) {
 	t.Helper()
 	asked := func() int {
@@ -282,13 +270,7 @@ func openSignIn(t *testing.T) {
 	}
 	before := asked()
 	tap(t, "Sign in")
-	if phone.Tap(within(t, 20*time.Second), springboard, "Continue") == nil {
-		return
-	}
-	if asked() == before {
-		didNothing(t, "Sign in")
-		tap(t, "Sign in")
-	}
+	eventually(t, 40*time.Second, "the app asks Lazurio Auth after the tap", func() bool { return asked() > before })
 	tapIn(t, springboard, "Continue")
 }
 
@@ -300,13 +282,7 @@ func toOverview(t *testing.T, button string) {
 	}
 	before := seen()
 	tap(t, button)
-	for began := time.Now(); seen() == before; time.Sleep(200 * time.Millisecond) {
-		if time.Since(began) > 20*time.Second {
-			didNothing(t, button)
-			tap(t, button)
-			break
-		}
-	}
+	eventually(t, 90*time.Second, "the Overview after the tap", func() bool { return seen() > before })
 	pageOf(t, "https://"+overviewHost+"/")
 }
 
@@ -315,8 +291,21 @@ func goBack(t *testing.T) {
 	do(t, "back", "")
 }
 
-// gaps is empty: WebKit asks the app about every one of these requests before it sends it.
-var gaps = map[string]string{}
+// stays is empty: WebKit asks the app about every one of these requests before it sends it, so each goes
+// on to the browser.
+var stays = map[string]bool{}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	simctl(t, "openurl", "https://"+foreignHost+address)
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		return len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0
+	})
+	front(t)
+}
 
 // openResult rests a finger at the app's top edge (ios/Trial/HiddenResult.swift).
 func openResult(t *testing.T) {

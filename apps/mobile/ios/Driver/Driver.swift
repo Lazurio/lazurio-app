@@ -72,6 +72,13 @@ final class Driver: XCTestCase {
                 app.swipeUp()
                 found = try find(text, in: app, 5)
             }
+            // One tap, once what it is for rests in its place: a screen that still moves loses it.
+            for _ in 0..<20 {
+                let before = found.frame
+                notice(0.2)
+                found = try find(text, in: app, 5)
+                if found.frame == before { break }
+            }
             // A tap on the middle also reaches what the system does not count as a button.
             point(found.frame.midX, found.frame.midY, in: app).tap()
             return ""

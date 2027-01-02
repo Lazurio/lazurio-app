@@ -260,6 +260,9 @@ export interface AuthClientShape {
   // The signed-in person's name from the sign-in's ID token (`name`, else `preferred_username`),
   // when it carried one; none when signed out.
   readonly accountName: Effect.Effect<Option.Option<string>>;
+  // The signed-in account as Lazurio names it everywhere, `<issuer>/<sub>`; none when signed out or
+  // when the session does not name it.
+  readonly accountSubject: Effect.Effect<Option.Option<string>>;
   // After a sign-in of another account than the last one on this computer: that account's name
   // (empty when its ID token named none), for the strip's label; none otherwise and once signed out.
   readonly otherAccount: Effect.Effect<Option.Option<string>>;
@@ -880,20 +883,23 @@ export const layer = (options: AuthClientOptions) =>
         yield* writeLastAccount(fingerprint.value);
         return Option.isSome(last);
       });
+      const subjectOf = (of: Session): Option.Option<string> =>
+        Result.getSuccess(
+          Base64Url.decodeString(Redacted.value(of.refreshToken).split(".")[1] ?? ""),
+        ).pipe(
+          Option.flatMap(decodeSubject),
+          Option.map(({ sub }) => sub),
+          Option.filter((sub) => sub !== ""),
+        );
       // The networks are the opened session's account's, which its refresh token names, a JWT of
       // Keycloak's. Its note may miss, from before the app noted accounts, or name another account,
       // whose sign-in a quit cut off in 0.1.15 before its session was saved.
       const noteOpenedAccount = Effect.fn("AuthClient.noteOpenedAccount")(function* (
         opened: Session,
       ) {
-        const subject = Option.flatMap(
-          Result.getSuccess(
-            Base64Url.decodeString(Redacted.value(opened.refreshToken).split(".")[1] ?? ""),
-          ),
-          decodeSubject,
-        );
-        if (Option.isNone(subject) || subject.value.sub === "") return;
-        const fingerprint = yield* fingerprintOf(subject.value.sub);
+        const subject = subjectOf(opened);
+        if (Option.isNone(subject)) return;
+        const fingerprint = yield* fingerprintOf(subject.value);
         const last = yield* lastAccount;
         if (Option.isSome(last) && last.value === fingerprint) return;
         // The wrong note goes first: were the right one not written, none is left to match.
@@ -1343,6 +1349,9 @@ export const layer = (options: AuthClientOptions) =>
         ),
         accountName: Effect.sync(() =>
           Option.flatMap(session, (current) => Option.fromNullishOr(current.name)),
+        ),
+        accountSubject: Effect.sync(() =>
+          Option.flatMap(session, subjectOf).pipe(Option.map((sub) => `${issuer}/${sub}`)),
         ),
         changes: SubscriptionRef.changes(state),
         signIn: oneSignIn(false),

@@ -23,6 +23,8 @@ import { columnPage, localPage } from "./local-page.ts";
 import { removeUserData, temporaryUserData } from "./user-data.ts";
 
 const ENVIRONMENT_HOST = "launchpad.e2e.lazurio.io";
+const CHAT_HOST = "t3code.e2e.lazurio.io";
+const CHAT_PAGE = `https://${CHAT_HOST}/lazurio/apps`;
 const ENVIRONMENT = `https://${ENVIRONMENT_HOST}`;
 // The names the Environment's Lazurio gives in shell.json; its address alone would give "E2e".
 const ENVIRONMENT_NAME = "Testovací Prostředí Žofie";
@@ -182,7 +184,11 @@ const serveAuth = async (request: NodeHttp.IncomingMessage, response: NodeHttp.S
 
 const launch = async (fakeHelperSettings: Record<string, string> = {}) => {
   output.length = 0;
-  const rules = [`MAP ${ENVIRONMENT_HOST} 127.0.0.1:${launchpadPort}`, "MAP * ~NOTFOUND"];
+  const rules = [
+    `MAP ${ENVIRONMENT_HOST} 127.0.0.1:${launchpadPort}`,
+    `MAP ${CHAT_HOST} 127.0.0.1:${launchpadPort}`,
+    "MAP * ~NOTFOUND",
+  ];
   app = await _electron.launch({
     args: [
       NodePath.resolve(import.meta.dirname, ".."),
@@ -220,9 +226,14 @@ const launch = async (fakeHelperSettings: Record<string, string> = {}) => {
 };
 
 beforeAll(async () => {
-  const { cert, key } = selfSigned([ENVIRONMENT_HOST]);
+  const { cert, key } = selfSigned([ENVIRONMENT_HOST, CHAT_HOST]);
   launchpad = NodeHttps.createServer({ cert, key }, (request, response) => {
     request.resume();
+    if (request.headers.host === ENVIRONMENT_HOST && request.url === "/") {
+      response.writeHead(302, { location: CHAT_PAGE });
+      response.end();
+      return;
+    }
     if (request.url === "/.lazurio/shell.json") {
       shellReads.push({
         cookie: request.headers.cookie ?? "",
@@ -606,6 +617,18 @@ describe("Agent Desktop's switch", () => {
     await environmentRow().locator('[data-action="device-remove"]').click();
     await shell.locator('[data-device-environments="none"]').waitFor();
     await shell.locator(`[data-device-add="${ENVIRONMENT}"]`).waitFor();
+  });
+
+  it("adds the Environment after its home page redirects to Chat", async () => {
+    await app.close();
+    await launch({ LAZURIO_APP_E2E_REMOTE_URL: `${ENVIRONMENT}/` });
+    await shell.locator(`[data-device-add="${ENVIRONMENT}"]`).waitFor();
+    assert.strictEqual(await inRemotePage("location.href"), CHAT_PAGE);
+    await shell.locator('[data-action="device-add"]').click();
+    await inPhase("off", "off");
+    await environmentRow().locator('[data-action="device-more"]').click();
+    await environmentRow().locator('[data-action="device-remove"]').click();
+    await shell.locator('[data-device-environments="none"]').waitFor();
   });
 
   // Hides or minimizes the window and waits until it shows again ("show" after a hide, "restore"
