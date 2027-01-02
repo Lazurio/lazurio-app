@@ -185,6 +185,9 @@ type networks struct {
 	forms   bool
 	saved   savedNetworks
 	members map[string]*member
+	// expected are the networks whose nodes run or are about to. The app hears of them all from the first
+	// word on: the web view asks their names, and no others, by way of the proxy.
+	expected []listedNetwork
 
 	away    bool
 	reading bool
@@ -568,6 +571,7 @@ func (n *networks) stopAll() {
 	for name := range n.members {
 		names = append(names, name)
 	}
+	n.expected = nil
 	n.mu.Unlock()
 	n.changes(nil)
 	n.stop(names)
@@ -615,11 +619,17 @@ func (n *networks) reconcile(ctx context.Context, later bool) {
 			leaving = append(leaving, name)
 		}
 	}
+	n.expected = slices.DeleteFunc(n.expected, func(network listedNetwork) bool {
+		return slices.Contains(leaving, network.Tailnet)
+	})
 	n.mu.Unlock()
 	n.changes(wanted)
 	n.stop(leaving)
 
 	n.host.lead(wanted)
+	n.mu.Lock()
+	n.expected = slices.Clone(wanted)
+	n.mu.Unlock()
 	for _, network := range wanted {
 		n.mu.Lock()
 		running := n.members[network.Tailnet]
@@ -882,6 +892,11 @@ func (n *networks) say() {
 			one.Node = nodeStarting
 		}
 		event.Networks = append(event.Networks, one)
+	}
+	for _, network := range n.expected {
+		if n.members[network.Tailnet] == nil {
+			event.Networks = append(event.Networks, networkEvent{Name: network.Tailnet, Domains: network.Domains, Node: nodeStarting})
+		}
 	}
 	n.mu.Unlock()
 	slices.SortFunc(event.Networks, func(a, b networkEvent) int { return strings.Compare(a.Name, b.Name) })

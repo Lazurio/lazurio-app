@@ -72,6 +72,7 @@ type world struct {
 	ended    bool
 	away     bool
 	last     networksEvent
+	heard    []networksEvent
 	notices  []string // the networks the person was told of
 	opened   []string
 	closed   int
@@ -595,6 +596,7 @@ func (w *world) Write(line []byte) (int, error) {
 	defer w.mu.Unlock()
 	if event.Networks != nil {
 		w.last = *event.Networks
+		w.heard = append(w.heard, *event.Networks)
 	}
 	if event.Joined != "" {
 		w.notices = append(w.notices, event.Joined)

@@ -277,6 +277,42 @@ func TestNobodyWaitsForANodeThatWaitsForThePerson(t *testing.T) {
 	})
 }
 
+// What the app hears decides which names the web view asks by way of the proxy. One that is missing for a
+// moment would be asked past the network, and its page would not learn the new proxy's password.
+func TestNetworksAreNamedWholeWhileTheyStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		both := []string{testNetwork, "second-org"}
+		w := newWorld(t)
+		w.lists["first"] = both
+		w.before("first", both, true, true)
+		whole := func(when string) {
+			t.Helper()
+			synctest.Wait()
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if len(w.heard) == 0 {
+				t.Errorf("%s the app hears nothing", when)
+			}
+			for _, event := range w.heard {
+				var named []string
+				for _, network := range event.Networks {
+					named = append(named, network.Name)
+				}
+				if !slices.Equal(slices.Sorted(slices.Values(named)), slices.Sorted(slices.Values(both))) {
+					t.Errorf("%s the app hears of %q alone", when, named)
+				}
+			}
+			w.heard = nil
+		}
+		w.start()
+		whole("at the start")
+		w.app.networks.again("second-org", true)
+		whole("when one starts anew")
+		time.Sleep(time.Second)
+		w.finish()
+	})
+}
+
 // A person walks between pages faster than the list changes, so Lazurio Auth is not asked for each.
 func TestNetworksAreReadOnceForPagesWithinMoments(t *testing.T) {
 	now := time.Now()
