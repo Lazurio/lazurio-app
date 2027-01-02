@@ -268,3 +268,20 @@ func TestNobodyWaitsForANodeThatWaitsForThePerson(t *testing.T) {
 		w.finish()
 	})
 }
+
+// A person walks between pages faster than the list changes, so Lazurio Auth is not asked for each.
+func TestNetworksAreReadOnceForPagesWithinMoments(t *testing.T) {
+	now := time.Now()
+	account := newNetworks(nil, slog.New(slog.DiscardHandler))
+	account.now = func() time.Time { return now }
+	account.lastRead = now.Add(-readApart / 2)
+	account.readForPage()
+	if wait := account.readAt.Sub(now); wait != readApart/2 {
+		t.Errorf("the list is read in %s", wait)
+	}
+	account.lastRead = now.Add(-readApart)
+	account.readForPage()
+	if wait := account.readAt.Sub(now); wait != 0 {
+		t.Errorf("the list is read in %s", wait)
+	}
+}
