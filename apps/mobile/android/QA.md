@@ -116,17 +116,17 @@ Take the numbers from the line of each test, not from the summary at the top ("P
 
 One good return says little, so the plan asks for more, and **every attempt goes into the result, the bad ones too**. The limits are proposed; the product owner confirms them after seeing the numbers.
 
-| What                                                   | Attempts             | Proposed limit                                                                                                   |
-| ------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| One minute asleep                                      | 10                   | the first data within 10 s of the return, in every attempt                                                       |
-| A quarter of an hour in Doze                           | 10                   | the same                                                                                                         |
-| An hour in Doze                                        | 10                   | the same                                                                                                         |
-| Wi-Fi to mobile data, and back                         | 10 each way          | the first data within 10 s of the network's return, in every attempt                                             |
-| Airplane mode for 30 s                                 | 10                   | the same                                                                                                         |
-| A night with the Chat open                             | 3                    | the first data within 10 s of the return, in every attempt                                                       |
-| A night without the app, on the same phone             | 1, better 3          | with the app at most 3 percentage points more battery                                                            |
-| Memory after an hour of work, and after ten returns    | 1 series of 5 numbers| the system never ends the app in front, and the memory no longer grows                                           |
-| Messages over all of it                                | all                  | none is lost and none comes twice; no page that does not come back by itself                                     |
+| What                                                | Attempts              | Proposed limit                                                               |
+| --------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------- |
+| One minute asleep                                   | 10                    | the first data within 10 s of the return, in every attempt                   |
+| A quarter of an hour in Doze                        | 10                    | the same                                                                     |
+| An hour in Doze                                     | 10                    | the same                                                                     |
+| Wi-Fi to mobile data, and back                      | 10 each way           | the first data within 10 s of the network's return, in every attempt         |
+| Airplane mode for 30 s                              | 10                    | the same                                                                     |
+| A night with the Chat open                          | 3                     | the first data within 10 s of the return, in every attempt                   |
+| A night without the app, on the same phone          | 1, better 3           | with the app at most 3 percentage points more battery                        |
+| Memory after an hour of work, and after ten returns | 1 series of 5 numbers | the system never ends the app in front, and the memory no longer grows       |
+| Messages over all of it                             | all                   | none is lost and none comes twice; no page that does not come back by itself |
 
 Between two attempts use the Chat for a minute, so that each begins with a connection that works. Run the block of a test again for each attempt. Write the numbers down as you go: the app's own record keeps them, but a new installation starts it anew.
 
