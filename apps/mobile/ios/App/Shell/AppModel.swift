@@ -256,8 +256,14 @@ extension AppModel: TailnetSession.Listener {
         interrupted = true
         guard let environment else { return }
         Task { [weak self, store] in
-            let cookies = await store.httpCookieStore.allCookies()
-            let header = cookieHeader(cookies, for: environment.appending(path: "api/integrations/cancel"))
+            let address = environment.appending(path: "api/integrations/cancel")
+            var header = cookieHeader(await store.httpCookieStore.allCookies(), for: address)
+            // Right after the app starts the store may not have read its cookies from the disk yet, and
+            // the Environment refuses who comes without them.
+            for _ in 0..<20 where header.isEmpty {
+                try? await Task.sleep(for: .milliseconds(500))
+                header = cookieHeader(await store.httpCookieStore.allCookies(), for: address)
+            }
             self?.session.endInterrupted(said.environment ?? "", cookies: header)
         }
     }

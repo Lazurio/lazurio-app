@@ -22,6 +22,16 @@
   <!-- One tap anywhere does what the test put into window.tapped. -->
   <button onclick="window.tapped?.()">Test page</button>
   <script>
+    // On an overloaded Mac a tap can last longer than 0.12 s, and WebKit then makes no click of it at
+    // times. What the tests are about begins with the person's touch, so there its end is enough.
+    if (/iPhone|iPad|Macintosh/.test(navigator.userAgent))
+      document.querySelector('button').ontouchend = () => {
+        const act = window.tapped;
+        window.tapped = undefined; // A click may still follow.
+        act?.();
+      };
+  </script>
+  <script>
     // A frame gets the code for its one tap with its address, because a test cannot reach into it.
     if (window !== window.top && location.hash.startsWith("#tapped=")) {
       const code = decodeURIComponent(location.hash.slice("#tapped=".length));
