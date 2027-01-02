@@ -247,6 +247,7 @@ class PageView(context: Context, private val shell: Shell) : FrameLayout(context
             }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             setBackgroundColor(context.getColor(R.color.surface))
+            PagePolicy.use(this)
             webViewClient = Pages()
             webChromeClient = Windows()
             setDownloadListener { address, userAgent, disposition, type, _ ->

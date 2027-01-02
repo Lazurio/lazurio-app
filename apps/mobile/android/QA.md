@@ -20,7 +20,7 @@ Ask for these ahead. Nobody types a password, a code or an account through adb, 
 
 ## Before you begin
 
-The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Android SDK's build-tools, `gh` and Python 3. `sign-trial.sh` says what is missing.
+The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Android SDK's build-tools, `gh`, Python 3 and `ffmpeg`. `sign-trial.sh` says what is missing.
 
 1. List the phones. There must be **exactly one line, and it must be the phone meant for this trial**. If anything else is connected, an emulator included, stop and disconnect it.
 
@@ -122,6 +122,49 @@ After a return the app also makes one attempt of its own, and the line ends with
 
 Take the numbers from the line of each test, not from the summary at the top ("První data po návratu"). The summary counts every return, also the ones from the browser during the first sign-in, which wait for the person. "Pryč" starts when the window is gone from the screen.
 
+### How often, and against which limits
+
+One good return says little, so the plan asks for more, and **every attempt goes into the result, the bad ones too**. The limits are proposed; the product owner confirms them after seeing the numbers.
+
+| What                                                | Attempts              | Proposed limit                                                               |
+| --------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------- |
+| One minute asleep                                   | 10                    | the first message within 10 s of the return, in every attempt                |
+| A quarter of an hour in Doze                        | 10                    | the same                                                                     |
+| An hour in Doze                                     | 10                    | the same                                                                     |
+| Wi-Fi to mobile data, and back                      | 10 each way           | the first message within 10 s of the network's return, in every attempt      |
+| Airplane mode for 30 s                              | 10                    | the same                                                                     |
+| A night with the Chat open                          | 3                     | the first message within 10 s of the return, in every attempt                |
+| A night without the app, on the same phone          | 1, better 3           | with the app at most 3 percentage points more battery                        |
+| Memory after an hour of work, and after ten returns | 1 series of 5 numbers | the system never ends the app in front, and the memory no longer grows       |
+| Messages over all of it                             | all                   | none is lost and none comes twice; no page that does not come back by itself |
+
+**The first message and the first data are two numbers, and the limit counts for the message.** The app measures the first data itself: the first byte from the Environment after the return. It cannot see a message, so each return is filmed. The blocks of the tests start and stop the film; the night has no cable and is filmed by another phone.
+
+1. **Lines to wait for.** In an Environment for tests only, as a film shows whatever the Chat shows, give an agent a task that keeps writing short lines, each with a number and the time from `date -u +%T.%N`. Check on a computer how far apart they come, and write the longest gap down. Above two seconds the lines are too slow for this test.
+2. **One clock.** After a return the Chat also shows lines that were written while the phone was away. Only a line **surely written after the return** counts. The lines carry the Environment's time and the film the phone's, so measure both against this computer's clock:
+   - **The Environment**, before and after each round: `apps/mobile/android/qa-film.sh offset ssh ENVIRONMENT date +%s.%N`. It needs a way into that Environment by ssh. Without one the lines cannot be placed, and the round does not count.
+   - **The phone**, at every film: `qa-film.sh stop` prints it.
+
+   Each line says how far the clock is from this computer's and what it can be wrong by at most ("give or take"). When the two measurements of the Environment differ by more than their "give or take", a clock was moved in between: repeat the round.
+
+3. **The film.** `qa-film.sh stop` prints where the film is on this computer, in `~/lazurio-films`, and has already deleted it on the phone. The phone's own time is in the picture.
+4. **Reading it.** This makes two pictures for each second:
+
+   ```sh
+   ffmpeg -i FILM.mp4 -vf fps=2 FILM-%03d.png
+   ```
+
+   - **The return** is the first picture with the app in front, or with the network's sign back. It really happened up to half a second earlier.
+   - **From when a line counts:** the phone's time in that picture, minus the phone's offset, plus the Environment's offset, plus both "give or take".
+   - **The first message** is the first picture with a line whose own time is later than that. The time between the two pictures is the number to write down, next to the app's "první data za" of the same return.
+
+5. **How exact it is.** The rule above can only pick a later line than the real first one, never one from before the return. So the number is too large by up to the gap between two lines and the clocks' errors, and too small by at most the 0.5 s between two pictures. **A return is within the limit when its number plus 0.5 s is at most 10 s.** A larger one that would be within it without the gap and the errors is not decided: repeat it with faster lines.
+6. **Afterwards** delete everything: `rm -r ~/lazurio-films`.
+
+The numbers of the lines also show whether a message was lost or came twice.
+
+Between two attempts use the Chat for a minute, so that each begins with a connection that works. Run the block of a test again for each attempt. Write the numbers down as you go: the app's own record keeps them, but a new installation starts it anew.
+
 ### 1. One minute asleep
 
 <!-- emulator: sleep-minute -->
@@ -130,10 +173,13 @@ Take the numbers from the line of each test, not from the summary at the top ("P
 adb shell input keyevent SLEEP
 sleep 60
 adb shell input keyevent WAKEUP
+apps/mobile/android/qa-film.sh start
 adb shell wm dismiss-keyguard
+sleep 30
+apps/mobile/android/qa-film.sh stop sleep-minute
 ```
 
-A phone with a PIN stays locked after the last command: the holder unlocks it.
+A phone with a PIN stays locked after `dismiss-keyguard`: the holder unlocks it within those 30 seconds, and the return begins there.
 
 ### 2. A quarter of an hour in Doze
 
@@ -151,10 +197,15 @@ adb shell dumpsys deviceidle get deep
 adb shell dumpsys deviceidle unforce
 adb shell dumpsys battery reset
 adb shell input keyevent WAKEUP
+apps/mobile/android/qa-film.sh start
 adb shell wm dismiss-keyguard
+sleep 30
+apps/mobile/android/qa-film.sh stop sleep-doze
 ```
 
 `get deep` must print `IDLE`. If it prints anything else, the phone was not in Doze: write that down.
+
+**For the hour** run the same block with `sleep 3600` instead of `sleep 900`.
 
 ### 3. A night
 
@@ -168,7 +219,14 @@ adb shell dumpsys battery | grep level
 adb shell input keyevent SLEEP
 ```
 
-Someone pulls the cable out. In the morning, at least seven hours later, the holder unlocks the phone, waits until the Chat shows something new, and puts the cable back.
+Someone pulls the cable out. In the morning, at least seven hours later and with the lines of step 1 running again:
+
+1. This computer stands beside the phone and shows its time: `apps/mobile/android/qa-film.sh clock`. Nothing touches the phone yet. A cable or a command would wake it early and spoil the test.
+2. The holder films the locked phone **and that clock in one picture** with the camera of another phone, so that the lines of the Chat and the clock can both be read.
+3. They unlock the phone and keep filming for 30 seconds without touching it.
+4. Only then they put the cable back.
+
+Read the film as above, picture by picture. The time of the return is the computer's clock in the first picture with the app in front, so a line counts from that time plus the Environment's offset, its "give or take" and 0.1 s for the clock on the screen. The phone's clock does not matter here, and instead of 0.5 s the time between two pictures of the film is added to the number. It stays on the other phone and is deleted there, also from its bin, once the numbers are written down.
 
 <!-- emulator: night-after -->
 
@@ -181,6 +239,32 @@ adb shell dumpsys batterystats --charged io.lazurio.app.trial | grep -m 5 -E 'Es
 
 The line of the return says how long the phone really slept ("z toho spánek telefonu") and whether the safety net acted.
 
+**The night to compare with** is the same phone in the same place, with the same other apps and about as long, but the app is stopped the whole time. Without this night the battery of the others says nothing. In the evening:
+
+<!-- emulator: night-without-before -->
+
+```sh
+adb shell am force-stop io.lazurio.app.trial
+adb shell dumpsys batterystats --reset
+adb shell dumpsys battery | grep level
+adb shell 'pidof io.lazurio.app.trial || echo stopped'
+adb shell input keyevent SLEEP
+```
+
+It must print `stopped`. Someone pulls the cable out, and nobody opens the app or its notification. In the morning the cable goes back first, and only the last command starts the app again:
+
+<!-- emulator: night-without-after -->
+
+```sh
+adb shell 'pidof io.lazurio.app.trial || echo stopped'
+adb shell dumpsys battery | grep level
+adb shell input keyevent WAKEUP
+adb shell wm dismiss-keyguard
+adb shell am start -W -n io.lazurio.app.trial/io.lazurio.app.shell.MainActivity
+```
+
+If it prints a number instead of `stopped`, the app ran and the night does not count. What counts is the drop of the level per hour asleep.
+
 ### 4. Wi-Fi and mobile data
 
 The phone needs a SIM with data. Keep the app in front and the screen on.
@@ -188,10 +272,12 @@ The phone needs a SIM with data. Keep the app in front and the screen on.
 <!-- emulator: network -->
 
 ```sh
+apps/mobile/android/qa-film.sh start
 adb shell svc wifi disable
 sleep 30
 adb shell svc wifi enable
 sleep 30
+apps/mobile/android/qa-film.sh stop network
 ```
 
 There must be two new lines under "Změny sítě", "mobilní data" and "Wi-Fi", each with its first data.
@@ -201,10 +287,12 @@ There must be two new lines under "Změny sítě", "mobilní data" and "Wi-Fi", 
 <!-- emulator: airplane -->
 
 ```sh
+apps/mobile/android/qa-film.sh start
 adb shell cmd connectivity airplane-mode enable
 sleep 30
 adb shell cmd connectivity airplane-mode disable
 sleep 30
+apps/mobile/android/qa-film.sh stop airplane
 ```
 
 While it is on, a label over the top of the page says "Bez připojení" and the page stays. If the phone refuses the command, switch the mode by hand and write that down.
@@ -271,7 +359,7 @@ Do this last, because the phone has to sign in again afterwards. Keep the Chat o
 
 ### 10. Memory and battery
 
-Once with the Chat in front, and once after ten minutes in the background:
+Five times with the Chat in front: right after the start, after the fifth and after the tenth return of test 1, after an hour of work in the Chat, and after one more hour. Once more after ten minutes in the background. One high number is no fault; a number that rises at each step is one.
 
 <!-- emulator: memory -->
 

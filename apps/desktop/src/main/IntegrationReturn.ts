@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { listenForOAuthReturn } from "./AuthClient.ts";
+import { SIGN_IN_PAGE_HEADERS } from "./SignInPage.ts";
 
 const path = "/api/oauth/callback";
 const lifetime = 10 * 60_000;
@@ -96,6 +97,9 @@ export const receiveIntegrationReturn = Effect.fn("IntegrationReturn.receive")(
       R
     >,
     port = 0,
+    // What the person's browser shows for the answer, a static page (SignInPage.ts); without it the
+    // browser stays where it was.
+    page?: string,
   ) {
     if (!Number.isInteger(port) || (port !== 0 && port < 1024) || port > 65535)
       return yield* new IntegrationReturnError({ reason: "unavailable" });
@@ -116,8 +120,9 @@ export const receiveIntegrationReturn = Effect.fn("IntegrationReturn.receive")(
         return;
       }
       accept = undefined;
-      response.writeHead(204, headers);
-      response.end();
+      if (page === undefined) response.writeHead(204, headers);
+      else response.writeHead(200, { ...headers, ...SIGN_IN_PAGE_HEADERS });
+      response.end(page);
       Deferred.doneUnsafe(result, Effect.succeed(answer));
     };
     // localhost can resolve to either family. Reserve both before asking the

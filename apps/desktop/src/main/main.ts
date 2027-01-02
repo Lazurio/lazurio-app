@@ -52,13 +52,14 @@ import * as DeviceService from "./DeviceService.ts";
 import * as DeviceSwitches from "./DeviceSwitches.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 import * as Hardening from "./Hardening.ts";
-import { withAppToken, withImageMenu } from "./UserAgent.ts";
+import { withAppToken, withImageMenu, withIntegrationReturn } from "./UserAgent.ts";
 import * as KeystoreCheck from "./KeystoreCheck.ts";
 import * as Helpers from "./Helpers.ts";
 import * as AppMenu from "./AppMenu.ts";
 import * as Lifecycle from "./Lifecycle.ts";
 import * as QuietInstall from "./QuietInstall.ts";
 import * as StartInstall from "./StartInstall.ts";
+import * as IntegrationSignIn from "./IntegrationSignIn.ts";
 import * as LocalScheme from "./LocalScheme.ts";
 import * as LogFile from "./LogFile.ts";
 import * as MacPermissions from "./MacPermissions.ts";
@@ -70,7 +71,7 @@ import * as NativeChatSession from "./NativeChatSession.ts";
 import * as NativeChatTransport from "./NativeChatTransport.ts";
 import * as NativeChatView from "./NativeChatView.ts";
 import * as NetworkDirectory from "./NetworkDirectory.ts";
-import { LAZURIO_AUTH_ISSUER } from "./Navigation.ts";
+import { LAZURIO_AUTH_ISSUER, shownEnvironmentOriginOf } from "./Navigation.ts";
 import type * as Tabs from "./Tabs.ts";
 import * as NodeKeys from "./NodeKeys.ts";
 import * as RemoteUrl from "./RemoteUrl.ts";
@@ -885,8 +886,8 @@ const program = Effect.gen(function* () {
   const appPath = Electron.app.getAppPath();
 
   // Before any session or page exists, so every request carries it (UserAgent.ts).
-  Electron.app.userAgentFallback = withImageMenu(
-    withAppToken(Electron.app.userAgentFallback, Electron.app.getVersion()),
+  Electron.app.userAgentFallback = withIntegrationReturn(
+    withImageMenu(withAppToken(Electron.app.userAgentFallback, Electron.app.getVersion())),
   );
   yield* Hardening.guardAllWebContents(hooks.observer);
   yield* Hardening.hardenSession(Electron.session.defaultSession);
@@ -1435,6 +1436,7 @@ const program = Effect.gen(function* () {
   let networksProblem: NetworksProblem | null = null;
   let networksByControlServer: ReadonlyArray<string> = [];
   let networksSkipped: ReadonlyArray<string> = [];
+  let networksPersonal: ReadonlyArray<string> | undefined;
   const status = (): AppStatus => ({
     appVersion: Electron.app.getVersion(),
     generation: "GEN4",
@@ -1451,6 +1453,7 @@ const program = Effect.gen(function* () {
     networksProblem,
     networksByControlServer,
     networksSkipped,
+    ...(networksPersonal === undefined ? {} : { networksPersonal }),
     ...(signInAddress.inProgress() ? { signingIn: true } : {}),
     signInCopyable: Option.isSome(signInAddress.current()),
     updates: updates.current(),
@@ -1602,6 +1605,7 @@ const program = Effect.gen(function* () {
           if (outcome.kind === "read") {
             networksByControlServer = outcome.byControlServer;
             networksSkipped = outcome.skipped;
+            networksPersonal = outcome.personal;
           }
           broadcastStatus();
         }),
@@ -1973,6 +1977,12 @@ const program = Effect.gen(function* () {
   // A signed-in app hands its sign-in to the window before its first page loads.
   yield* windowSignIn.handOver;
   const downloadsFolder = Option.getOrUndefined(hooks.downloads);
+  const integrationSignIn = IntegrationSignIn.make({
+    auth,
+    fetch: (url, init) => windowPartition.fetch(url, init),
+    openBrowser: hooks.openBrowser,
+    locale: localeOf(Electron.app.getLocale()),
+  });
   yield* Effect.raceFirst(
     MainWindow.open({
       microphone: yield* openChoices(
@@ -1997,13 +2007,19 @@ const program = Effect.gen(function* () {
         onNone: () => ({}),
         onSome: (millis) => ({ navigationStallAfter: Duration.millis(millis) }),
       }),
+      integrationSignIn: (handOver, document) =>
+        Option.isSome(Effect.runSyncWith(services)(auth.accountSubject))
+          ? integrationSignIn(handOver, document)
+          : undefined,
       whenReachable: tailnets.whenReachable,
       historyChanged: () => refreshMenu(),
       pageShown: (url) => {
         switches.pageShown(url);
         if (Option.isSome(chatCatalog)) {
           const catalog = chatCatalog.value;
-          const derived = NativeChatCatalog.targetFromLaunchpadOrigin(url);
+          const derived = NativeChatCatalog.targetFromLaunchpadOrigin(
+            shownEnvironmentOriginOf(url) ?? "",
+          );
           if (derived !== undefined) {
             catalog.observeUrl(
               derived.launchpadOrigin,
