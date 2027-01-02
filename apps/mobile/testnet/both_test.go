@@ -161,6 +161,8 @@ func TestWebSignIn(t *testing.T) {
 func nothingLeavesGitHub(t *testing.T, page *Page) {
 	t.Helper()
 	const foreign = "https://" + foreignHost + "/from-github-"
+	// Only the pages of a sign-in load in the app; GitHub's others open in the browser.
+	const signIn = "/sessions/"
 	form := func(action string) string {
 		return `const f = document.createElement('form'); f.method = 'POST'; f.action = '` + action + `';
 			f.innerHTML = '<input name="password" value="of-the-person">'; document.body.append(f); f.submit();`
@@ -171,9 +173,9 @@ func nothingLeavesGitHub(t *testing.T, page *Page) {
 	for name, status := range map[string]int{
 		"form307": http.StatusTemporaryRedirect, "form308": http.StatusPermanentRedirect, "frame302": http.StatusFound,
 	} {
-		network.Sites.Redirect(gitHubHost+"/"+name, status, foreign+name)
+		network.Sites.Redirect(gitHubHost+signIn+name, status, foreign+name)
 	}
-	for _, code := range []string{form("/form307"), form("/form308"), frame("/frame302"), frame(foreign + "frame")} {
+	for _, code := range []string{form(signIn + "form307"), form(signIn + "form308"), frame(signIn + "frame302"), frame(foreign + "frame")} {
 		leave(t, page, code)
 		time.Sleep(2 * time.Second)
 	}
@@ -181,6 +183,12 @@ func nothingLeavesGitHub(t *testing.T, page *Page) {
 		return byApp(foreignHost)(r) && strings.HasPrefix(r.Path, "/from-github-")
 	}); len(seen) > 0 {
 		t.Errorf("the app asked another site during the sign-in: %+v", seen)
+	}
+	// The forms did go to GitHub, so what stopped is its answer.
+	for _, name := range []string{"form307", "form308"} {
+		if len(network.Sites.Seen(func(r Request) bool { return byApp(gitHubHost)(r) && r.Path == signIn+name })) != 1 {
+			t.Errorf("%s did not reach GitHub once", name)
+		}
 	}
 	// The very page is still there, and the sign-in goes on.
 	runIn(t, page, "return location.href")
