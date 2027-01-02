@@ -137,7 +137,7 @@ func (b *integrationReturn) take(r *http.Request) map[string]string {
 		close(b.knocked)
 		return nil
 	}
-	if b.state == "" || b.took || !b.now().Before(b.ends) {
+	if b.state == "" || !b.now().Before(b.ends) {
 		return nil
 	}
 	answer := answerOf(r.Method, r.Host, r.RequestURI, fmt.Sprintf("localhost:%d", b.port), b.state)

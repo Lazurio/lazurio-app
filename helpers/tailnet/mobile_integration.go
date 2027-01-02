@@ -596,4 +596,3 @@ func queryOf(query string) (map[string][]string, bool) {
 	}
 	return fields, true
 }
-
