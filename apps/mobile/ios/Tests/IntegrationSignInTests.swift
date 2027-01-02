@@ -49,23 +49,28 @@ struct IntegrationSignInTests {
 
     @Test func aPageThatIsGoneEndsItsSignInOnce() {
         var signIn = IntegrationSignIn()
-        #expect(!signIn.shows(page, loaded: true))
+        // The macro takes no call that changes the value.
+        func ends(_ address: String, loaded: Bool) -> Bool { signIn.shows(address, loaded: loaded) }
+        #expect(!ends(page, loaded: true))
         _ = signIn.asked(address, page: page, top: true, signingIn: false)
-        #expect(!signIn.shows(page, loaded: false))
-        #expect(signIn.shows(page + "/app/clickup", loaded: false))
-        #expect(!signIn.shows(page + "/app/notion", loaded: false))
+        #expect(!ends(page, loaded: false))
+        #expect(ends(page + "/app/clickup", loaded: false))
+        #expect(!ends(page + "/app/notion", loaded: false))
         _ = signIn.asked(address, page: page, top: true, signingIn: false)
-        #expect(signIn.shows(page, loaded: true))
-        #expect(signIn.goesOn() == nil)
+        #expect(ends(page, loaded: true))
+        let waited = signIn.goesOn()
+        #expect(waited == nil)
     }
 
     @Test func aSignInTheAppDoesNotTakeGoesOnOnce() {
         var signIn = IntegrationSignIn()
-        _ = signIn.asked(address, page: page, top: true, signingIn: false)
-        #expect(signIn.goesOn() == address)
+        func asked() -> Bool { signIn.asked(address, page: page, top: true, signingIn: false) != nil }
+        #expect(asked())
+        let waited = signIn.goesOn()
+        #expect(waited == address)
         // The app's own load of it is not asked about, and the next one is.
-        #expect(signIn.asked(address, page: page, top: true, signingIn: false) == nil)
-        #expect(signIn.asked(address, page: page, top: true, signingIn: false) != nil)
+        #expect(!asked())
+        #expect(asked())
     }
 
     @Test func theLibraryGetsTheCookiesABrowserWouldSend() throws {

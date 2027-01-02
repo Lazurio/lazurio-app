@@ -67,12 +67,4 @@ class IntegrationSignInTest {
         assertNull(signIn.goesOn())
         assertFalse("the page's end says nothing then", signIn.shows(page, loaded = true))
     }
-
-    @Test
-    fun `a frame of another site is known by its name`() {
-        assertTrue(isSameSite("https://launchpad.bob.example.lazurio.io/", page))
-        for (other in listOf("https://t3code.bob.example.lazurio.io/", "https://attacker.example/", "", "http://launchpad.bob.example.lazurio.io/")) {
-            assertFalse(other, isSameSite(other, page))
-        }
-    }
 }

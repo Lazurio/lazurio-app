@@ -65,9 +65,3 @@ private const val HAND_OVER = "/api/integrations/app-return"
 fun asksApp(address: String): Boolean =
     destinationOf(address) == Destination.Lazurio &&
         WebAddress.parse(address)?.path == HAND_OVER
-
-/** Whether both are pages of one site: the same scheme, host and port. */
-fun isSameSite(one: String, other: String): Boolean {
-    val (a, b) = (WebAddress.parse(one) ?: return false) to (WebAddress.parse(other) ?: return false)
-    return a.https == b.https && a.host == b.host && a.port == b.port
-}

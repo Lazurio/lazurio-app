@@ -39,7 +39,6 @@ import io.lazurio.app.pages.SignInRefusal
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.WindowOpen
 import io.lazurio.app.pages.destinationOf
-import io.lazurio.app.pages.isSameSite
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.ProxyAccess
@@ -181,13 +180,12 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
     private fun signInHandedOver(request: WebResourceRequest): Boolean {
         val address = request.url.toString()
         val page = if (state == PageState.Shown) this.address else ""
-        // Android does not say which frame asks. A frame of another site tells it by its name here.
-        val from = request.requestHeaders?.entries?.find { it.key.equals("Referer", true) }?.value
         val asked =
             integration.asked(
                 address,
                 page,
-                top = from == null || isSameSite(from, page),
+                // Android does not say which frame asks, so a page with frames is never taken for one.
+                top = !guard.framed,
                 signingIn = guard.signingIn,
                 now = SystemClock.elapsedRealtime(),
             ) ?: return false

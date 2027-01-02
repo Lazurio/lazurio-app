@@ -303,7 +303,6 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 		if event.AwayMillis == nil {
 			continue
 		}
-		proxy.integrations.returned()
 		if err := proxy.keepListening(); err != nil {
 			logger.Error("the proxy is lost", "error", err)
 			_ = out.Send(failure(0, failureProxyLost, "the proxy's port is taken"))
@@ -315,6 +314,7 @@ func followPhone(ctx context.Context, events *json.Decoder, nodes *Nodes, proxy 
 			nodes.networkChanged()
 		}
 		proxy.signIn.registration.returned()
+		proxy.integrations.returned()
 		if event.Host != "" {
 			back.returned(event.Host)
 		}
