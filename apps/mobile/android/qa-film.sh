@@ -2,7 +2,9 @@
 # Films the connected phone's screen during a return (QA.md, "How often, and against which limits").
 #   qa-film.sh start         starts a film on the phone and comes back at once; it ends by itself after 3 minutes
 #   qa-film.sh stop <name>   ends it, brings it to this computer and deletes it on the phone
-# The phone writes its own time into the picture. Needs adb, and ANDROID_SERIAL when more devices are connected.
+#   qa-film.sh clock         shows this computer's time in UTC until Ctrl+C, for a film by another phone
+# The phone writes its own time into the picture, and stop says how far that is from this computer's.
+# Needs adb and Python 3, and ANDROID_SERIAL when more devices are connected.
 set -euo pipefail
 
 on_phone=/sdcard/lazurio-return.mp4
@@ -37,9 +39,27 @@ case "${1:-}" in
     adb shell rm "$on_phone"
     [ -s "$film" ] || { echo "qa-film: the film is empty" >&2; exit 1; }
     echo "$film"
+    # The phone answers between two looks at this computer's clock, so half the time between them is the
+    # most this can be wrong by. The best of ten.
+    python3 -c '
+import subprocess, time
+def look():
+    before = time.time()
+    phone = float(subprocess.check_output(["adb", "shell", "date +%s.%N"]))
+    after = time.time()
+    return (after - before) / 2, phone - (before + after) / 2
+error, offset = min(look() for _ in range(10))
+print(f"phone clock: {offset:+.2f} s against this computer, give or take {error:.2f} s")'
+    ;;
+  clock)
+    exec python3 -c '
+import datetime, time
+while True:
+    print("\r  " + datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S.%f")[:10] + " UTC  ", end="", flush=True)
+    time.sleep(0.05)'
     ;;
   *)
-    echo "usage: qa-film.sh start | stop <name>" >&2
+    echo "usage: qa-film.sh start | stop <name> | clock" >&2
     exit 2
     ;;
 esac

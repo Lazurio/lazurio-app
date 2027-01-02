@@ -16,7 +16,7 @@ Copy everything below the line into one comment in the pull request. Leave out a
 
 The limits are the proposed ones of the plan. The product owner confirms them, so "within" is no approval.
 
-**Returns.** One number for each attempt, in seconds and in their order. The first message is the one of the film and has the limit; the first data is the app's own number and has none. Mark an attempt in which the safety net acted with P, and one whose page did not come back by itself with X.
+**Returns.** One number for each attempt, in seconds and in their order. The first message is the one of the film and has the limit; the first data is the app's own number and has none. "Within 10 s" counts only attempts whose number and the error below together are at most 10 s. Mark an attempt that is within the limit only without the error with a question mark and repeat it. Mark an attempt in which the safety net acted with P, and one whose page did not come back by itself with X.
 
 | Test                         | First message, s | Longest | Within 10 s | First data, s | Longest |
 | ---------------------------- | ---------------- | ------- | ----------- | ------------- | ------- |
@@ -26,6 +26,14 @@ The limits are the proposed ones of the plan. The product owner confirms them, s
 | 4. Wi-Fi → mobile data, 10×  |                  |         | … of 10     |               |         |
 | 4. Mobile data → Wi-Fi, 10×  |                  |         | … of 10     |               |         |
 | 5. Airplane mode, 10×        |                  |         | … of 10     |               |         |
+
+| How exact the first message is                                 | Films by the phone, s | Nights, s |
+| -------------------------------------------------------------- | --------------------- | --------- |
+| Longest gap between two lines                                  |                       |           |
+| Pictures of the film                                           | 0.5                   | 0.1       |
+| Environment and computer, both on the network's time: yes / no | 0.1                   | 0.1       |
+| The phone's clock, the largest "give or take" of `qa-film.sh`  |                       | –         |
+| **Together**                                                   |                       |           |
 
 Attempts of test 2 in which `get deep` did not print `IDLE`:
 

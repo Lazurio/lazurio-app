@@ -130,17 +130,22 @@ One good return says little, so the plan asks for more, and **every attempt goes
 
 **The first message and the first data are two numbers, and the limit counts for the message.** The app measures the first data itself: the first byte from the Environment after the return. It cannot see a message, so each return is filmed. The blocks of the tests start and stop the film; the night has no cable and is filmed by another phone.
 
-1. **Lines to wait for.** In an Environment for tests only, as a film shows whatever the Chat shows, give an agent a task that keeps writing short lines, each with a number and the time from `date -u`. Check on a computer how far apart they come. That gap is the error of the measurement, so write it down; above two seconds the lines are too slow for this test.
-2. **The film.** `qa-film.sh stop` prints where the film is on this computer, in `~/lazurio-films`, and has already deleted it on the phone. The phone's own time is in the picture.
-3. **Reading it.** This makes two pictures for each second:
+1. **Lines to wait for.** In an Environment for tests only, as a film shows whatever the Chat shows, give an agent a task that keeps writing short lines, each with a number and the time from `date -u +%T.%N`. Check on a computer how far apart they come, and write the longest gap down. Above two seconds the lines are too slow for this test.
+2. **One clock.** After a return the Chat also shows lines that were written while the phone was away. Only a line **written after the return** counts, and its time is the Environment's. So the time of the return has to be on the same clock:
+   - The Environment and this computer follow the network's time. Check both before each round: `timedatectl show -p NTPSynchronized --value` must say `yes`; on a Mac `sntp time.apple.com` must show an offset below 0.1 s. Count 0.1 s for what is left between them.
+   - The phone's own clock may be off by seconds. `qa-film.sh stop` says by how much, and how exact that is.
+3. **The film.** `qa-film.sh stop` prints where the film is on this computer, in `~/lazurio-films`, and has already deleted it on the phone. The phone's own time is in the picture.
+4. **Reading it.** This makes two pictures for each second:
 
    ```sh
    ffmpeg -i FILM.mp4 -vf fps=2 FILM-%03d.png
    ```
 
-   Find the first picture with the app in front, or with the network's sign back, and the first one with a line that is newer than that moment. The time between them is the **first message**. Write it down next to the app's "první data za" of the same return.
+   - **The return** is the first picture with the app in front, or with the network's sign back. Take the phone's time in it and subtract what `stop` said of the phone's clock.
+   - **The first message** is the first picture with a line whose own time is later than that. The time between the two pictures is the number to write down, next to the app's "první data za" of the same return.
 
-4. **Afterwards** delete everything: `rm -r ~/lazurio-films`.
+5. **How exact it is.** Add up the longest gap between two lines, 0.5 s for the pictures, 0.1 s for the network's time and what `stop` said of the phone's clock. A return is within the limit only when its number **and this error together** are at most 10 s. One that is within it only without the error counts as not decided: repeat it.
+6. **Afterwards** delete everything: `rm -r ~/lazurio-films`.
 
 The numbers of the lines also show whether a message was lost or came twice.
 
@@ -202,11 +207,12 @@ adb shell input keyevent SLEEP
 
 Someone pulls the cable out. In the morning, at least seven hours later and with the lines of step 1 running again:
 
-1. The holder films the locked phone with the camera of **another phone**, so that the whole screen can be read.
-2. They unlock the phone and keep filming for 30 seconds without touching it. A cable or a command before that would wake the phone early and spoil the test.
-3. Only then they put the cable back.
+1. This computer stands beside the phone and shows its time: `apps/mobile/android/qa-film.sh clock`. Nothing touches the phone yet. A cable or a command would wake it early and spoil the test.
+2. The holder films the locked phone **and that clock in one picture** with the camera of another phone, so that the lines of the Chat and the clock can both be read.
+3. They unlock the phone and keep filming for 30 seconds without touching it.
+4. Only then they put the cable back.
 
-The first message is the time in that film between the app in front and the first newer line. The player's own time is enough; the film stays on the other phone and is deleted there, also from its bin, once the number is written down.
+Read the film as above. The time of the return is the computer's clock in the first picture with the app in front, so the phone's clock does not matter here; the error is the longest gap between two lines, 0.1 s for the network's time and 0.1 s for the clock on the screen. Step through the film picture by picture. It stays on the other phone and is deleted there, also from its bin, once the numbers are written down.
 
 <!-- emulator: night-after -->
 
