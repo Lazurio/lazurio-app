@@ -1,0 +1,216 @@
+import SwiftUI
+import WebKit
+
+/// A short word about something the person asked for.
+enum Notice: Equatable {
+    case downloadStarted
+    case downloadDone
+    case downloadFailed
+    case browserMissing
+}
+
+/// What lives as long as the process: the node in the network, the page, and whether the app is in
+/// front.
+@MainActor
+@Observable
+final class AppModel {
+    private static let askAgainEvery = Duration.seconds(15)
+
+    @ObservationIgnored let events: any AppEvents
+    @ObservationIgnored let tailnet: Tailnet
+    @ObservationIgnored private let version: String
+    @ObservationIgnored private let store = WKWebsiteDataStore.default()
+    @ObservationIgnored private let networks = PhoneNetworks()
+    @ObservationIgnored private let signIn = SignInWindow()
+    @ObservationIgnored private var session: TailnetSession!
+    @ObservationIgnored private let lastPlace: LastPlace
+    @ObservationIgnored private var start = overviewAddress
+    @ObservationIgnored private var joined = false
+    @ObservationIgnored private var leftAt: ContinuousClock.Instant?
+    @ObservationIgnored private(set) var nodeRunsSince: ContinuousClock.Instant?
+    @ObservationIgnored private var askAgain: Task<Void, Never>?
+    @ObservationIgnored private var noticeEnd: Task<Void, Never>?
+
+    /// Nil until the proxy is set: a web view must not exist before it.
+    private(set) var page: PageView?
+    private(set) var network = PhoneNetwork.none
+    private(set) var status = NodeStatus.starting
+    private(set) var notice: Notice?
+    /// A whole file that waits for the person to choose its place.
+    var offered: URL?
+
+    init(events: any AppEvents, data: URL, keyService: String, version: String) {
+        self.events = events
+        self.version = version
+        lastPlace = LastPlace(file: data.appending(path: "last-place", directoryHint: .notDirectory))
+        tailnet = Tailnet.ofApp()
+        session = TailnetSession(
+            tailnet: tailnet, directory: data.appending(path: "tailnet", directoryHint: .isDirectory),
+            hostname: nodeName(model: UIDevice.current.model),
+            key: StateKey(service: keyService, account: tailnet.name), listener: self)
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.left() }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.returned() }
+        }
+        // The person ends the app and it is to start at the Overview; the system ends it without a word.
+        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.lastPlace.forget() }
+        }
+    }
+
+    private var inFront: Bool { leftAt == nil }
+
+    var screen: Screen {
+        screenOf(page?.state ?? .loading, status, online: network.online, firstRun: session.firstRun)
+    }
+
+    /// Joins the network once the person opens the app, at the page they left it on, if any.
+    func join() {
+        guard !joined else { return }
+        joined = true
+        if let place = lastPlace.read(), destinationOf(place) == .lazurio { start = place }
+        events.launching()
+        var first = true
+        networks.follow { [weak self] network in
+            guard let self else { return }
+            self.network = network
+            if first {
+                first = false
+                events.launched(network.kind)
+                session.start(network)
+            } else {
+                events.networkChanged(network.kind, inFront: inFront)
+                session.networkChanged(network)
+                if network.online { page?.retryFailed() }
+            }
+        }
+    }
+
+    private func left() {
+        guard joined, leftAt == nil else { return }
+        leftAt = .now
+        askAgain?.cancel()
+        page?.left()
+        events.leftFront(network.kind)
+        session.left()
+    }
+
+    private func returned() {
+        guard let leftAt else { return }
+        self.leftAt = nil
+        let away = (ContinuousClock.now - leftAt).components
+        let millis = away.seconds * 1000 + away.attoseconds / 1_000_000_000_000_000
+        events.returnedToFront(awayMillis: millis, network.kind)
+        session.returned(awayMillis: millis, to: hostOnScreen)
+        page?.returned()
+        askAgainLater()
+    }
+
+    /// The Environment the person was in, whose way back the library looks after.
+    private var hostOnScreen: String? {
+        guard let page, tailnet.serves(page.address) else { return nil }
+        return WebAddress(page.address)?.host
+    }
+
+    func retry() {
+        if case .networkFailed = screen { session.restart() } else { page?.retryFailed() }
+    }
+
+    func openSignIn() {
+        guard case .needsSignIn(let address) = status, let url = URL(string: address) else { return }
+        signIn.open(url)
+    }
+
+    // The Admin approves the phone, or somebody starts the Environment, without the app hearing of
+    // it, so an Environment that does not answer is asked again while the person looks.
+    private func askAgainLater() {
+        askAgain?.cancel()
+        askAgain = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.askAgainEvery)
+                guard let self, !Task.isCancelled else { return }
+                if screen == .waitingForEnvironment { page?.askAgain() }
+            }
+        }
+    }
+
+    /// The offered file has its place, or the person did not want it.
+    func placed(_ result: Result<URL, any Error>?) {
+        guard let file = offered else { return }
+        offered = nil
+        Downloads.remove(file)
+        switch result {
+        case .success: say(.downloadDone)
+        case .failure: say(.downloadFailed)
+        case nil: break
+        }
+    }
+}
+
+extension AppModel: TailnetSession.Listener {
+    func nodeChanged(_ status: NodeStatus) {
+        let wasRunning = self.status == .running
+        self.status = status
+        events.nodeChanged(status)
+        // The person is done in the window when the node no longer waits for them.
+        if case .needsSignIn = status {} else { signIn.close() }
+        // Whatever the failed page waited for may be here now.
+        guard status == .running else { return nodeRunsSince = nil }
+        if !wasRunning {
+            nodeRunsSince = .now
+            page?.retryFailed(afresh: true)
+        }
+        // The library says it once more when the way is open again after a return.
+        page?.wake()
+    }
+
+    func proxyChanged(_ proxy: ProxyAccess) {
+        WebProxy.use(proxy, for: tailnet.domains, in: store)
+        if let page {
+            page.retryFailed()
+            page.wake()
+            return
+        }
+        let page = PageView(store: store, version: version, start: start, shell: self)
+        self.page = page
+        page.open(start)
+        askAgainLater()
+    }
+}
+
+extension AppModel: PageView.Shell {
+    func openInBrowser(_ address: String) {
+        // A page in the background opens nothing.
+        guard inFront, let url = URL(string: address) else { return }
+        UIApplication.shared.open(url) { [weak self] opened in
+            if !opened { self?.say(.browserMissing) }
+        }
+    }
+
+    func pageFailed(_ code: Int) { events.pageFailed(code) }
+
+    func pageProcessGone() { events.pageProcessGone() }
+
+    func placeChanged(_ address: String) { lastPlace.keep(address) }
+
+    func inNetwork(_ address: String) -> Bool { tailnet.serves(address) }
+
+    func offer(_ file: URL) {
+        // One window at a time; the file before this one was not wanted.
+        if let offered { Downloads.remove(offered) }
+        notice = nil
+        offered = file
+    }
+
+    func say(_ notice: Notice) {
+        self.notice = notice
+        noticeEnd?.cancel()
+        noticeEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+}

@@ -1,0 +1,162 @@
+import SwiftUI
+
+/// The words and the buttons of one of the app's own screens.
+struct ScreenText: Equatable {
+    enum Action: Equatable {
+        case signIn
+        case tryAgain
+        case overview
+        case openPlace
+        case backToSignIn
+    }
+
+    let title: LocalizedStringResource
+    var lead: LocalizedStringResource?
+    var waits = false
+    var first: Action?
+    var second: Action?
+
+    init?(_ screen: Screen) {
+        switch screen {
+        case .none: return nil
+        case .loading:
+            title = "loading_title"
+            waits = true
+        case .connecting:
+            title = "connecting_title"
+            lead = "connecting_lead"
+            waits = true
+        case .signIn:
+            title = "sign_in_title"
+            lead = "sign_in_lead"
+            first = .signIn
+        case .offline:
+            title = "offline_title"
+            lead = "offline_lead"
+            first = .tryAgain
+        case .waitingForEnvironment:
+            title = "waiting_title"
+            lead = "waiting_lead"
+            (first, second) = (.tryAgain, .overview)
+        case .networkFailed(let reason):
+            title = "network_failed_title"
+            lead = reason == .key ? "network_failed_key" : "network_failed_stopped"
+            (first, second) = (.tryAgain, .overview)
+        case .pageFailed(let named, let reason):
+            let host = breakable(named)
+            title = "page_failed_title"
+            lead =
+                switch reason {
+                case .certificate: "page_failed_certificate \(host)"
+                case .unreachable, .connection: "page_failed_connection \(host)"
+                case .redirects: "page_failed_redirects \(host)"
+                case .notFound: "page_failed_not_found \(host)"
+                case .timeout: "page_failed_timeout \(host)"
+                case .other: "page_failed_other \(host)"
+                }
+            (first, second) = (.tryAgain, .overview)
+        case .inBrowser(let named):
+            let host = breakable(named)
+            title = "in_browser_title"
+            lead = "in_browser_lead \(host)"
+            (first, second) = (.openPlace, .overview)
+        case .signInAtProvider(let named):
+            let host = breakable(named)
+            title = "sign_in_provider_title \(host)"
+            lead = "sign_in_provider_lead \(host)"
+            first = .backToSignIn
+        case .signInElsewhere(let named):
+            let host = breakable(named)
+            title = "sign_in_provider_title \(host)"
+            lead = "sign_in_elsewhere_lead \(host)"
+            first = .backToSignIn
+        }
+    }
+}
+
+/// The host with a place to break the line after each dot. Without one the system breaks it with a
+/// hyphen, which a reader takes for a part of the address.
+private func breakable(_ host: String) -> String {
+    host.replacing(".", with: ".\u{200B}")
+}
+
+extension ScreenText.Action {
+    var label: LocalizedStringResource {
+        switch self {
+        case .signIn: "sign_in_action"
+        case .tryAgain, .openPlace: "try_again"
+        case .overview: "to_overview"
+        case .backToSignIn: "sign_in_provider_back"
+        }
+    }
+}
+
+/// One of the app's own screens, over the page.
+struct ScreenView: View {
+    let text: ScreenText
+    let act: (ScreenText.Action) -> Void
+
+    var body: some View {
+        GeometryReader { place in
+            ScrollView {
+                VStack(spacing: 0) {
+                    if text.waits {
+                        ProgressView().controlSize(.large).padding(.bottom, 24)
+                    }
+                    Text(text.title)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(Color(.ink))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    if let lead = text.lead {
+                        Text(lead)
+                            .font(.body)
+                            .lineSpacing(3)
+                            .foregroundStyle(Color(.muted))
+                            // Otherwise a text just over one line ends in an ellipsis.
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 12)
+                    }
+                    if let first = text.first {
+                        Button { act(first) } label: { Text(first.label) }
+                            .buttonStyle(LazurioButton(main: true))
+                            .padding(.top, 24)
+                    }
+                    if let second = text.second {
+                        Button { act(second) } label: { Text(second.label) }
+                            .buttonStyle(LazurioButton(main: false))
+                            .padding(.top, 12)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: place.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Color(.surface))
+    }
+}
+
+struct LazurioButton: ButtonStyle {
+    let main: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(main ? Color(.onAction) : Color(.ink))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(minWidth: 240, minHeight: 48)
+            .background(main ? Color(.action) : .clear, in: .rect(cornerRadius: 12))
+            .overlay {
+                if !main { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(.line)) }
+            }
+            .contentShape(.rect(cornerRadius: 12))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}

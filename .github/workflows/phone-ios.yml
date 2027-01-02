@@ -1,0 +1,222 @@
+# The trial of the phone app on iPhone and iPad (apps/mobile/README.md): its build, its tests and
+# the tests in a simulator against a test tailnet. Nothing here is signed for a real device and no
+# key is here. Actions are pinned to commits.
+name: Phone (iOS)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - .github/workflows/phone-ios.yml
+      - apps/desktop/tailnets/**
+      - apps/mobile/ios/**
+      - apps/mobile/testnet/**
+      - helpers/tailnet/**
+      - packages/shared/navigation/**
+      - proto/**
+
+permissions:
+  contents: read
+
+concurrency:
+  # A label starts the long runs beside the usual one.
+  group: phone-ios-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'usual' }}
+  cancel-in-progress: true
+
+env:
+  # The commit itself and not its merge with the base, so the app names a commit that exists.
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  library:
+    if: github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
+      - run: apps/mobile/ios/library/patch-tailscale-test.sh
+      - name: The simulator's side of the test network
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+        working-directory: apps/mobile/testnet
+
+  generated:
+    if: github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: apps/mobile/ios/protocol.sh
+      - name: Generated code is committed
+        run: git diff --exit-code -- apps/mobile/ios/App/Protocol
+
+  # Whether a node that got stuck after a long sleep comes back when only the node starts anew. It
+  # needs no Mac, and runs for a pull request that gets the label.
+  stuck-node:
+    if: github.event.action == 'labeled' && github.event.label.name == 'phone-ios-stuck-node'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: helpers/tailnet/go.sum
+      - run: apps/mobile/ios/library/stuck-node.sh "$RUNNER_TEMP/stuck"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: stuck-node
+          path: ${{ runner.temp }}/stuck/*.log
+          retention-days: 7
+
+  # One job, because Macs are few and each job waits for one.
+  app:
+    if: github.event.action != 'labeled'
+    runs-on: macos-26
+    timeout-minutes: 110
+    defaults:
+      run:
+        working-directory: apps/mobile/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
+      - name: The app and its tests for a simulator, with the test network's list
+        id: build
+        run: |
+          xcodebuild -version
+          # A Mac that has just started knows no simulators for a while.
+          for _ in $(seq 20); do xcrun simctl list devices available | grep -q 'iPhone 17 (' && break; sleep 6; done
+          xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile -quiet \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json"
+      - name: The app for a phone, unsigned
+        run: |
+          xcodebuild build -project LazurioApp.xcodeproj -scheme LazurioApp -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile -quiet \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO
+      - name: What is in the app for a phone
+        run: |
+          app=build/Build/Products/Release-iphoneos/LazurioApp.app
+          find "$app" -type f | sort
+          # Not the test network's list, and nothing of the driver or the tests.
+          cmp "$app/directory.json" ../../desktop/tailnets/directory.json
+          strings "$app/LazurioApp" > strings.txt
+          if grep -q lose-socket strings.txt; then exit 1; fi
+          [ "$(lipo -archs "$app/LazurioApp")" = arm64 ]
+          [ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.lazurio.app.trial ]
+          [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 17.0 ]
+          plutil -extract LazurioVersion raw "$app/Info.plist"
+      - name: The tests without a network
+        run: |
+          for language in en cs; do
+            mkdir -p "out/screens-$language"
+            TEST_RUNNER_PICTURES="$PWD/out/screens-$language" xcodebuild test-without-building \
+              -project LazurioApp.xcodeproj -scheme LazurioApp -derivedDataPath build \
+              -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+              -only-testing:Tests -testLanguage "$language" -resultBundlePath "out/tests-$language.xcresult"
+          done
+      - name: The scenarios in a simulator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ../testnet/simulator.sh build/Build/Products "iPhone 17" 26.5 out/iphone
+      - name: The scenarios of the screen on an iPad
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          ../testnet/simulator.sh build/Build/Products "iPad Pro 11-inch (M5)" 26.5 out/ipad
+          -test.run '^(TestSignInOfTheNode|TestThePageSurvivesTheScreen|TestPicturesOfTheScreens)$'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: phone-ios
+          path: apps/mobile/ios/out
+          retention-days: 7
+
+  # Runs of an hour and more, only for a pull request that gets the label.
+  long:
+    name: ${{ matrix.name }}
+    if: github.event.action == 'labeled' && github.event.label.name == 'phone-ios-long'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          # Away for 15 minutes, five times, with a glance at the app half a minute after leaving.
+          - name: long sleep
+            runner: macos-26
+            xcode: /Applications/Xcode_26.6.app
+            device: iPhone 17
+            system: "26.5"
+            run: -test.run '^TestReturnAfterASleep$' -sleep 15m -sleeps 5
+          # The same with tailscale's own 64 packet buffers: a stuck node has to come back by the
+          # safety net alone.
+          - name: long sleep, 64 packet buffers
+            runner: macos-26
+            xcode: /Applications/Xcode_26.6.app
+            device: iPhone 17
+            system: "26.5"
+            settings: LAZURIO_ORIGINAL_BUFFERS=YES
+            run: -test.run '^TestReturnAfterASleep$' -sleep 15m -sleeps 4 -stuck
+          # The oldest system a runner has.
+          - name: older iOS
+            runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+            device: iPhone 16
+            system: "18.6"
+            run: ""
+    defaults:
+      run:
+        working-directory: apps/mobile/ios
+    env:
+      DEVELOPER_DIR: ${{ matrix.xcode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache-dependency-path: |
+            helpers/tailnet/go.sum
+            apps/mobile/testnet/go.sum
+      - run: |
+          # A Mac that has just started knows no simulators for a while.
+          for _ in $(seq 20); do xcrun simctl list devices available | grep -q '${{ matrix.device }} (' && break; sleep 6; done
+          xcodebuild build-for-testing -project LazurioApp.xcodeproj -scheme LazurioApp \
+            -destination 'platform=iOS Simulator,name=${{ matrix.device }},OS=${{ matrix.system }}' \
+            -derivedDataPath build -onlyUsePackageVersionsFromResolvedFile -quiet \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            LAZURIO_NETWORKS="$GITHUB_WORKSPACE/apps/mobile/testnet/tailnets/directory.json" ${{ matrix.settings }}
+      - run: ../testnet/simulator.sh build/Build/Products "${{ matrix.device }}" ${{ matrix.system }} out ${{ matrix.run }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: phone-ios-${{ strategy.job-index }}
+          path: apps/mobile/ios/out
+          retention-days: 7

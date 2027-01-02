@@ -1,0 +1,130 @@
+# A signed build of the trial for iPhone and iPad and its upload to TestFlight, for the team's own
+# testers. It runs only for a push to the branch phone-trial. Without the Environment lazurio-app-phone-trial,
+# its reviewer's approval and its secrets it does nothing (docs/adr/0010-phone-app.md, point 7).
+# apps/mobile/README.md lists what it needs from Apple. Actions are pinned to commits.
+name: Phone (iOS) to TestFlight
+
+on:
+  push:
+    branches: [phone-trial]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  # GitHub creates an Environment that does not exist, open to everybody, the moment a job names it.
+  # So this job looks first, and the other one never starts when the Environment is not protected.
+  guard:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: The Environment exists, has a reviewer and opens to phone-trial alone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: repos/${{ github.repository }}/environments/lazurio-app-phone-trial
+        run: |
+          [ "$GITHUB_REF" = refs/heads/phone-trial ] || { echo "::error::only from phone-trial"; exit 1; }
+          gh api "$ENVIRONMENT" > environment.json || { echo "::error::the Environment lazurio-app-phone-trial does not exist"; exit 1; }
+          jq -e '
+            any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))
+            and .can_admins_bypass == false
+            and .deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}
+          ' environment.json > /dev/null || { echo "::error::the Environment is not protected"; exit 1; }
+          gh api "$ENVIRONMENT/deployment-branch-policies" |
+            jq -e '[.branch_policies[] | {name, type}] == [{"name": "phone-trial", "type": "branch"}]' > /dev/null ||
+            { echo "::error::the Environment opens to something else than phone-trial"; exit 1; }
+
+  testflight:
+    needs: guard
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: lazurio-app-phone-trial
+    defaults:
+      run:
+        working-directory: apps/mobile/ios
+    steps:
+      - name: Everything from Apple is here
+        working-directory: .
+        env:
+          CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_TRIAL_PROFILE }}
+          KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          for name in CERTIFICATE CERTIFICATE_PASSWORD PROFILE KEY KEY_ID ISSUER_ID TEAM; do
+            [ -n "${!name}" ] || { echo "::error::$name is missing in lazurio-app-phone-trial"; exit 1; }
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No cache: what a signed app is made of comes from its own sources only.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: helpers/tailnet/go.mod
+          cache: false
+      - name: The certificate and the profile, in a keychain of this run
+        env:
+          CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_TRIAL_PROFILE }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/trial.keychain-db"
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/trial.p12"
+          security import "$RUNNER_TEMP/trial.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles"
+          base64 --decode <<< "$PROFILE" > "$profiles/trial.mobileprovision"
+          security cms -D -i "$profiles/trial.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          echo "LAZURIO_PROFILE=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist")" >> "$GITHUB_ENV"
+      - name: The signed app
+        env:
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          xcodebuild archive -project LazurioApp.xcodeproj -scheme LazurioApp \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/trial.xcarchive" \
+            -onlyUsePackageVersionsFromResolvedFile -quiet \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" LAZURIO_TEAM="$TEAM" LAZURIO_PROFILE="$LAZURIO_PROFILE"
+          app="$RUNNER_TEMP/trial.xcarchive/Products/Applications/LazurioApp.app"
+          codesign --verify --strict --verbose=2 "$app"
+          [ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.lazurio.app.trial ]
+          cmp "$app/directory.json" ../../desktop/tailnets/directory.json
+      - name: To TestFlight, for the team's own testers only
+        env:
+          KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.p8"
+          options="$RUNNER_TEMP/options.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert destination -string upload "$options"
+          plutil -insert testFlightInternalTestingOnly -bool true "$options"
+          plutil -insert manageAppVersionAndBuildNumber -bool false "$options"
+          plutil -insert signingStyle -string manual "$options"
+          plutil -insert signingCertificate -string "Apple Distribution" "$options"
+          plutil -insert teamID -string "$TEAM" "$options"
+          plutil -insert provisioningProfiles -xml "<dict><key>io.lazurio.app.trial</key><string>$LAZURIO_PROFILE</string></dict>" "$options"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/trial.xcarchive" -exportOptionsPlist "$options" \
+            -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+      # The runner is thrown away; this is for the case that it is not.
+      - name: Nothing of Apple stays behind
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP:?}"/{key.p8,trial.p12,profile.plist}
+          security delete-keychain "${RUNNER_TEMP:?}/trial.keychain-db" || true

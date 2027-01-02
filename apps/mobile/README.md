@@ -1,6 +1,6 @@
 # Lazurio App on phones
 
-The phone apps are small native apps around the web Lazurio, with the Organization's network inside them. Android is here; [ADR 0010](../../docs/adr/0010-phone-app.md) sets their limits. What is here now is a **trial** for a few phones: it must show that the web Chat comes back after the phone slept, changed its network or ended the app. Nothing here is a release.
+The phone apps are small native apps around the web Lazurio, with the Organization's network inside them. Android and iPhone with iPad are here; [ADR 0010](../../docs/adr/0010-phone-app.md) sets their limits. What is here now is a **trial** for a few phones: it must show that the web Chat comes back after the phone slept, changed its network or ended the app. Nothing here is a release.
 
 ## Android
 
@@ -38,6 +38,59 @@ Android tells an app about fewer loads than Electron does, so the guard stands i
 - **A form that a server sends on to another site with status 307 or 308**, which repeat the form there, opens nowhere, where the desktop opens the system's browser. Nothing of it leaves. Other forms open in the system's browser as on the desktop.
 - **A `blob:` or `data:` file**, which a page made itself, cannot be saved. It would need a script in the page that hands the bytes to the app, and pages have no way to the app. The app says so.
 
+## iPhone and iPad
+
+The app is the counterpart of the one for Android, in Swift and for iOS 17 or later. It does the same things in the same order, and its folders have the same names:
+
+- `ios/App` is the app: `Pages`, `Tailnet` and `Shell` as on Android, `Protocol` made from `proto/` by [`protocol.sh`](ios/protocol.sh), and `Resources` with its words and colours.
+- `ios/Trial` is the measurement and its screen "Výsledek zkoušky". Without the folder, and with an entry of its own, the app stays whole.
+- `ios/library` builds `helpers/tailnet` for the app. Xcode runs it before it compiles the app.
+- `ios/Tests` are the tests without a network, `ios/Driver` is the hand that taps for the scenarios of `testnet`.
+- [`ios/NAVOD.md`](ios/NAVOD.md) leads a person through the trial on their own iPhone, in Czech.
+
+### Build and test
+
+The build needs Xcode 26 and Go.
+
+```sh
+cd apps/mobile/ios
+xcodebuild test -project LazurioApp.xcodeproj -scheme LazurioApp -only-testing:Tests \
+  -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+The scenarios in a simulator run only in the workflow **Phone (iOS)** (`testnet/simulator.sh`), because they give the Mac's own names to the test network for a while.
+
+### Packet buffers
+
+For iOS the tailscale library holds 64 packets at once, a number for the small memory of a network extension. After a sleep of about 15 minutes that was too few for the connection to come back. The app has no such limit of memory, so `library/build-library.sh` builds a copy of the library in which one file says 4,096 (`library/mem_ios.go` says why). `library/patch-tailscale.sh` knows the checksum of the original, so **the build stops when a newer tailscale changes that file**: read what changed, change `mem_ios.go` to match, and write the new checksum into the script. A unit test reads the number back from the library inside the built app, and the result of the trial shows it.
+
+### What differs from Android
+
+- WebKit asks the app about every load before it sends it, also about a redirect of a form and of a frame. The gaps of Android's web view are closed here.
+- A `blob:` or `data:` file can be saved, because WebKit hands it to the app without a script in the page.
+- The web view keeps the proxy's password to itself and never asks the app for it.
+- WebKit says only after a minute that an Environment does not answer, so the app gives up after 20 seconds itself.
+- iOS brings no page back after it ended the app, so the app keeps the last one itself. It forgets it when the person ends the app, but iOS tells that only to an app that still runs: one that slept starts at its last page.
+- The text of pages follows the system's size on an iPhone, up to 1.5 times. The web view of an iPad cannot do that; two fingers enlarge a page on both.
+- iOS does not tell an app why its earlier process ended, and has no counter of the battery's charge. The result leaves both out.
+
+### To TestFlight
+
+The workflow **Phone (iOS) to TestFlight** signs a build of the branch `phone-trial` and uploads it for the team's own testers. It runs only for a push to that branch, so the trial can go to phones before it is on `main`. It stops at once unless the GitHub Environment `lazurio-app-phone-trial` exists, has a required reviewer, cannot be bypassed by administrators and opens to `phone-trial` alone. It needs, all from one Apple Developer team:
+
+| What                                                                                                                       | Where it goes                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| App ID `io.lazurio.app.trial`, explicit, without extra capabilities                                                        | Apple Developer, Identifiers                                                       |
+| The app's record in App Store Connect with that ID, named "Lazurio App zkouška" (a number after it when the name is taken) | App Store Connect, Apps                                                            |
+| Certificate _Apple Distribution_ with its private key, as a `.p12` with a password                                         | secrets `IOS_DISTRIBUTION_P12` (base64) and `IOS_DISTRIBUTION_P12_PASSWORD`        |
+| Provisioning profile _App Store Connect_ for that ID and certificate                                                       | secret `IOS_TRIAL_PROFILE` (base64)                                                |
+| App Store Connect API key of the team, role _Developer_                                                                    | secrets `APPLE_API_KEY_P8` (the `.p8`), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`  |
+| The team's ID                                                                                                              | the variable `APPLE_TEAM_ID`                                                       |
+| The testers as users of the team in App Store Connect, in an internal group                                                | App Store Connect, TestFlight                                                      |
+| An answer about encryption: standard algorithms beyond what iOS has (WireGuard), not in the App Store in France            | `ITSAppUsesNonExemptEncryption` in `Info.plist`; answer again before the App Store |
+
+Testers can also run the iPad app on a Mac with Apple silicon: the group in TestFlight has a setting of its own for it, "Test iPhone and iPad apps on Apple silicon Macs". It is on in the group; the app has not been tried there yet. A Mac shows the sign-in, the pages and files, but not how the connection returns after an iPhone's sleep or a change of network.
+
 ## What the library does for both phones
 
 ### The way to an Environment
@@ -53,13 +106,23 @@ The test network (`testnet/network.go`) leads the Environments' names to a resol
 
 After each return the library opens one tunnel of its own to the Environment on the screen, through the proxy as a page does. When none opens within 10 seconds, it starts the node anew behind the same proxy, once for each return (`helpers/tailnet/mobile_return.go`). The port and the password stay, so the page needs no new load. A search never counts time without a network, and never renews a node that waits for a sign-in. The result of the trial says when the safety net acted.
 
-A new start of the node alone is enough for one that got stuck: measured on Linux with the 64 packet buffers tailscale has on iOS, 7 of 7 stuck nodes came back, about 14 seconds after waking, and without the safety net none of 9 did.
+A new start of the node alone is enough for one that got stuck. `ios/library/stuck-node.sh` measures it on Linux: a library with tailscale's own 64 packet buffers stands still for 200 seconds, then has to open many tunnels at once. Two runs with 20, 40, 80 and 120 tunnels, watched for 90 seconds after waking:
+
+| Library                                    | Got stuck | Came back                                                                                       |
+| ------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------- |
+| 64 buffers, safety net                     | 7 of 16   | 7 of 7, after 16.4 s; after 14.4 s since the stuck node has one second to stop instead of three |
+| 64 buffers, no safety net                  | 9 of 16   | none                                                                                            |
+| no limit, no safety net (120 tunnels only) | 0 of 4    | –                                                                                               |
+
+Of the 14.4 seconds, 10 are the attempt before it, 1 is the wait for the stuck node and 3 are the new one's start. The measurement runs for a pull request that gets the label `phone-ios-stuck-node`.
 
 An app takes part with two events in the third pipe and one habit:
 
 - `{"awayMillis": 60000, "host": "<host of the Environment on the screen>"}` on its return. Without `host` the library only renews its connections.
 - `{"left": true}` when it leaves the front, so that the time it stands still does not count.
 - It wakes the page at every `Running` of the node, also when the node ran before: the library says it once more when the way is open.
+
+Both apps do this.
 
 When another app took the proxy's port meanwhile, the library starts over on another port with another password. Android's web view asks the app for that password only for a page or its resource and never for a WebSocket, so the app then has the page ask for something small (`PageView.kt`, `wake`) before it wakes it.
 
