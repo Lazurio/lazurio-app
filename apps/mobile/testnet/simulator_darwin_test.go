@@ -205,6 +205,37 @@ func signedIn(t *testing.T) {
 	find(t, pageShown)
 }
 
+// emptied leaves the app at its first screen, as after its removal and a new installation. The
+// Keychain keeps its items through that, as on a real iPhone.
+func emptied(t *testing.T) {
+	t.Helper()
+	picture(t)
+	if network.SignIns.Load() > 0 {
+		asked++
+	}
+	installed := strings.TrimSpace(simctl(t, "get_app_container", appID, "app"))
+	kept := filepath.Join(t.TempDir(), "LazurioApp.app")
+	command(t, "cp", "-R", installed, kept)
+	simctl(t, "uninstall", appID)
+	simctl(t, "install", kept)
+	front(t)
+	find(t, "Sign in to Lazurio")
+}
+
+// home leaves the app as a person does.
+func home(t *testing.T) {
+	t.Helper()
+	do(t, "home", "")
+}
+
+// kept names the files of the app that hold the text, if any.
+func kept(t *testing.T, text string) string {
+	t.Helper()
+	data := strings.TrimSpace(simctl(t, "get_app_container", appID, "data"))
+	output, _ := run(within(t, 2*time.Minute), "grep", "-rl", text, data)
+	return strings.TrimSpace(output)
+}
+
 func endApp(t *testing.T) {
 	t.Helper()
 	simctl(t, "terminate", appID)

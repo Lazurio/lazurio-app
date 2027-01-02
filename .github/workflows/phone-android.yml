@@ -11,6 +11,7 @@ on:
       - apps/mobile/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
+      - packages/shared/registration/**
       - proto/**
       - scripts/lib/helper-build.ts
 
@@ -46,6 +47,14 @@ jobs:
       - run: go test -race -count=1 -tags "$MOBILE_TAGS" ./...
       - name: The library refuses to run without the hardening tags
         run: go test -count=1 -tags lazurio_mobile -run Library -v .
+      - name: Without the trial's tag a missing switch allows no registration
+        run: go test -count=1 -tags lazurio_mobile -run '^TestRegistration' .
+      - name: The phone's registration with the Headscale the networks run
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/headscale" https://github.com/juanfont/headscale/releases/download/v0.29.9/headscale_0.29.9_linux_amd64
+          echo "b40becb5d94675a05fa7ec11a5ccd0c5c92ecaf03aee80afd3b0c05ef1cfe746  $RUNNER_TEMP/headscale" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/headscale"
+          LAZURIO_HEADSCALE="$RUNNER_TEMP/headscale" go test -count=1 -tags "$MOBILE_TAGS" -run '^TestRegistrationWithHeadscale$' .
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
@@ -149,13 +158,15 @@ jobs:
         include:
           - part: sign-in
             run: -test.run '^TestSignIn'
+          - part: registration
+            run: -test.run '^TestRegister'
           - part: pages
             run: -test.run '^(TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword)$'
           - part: connection
             run: -test.run '^(TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
           # Every other test, so a new one runs without being named here.
           - part: rest
-            run: -test.skip '^(TestSignIn.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+            run: -test.skip '^(TestSignIn.*|TestRegister.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

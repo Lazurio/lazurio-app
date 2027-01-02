@@ -155,7 +155,7 @@ class TrialApplication : LazurioApplication() {
                     setOf(
                         when (status) {
                             NodeStatus.Starting -> Word.Starting
-                            is NodeStatus.NeedsSignIn -> Word.NeedsSignIn
+                            NodeStatus.NeedsSignIn -> Word.NeedsSignIn
                             NodeStatus.Running -> Word.Running
                             is NodeStatus.Failed -> Word.Failed
                         }

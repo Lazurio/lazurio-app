@@ -66,6 +66,9 @@ struct TailnetTests {
         #expect(try line(PhoneEvent(left: true)) == #"{"left":true}"#)
         #expect(try line(PhoneEvent(signIn: true)) == #"{"signIn":true}"#)
         #expect(try line(PhoneEvent(handOver: true)) == #"{"handOver":true}"#)
+        #expect(try line(PhoneEvent(connect: true)) == #"{"connect":true}"#)
+        #expect(try line(PhoneEvent(openNode: true)) == #"{"openNode":true}"#)
+        #expect(try line(PhoneEvent(startOver: true)) == #"{"startOver":true}"#)
     }
 
     /// The fields of helpers/tailnet/mobile_sign_in.go, libraryEvent.
@@ -78,6 +81,9 @@ struct TailnetTests {
                 #"""
                 {"open":"https://auth.example/"}
                 {"signedIn":true}
+                {"close":true}
+                {"device":{"step":"failed","problem":"notFinished"}}
+                {"device":{"name":"phone","code":"59BH-A1AX","address":"100.64.0.7","accountUnknown":true}}
                 {"handOver":"cookies","cookies":["a=b; Path=/","c=d"]}
 
                 """#.utf8))
@@ -89,6 +95,9 @@ struct TailnetTests {
         #expect(
             events == [
                 LibraryEvent(open: "https://auth.example/"), LibraryEvent(signedIn: true),
+                LibraryEvent(close: true), LibraryEvent(device: Device(step: .failed, problem: .notFinished)),
+                LibraryEvent(
+                    device: Device(name: "phone", code: "59BH-A1AX", address: "100.64.0.7", accountUnknown: true)),
                 LibraryEvent(handOver: "cookies", cookies: ["a=b; Path=/", "c=d"]),
             ])
     }

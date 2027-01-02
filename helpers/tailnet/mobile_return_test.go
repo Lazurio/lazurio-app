@@ -5,11 +5,14 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,7 +136,8 @@ func startReturning(t *testing.T, patience time.Duration) *returning {
 	}
 	r.wayBack = &wayBack{
 		nodes: nodes, proxy: &phoneProxy{proxy: proxy}, logger: quiet, patience: patience,
-		online: func() bool { return !r.offline.Load() },
+		nodeStays: new(sync.Mutex),
+		online:    func() bool { return !r.offline.Load() },
 	}
 	t.Cleanup(func() { r.close(); r.proxy.close(); nodes.Close() })
 	return r
@@ -209,6 +213,35 @@ func TestANodeStartsAnewOnceForAReturn(t *testing.T) {
 	}
 	r.left()
 	r.running.Wait() // Leaving ends the search at once.
+}
+
+// While the app registers the node, a new start would take the registration from under it.
+func TestANodeThatIsBeingRegisteredDoesNotStartAnew(t *testing.T) {
+	r := startReturning(t, time.Second)
+	before := r.nodes.serverOf("example")
+	r.nodeStays.Lock()
+	r.returned(returnDownHost)
+	r.running.Wait()
+	r.nodeStays.Unlock()
+	if state := r.next(0); state != nil || r.nodes.serverOf("example") != before {
+		t.Fatalf("the node started anew: %v", state)
+	}
+	r.returned(returnDownHost)
+	if state := r.next(20 * time.Second); state.GetStarting() == nil {
+		t.Fatalf("after the registration: %v", state)
+	}
+}
+
+// The person starts over: the node's state goes, so that the next start makes a new one.
+func TestANodeThatStartsOverLeavesNothing(t *testing.T) {
+	r := startReturning(t, time.Second)
+	folder := r.nodes.serverOf("example").Dir
+	if err := r.nodes.forget(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) || r.nodes.serverOf("example") != nil {
+		t.Fatalf("the old node stays (%v)", err)
+	}
 }
 
 func TestAPhoneWithoutANetworkKeepsItsNode(t *testing.T) {

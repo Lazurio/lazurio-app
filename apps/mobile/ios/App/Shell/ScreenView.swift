@@ -4,6 +4,11 @@ import SwiftUI
 struct ScreenText: Equatable {
     enum Action: Equatable {
         case signIn
+        /// The person's tap that connects this device, and the same after a try that failed.
+        case connect
+        case connectAgain
+        case openNode
+        case startOver
         case tryAgain
         case overview
         case openPlace
@@ -12,6 +17,8 @@ struct ScreenText: Equatable {
 
     let title: LocalizedStringResource
     var lead: LocalizedStringResource?
+    /// More lines below the lead.
+    var more: [LocalizedStringResource] = []
     var waits = false
     var first: Action?
     var second: Action?
@@ -34,10 +41,40 @@ struct ScreenText: Equatable {
             title = "offline_title"
             lead = "offline_lead"
             first = .tryAgain
-        case .waitingForEnvironment:
+        case .connect(let problem):
+            title = "connect_title"
+            switch problem {
+            case nil:
+                lead = "connect_lead"
+                first = .connect
+            case .unreachable:
+                lead = "connect_unreachable"
+                (first, second) = (.connectAgain, .openNode)
+            case .refused:
+                lead = "connect_refused"
+                (first, second) = (.connectAgain, .openNode)
+            case .notFinished:
+                lead = "connect_not_finished"
+                (first, second) = (.connectAgain, .openNode)
+            case .switchedOff:
+                lead = "connect_switched_off"
+                first = .openNode
+            case .notListed:
+                lead = "connect_not_listed"
+                first = .openNode
+            }
+        case .waitingForEnvironment(let device):
             title = "waiting_title"
-            lead = "waiting_lead"
+            lead = device.personal == true ? "waiting_personal_lead" : "waiting_lead"
+            if let name = device.name, let code = device.code {
+                more = ["device_compare", "device_name \(name)", "device_code \(code)"]
+                if let address = device.address { more.append("device_address \(address)") }
+            }
             (first, second) = (.tryAgain, .overview)
+            if device.accountUnknown == true {
+                more.append("device_account_unknown")
+                second = .startOver
+            }
         case .networkFailed(let reason):
             title = "network_failed_title"
             lead = reason == .key ? "network_failed_key" : "network_failed_stopped"
@@ -84,7 +121,10 @@ extension ScreenText.Action {
     var label: LocalizedStringResource {
         switch self {
         case .signIn: "sign_in_action"
-        case .tryAgain, .openPlace: "try_again"
+        case .connect: "connect_action"
+        case .openNode: "open_node"
+        case .startOver: "start_over"
+        case .tryAgain, .connectAgain, .openPlace: "try_again"
         case .overview: "to_overview"
         case .backToSignIn: "sign_in_provider_back"
         }
@@ -116,6 +156,13 @@ struct ScreenView: View {
                             // Otherwise a text just over one line ends in an ellipsis.
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 12)
+                    }
+                    ForEach(text.more.indices, id: \.self) { line in
+                        Text(text.more[line])
+                            .font(.body)
+                            .foregroundStyle(Color(.ink))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, line == 0 ? 20 : 6)
                     }
                     if let first = text.first {
                         Button { act(first) } label: { Text(first.label) }

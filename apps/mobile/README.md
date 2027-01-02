@@ -101,12 +101,22 @@ Testers can also run the iPad app on a Mac with Apple silicon: the group in Test
 `helpers/tailnet/mobile_sign_in.go` signs the person in once for the app, its node and its pages ([ADR 0010](../../docs/adr/0010-phone-app.md), point 5):
 
 1. The app sends `{"signIn": true}`, and the library answers `{"open": "<address at Lazurio Auth>"}`. The app opens it in the system's window.
-2. The window returns to `http://127.0.0.1:<port of the proxy>/callback/<random>`. The library exchanges the code (PKCE), seals the session with the node's key and says `{"signedIn": true}`. When the node waits for its sign-in, the return sends the same window on to the control server, which asks Lazurio Auth again and gets an answer without a form. The app closes the window once the node waits no more.
+2. The window returns to `http://127.0.0.1:<port of the proxy>/callback/<random>`. The library exchanges the code (PKCE), seals the session with the node's key and says `{"signedIn": true}`. Then it says `{"close": true}`, the app closes the window and registers its device by itself (below). Only where Lazurio Auth does not let it, the return sends the same window on to the control server, which asks Lazurio Auth again and gets an answer without a form. The app then closes the window once the node waits no more.
 3. A page that asks Lazurio Auth who the person is waits while the app sends `{"handOver": true}`. The answer comes within 5 seconds: the session's cookies for the web view, `signIn` (the app shows its sign-in screen and starts the page's way again afterwards) or `page` (Lazurio Auth offers no hand-over, so the page shows its own form). `PageSignIn` in both apps holds these rules.
 
 The return works without any change of Lazurio Auth: its client `lazurio-app` allows `http://127.0.0.1/callback/*` on every port. On Android the app stands behind the browser's window meanwhile, and the system takes the network from such an app after five seconds and freezes it after a minute. The browser therefore holds on to the app's empty service `KeptAwake` for as long as its window is open (`SignInWindow.kt`, with `androidx.browser`). A browser that does not do that still finishes the sign-in once the person comes back to the app. An address of the app's own (`io.lazurio.app:/…`) as a second return at Lazurio Auth would not need any of it. No token, code or cookie reaches a log or the result of the trial.
 
 The tests play Lazurio Auth, GitHub, Google and Apple (`testnet/auth.go`) with redirects and with a POST from one site to another. Real accounts, passkeys and the control server's own question need a person ([`ios/NAVOD.md`](ios/NAVOD.md), [`android/QA.md`](android/QA.md)). A passkey of a page **inside** the web view is another matter and is not promised (ADR 0010, point 4).
+
+### This device in the network
+
+After the sign-in the library registers the phone's own node in the person's network without a page (`helpers/tailnet/mobile_registration.go`; the walk with every check of an address is in `mobile_registration_walk.go`). [ADR 0010](../../docs/adr/0010-phone-app.md), point 5, says what holds, and ADR 0011 why. An Admin still approves the device.
+
+- The library tells the app how the device stands: `{"device": {"step": "tap"}}` while the network waits for it, and its name, comparison code and address once the node runs. `Device` in both apps holds it, and `screenOf` makes a screen of it.
+- The app answers with `{"connect": true}` (the person's tap), `{"openNode": true}` (the control server's page in the system's window) or `{"startOver": true}` (a new device in place of this one).
+- `packages/shared/registration/phone-cases.json` is the one table for both phones. The library runs its registrations against a control server and a Lazurio Auth in memory, with hours passing in no time; both apps run its screens.
+- `TestRegister…` in `testnet` go the same way in the whole app. `testnet/registration.go` answers as Headscale does.
+- `TestRegistrationWithHeadscale` runs the library against a real Headscale: a new device, one that expired and one that was removed, with the app open and closed, and starting over. It needs `LAZURIO_HEADSCALE=<binary>`; the workflow downloads the version the networks run. Headscale does not promise to keep these paths, so the test has to pass before a network moves to another version.
 
 ### The way to an Environment
 

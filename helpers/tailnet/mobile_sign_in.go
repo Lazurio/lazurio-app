@@ -31,9 +31,10 @@ import (
 
 // The person's one sign-in on a phone (docs/adr/0002, point 4, and docs/adr/0010, point 5), for both
 // phones in one place. The app's own client signs in with Lazurio Auth in the system's sign-in window
-// (RFC 8252, PKCE, the loopback return). When the node waits for a sign-in too, the return sends the
-// same window on to the network's control server, where the person is signed in by then. A page that
-// later needs a sign-in gets the session's cookies instead of a form.
+// (RFC 8252, PKCE, the loopback return). When the node waits for its registration too, the app does it
+// by itself (mobile_registration.go), or the return sends the same window on to the network's control
+// server, where the person is signed in by then. A page that later needs a sign-in gets the session's
+// cookies instead of a form.
 //
 // The refresh token stays here, sealed with the key of the Keychain or the Keystore. No token, code or
 // cookie reaches the log, and the app gets only the cookies, for its web view.
@@ -43,6 +44,8 @@ const (
 	authClientID      = "lazurio-app"
 	// Lazurio Auth takes a token of exactly this scope for the hand-over (Auth, docs/session-handover.md).
 	handOverScope = "lazurio-session-handover"
+
+	authorizationPath = "/protocol/openid-connect/auth"
 
 	// handOverWithin is how long a page waits for one hand-over.
 	handOverWithin = 5 * time.Second
@@ -66,11 +69,15 @@ type libraryEvent struct {
 	Open string `json:"open,omitempty"`
 	// Lazurio Auth signed the person in.
 	SignedIn bool `json:"signedIn,omitempty"`
+	// The system's window has nothing more to do.
+	Close bool `json:"close,omitempty"`
 	// The answer to a page that needs a sign-in: "cookies", "signIn" (the person signs in, in the
 	// system's window) or "page" (Lazurio Auth offers no hand-over, so the page shows its own form).
 	HandOver string `json:"handOver,omitempty"`
 	// The Set-Cookie lines of Lazurio Auth, for the web view.
 	Cookies []string `json:"cookies,omitempty"`
+	// What the app shows of this device (mobile_registration.go).
+	Device *deviceEvent `json:"device,omitempty"`
 }
 
 var (
@@ -98,9 +105,8 @@ type signIn struct {
 	// The library's folder.
 	directory string
 	// The proxy's port, which also takes the return: it is kept open for as long as the app runs.
-	port uint32
-	// Where the node waits for a sign-in, or "" when it does not.
-	nodeAddress func(context.Context) string
+	port         uint32
+	registration *registration
 
 	sayMu sync.Mutex
 	out   io.Writer
@@ -116,6 +122,8 @@ type signIn struct {
 	starting atomic.Bool
 	// Lazurio Auth named the scope and refused it all the same: this run goes without it.
 	refused atomic.Bool
+	// signIns counts the sign-ins and the ends of a session, so a change in between is seen.
+	signIns atomic.Int64
 
 	returnMu sync.Mutex
 	awaited  *awaitedReturn
@@ -127,7 +135,7 @@ type awaitedReturn struct {
 }
 
 func newSignIn(directory string, out io.Writer, logger *slog.Logger) *signIn {
-	return &signIn{
+	person := &signIn{
 		issuer: lazurioAuthIssuer, directory: directory, out: out, logger: logger,
 		opened: make(chan struct{}),
 		http: &http.Client{
@@ -137,6 +145,8 @@ func newSignIn(directory string, out io.Writer, logger *slog.Logger) *signIn {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
+	person.registration = newRegistration(person, logger)
+	return person
 }
 
 func (s *signIn) say(event libraryEvent) {
@@ -199,21 +209,36 @@ func (s *signIn) keep(next session) error {
 
 // forget keeps only whose sign-in the pages hold.
 func (s *signIn) forget(account string) {
+	s.signIns.Add(1)
 	if err := s.keep(session{Account: account}); err != nil {
 		s.logger.Error("sign-in: the ended session stays", "error", err)
 	}
 }
 
-// start opens the window for a sign-in. It asks for the hand-over's scope only when Lazurio Auth
-// names it, because Keycloak refuses the whole sign-in for a scope it does not know. Without it the
+// current gives a mark of the session, which another sign-in or the session's end changes, and whether
+// somebody is signed in at all.
+func (s *signIn) current(ctx context.Context) (mark int64, signedIn bool) {
+	select {
+	case <-s.opened:
+	case <-ctx.Done():
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signIns.Load(), s.read().RefreshToken != ""
+}
+
+// start opens the window for a sign-in. It asks for the app's scopes only when Lazurio Auth names them,
+// because Keycloak refuses the whole sign-in for a scope it does not know. Without the hand-over the
 // node and the pages sign in separately.
 func (s *signIn) start(ctx context.Context) {
 	if !s.starting.CompareAndSwap(false, true) {
 		return
 	}
 	defer s.starting.Store(false)
-	if !s.offered(ctx) {
-		if node := s.nodeAddress(ctx); node != "" {
+	scopes := s.offered(ctx)
+	if !slices.Contains(scopes, handOverScope) {
+		if node := s.registration.leaveApp(ctx); node != "" {
 			s.say(libraryEvent{Open: node})
 		} else {
 			s.say(usesPage)
@@ -225,11 +250,11 @@ func (s *signIn) start(ctx context.Context) {
 	s.awaited = next
 	s.returnMu.Unlock()
 	challenge := sha256.Sum256([]byte(next.verifier))
-	s.say(libraryEvent{Open: s.issuer + "/protocol/openid-connect/auth?" + url.Values{
+	s.say(libraryEvent{Open: s.issuer + authorizationPath + "?" + url.Values{
 		"response_type":         {"code"},
 		"client_id":             {authClientID},
 		"redirect_uri":          {s.returnAddress(next)},
-		"scope":                 {"openid " + handOverScope},
+		"scope":                 {strings.Join(append([]string{"openid"}, scopes...), " ")},
 		"state":                 {next.state},
 		"nonce":                 {next.nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
@@ -247,25 +272,33 @@ func (s *signIn) returnAddress(awaited *awaitedReturn) string {
 	return fmt.Sprintf("http://127.0.0.1:%d%s", s.port, awaited.path)
 }
 
-// offered tells whether Lazurio Auth names the hand-over among its scopes. When it does not answer,
-// the window or the page says so better than this could.
-func (s *signIn) offered(ctx context.Context) bool {
+// openNode opens the control server's own page of the node, the last way to register it.
+func (s *signIn) openNode(ctx context.Context) {
+	if node := s.registration.leaveApp(ctx); node != "" {
+		s.say(libraryEvent{Open: node})
+	}
+}
+
+// offered gives those of the app's scopes that Lazurio Auth names. When it does not answer, all of
+// them: the window or the page says so better than this could.
+func (s *signIn) offered(ctx context.Context) []string {
+	scopes := []string{handOverScope, directoryScope}
 	if s.refused.Load() {
-		return false
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, handOverWithin)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.issuer+"/.well-known/openid-configuration", nil)
 	if err != nil {
-		return true
+		return scopes
 	}
 	var discovery struct {
 		Scopes []string `json:"scopes_supported"`
 	}
 	if status, _, err := s.ask(request, &discovery); err != nil || status != http.StatusOK {
-		return true
+		return scopes
 	}
-	return slices.Contains(discovery.Scopes, handOverScope)
+	return slices.DeleteFunc(scopes, func(scope string) bool { return !slices.Contains(discovery.Scopes, scope) })
 }
 
 // ask sends the request and reads a JSON answer, also of a refusal. An error never names an address:
@@ -308,9 +341,8 @@ func (s *signIn) token(ctx context.Context, form url.Values) (int, tokens, error
 }
 
 // take answers the return of the awaited sign-in on the proxy's port and tells whether the request
-// was one. The window then goes on to the network's sign-in when the node waits for it. That comes
-// second on purpose: by then the app's client is signed in, and a later registration without a page
-// can follow from it.
+// was one. The window is then done: the app registers the node by itself once it is in front again, or
+// waits for the person's tap. Only where neither is possible does it go on to the control server's page.
 func (s *signIn) take(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet || r.URL.Host != "" {
 		return false
@@ -336,11 +368,20 @@ func (s *signIn) take(w http.ResponseWriter, r *http.Request) bool {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if node := s.nodeAddress(ctx); node != "" && !errors.Is(err, errDenied) {
-		http.Redirect(w, r, node, http.StatusFound)
-		return true
+	if err == nil {
+		defer s.registration.signedIn()
 	}
-	words := returnWords(r.Header.Get("Accept-Language"), err == nil)
+	switch {
+	case errors.Is(err, errDenied), errors.Is(err, errNoAnswer):
+	case err == nil && !s.registration.needsBrowser(ctx):
+		s.say(libraryEvent{Close: true})
+	default:
+		if node := s.registration.leaveApp(ctx); node != "" {
+			http.Redirect(w, r, node, http.StatusFound)
+			return true
+		}
+	}
+	words := returnWords(r.Header.Get("Accept-Language"), err)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = fmt.Fprintf(w, returnPage, words[0], words[1], words[2])
@@ -364,7 +405,9 @@ func (s *signIn) finishLater(ctx context.Context, awaited *awaitedReturn, query 
 	}
 	if err != nil {
 		s.logger.Warn("sign-in: not finished later either", "error", err)
+		return
 	}
+	s.registration.signedIn()
 }
 
 var errNoAnswer = errors.New("no answer from Lazurio Auth")
@@ -407,10 +450,12 @@ func (s *signIn) finish(ctx context.Context, awaited *awaitedReturn, query url.V
 		if err := os.WriteFile(filepath.Join(s.directory, emptyPagesFile), nil, 0o600); err != nil {
 			return fmt.Errorf("the pages of the account before cannot be emptied: %w", err)
 		}
+		s.registration.anotherAccount()
 	}
 	if err := s.keep(session{RefreshToken: answer.Refresh, Account: account}); err != nil {
 		return fmt.Errorf("the session cannot be kept: %w", err)
 	}
+	s.signIns.Add(1)
 	s.logger.Info("sign-in: signed in")
 	s.say(libraryEvent{SignedIn: true})
 	return nil
@@ -475,7 +520,7 @@ func (s *signIn) cookies(ctx context.Context) libraryEvent {
 	defer s.mu.Unlock()
 	kept := s.read()
 	if kept.RefreshToken == "" {
-		if s.offered(ctx) {
+		if slices.Contains(s.offered(ctx), handOverScope) {
 			return needsSignIn
 		}
 		if kept.Account != "" {
@@ -483,37 +528,17 @@ func (s *signIn) cookies(ctx context.Context) libraryEvent {
 		}
 		return usesPage
 	}
-	status, answer, err := s.token(ctx, url.Values{
-		"grant_type": {"refresh_token"}, "refresh_token": {kept.RefreshToken}, "scope": {handOverScope},
-	})
-	switch {
-	case err != nil:
-		s.logger.Warn("sign-in: no token for the hand-over", "error", err)
-		return needsSignIn
-	case answer.Error == "invalid_scope":
-		s.logger.Warn("sign-in: Lazurio Auth no longer offers the hand-over")
-		s.forget(someElse)
-		return usesPage
-	case status == http.StatusBadRequest || status == http.StatusUnauthorized:
-		s.logger.Info("sign-in: the session ended")
-		s.forget(kept.Account)
-		return needsSignIn
-	case status != http.StatusOK:
-		s.logger.Warn("sign-in: no token for the hand-over", "status", status)
-		return needsSignIn
-	}
-	if answer.Refresh != "" && answer.Refresh != kept.RefreshToken {
-		kept.RefreshToken = answer.Refresh
-		if err := s.keep(kept); err != nil {
-			s.logger.Error("sign-in: the new refresh token is not kept", "error", err)
+	access, err := s.accessOf(ctx, kept, handOverScope)
+	if err != nil {
+		if s.read().Account == someElse {
+			return usesPage
 		}
+		return needsSignIn
 	}
-	// No body, no query and no Origin: Lazurio Auth refuses anything else.
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.issuer+"/lazurio-session-handover/session", nil)
+	request, err := s.handOverRequest(ctx, access)
 	if err != nil {
 		return needsSignIn
 	}
-	request.Header.Set("Authorization", "Bearer "+answer.Access)
 	var refusal struct{}
 	status, header, err := s.ask(request, &refusal)
 	if err != nil || status != http.StatusNoContent || len(header.Values("Set-Cookie")) == 0 {
@@ -524,6 +549,70 @@ func (s *signIn) cookies(ctx context.Context) libraryEvent {
 	return libraryEvent{HandOver: "cookies", Cookies: header.Values("Set-Cookie")}
 }
 
+// errSignInAgain is a session Lazurio Auth no longer takes, or one that lacks what is asked for.
+var errSignInAgain = errors.New("the person has to sign in again")
+
+// access gives an access token of exactly one scope.
+func (s *signIn) access(ctx context.Context, scope string) (string, error) {
+	select {
+	case <-s.opened:
+	case <-ctx.Done():
+		return "", errNoAnswer
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.read()
+	if kept.RefreshToken == "" {
+		return "", errSignInAgain
+	}
+	return s.accessOf(ctx, kept, scope)
+}
+
+// accessOf refreshes the session for the scope; the caller holds mu. A refresh is never broken off,
+// because a new refresh token could get lost with it.
+func (s *signIn) accessOf(ctx context.Context, kept session, scope string) (string, error) {
+	status, answer, err := s.token(context.WithoutCancel(ctx), url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {kept.RefreshToken}, "scope": {scope},
+	})
+	switch {
+	case err != nil:
+		s.logger.Warn("sign-in: no token", "scope", scope, "error", err)
+		return "", err
+	case answer.Error == "invalid_scope":
+		s.logger.Warn("sign-in: the session does not have the scope", "scope", scope)
+		if scope == handOverScope {
+			// Lazurio Auth no longer offers the hand-over, so the pages sign in by forms of their own.
+			s.forget(someElse)
+		}
+		return "", errSignInAgain
+	case status == http.StatusBadRequest || status == http.StatusUnauthorized:
+		s.logger.Info("sign-in: the session ended")
+		s.forget(kept.Account)
+		return "", errSignInAgain
+	case status != http.StatusOK:
+		s.logger.Warn("sign-in: no token", "scope", scope, "status", status)
+		return "", errNoAnswer
+	}
+	if answer.Refresh != "" && answer.Refresh != kept.RefreshToken {
+		kept.RefreshToken = answer.Refresh
+		if err := s.keep(kept); err != nil {
+			s.logger.Error("sign-in: the new refresh token is not kept", "error", err)
+		}
+	}
+	return answer.Access, nil
+}
+
+// handOverRequest asks for the session's cookies. No body, no query and no Origin: Lazurio Auth refuses
+// anything else.
+func (s *signIn) handOverRequest(ctx context.Context, access string) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.issuer+"/lazurio-session-handover/session", nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+access)
+	return request, nil
+}
+
 // startsWithSignIn is the node's service with the sealed session opened by the same key.
 type startsWithSignIn struct {
 	*Nodes
@@ -532,28 +621,12 @@ type startsWithSignIn struct {
 
 func (n startsWithSignIn) Start(request *tailnetv1.StartNode) (*tailnetv1.NodeState, func(), error) {
 	n.signIn.open(request.GetStateKey())
-	return n.Nodes.Start(request)
-}
-
-// signInAddress is where a node waits for the person, only on its own control server.
-func (n *Nodes) signInAddress(ctx context.Context) string {
-	for _, server := range n.servers() {
-		client, err := server.LocalClient()
-		if err != nil {
-			continue
-		}
-		status, err := client.StatusWithoutPeers(ctx)
-		if err != nil || status.BackendState != ipn.NeedsLogin.String() {
-			continue
-		}
-		address, err := url.Parse(status.AuthURL)
-		control, controlErr := url.Parse(server.ControlURL)
-		if err == nil && controlErr == nil && address.Scheme == "https" && address.User == nil &&
-			address.Host == control.Host {
-			return status.AuthURL
-		}
+	state, begin, err := n.Nodes.Start(request)
+	if err == nil {
+		n.signIn.registration.begin(
+			ownNode{n.Nodes, request.GetTailnet()}, request, state.GetStarting().GetHadNoState())
 	}
-	return ""
+	return state, begin, err
 }
 
 // returnPage is what the window shows until the app closes it.
@@ -568,15 +641,20 @@ const returnPage = `<!doctype html>
 <p>%s</p>
 `
 
-func returnWords(language string, signedIn bool) [3]string {
+func returnWords(language string, result error) [3]string {
 	czech := strings.HasPrefix(strings.ToLower(language), "cs")
 	switch {
-	case czech && signedIn:
+	case czech && result == nil:
 		return [3]string{"cs", "Jste přihlášeni", "Vraťte se do Lazurio App."}
+	// The app tries again by itself (finishLater).
+	case czech && errors.Is(result, errNoAnswer):
+		return [3]string{"cs", "Vraťte se do Lazurio App", "Přihlášení se dokončí tam."}
 	case czech:
 		return [3]string{"cs", "Přihlášení se nedokončilo", "Vraťte se do Lazurio App a zkuste to znovu."}
-	case signedIn:
+	case result == nil:
 		return [3]string{"en", "You are signed in", "Go back to Lazurio App."}
+	case errors.Is(result, errNoAnswer):
+		return [3]string{"en", "Go back to Lazurio App", "The sign-in finishes there."}
 	default:
 		return [3]string{"en", "The sign-in did not finish", "Go back to Lazurio App and try again."}
 	}

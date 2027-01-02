@@ -98,6 +98,9 @@ struct MainView: View {
     private func act(_ action: ScreenText.Action) {
         switch action {
         case .signIn: model.openSignIn()
+        case .connect, .connectAgain: model.connect()
+        case .openNode: model.openNode()
+        case .startOver: model.startOver()
         case .tryAgain: model.retry()
         case .overview: model.page?.open(overviewAddress)
         case .openPlace: model.page?.openPlace()

@@ -52,6 +52,142 @@
         }
       }
     },
+    "connect_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Připojit"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        }
+      }
+    },
+    "connect_lead": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toto zařízení není připojené k síti Organizace."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is not connected to your Organization’s network."
+          }
+        }
+      }
+    },
+    "connect_not_finished": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplikace zařízení potvrdila, ale síť ho nepřipojila. Zkuste to znovu, nebo připojení dokončete v prohlížeči."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app confirmed this device, but the network did not connect it. Try again, or finish it in the browser."
+          }
+        }
+      }
+    },
+    "connect_not_listed": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tuto síť Lazurio u vašeho účtu nevede. Pokud ji máte používat, připojení dokončete v prohlížeči."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lazurio does not list this network for your account. If you should use it, finish it in the browser."
+          }
+        }
+      }
+    },
+    "connect_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Připojení se nepovedlo, protože síť nebo Lazurio odpověděly jinak, než aplikace přijme. Zkuste to znovu, nebo připojení dokončete v prohlížeči."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting did not work, because the network or Lazurio gave an answer the app does not accept. Try again, or finish it in the browser."
+          }
+        }
+      }
+    },
+    "connect_switched_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lazurio teď aplikaci nedovoluje připojit zařízení samo. Připojení dokončete v prohlížeči."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lazurio does not let the app connect devices by itself right now. Finish it in the browser."
+          }
+        }
+      }
+    },
+    "connect_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Připojte toto zařízení"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect this device"
+          }
+        }
+      }
+    },
+    "connect_unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Připojení se nepovedlo, protože Lazurio nebo síť neodpověděly. Zkuste to znovu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting did not work, because Lazurio or the network did not answer. Try again."
+          }
+        }
+      }
+    },
     "connecting_lead": {
       "extractionState": "manual",
       "localizations": {
@@ -82,6 +218,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connecting to your Organization’s network"
+          }
+        }
+      }
+    },
+    "device_account_unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplikace nepozná, čí účet toto zařízení do sítě připojil. Pokud si nejste jistí, začněte znovu: aplikace se připojí jako nové zařízení, které musí nejdřív někdo schválit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app cannot tell whose account connected this device to the network. If you are not sure, start over: the app connects as a new device, which somebody has to approve first."
+          }
+        }
+      }
+    },
+    "device_address %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresa v síti: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address in the network: %@"
+          }
+        }
+      }
+    },
+    "device_code %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Porovnávací kód: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparison code: %@"
+          }
+        }
+      }
+    },
+    "device_compare": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kdo zařízení schvaluje, vidí stejný název, kód a adresu:"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whoever approves this device sees the same name, code and address:"
+          }
+        }
+      }
+    },
+    "device_name %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Název zařízení: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device name: %@"
           }
         }
       }
@@ -303,6 +524,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "OK"
+          }
+        }
+      }
+    },
+    "open_node": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otevřít v prohlížeči"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in the browser"
           }
         }
       }
@@ -562,6 +800,23 @@
         }
       }
     },
+    "start_over": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Začít znovu"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start over"
+          }
+        }
+      }
+    },
     "to_overview": {
       "extractionState": "manual",
       "localizations": {
@@ -602,13 +857,30 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zařízení je v síti. Když čeká na schválení Adminem Organizace, Prostředí se po něm otevře samo."
+            "value": "Zařízení je v síti. Nové zařízení musí nejdřív schválit Admin Organizace. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device is in the network. If it waits for the approval of your Organization’s Admin, the Environment opens by itself once approved."
+            "value": "This device is in the network. The Organization’s Admin has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running."
+          }
+        }
+      }
+    },
+    "waiting_personal_lead": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zařízení je v síti. Nové zařízení musí nejdřív schválit správce Lazuria. Prostředí se otevře samo, jakmile bude zařízení schválené a Prostředí poběží."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is in the network. Lazurio’s operator has to approve a new device first. The Environment opens by itself once the device is approved and the Environment is running."
           }
         }
       }
