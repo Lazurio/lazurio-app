@@ -113,7 +113,7 @@ describe("Lazurio App GEN4 when the window's page does not show", () => {
     assert.include(covered.coverUrl, "problem=failed");
     assert.match(
       await cover.locator("main h1").innerText(),
-      /The page did not load|Stránka se nenačetla/u,
+      /The page can't be opened|Stránka nejde otevřít/u,
     );
     assert.match(await cover.locator("main").innerText(), /-324/u);
     assert.deepStrictEqual((await cover.evaluate(() => window.lazurio.status())).page, {
@@ -219,7 +219,7 @@ describe("Lazurio App GEN4 when the window's page does not show", () => {
     await viewsOnceShowing("cover");
     assert.match(
       await cover.locator("main h1").innerText(),
-      /The Application did not load|Aplikace se nenačetla/u,
+      /The Application can't be opened|Aplikace nejde otevřít/u,
     );
   });
 });

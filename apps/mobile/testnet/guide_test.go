@@ -44,7 +44,8 @@ func TestTheGuideForARealPhone(t *testing.T) {
 		})
 		command := exec.CommandContext(within(t, 3*time.Minute), "bash", "-euo", "pipefail", "-c", commands)
 		command.Dir = root
-		command.Env = append(os.Environ(), "ANDROID_SERIAL="+phone.Serial)
+		// The films stay with the logs of the run, so a person can look at what they show.
+		command.Env = append(os.Environ(), "ANDROID_SERIAL="+phone.Serial, "LAZURIO_FILMS="+filepath.Join(phone.Out, "films"))
 		output, err := command.CombinedOutput()
 		t.Logf("%s:\n%s", name, output)
 		if err != nil {
@@ -57,7 +58,7 @@ func TestTheGuideForARealPhone(t *testing.T) {
 		case "kill":
 			page = pageOf(t, chat)
 			answers(t, page)
-		case "force-stop":
+		case "force-stop", "night-without-after":
 			// Where the app starts is TestStartAfterForceStop's: here the page of the process before may
 			// still look alive.
 			page = inChat(t)
@@ -66,11 +67,14 @@ func TestTheGuideForARealPhone(t *testing.T) {
 	stillSignedIn(t)
 	for name, want := range map[string]string{
 		"sleep-doze": "IDLE", "kill": "ended", "result": "Výsledek zkoušky Lazurio App",
-		"memory": "TOTAL PSS",
+		"memory": "TOTAL PSS", "sleep-minute": ".mp4", "night-without-before": "stopped", "night-without-after": "stopped", "network": ".mp4", "airplane": ".mp4",
 	} {
 		if !strings.Contains(outputs[name], want) {
 			t.Errorf("%s did not print %q", name, want)
 		}
+	}
+	if !strings.Contains(outputs["sleep-doze"], ".mp4") {
+		t.Error("sleep-doze left no film")
 	}
 	report := result(t)
 	for _, section := range []string{"Návraty do App", "Spuštění App", "Změny sítě", "Ukončení App systémem nebo člověkem"} {

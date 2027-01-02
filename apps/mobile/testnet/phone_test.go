@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -119,6 +118,48 @@ func tap(t *testing.T, text string) {
 	}
 }
 
+// tapInPicker taps once, when the system's picker is ready for it: its window has the focus
+// and the text stands where it stood a moment ago. While it opens, a tap is lost.
+func tapInPicker(t *testing.T, text string) {
+	t.Helper()
+	var before string
+	eventually(t, time.Minute, "the picker at rest with "+text, func() bool {
+		ctx := within(t, 10*time.Second)
+		focus, err := phone.Shell(ctx, "dumpsys window | grep mCurrentFocus")
+		if err != nil || !strings.Contains(focus, "documentsui") {
+			before = ""
+			return false
+		}
+		found, err := phone.Find(ctx, text)
+		if err != nil {
+			return false
+		}
+		last := before
+		before = found.Bounds
+		return last == before
+	})
+	tap(t, text)
+}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it: on a busy computer the system ends a browser that starts too slowly.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		shell(t, "am start -W -a android.intent.action.VIEW -d https://"+foreignHost+address+" com.android.chrome")
+		for range 30 {
+			if len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0 {
+				return true
+			}
+			time.Sleep(time.Second)
+		}
+		return false
+	})
+	time.Sleep(2 * time.Second) // Its window is drawn, and the system no longer waits for it.
+	front(t)
+}
+
 // front brings the app to the front as the launcher does.
 func front(t *testing.T) {
 	t.Helper()
@@ -215,11 +256,9 @@ func goBack(t *testing.T) {
 	shell(t, "input keyevent BACK")
 }
 
-// gaps are the pages of TestWhereAPageMayGo whose request Android's web view sends to another site
-// before the app hears of it, and its method. README.md says why.
-var gaps = map[string]string{
-	"post307": http.MethodPost, "post308": http.MethodPost, "frame302": http.MethodGet,
-}
+// stays are the forms of TestWhereAPageMayGo that lead nowhere: the page's policy stops them, as the web
+// view would send them to the other site before the app heard of it (PagePolicy.kt).
+var stays = map[string]bool{"post307": true, "post308": true}
 
 // pageShown is on the screen while no screen of the app's own covers the page.
 const pageShown = pageTitle

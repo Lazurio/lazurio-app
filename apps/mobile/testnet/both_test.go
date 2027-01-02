@@ -11,7 +11,7 @@ import (
 // The scenarios both phones go through. What a phone does its own way is in its own files.
 
 // What a page of Lazurio tries to open, and where it ends. The app itself must never ask the other
-// site for anything, unless the case says that it is a known gap.
+// site for anything.
 func TestWhereAPageMayGo(t *testing.T) {
 	const foreign = "https://" + foreignHost
 	form := func(method, action, target string) string {
@@ -37,8 +37,8 @@ func TestWhereAPageMayGo(t *testing.T) {
 		{name: "redirect", code: "location.href = '/redirect'", browser: true},
 		{name: "post302", code: form("POST", "/post302", ""), browser: true},
 		{name: "post303", code: form("POST", "/post303", ""), browser: true},
-		{name: "post307", code: form("POST", "/post307", ""), browser: gaps["post307"] == ""},
-		{name: "post308", code: form("POST", "/post308", ""), browser: gaps["post308"] == ""},
+		{name: "post307", code: form("POST", "/post307", ""), browser: true},
+		{name: "post308", code: form("POST", "/post308", ""), browser: true},
 		{name: "frame", code: "document.body.append(Object.assign(document.createElement('iframe'), {src: '" + foreign + "/frame'}))"},
 		{name: "frame302", code: "document.body.append(Object.assign(document.createElement('iframe'), {src: '/frame302'}))"},
 		{name: "framepost", code: "document.body.append(Object.assign(document.createElement('iframe'), {name: 'inside'}));" + form("POST", foreign+"/framepost", "inside")},
@@ -47,29 +47,20 @@ func TestWhereAPageMayGo(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			reaches := gaps[c.name] // the app's request reaches the site by this method
+			c.browser = c.browser && !stays[c.name]
+			if c.browser {
+				browserReady(t)
+			}
 			page := inChat(t)
 			opened := func() int { return len(network.Sites.Seen(byBrowser(foreignHost, "/"+c.name))) }
 			before := opened()
-			act := func() {
-				if c.tap {
-					tapped(t, page, c.code)
-				} else {
-					leave(t, page, c.code)
-				}
+			if c.tap {
+				tapped(t, page, c.code)
+			} else {
+				leave(t, page, c.code)
 			}
-			act()
 			if c.browser {
-				// The system ends a browser that takes too long to start on a busy computer.
-				for end := time.Now().Add(time.Minute); opened() == before; time.Sleep(time.Second) {
-					if time.Now().After(end) {
-						t.Log("the browser did not come; once more")
-						front(t)
-						act()
-						break
-					}
-				}
-				eventually(t, 90*time.Second, "the address in the browser", func() bool {
+				eventually(t, time.Minute, "the address in the browser", func() bool {
 					return opened() > before
 				})
 				front(t)
@@ -80,20 +71,11 @@ func TestWhereAPageMayGo(t *testing.T) {
 				return byApp(foreignHost)(r) && strings.HasPrefix(r.Path, "/"+c.name) &&
 					(len(r.Path) == len(c.name)+1 || r.Path[len(c.name)+1] == '?')
 			})
-			switch {
-			case reaches == "" && len(seen) > 0:
+			if len(seen) > 0 {
 				t.Errorf("the app asked another site: %+v", seen)
-			case reaches != "" && len(seen) == 0:
-				t.Errorf("the known gap is closed; say so in the README and here")
-			case reaches != "" && seen[0].Method != reaches:
-				t.Errorf("the gap is another one: %+v", seen)
 			}
-			if reaches == http.MethodPost {
-				// The other site's page is taken off the screen, and the way back works.
-				find(t, "The page can’t be opened")
-				tap(t, "Back to the Overview")
-				pageOf(t, "https://"+overviewHost+"/")
-				return
+			if !c.browser && opened() > before {
+				t.Error("the browser opened it")
 			}
 			find(t, pageShown)
 			// The very same page, and nothing loads it again a moment later.
@@ -118,6 +100,51 @@ func TestWindowsOfLazurioOpenInPlace(t *testing.T) {
 	tapped(t, page, "const w = window.open('about:blank'); setTimeout(() => { w.location = 'https://"+appsHost+"/third' }, 1500)")
 	pageOf(t, "https://"+appsHost+"/third")
 	find(t, pageShown)
+}
+
+// nothingLeavesGitHub tries on the sign-in's page what Android's web view does not tell the app of before
+// the request has left: a form and a frame that a server sends on to another site.
+func nothingLeavesGitHub(t *testing.T, page *Page) {
+	t.Helper()
+	const foreign = "https://" + foreignHost + "/from-github-"
+	// Only the pages of a sign-in load in the app; GitHub's others open in the browser.
+	const signIn = "/sessions/"
+	form := func(action string) string {
+		return `const f = document.createElement('form'); f.method = 'POST'; f.action = '` + action + `';
+			f.innerHTML = '<input name="password" value="of-the-person">'; document.body.append(f); f.submit();`
+	}
+	frame := func(address string) string {
+		return "document.body.append(Object.assign(document.createElement('iframe'), {src: '" + address + "'}))"
+	}
+	for name, status := range map[string]int{
+		"form307": http.StatusTemporaryRedirect, "form308": http.StatusPermanentRedirect, "frame302": http.StatusFound,
+	} {
+		network.Sites.Redirect(gitHubHost+signIn+name, status, foreign+name)
+	}
+	for _, code := range []string{form(signIn + "form307"), form(signIn + "form308"), frame(signIn + "frame302"), frame(foreign + "frame")} {
+		leave(t, page, code)
+		if strings.Contains(code, "/form30") && !stays["post307"] {
+			// Here the app hears of the redirect in time and says where the sign-in was to go.
+			find(t, "Signing in through "+foreignHost)
+			tap(t, "Back to GitHub")
+			continue
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if seen := network.Sites.Seen(func(r Request) bool {
+		return byApp(foreignHost)(r) && strings.HasPrefix(r.Path, "/from-github-")
+	}); len(seen) > 0 {
+		t.Errorf("the app asked another site during the sign-in: %+v", seen)
+	}
+	// The forms did go to GitHub, so what stopped is its answer.
+	for _, name := range []string{"form307", "form308"} {
+		if len(network.Sites.Seen(func(r Request) bool { return byApp(gitHubHost)(r) && r.Path == signIn+name })) != 1 {
+			t.Errorf("%s did not reach GitHub once", name)
+		}
+	}
+	// The very page is still there, and the sign-in goes on.
+	runIn(t, page, "return location.href")
+	find(t, "Signing in at "+gitHubHost)
 }
 
 func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {

@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity(), LazurioApplication.Window, PageView.Sh
         files = Files(this, app.tailnet) { app.session.proxy }
         val last = app.lastPlace.read()
         if (last != null && destinationOf(last) == Destination.Lazurio) start = last
-        if (WebProxy.supported) {
+        if (WebProxy.supported && PagePolicy.supported) {
             page = PageView(this, this, start)
         }
         dress()

@@ -211,6 +211,7 @@ func TestSignInWithoutTheHandOver(t *testing.T) {
 	toPrivate(t)
 	page = pageOf(t, gitHub+"/login/oauth/authorize")
 	find(t, "Signing in at "+gitHubHost)
+	nothingLeavesGitHub(t, page)
 	leave(t, page, "location.href = 'https://"+googleHost+"/o/oauth2/auth'")
 	find(t, "Signing in through "+googleHost)
 	if seen := sites.Seen(byApp(googleHost)); len(seen) > 0 {

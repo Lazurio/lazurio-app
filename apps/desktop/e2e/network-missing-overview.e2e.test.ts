@@ -128,7 +128,10 @@ describe("Lazurio App GEN4 without the Organization's network, on a page outside
       },
     ];
     assert.lengthOf(dialogs, 1);
-    assert.match(dialogs[0]?.message ?? "", /not set up yet|zatím není nastavená/u);
-    assert.match(dialogs[0]?.detail ?? "", /starts again by itself|sama spustí znovu/u);
+    assert.match(
+      dialogs[0]?.message ?? "",
+      /not connected to your Organization|Nejste připojeni ke své Organizaci/u,
+    );
+    assert.match(dialogs[0]?.detail ?? "", /does the rest|Zbytek udělá/u);
   });
 });
