@@ -118,7 +118,8 @@ func TestIntegrationComesBack(t *testing.T) {
 func TestIntegrationWithBuddyOpen(t *testing.T) {
 	service(t, "", time.Second)
 	page := onIntegrations(t)
-	runIn(t, page, `const host = document.createElement('div'); document.body.append(host);
+	// It comes first in the page, or the tap on the page's button would go to the one inside it.
+	runIn(t, page, `const host = document.createElement('div'); document.body.prepend(host);
 		const f = document.createElement('iframe'); f.style = 'position:fixed;right:0;bottom:0;width:40px;height:40px';
 		f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
 		const shown = new Promise((done) => { f.onload = done });
