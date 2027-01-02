@@ -195,17 +195,18 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
     await openedMoreThan(opened);
     assert.strictEqual(signInsOpened(), opened + 1, "the button opened the sign-in again");
 
-    // Signed in, the node runs while its tunnels still fail: the page names approval as one
-    // possibility, not as the cause; it opens by itself, so the only button leaves for the Overview.
+    // Signed in, the node runs while its tunnels still fail: the page says that it cannot connect
+    // and what the person can do. It still opens by itself.
     letRun();
     await page.locator('main.waiting[data-waiting-step="unreachable"]').waitFor();
     assert.match(
       await page.locator("main.waiting h1").innerText(),
-      /The Environment does not answer yet|Prostředí zatím neodpovídá/u,
+      /^(Can't connect|Nejde se připojit)$/u,
     );
+    // Development's networks do not say whether one is personal, so the page names both.
     assert.match(
-      await page.locator("main.waiting").innerText(),
-      /If it waits for the Admin's approval|Když čeká na schválení Adminem/u,
+      await page.locator(".waiting__help").innerText(),
+      /First time on this computer\?.*Write to your Admin.*Lazurio support|Jste na tomto počítači poprvé\?.*Napište svému Adminovi.*podpoře Lazuria/su,
     );
     // The page loads again at each attempt, which may end a read in the middle: asked again then.
     await expect
@@ -216,7 +217,7 @@ describe("Lazurio App GEN4 waiting for a tailnet's page", () => {
             .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-action"))),
         { timeout: PAGE_WAIT_MS },
       )
-      .toEqual(["page-first"]);
+      .toEqual(["page-retry", "page-first"]);
     await shot(page, "waiting-approval.png");
 
     // The Organization approves the Device: the tunnel works, and the page loads by itself.

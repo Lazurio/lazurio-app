@@ -8,5 +8,12 @@ const appToken = (version: string): string => `LazurioApp/${version}`;
 export const withImageMenu = (userAgent: string): string =>
   userAgent.includes("LazurioImageSave/1") ? userAgent : userAgent + " LazurioImageSave/1";
 
+// Tells an Environment's Integrations page that this app carries a sign-in to the system's browser
+// and back (IntegrationSignIn.ts). The Environment trusts only the app's own request, never this.
+export const withIntegrationReturn = (userAgent: string): string =>
+  userAgent.includes("LazurioIntegrationReturn/1")
+    ? userAgent
+    : `${userAgent} LazurioIntegrationReturn/1`;
+
 export const withAppToken = (userAgent: string, version: string): string =>
   userAgent.includes(appToken(version)) ? userAgent : `${userAgent} ${appToken(version)}`;
