@@ -32,9 +32,12 @@ print(f"{offset:+.2f} s against this computer, give or take {error + 0.005:.2f} 
 case "${1:-}" in
   start)
     ! runs || { echo "qa-film: a film already runs; stop it first" >&2; exit 1; }
-    adb shell "rm -f $on_phone; nohup screenrecord --bugreport --time-limit 180 $on_phone > /dev/null 2>&1 < /dev/null &"
-    for _ in 1 2 3 4 5; do
-      runs && exit
+    # Right after the phone wakes its display is still off for a moment, and the program ends at once with
+    # an error and an empty file. So the phone tries again until one film goes on to its own end.
+    adb shell "rm -f $on_phone; nohup sh -c 'for i in \$(seq 50); do screenrecord --bugreport --time-limit 180 $on_phone && break; sleep 0.1; done' > /dev/null 2>&1 < /dev/null &"
+    # It films only once there is something in the file.
+    for _ in $(seq 25); do
+      adb shell "[ -s $on_phone ] && pidof screenrecord > /dev/null" && exit
       sleep 0.2
     done
     echo "qa-film: the phone does not film its screen" >&2
