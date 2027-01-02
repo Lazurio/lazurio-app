@@ -30,7 +30,7 @@ import {
   namedEnvironment,
   type EnvironmentNames,
 } from "../shared/environmentName.ts";
-import { environmentOriginOf } from "./Navigation.ts";
+import { shownEnvironmentOriginOf } from "./Navigation.ts";
 
 // Agent Desktop's switches (docs/adr/0006, contract v3): on by a click in a native window, then on
 // until the person turns it off, across restarts too (no browser sign-in when it goes on again).
@@ -700,7 +700,7 @@ export const run = Effect.fn("DeviceSwitches.run")(function* (options: DeviceSwi
       }),
     ).pipe(Effect.withSpan("DeviceSwitches.signOut")),
     pageShown: (address) => {
-      const next = environmentOriginOf(address);
+      const next = shownEnvironmentOriginOf(address);
       if (next === shownOrigin) return;
       shownOrigin = next;
       // An Environment already listed whose Lazurio the main window shows: its names, once more.

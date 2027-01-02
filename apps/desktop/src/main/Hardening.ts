@@ -17,6 +17,7 @@ import {
   windowOpenOf,
 } from "./Navigation.ts";
 import { popUp } from "./ContextMenu.ts";
+import { HAND_OVER_AFTER_INPUT_MS, handOverOf, type HandOver } from "./IntegrationSignIn.ts";
 import {
   asksForMicrophone,
   mayWriteClipboard,
@@ -73,6 +74,8 @@ export interface MainFrameRefusal {
   readonly step: "Navigate" | "Redirect" | "WindowOpen";
   // Set when the view left an in-window sign-in for Google/Apple or another foreign domain.
   readonly signInRefusal?: SignInRefusal;
+  // The app took the navigation over, so nothing was refused and the page stays.
+  readonly takenOver?: true;
 }
 const refusalListeners = new WeakMap<Electron.WebContents, (refusal: MainFrameRefusal) => void>();
 
@@ -95,6 +98,17 @@ export const onOpenTab = (
   opener: (request: TabRequest) => Electron.WebContents,
 ): void => {
   tabOpeners.set(contents, opener);
+};
+
+// Who takes an Integration's sign-in over from a page (MainWindow): the page navigates to a
+// hand-over's address, which the guard stops, and the page stays. A listener that takes nothing
+// (false) leaves the navigation to the Environment, which then signs in as for any browser.
+const integrationSignIns = new WeakMap<Electron.WebContents, (handOver: HandOver) => boolean>();
+export const onIntegrationSignIn = (
+  contents: Electron.WebContents,
+  listener: (handOver: HandOver) => boolean,
+): void => {
+  integrationSignIns.set(contents, listener);
 };
 
 export const onMainFrameRefused = (
@@ -281,18 +295,46 @@ const guard = (observer: NavigationObserver) => (contents: Electron.WebContents)
       observer.openExternally(request.address);
     }
   };
+  let inputBeforeNavigation: number | undefined;
+  // Whether the app takes this navigation over: the page's own main frame asks for a sign-in of its
+  // own Environment after the person's click or key, outside a sign-in of Lazurio Auth.
+  const takesOver = (
+    event: Electron.Event<Electron.WebContentsWillFrameNavigateEventParams>,
+  ): boolean => {
+    const listener = integrationSignIns.get(contents);
+    const handOver = handOverOf(event.url);
+    if (listener === undefined || handOver === undefined || !event.isMainFrame) return false;
+    const page = contents.mainFrame;
+    if (
+      event.initiator !== page ||
+      page.origin !== handOver.origin ||
+      isSigningIn(contents) ||
+      inputBeforeNavigation === undefined ||
+      performance.now() - inputBeforeNavigation > HAND_OVER_AFTER_INPUT_MS ||
+      !listener(handOver)
+    ) {
+      return false;
+    }
+    event.preventDefault();
+    refusalListeners.get(contents)?.({ address: event.url, step: "Navigate", takenOver: true });
+    return true;
+  };
   // Electron reports a navigation's start before a page's request for it (will-frame-navigate),
   // which covers the main frame and every subframe; will-redirect covers server redirects in any
   // frame. A navigation that ends without a page is never reported (Navigation.Tracked).
   contents.on("did-start-navigation", (event) => {
     if (event.isSameDocument) return;
     // A new page starts without the last page's click or key.
-    if (event.isMainFrame) lastInput.delete(contents);
+    if (event.isMainFrame) {
+      inputBeforeNavigation = lastInput.get(contents);
+      lastInput.delete(contents);
+    }
     advance({ _tag: "Start", address: event.url, frame: frameOf(event.isMainFrame) });
   });
-  contents.on("will-frame-navigate", (event) =>
-    check(event, { _tag: "Navigate", address: event.url, frame: frameOf(event.isMainFrame) }),
-  );
+  contents.on("will-frame-navigate", (event) => {
+    if (takesOver(event)) return;
+    check(event, { _tag: "Navigate", address: event.url, frame: frameOf(event.isMainFrame) });
+  });
   contents.on("will-redirect", (event) =>
     check(event, { _tag: "Redirect", address: event.url, frame: frameOf(event.isMainFrame) }),
   );

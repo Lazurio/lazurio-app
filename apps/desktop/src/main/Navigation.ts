@@ -105,6 +105,17 @@ export const environmentOriginOf = (address: string): string | undefined => {
     : undefined;
 };
 
+// Only a displayed page may identify an Environment by its Chat host. Stored origins and
+// hand-overs still use the Launchpad alone.
+export const shownEnvironmentOriginOf = (address: string): string | undefined => {
+  const url = httpsUrl(address);
+  if (url === undefined) return undefined;
+  const name = nameOf(url.hostname);
+  if (name === `t3code.${LAZURIO_DOMAIN}` || name.includes("..")) return undefined;
+  url.hostname = name.replace(/^t3code\./u, "launchpad.");
+  return environmentOriginOf(url.origin);
+};
+
 // Every other service, Composio's connection of an Integration among them, opens in the system's
 // browser: the person is signed in there, providers such as Google refuse embedded browsers, and
 // the connection lives at the service, not in the app's session.

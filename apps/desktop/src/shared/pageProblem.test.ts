@@ -49,6 +49,14 @@ describe("pageProblem", () => {
     assert.isUndefined(problemOf("?problem=failed&code=x"));
   });
 
+  it("keeps whether the network ran at the failure and showed a page before", () => {
+    const failed = { kind: "waiting", code: -111, host: "a.lazurio.io", tailnet: "a" } as const;
+    for (const more of [{}, { ran: true }, { ran: true, reached: true }] as const) {
+      const problem = { ...failed, ...more };
+      assert.deepStrictEqual(problemOf(problemQuery(problem)), problem);
+    }
+  });
+
   it("keeps the tailnet that serves a waiting page, also before any failure", () => {
     assert.strictEqual(servingTailnetOf(waitingQuery("example-org")), "example-org");
     assert.strictEqual(waitingQuery(undefined), "");

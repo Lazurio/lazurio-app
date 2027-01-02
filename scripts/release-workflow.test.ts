@@ -203,6 +203,9 @@ describe("release.yml", () => {
       assert.include(run, "gh release download $Tag --pattern $installer --dir $dir");
       assert.include(run, "Get-Item -LiteralPath (Join-Path $dir $installer)");
       assert.notInclude(run, "Lazurio-App-Setup-*.exe");
+      // 0.1.15 is the first stable that enforces the publisher's signature on updates.
+      // Acceptance from the older unsigned stable would miss that installed-user path.
+      assert.include(run, "$stable = Get-Installer 'v0.1.15'");
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const script = yield* fs.readFileString(

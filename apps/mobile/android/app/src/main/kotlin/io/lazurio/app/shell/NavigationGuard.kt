@@ -24,8 +24,9 @@ data class Refusal(val address: String, val signIn: SignInRefusal?, val toBrowse
  *   included, but no redirect;
  * - [shown] sees every page of the main frame, after it was loaded.
  *
- * What passes the first two is a redirect that repeats a POST (307 and 308), which the third then
- * takes off the screen, and a redirect inside a subframe.
+ * What passes the first two is a redirect that repeats a POST (307 and 308) and a redirect inside a
+ * subframe. PagePolicy.kt stops both before they leave, and the third takes off the screen whatever
+ * should come through all the same.
  *
  * The web view asks from its own threads, hence the lock.
  */

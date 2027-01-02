@@ -4,7 +4,9 @@ import type { Locale } from "../ui/messages.ts";
 // address after a sign-in. It is static: no script, no link and nothing it loads. Its texts never
 // name the app, which keeps its name in one constant of its own.
 
-export type SignInOutcome = "signed-in" | "failed";
+// `returned`: an Integration's service sent the person back (IntegrationSignIn.ts). How the
+// connection went is not known yet; the app's window says it.
+export type SignInOutcome = "signed-in" | "failed" | "returned";
 
 interface PageText {
   readonly title: string;
@@ -21,6 +23,10 @@ const texts: Record<Locale, Record<SignInOutcome, PageText>> = {
       title: "Přihlášení se nedokončilo",
       body: "Tuto záložku zavřete a v aplikaci se zkuste přihlásit znovu.",
     },
+    returned: {
+      title: "Vraťte se do aplikace",
+      body: "Připojení se dokončí v ní a uvidíte tam, jak dopadlo. Tuto záložku můžete zavřít.",
+    },
   },
   en: {
     "signed-in": {
@@ -30,6 +36,10 @@ const texts: Record<Locale, Record<SignInOutcome, PageText>> = {
     failed: {
       title: "Sign-in did not finish",
       body: "Close this tab and try signing in again in the app.",
+    },
+    returned: {
+      title: "Go back to the app",
+      body: "The connection finishes there, and you will see how it went. You can close this tab.",
     },
   },
 };

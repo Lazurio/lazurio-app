@@ -284,8 +284,21 @@ func goBack(t *testing.T) {
 	do(t, "back", "")
 }
 
-// gaps is empty: WebKit asks the app about every one of these requests before it sends it.
-var gaps = map[string]string{}
+// stays is empty: WebKit asks the app about every one of these requests before it sends it, so each goes
+// on to the browser.
+var stays = map[string]bool{}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	simctl(t, "openurl", "https://"+foreignHost+address)
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		return len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0
+	})
+	front(t)
+}
 
 // openResult rests a finger at the app's top edge (ios/Trial/HiddenResult.swift).
 func openResult(t *testing.T) {

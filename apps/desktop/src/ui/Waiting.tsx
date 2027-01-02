@@ -10,9 +10,14 @@ import {
   signInProviderName,
   type PageProblem,
 } from "../shared/pageProblem.ts";
-import { waitingStepFor, waitsWithoutAction, type WaitingStep } from "../shared/waitingStep.ts";
+import {
+  helpFrom,
+  stepAfterFailure,
+  waitingStepFor,
+  type WaitingStep,
+} from "../shared/waitingStep.ts";
 import { localeOf, messages, type Text } from "./messages.ts";
-import { notReadSentence, skippedSentence } from "./networkSentences.ts";
+import { skippedSentence } from "./networkSentences.ts";
 import { signInLabel, useNetworkSignIn } from "./networkSignIn.ts";
 
 // What the window shows in the remote page's place while it cannot show (MainWindow.ts): why its
@@ -33,9 +38,20 @@ export function Waiting() {
     return <main className="waiting" data-problem={problem?.kind ?? "waiting"} aria-busy="true" />;
   }
   const step =
-    waitsForTailnet && tailnets !== undefined ? waitingStepFor(tailnets, served) : undefined;
+    waitsForTailnet && tailnets !== undefined
+      ? stepAfterFailure(
+          waitingStepFor(tailnets, served),
+          problem?.kind === "waiting" && problem.ran === true,
+        )
+      : undefined;
+  const helper =
+    step === "unreachable" && network.status !== undefined
+      ? helpFrom(network.status, served)
+      : undefined;
   const signs =
     problem?.kind === "network" && network.step !== undefined && offersSignIn(network.step);
+  // That button already says Try again: a second one beside it would only reload the page.
+  const readsAgain = signs && (network.step === "not-read" || network.step === "empty");
   const retry = () => {
     setRetrying(true);
     void window.lazurio.retryPage().finally(() => setRetrying(false));
@@ -48,13 +64,20 @@ export function Waiting() {
     network.status === undefined || network.status.account === "signed-out";
   const words =
     step === undefined
-      ? wordsOf(
-          problem,
-          text,
-          networkLead(network.status, network.step, text),
-          hideMissingNetworkCode,
-        )
+      ? wordsOf(problem, text, networkLead(network.status, network.step, text))
       : stepWords(step, text);
+  const help = step === undefined ? helpOf(problem, network.step, text) : stepHelp(step, text);
+  const detail = step === undefined ? detailOf(problem, text, hideMissingNetworkCode) : undefined;
+  const showStatus = (className: string) => (
+    <button
+      type="button"
+      className={className}
+      data-action="waiting-show-status"
+      onClick={() => void window.lazurio.setStatusPanel(true)}
+    >
+      {text.waiting.showStatus}
+    </button>
+  );
   return (
     <main
       className="waiting"
@@ -63,92 +86,74 @@ export function Waiting() {
     >
       <h1>{words.title}</h1>
       <p>{words.lead}</p>
-      {problem === undefined ||
-      problem.kind === "waiting" ||
-      problem.kind === "browser" ||
-      problem.kind === "sign-in-provider" ||
-      problem.kind === "sign-in-external" ||
-      problem.kind === "sign-in-required" ||
-      problem.kind === "network" ? null : (
-        <p>{text.page.persists}</p>
-      )}
-      {words.code === undefined ? null : <p className="waiting__code">{words.code}</p>}
       {signs && network.failed ? <p role="alert">{text.networksSignInFailed}</p> : null}
-      {/* Waiting for the Environment, or for a network whose step is not known (variant B of the
-          window's messages): the person can only leave for the Overview. */}
-      {waitsWithoutAction(waitsForTailnet, step) ? (
-        <div className="waiting__actions">
+      <div className="waiting__actions">
+        {/* The app's status is where the person finds what to do with a key or saved state. */}
+        {step === "key" ? showStatus("") : null}
+        {step === "sign-in" && served !== undefined ? (
           <button
             type="button"
-            className="waiting__secondary"
-            data-action="page-first"
-            disabled={retrying}
-            onClick={back}
+            data-action="tailnet-sign-in-again"
+            onClick={() => void window.lazurio.openTailnetSignIn(served)}
           >
-            {text.page.back}
+            {text.waiting.signInAgain}
           </button>
-        </div>
-      ) : (
-        <div className="waiting__actions">
-          {step === "sign-in" && served !== undefined ? (
-            <button
-              type="button"
-              data-action="tailnet-sign-in-again"
-              onClick={() => void window.lazurio.openTailnetSignIn(served)}
-            >
-              {text.waiting.signInAgain}
-            </button>
-          ) : null}
-          {signs ? (
-            <button
-              type="button"
-              data-action="networks-sign-in"
-              disabled={network.signingIn}
-              onClick={network.signIn}
-            >
-              {network.signingIn || network.step === undefined
-                ? text.networkBarSteps.signingIn
-                : signInLabel(network.step, network.failed, text)}
-            </button>
-          ) : null}
-          {problem?.kind === "sign-in-external" && !problem.canReturn ? null : (
-            <button
-              type="button"
-              className={step === "sign-in" || signs ? "waiting__secondary" : undefined}
-              data-action="page-retry"
-              disabled={retrying}
-              onClick={retry}
-            >
-              {retrying
-                ? text.page.retrying
-                : problem?.kind === "sign-in-provider" || problem?.kind === "sign-in-external"
-                  ? text.page.signInProviderBack
-                  : problem?.kind === "sign-in-required"
-                    ? text.page.signInRequiredContinue
-                    : text.page.retry}
-            </button>
-          )}
+        ) : null}
+        {signs ? (
+          <button
+            type="button"
+            data-action="networks-sign-in"
+            disabled={network.signingIn}
+            onClick={network.signIn}
+          >
+            {network.signingIn || network.step === undefined
+              ? text.networkBarSteps.signingIn
+              : signInLabel(network.step, network.failed, text)}
+          </button>
+        ) : null}
+        {(problem?.kind === "sign-in-external" && !problem.canReturn) || readsAgain ? null : (
           <button
             type="button"
             className={
-              problem?.kind === "sign-in-external" && !problem.canReturn
-                ? undefined
-                : "waiting__secondary"
+              step === "sign-in" || step === "key" || signs ? "waiting__secondary" : undefined
             }
-            data-action="page-first"
+            data-action="page-retry"
             disabled={retrying}
-            onClick={back}
+            onClick={retry}
           >
-            {text.page.back}
+            {retrying
+              ? text.page.retrying
+              : problem?.kind === "sign-in-provider" || problem?.kind === "sign-in-external"
+                ? text.page.signInProviderBack
+                : problem?.kind === "sign-in-required"
+                  ? text.page.signInRequiredContinue
+                  : text.page.retry}
           </button>
-          <button
-            type="button"
-            className="waiting__secondary"
-            data-action="waiting-show-status"
-            onClick={() => void window.lazurio.setStatusPanel(true)}
-          >
-            {text.waiting.showStatus}
-          </button>
+        )}
+        <button
+          type="button"
+          className={
+            problem?.kind === "sign-in-external" && !problem.canReturn
+              ? undefined
+              : "waiting__secondary"
+          }
+          data-action="page-first"
+          disabled={retrying}
+          onClick={back}
+        >
+          {text.page.back}
+        </button>
+        {step === "unreachable" || step === "key" ? null : showStatus("waiting__secondary")}
+      </div>
+      {helper === undefined && help === undefined && detail === undefined ? null : (
+        <div className="waiting__help">
+          {helper === undefined ||
+          (problem?.kind === "waiting" && problem.reached === true) ? null : (
+            <p>{text.waiting.firstTime[helper]}</p>
+          )}
+          {helper === undefined ? null : <p>{text.waiting.stillNot[helper]}</p>}
+          {help === undefined ? null : <p>{help}</p>}
+          {detail === undefined ? null : <p className="waiting__code">{detail}</p>}
         </div>
       )}
     </main>
@@ -158,7 +163,7 @@ export function Waiting() {
 const stepWords = (
   step: WaitingStep,
   text: Text,
-): { readonly title: string; readonly lead: string; readonly code?: string } => {
+): { readonly title: string; readonly lead: string } => {
   const words = text.waiting;
   switch (step) {
     case "key-unopened":
@@ -174,15 +179,15 @@ const stepWords = (
   }
 };
 
-// The "network" page's explanation: the general one, or for a read that failed its reason, or the
-// networks left out without addresses.
+// The "network" page's explanation: the general one, or for a read that failed what to do (its reason
+// is in the app's status), or the networks left out without addresses.
 const networkLead = (
   status: AppStatus | undefined,
   step: NetworkBarStep | undefined,
   text: Text,
 ): string => {
   if (step === "not-read" && status?.networksProblem != null) {
-    return `${notReadSentence(status.networksProblem, text)} ${text.networkNotReadHelp}`;
+    return text.networkNotReadHelp;
   }
   if (step === "skipped" && status !== undefined) {
     return `${skippedSentence(status.networksSkipped, text)} ${text.networkSkippedHelp}`;
@@ -190,12 +195,61 @@ const networkLead = (
   return text.page.networkLead;
 };
 
+// What to do when the first advice did not help, quieter, under the buttons. Nothing where the lead
+// already says it all.
+const stepHelp = (step: WaitingStep, text: Text): string | undefined =>
+  step === "key-unopened" ? text.page.persists : undefined;
+
+const helpOf = (
+  problem: PageProblem | undefined,
+  step: NetworkBarStep | undefined,
+  text: Text,
+): string | undefined => {
+  switch (problem?.kind) {
+    case "browser":
+    case "refused":
+    case "sign-in-provider":
+    case "sign-in-external":
+    case "sign-in-required":
+      return undefined;
+    case "network":
+      return step === "not-read" || step === "skipped" ? undefined : text.page.networkHelp;
+    default:
+      return text.page.persists;
+  }
+};
+
+// The address and Chromium's code, for whoever helps the person.
+const detailOf = (
+  problem: PageProblem | undefined,
+  text: Text,
+  hideMissingNetworkCode: boolean,
+): string | undefined => {
+  const code = (value: number) => text.page.code.replace("{code}", String(value));
+  switch (problem?.kind) {
+    case "waiting":
+      return code(problem.code);
+    case "failed":
+      return `${code(problem.code)} · ${problem.host}`;
+    case "proxy":
+      return `${code(407)} · ${problem.host}`;
+    case "slow":
+    case "refused":
+      return problem.host;
+    case "sign-in-callback-refused":
+      return code(403);
+    case "network":
+      return problem.code === -105 && hideMissingNetworkCode ? undefined : code(problem.code);
+    default:
+      return undefined;
+  }
+};
+
 const wordsOf = (
   problem: PageProblem | undefined,
   text: Text,
   networkMissing: string,
-  hideMissingNetworkCode: boolean,
-): { readonly title: string; readonly lead: string; readonly code?: string } => {
+): { readonly title: string; readonly lead: string } => {
   const page = text.page;
   const withHost = (template: string, host: string) => template.replace("{host}", host);
   switch (problem?.kind) {
@@ -205,13 +259,11 @@ const wordsOf = (
       return {
         title: text.waiting.title,
         lead: text.waiting.lead,
-        code: page.code.replace("{code}", String(problem.code)),
       };
     case "failed":
       return {
         title: page.failedTitles[pageKindOf(problem.host)],
         lead: withHost(page.reasons[reasonOf(problem.code)], problem.host),
-        code: page.code.replace("{code}", String(problem.code)),
       };
     case "slow":
       return {
@@ -222,7 +274,6 @@ const wordsOf = (
       return {
         title: page.failedTitles[pageKindOf(problem.host)],
         lead: withHost(page.proxyLead, problem.host),
-        code: page.code.replace("{code}", "407"),
       };
     case "refused":
       return { title: page.refusedTitle, lead: withHost(page.refusedLead, problem.host) };
@@ -252,7 +303,6 @@ const wordsOf = (
       return {
         title: page.signInCallbackRefusedTitle,
         lead: page.signInCallbackRefusedLead,
-        code: page.code.replace("{code}", "403"),
       };
     case "sign-in-left":
       return { title: page.signInLeftTitle, lead: page.signInLeftLead };
@@ -260,9 +310,6 @@ const wordsOf = (
       return {
         title: page.networkTitle,
         lead: networkMissing,
-        ...(problem.code === -105 && hideMissingNetworkCode
-          ? {}
-          : { code: page.code.replace("{code}", String(problem.code)) }),
       };
     case "crashed":
       return {

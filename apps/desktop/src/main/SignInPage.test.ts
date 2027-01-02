@@ -16,6 +16,8 @@ describe("signInPage", () => {
       signInPage("cs", "failed"),
       signInPage("en", "signed-in"),
       signInPage("en", "failed"),
+      signInPage("cs", "returned"),
+      signInPage("en", "returned"),
     ]) {
       assert.notMatch(page, /<script|<link|<img|<iframe|<form|<a\s|src=|href=|url\(/iu);
       assert.notMatch(page, /https?:/iu);

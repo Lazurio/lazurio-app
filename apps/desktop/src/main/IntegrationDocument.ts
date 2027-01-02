@@ -67,6 +67,7 @@ export const signInFromDocument = Effect.fn("IntegrationDocument.signIn")(
       R
     >,
     port = 0,
+    page?: string,
   ) {
     const lost = new IntegrationDocumentLost({});
     const stopped = yield* Deferred.make<never, IntegrationDocumentLost>();
@@ -102,7 +103,8 @@ export const signInFromDocument = Effect.fn("IntegrationDocument.signIn")(
             url.username === "" &&
             url.password === "" &&
             contents.getURL() === frame.url &&
-            /^\/integrations(?:\/|$)/u.test(url.pathname)
+            // The Launchpad's Integrations, or Chat's step page of one connection.
+            /^\/(?:integrations(?:\/|$)|step\/connections$)/u.test(url.pathname)
           );
         },
         catch: () => lost,
@@ -141,6 +143,7 @@ export const signInFromDocument = Effect.fn("IntegrationDocument.signIn")(
             return { state: attempt.state, open: current(true).pipe(Effect.andThen(attempt.open)) };
           }),
         port,
+        page,
       );
       // The computer's browser normally has focus when the callback arrives.
       yield* current(false);
