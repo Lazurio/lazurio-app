@@ -147,7 +147,7 @@ type phoneSide struct {
 	t     *testing.T
 	auth  *fakeAuth
 	lines chan libraryEvent
-	log   *bytes.Buffer
+	log   *testLog
 	// How many times the app was told to close the window.
 	closed atomic.Int64
 }
@@ -155,7 +155,7 @@ type phoneSide struct {
 func startSignIn(t *testing.T, auth *fakeAuth, directory string) *phoneSide {
 	t.Helper()
 	read, write := io.Pipe()
-	log := &bytes.Buffer{}
+	log := &testLog{}
 	logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	side := &phoneSide{signIn: newSignIn(directory, write, logger), t: t, auth: auth, log: log, lines: make(chan libraryEvent, 10)}
 	side.issuer = auth.URL
@@ -175,18 +175,41 @@ func startSignIn(t *testing.T, auth *fakeAuth, directory string) *phoneSide {
 		}
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	side.networks.host = worldHost{newWorld(t)}
-	go side.networks.follow(ctx)
+	ended := make(chan struct{})
+	go func() {
+		side.networks.follow(ctx)
+		close(ended)
+	}()
 	side.networks.open(appKey, "lazurio-app-phone", "")
 	side.ready()
 	t.Cleanup(func() {
+		cancel()
+		<-ended
 		_ = write.Close()
 		if strings.Contains(log.String(), "secret-") {
 			t.Errorf("the log holds a secret: %s", log)
 		}
 	})
 	return side
+}
+
+// testLog is a log that some part of the library may still write to while the test reads it.
+type testLog struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *testLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(data)
+}
+
+func (l *testLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
 }
 
 // ready waits until the library opened what it keeps.

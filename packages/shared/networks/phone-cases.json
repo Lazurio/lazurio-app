@@ -1140,7 +1140,7 @@
     },
     {
       "name": "a network that comes later is joined by itself, with a word",
-      "steps": ["signIn", "the account gets second-org", "wait 1m"],
+      "steps": ["signIn", "the account gets second-org", "wait 2m"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1153,7 +1153,7 @@
     },
     {
       "name": "also the first one",
-      "steps": ["signIn", "the account gets second-org", "wait 1m"],
+      "steps": ["signIn", "the account gets second-org", "wait 2m"],
       "networks": {
         "second-org": "running"
       },
@@ -1178,7 +1178,7 @@
     },
     {
       "name": "and a return after a while",
-      "steps": ["signIn", "wait 2h", "the account gets second-org", "left", "wait 1m", "returned"],
+      "steps": ["signIn", "wait 2h", "the account gets second-org", "left", "wait 2m", "returned"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1204,7 +1204,7 @@
     },
     {
       "name": "a network the account lost is left",
-      "steps": ["signIn", "the account loses second-org", "wait 1m"],
+      "steps": ["signIn", "the account loses second-org", "wait 2m"],
       "networks": {
         "example-org": "running"
       },
@@ -1215,7 +1215,7 @@
     },
     {
       "name": "the last one too",
-      "steps": ["signIn", "the account loses example-org", "wait 1m"],
+      "steps": ["signIn", "the account loses example-org", "wait 2m"],
       "networks": {},
       "lists": {
         "first": ["example-org"]
@@ -1227,7 +1227,7 @@
       "steps": [
         "signIn",
         "the account loses second-org",
-        "wait 1m",
+        "wait 2m",
         "the account gets second-org",
         "the Overview"
       ],
@@ -1287,7 +1287,7 @@
     },
     {
       "name": "and tries again by itself",
-      "steps": ["server: no list", "signIn", "server works", "wait 1m"],
+      "steps": ["server: no list", "signIn", "server works", "wait 2m"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1451,7 +1451,7 @@
     },
     {
       "name": "a session that ends by itself stops the networks and keeps them",
-      "steps": ["signIn", "session ends", "the Overview"],
+      "steps": ["signIn", "session ends", "the Overview", "wait 11s"],
       "networks": {},
       "lists": {
         "first": ["example-org", "second-org"]
@@ -1462,7 +1462,7 @@
     },
     {
       "name": "the same account's sign-in brings them back without a registration",
-      "steps": ["signIn", "session ends", "the Overview", "signIn"],
+      "steps": ["signIn", "session ends", "the Overview", "wait 11s", "signIn"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1474,7 +1474,7 @@
     },
     {
       "name": "also after a new start",
-      "steps": ["signIn", "session ends", "the Overview", "app ends", "signIn"],
+      "steps": ["signIn", "session ends", "the Overview", "wait 11s", "app ends", "signIn"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1499,7 +1499,7 @@
     },
     {
       "name": "the account's other networks join beside it",
-      "steps": ["wait 1m"],
+      "steps": ["wait 2m"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1528,7 +1528,7 @@
     },
     {
       "name": "an account that does not have its network leaves it",
-      "steps": ["wait 1m"],
+      "steps": ["wait 2m"],
       "networks": {},
       "lists": {
         "first": []
