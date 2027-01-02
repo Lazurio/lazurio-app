@@ -62,4 +62,6 @@
     <string name="download_failed">The file could not be saved. Try it again.</string>
     <string name="download_in_page">The app cannot save this file yet. Open the page in a browser on your computer.</string>
     <string name="browser_missing">The browser could not be opened. Check that this phone has one.</string>
+    <string name="integration_interrupted_title">The connection did not finish</string>
+    <string name="integration_interrupted_lead">The sign-in to the service was interrupted. Connect the service again in Integrations.</string>
 </resources>

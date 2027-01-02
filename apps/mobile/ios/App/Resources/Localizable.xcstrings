@@ -375,6 +375,40 @@
         }
       }
     },
+    "integration_interrupted_lead": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Přihlášení ke službě se přerušilo. Připojte ji v Integracích znovu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sign-in to the service was interrupted. Connect the service again in Integrations."
+          }
+        }
+      }
+    },
+    "integration_interrupted_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Připojení se nedokončilo"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection did not finish"
+          }
+        }
+      }
+    },
     "loading_title": {
       "extractionState": "manual",
       "localizations": {

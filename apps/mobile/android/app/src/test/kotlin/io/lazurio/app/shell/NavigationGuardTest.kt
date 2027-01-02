@@ -105,4 +105,31 @@ class NavigationGuardTest {
         assertEquals(foreign, guard.requested(foreign, Frame.Sub)?.address)
         assertEquals(foreign, guard.asked(foreign, Frame.Sub, redirect = true)?.address)
     }
+
+    @Test
+    fun `a page that loaded a frame is known until the next page`() {
+        val (page, next) = "https://launchpad.bob.example.lazurio.io/" to "https://t3code.bob.example.lazurio.io/"
+        val guard = NavigationGuard()
+        guard.requested(page, Frame.Main)
+        guard.shown(page)
+        assertFalse(guard.framed)
+        guard.requested(next, Frame.Sub)
+        assertTrue(guard.framed)
+        // A page that never comes leaves the one with the frame.
+        guard.asked(next, Frame.Main, redirect = false)
+        assertTrue(guard.framed)
+        guard.requested(next, Frame.Main)
+        guard.shown(next)
+        assertFalse(guard.framed)
+        // The web view tells of a page a moment late, when its frame may be on the way already.
+        guard.requested(page, Frame.Main)
+        guard.requested(next, Frame.Sub)
+        guard.shown(page)
+        assertTrue(guard.framed)
+        // Also a frame the app refuses is one.
+        guard.requested(next, Frame.Main)
+        guard.shown(next)
+        guard.requested("https://attacker.example/", Frame.Sub)
+        assertTrue(guard.framed)
+    }
 }

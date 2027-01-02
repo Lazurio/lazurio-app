@@ -489,7 +489,7 @@ describe("Lazurio App GEN4 sign-in", () => {
     await ssoCover.locator('main[data-problem="sign-in-external"]').waitFor();
     const ssoText = await ssoCover.locator("main").innerText();
     assert.include(ssoText, "sso.corp.example");
-    assert.match(ssoText, /Organization's Admin|Admina své Organizace/u);
+    assert.match(ssoText, /your Admin|svému Adminovi/u);
     assert.match(
       await ssoCover.locator('[data-action="page-retry"]').innerText(),
       /Back to GitHub sign-in|Zpět na přihlášení GitHubu/u,
@@ -594,7 +594,7 @@ describe("Lazurio App GEN4 sign-in", () => {
     await cover.locator('main[data-problem="sign-in-external"]').waitFor();
     const text = await cover.locator("main").innerText();
     assert.include(text, "sso.corp.example");
-    assert.match(text, /Organization's Admin|Admina své Organizace/u);
+    assert.match(text, /your Admin|svému Adminovi/u);
     assert.notMatch(text, /return to GitHub|vraťte se na GitHub/u);
     assert.strictEqual(await cover.locator('[data-action="page-retry"]').count(), 0);
     assert.match(

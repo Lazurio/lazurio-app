@@ -23,6 +23,7 @@ This repository owns the installed desktop app and the phone app. Both are in ac
   - `src/shared` is the bridge contract.
   - `e2e` holds the end-to-end tests.
 - `apps/mobile`: the phone app, Swift in `ios` and Kotlin in `android`, once their first pull requests land (docs/adr/0010).
+- `proofs`: the phone app's trials and their results (docs/adr/0010). Nothing there ships, and their workflows run only by hand or when the trials change.
 - `helpers/tailnet`: the tailnet helper in Go: one tsnet node per tailnet and a loopback proxy with a password per start, which sends only a tailnet's own names to its node (`proto/lazurio/app/tailnet/v1`). tsnet is pinned to a commit of tailscale's `main` with the tailnet DNS fix (`96467f7d1642`), because no release has it yet.
 - `helpers/device`: the Device helper in Rust. Its engine `Lazurio/agent-desktop` comes only from the fork release that `helpers/device/engine.lock` pins; `pnpm build:helpers` downloads and verifies it, and `node scripts/pin-engine.ts` pins a new release (docs/adr/0006, point 1).
   - The helper always starts the engine as `agent-desktop mcp --headed`: a switch that is on means full control of the computer, with the real mouse and keyboard. After the tree of the engine that began the last tool call, ended in the middle of a call, is gone, the helper releases the left mouse button inside the device lock, and a replaced channel's new engine begins no call before the old one has ended (docs/adr/0006, Full control of the computer).

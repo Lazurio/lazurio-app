@@ -44,6 +44,8 @@ final class AppModel {
     private(set) var notice: Notice?
     /// A whole file that waits for the person to choose its place.
     var offered: URL?
+    /// A sign-in to an Integration was interrupted, and no page says so.
+    var interrupted = false
 
     init(events: any AppEvents, data: URL, keyService: String, version: String) {
         self.events = events
@@ -243,6 +245,28 @@ extension AppModel: TailnetSession.Listener {
     func windowDone() { signIn.close() }
 
     func handedOver(_ answer: HandOver) { page?.handedOver(answer) }
+
+    func integration(_ said: IntegrationSaid) {
+        let environment = said.environment.flatMap { URL(string: $0) }
+        if let environment, let lines = said.cookies { Task { [store] in await store.keep(lines, from: environment) } }
+        if said.goesOn == true { page?.signInGoesOn() }
+        if let address = said.open { openService(address) }
+        if said.close == true || said.interrupted == true { signIn.close() }
+        guard said.interrupted == true else { return }
+        interrupted = true
+        guard let environment else { return }
+        Task { [weak self, store] in
+            let cookies = await store.httpCookieStore.allCookies()
+            let header = cookieHeader(cookies, for: environment.appending(path: "api/integrations/cancel"))
+            self?.session.endInterrupted(said.environment ?? "", cookies: header)
+        }
+    }
+
+    /// The library checked the address. A window nobody sees would leave the page waiting.
+    private func openService(_ address: String) {
+        guard inFront, let url = URL(string: address) else { return session.windowClosed() }
+        signIn.open(url) { [weak self] in self?.session.windowClosed() }
+    }
 }
 
 extension AppModel: PageView.Shell {
@@ -276,6 +300,12 @@ extension AppModel: PageView.Shell {
     }
 
     func inNetwork(_ address: String) -> Bool { tailnets?.of(address) != nil }
+
+    func signInHandedOver(_ asked: IntegrationSignIn.Asked, cookies: String) {
+        session.signInHandedOver(asked, cookies: cookies)
+    }
+
+    func signInsPageLeft(bySystem: Bool) { session.signInsPageLeft(bySystem: bySystem) }
 
     func offer(_ file: URL) {
         // One window at a time; the file before this one was not wanted.

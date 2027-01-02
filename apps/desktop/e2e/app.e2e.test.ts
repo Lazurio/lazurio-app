@@ -370,7 +370,10 @@ describe("Lazurio App GEN4", () => {
     );
     const missing = shell.locator("[data-network-missing]");
     await missing.waitFor();
-    assert.match(await missing.innerText(), /not set up yet|zatím není nastavená/u);
+    assert.match(
+      await missing.innerText(),
+      /Sign in with the Lazurio account|Přihlaste se účtem Lazurio/u,
+    );
   });
 
   // Last: it moves the remote page on.

@@ -207,6 +207,29 @@ func TestNetworksOneDisconnected(t *testing.T) {
 	}
 }
 
+// cameBy checks which network each of the requests for a sign-in to an Integration took.
+func cameBy(t *testing.T, in *Organization, asked []IntegrationRequest) {
+	t.Helper()
+	for _, one := range asked {
+		if one.Network != in.name {
+			t.Errorf("%s came by the network %q, not by %s", one.Route, one.Network, in.name)
+		}
+	}
+}
+
+// A sign-in to an Integration comes back to the Environment whose page began it, each through its own
+// network, whichever of them the person was in before.
+func TestNetworksIntegrationComesBack(t *testing.T) {
+	withBoth(t)
+	service(t, "", time.Second)
+	for _, at := range []*Organization{network.Second, network.Organization} {
+		page := shows(t, "https://launchpad."+at.bob+"/integrations/app/clickup")
+		session := connects(t, page)
+		cameBy(t, at, goes(t, session, time.Minute, "start", "finish"))
+		pageStays(t, page, session)
+	}
+}
+
 // The build before this one knew one network, which was built into it. Its device goes on with the same
 // approval, and the account's other network joins by itself.
 func TestUpdateKeepsTheDevice(t *testing.T) {

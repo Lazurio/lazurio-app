@@ -1,0 +1,660 @@
+{
+  "about": [
+    "How a phone carries a sign-in to an Integration (docs/adr/0010, docs/adr/0002 point 3), one table for both phones. The library both phones carry runs all of it (helpers/tailnet/mobile_integration_test.go).",
+    "`handOvers`: what a page navigates to and whether the app takes it over; otherwise the address loads as in any browser. What a case leaves out is as in `handOver`. Both apps run these addresses too: each that the library could take has to reach it (`asksApp`).",
+    "`services`: the address the Environment answers with, and whether the system's window opens it. `{return}` is this attempt's own address, `{state}` its state, both as they stand in a query.",
+    "`returns`: what arrives at the port. `{state}` is the awaited state. Only a case with an `answer` is taken; the rest is answered 404 and the sign-in waits on.",
+    "`signIns`: whole sign-ins. `steps` happen in this order; `environment` lists what the Environment was asked for, `opened` and `closed` how many times the window was told to open and to close, `interrupted` whether the app tells the person, and `waits` whether the sign-in is still under way at the end.",
+    "`networks`: the person has more networks than one, and the sign-in goes through the one of the Environment whose page began it, from its beginning to its end. `lists` are the networks of each account with their zones. `environment` is what was asked and through which network. Each step is the person's, the service's or Lazurio Auth's."
+  ],
+  "handOver": {
+    "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef",
+    "page": "https://launchpad.bob.exampleorganization.lazurio.io/integrations/app/clickup",
+    "top": true,
+    "inputMillis": 1000,
+    "signingIn": false,
+    "account": true
+  },
+  "handOvers": [
+    { "name": "a person's tap on Connect", "taken": true },
+    {
+      "name": "the page of all Integrations",
+      "page": "https://launchpad.bob.exampleorganization.lazurio.io/integrations?tab=all#clickup",
+      "taken": true
+    },
+    {
+      "name": "Chat's step page of one connection",
+      "page": "https://launchpad.bob.exampleorganization.lazurio.io/step/connections?app=clickup",
+      "taken": true
+    },
+    {
+      "name": "a personal Environment",
+      "address": "https://launchpad.example-env.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef",
+      "page": "https://launchpad.example-env.lazurio.io/integrations",
+      "taken": true
+    },
+    { "name": "a minute after the last touch", "inputMillis": 60000, "taken": true },
+    { "name": "more than a minute after the last touch", "inputMillis": 60001, "taken": false },
+    { "name": "without any touch or key", "inputMillis": null, "taken": false },
+    {
+      "name": "a touch in the future, after the clock went back",
+      "inputMillis": -1,
+      "taken": false
+    },
+    { "name": "from a frame inside the page", "top": false, "taken": false },
+    { "name": "during a sign-in to Lazurio", "signingIn": true, "taken": false },
+    { "name": "without a signed-in account", "account": false, "taken": false },
+    {
+      "name": "from the page of another Environment",
+      "page": "https://launchpad.eve.exampleorganization.lazurio.io/integrations",
+      "taken": false
+    },
+    {
+      "name": "from the Chat of the same Environment",
+      "page": "https://t3code.bob.exampleorganization.lazurio.io/integrations",
+      "taken": false
+    },
+    {
+      "name": "from another site",
+      "page": "https://attacker.example/integrations",
+      "taken": false
+    },
+    {
+      "name": "from a name that only begins like the Environment's",
+      "page": "https://launchpad.bob.exampleorganization.lazurio.io.attacker.example/integrations",
+      "taken": false
+    },
+    {
+      "name": "from another port of the Environment",
+      "page": "https://launchpad.bob.exampleorganization.lazurio.io:8443/integrations",
+      "taken": false
+    },
+    {
+      "name": "from another page of the Launchpad",
+      "page": "https://launchpad.bob.exampleorganization.lazurio.io/files",
+      "taken": false
+    },
+    {
+      "name": "from a page whose name only begins with integrations",
+      "page": "https://launchpad.bob.exampleorganization.lazurio.io/integrations-help",
+      "taken": false
+    },
+    {
+      "name": "to an Environment outside the app's networks",
+      "address": "https://launchpad.bob.anotherorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef",
+      "page": "https://launchpad.bob.anotherorganization.lazurio.io/integrations",
+      "taken": false
+    },
+    {
+      "name": "to the Chat's host",
+      "address": "https://t3code.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef",
+      "page": "https://t3code.bob.exampleorganization.lazurio.io/integrations",
+      "taken": false
+    },
+    {
+      "name": "over http",
+      "address": "http://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef",
+      "page": "http://launchpad.bob.exampleorganization.lazurio.io/integrations",
+      "taken": false
+    },
+    {
+      "name": "a handle that is too short",
+      "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef",
+      "taken": false
+    },
+    {
+      "name": "a handle in capitals",
+      "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789ABCDEF0123456789ABCDEF",
+      "taken": false
+    },
+    {
+      "name": "no handle",
+      "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return",
+      "taken": false
+    },
+    {
+      "name": "one parameter more",
+      "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef&x=1",
+      "taken": false
+    },
+    {
+      "name": "with a fragment",
+      "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return?session=0123456789abcdef0123456789abcdef#x",
+      "taken": false
+    },
+    {
+      "name": "a longer path",
+      "address": "https://launchpad.bob.exampleorganization.lazurio.io/api/integrations/app-return/start?session=0123456789abcdef0123456789abcdef",
+      "taken": false
+    }
+  ],
+  "services": [
+    {
+      "name": "a service",
+      "url": "https://service.example/authorize?client_id=1&redirect_uri={return}&state={state}&code_challenge=x",
+      "opens": true
+    },
+    {
+      "name": "a service on a port of its own",
+      "url": "https://service.example:8443/authorize?redirect_uri={return}&state={state}",
+      "opens": true
+    },
+    {
+      "name": "http",
+      "url": "http://service.example/authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "another scheme",
+      "url": "intent://service.example/authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "Lazurio Auth",
+      "url": "https://auth.lazurio.ai/authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "an Environment",
+      "url": "https://launchpad.eve.exampleorganization.lazurio.io/authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "a module's application",
+      "url": "https://deals.example-org.lazurio.app./authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "Lazurio in capitals",
+      "url": "https://LAUNCHPAD.example-env.LAZURIO.io/authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "credentials",
+      "url": "https://user@service.example/authorize?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "a backslash, which readers take differently",
+      "url": "https://service.example\\@launchpad.example-env.lazurio.io/?redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "a return to the Environment",
+      "url": "https://service.example/authorize?redirect_uri=https%3A%2F%2Flaunchpad.bob.exampleorganization.lazurio.io%2Fapi%2Fintegrations%2Foauth%2Fcallback&state={state}",
+      "opens": false
+    },
+    {
+      "name": "a return to another port",
+      "url": "https://service.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fapi%2Foauth%2Fcallback&state={state}",
+      "opens": false
+    },
+    {
+      "name": "two returns",
+      "url": "https://service.example/authorize?redirect_uri={return}&redirect_uri=https%3A%2F%2Fattacker.example&state={state}",
+      "opens": false
+    },
+    {
+      "name": "no return",
+      "url": "https://service.example/authorize?state={state}",
+      "opens": false
+    },
+    {
+      "name": "a return only in the fragment",
+      "url": "https://service.example/authorize?state={state}#&redirect_uri={return}",
+      "opens": false
+    },
+    {
+      "name": "a return and a state only in the fragment",
+      "url": "https://service.example/authorize?x=1#&redirect_uri={return}&state={state}",
+      "opens": false
+    },
+    {
+      "name": "another state",
+      "url": "https://service.example/authorize?redirect_uri={return}&state=another",
+      "opens": false
+    },
+    {
+      "name": "two states",
+      "url": "https://service.example/authorize?redirect_uri={return}&state={state}&state={state}",
+      "opens": false
+    },
+    { "name": "nothing", "url": "", "opens": false }
+  ],
+  "returns": [
+    {
+      "name": "a code",
+      "target": "/api/oauth/callback?state={state}&code=sample%2Bvalue&scope=ignored",
+      "answer": { "state": "{state}", "code": "sample+value" }
+    },
+    {
+      "name": "a refusal",
+      "target": "/api/oauth/callback?error=access_denied&error_description=The+person+said+no&state={state}",
+      "answer": {
+        "state": "{state}",
+        "error": "access_denied",
+        "error_description": "The person said no"
+      }
+    },
+    {
+      "name": "the service's own fields",
+      "target": "/api/oauth/callback?code=a&state={state}&domain=d.example&site=s.example",
+      "answer": { "state": "{state}", "code": "a", "domain": "d.example", "site": "s.example" }
+    },
+    { "name": "another state", "target": "/api/oauth/callback?state=another&code=a" },
+    { "name": "no state", "target": "/api/oauth/callback?code=a" },
+    { "name": "neither a code nor a refusal", "target": "/api/oauth/callback?state={state}" },
+    { "name": "both", "target": "/api/oauth/callback?state={state}&code=a&error=no" },
+    {
+      "name": "a code with a refusal's words",
+      "target": "/api/oauth/callback?state={state}&code=a&error_description=no"
+    },
+    { "name": "an empty code", "target": "/api/oauth/callback?state={state}&code=" },
+    { "name": "a code of spaces", "target": "/api/oauth/callback?state={state}&code=+" },
+    { "name": "a control sign", "target": "/api/oauth/callback?state={state}&code=%0A" },
+    {
+      "name": "a parameter twice",
+      "target": "/api/oauth/callback?state={state}&code=a&state={state}"
+    },
+    {
+      "name": "a parameter twice, written differently",
+      "target": "/api/oauth/callback?state={state}&code=a&%63ode=b"
+    },
+    {
+      "name": "a foreign parameter twice",
+      "target": "/api/oauth/callback?state={state}&code=a&scope=1&scope=2"
+    },
+    { "name": "a broken escape", "target": "/api/oauth/callback?state={state}&code=%ZZ" },
+    { "name": "no UTF-8", "target": "/api/oauth/callback?state={state}&code=%FF" },
+    {
+      "name": "a name that is no UTF-8",
+      "target": "/api/oauth/callback?state={state}&code=a&%FF=1"
+    },
+    {
+      "name": "a fragment, which no browser sends",
+      "target": "/api/oauth/callback?state={state}&code=a&x=1#y"
+    },
+    { "name": "another path", "target": "/api/integrations/oauth/callback?state={state}&code=a" },
+    { "name": "a longer path", "target": "/api/oauth/callback/?state={state}&code=a" },
+    {
+      "name": "the path written differently",
+      "target": "/api/oauth/%63allback?state={state}&code=a"
+    },
+    {
+      "name": "a whole address in place of the path",
+      "target": "http://localhost/api/oauth/callback?state={state}&code=a"
+    },
+    { "name": "a POST", "method": "POST", "target": "/api/oauth/callback?state={state}&code=a" },
+    { "name": "a HEAD", "method": "HEAD", "target": "/api/oauth/callback?state={state}&code=a" },
+    {
+      "name": "another name of the phone",
+      "host": "127.0.0.1",
+      "target": "/api/oauth/callback?state={state}&code=a"
+    },
+    {
+      "name": "another site's name that leads to the phone",
+      "host": "attacker.example",
+      "target": "/api/oauth/callback?state={state}&code=a"
+    }
+  ],
+  "signIns": [
+    {
+      "name": "success",
+      "steps": ["tap", "the service answers"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the service refuses",
+      "steps": ["tap", "the service refuses"],
+      "environment": ["start", "finish error"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the person is still in the window",
+      "steps": ["tap"],
+      "environment": ["start"],
+      "opened": 1,
+      "closed": 0,
+      "waits": true
+    },
+    {
+      "name": "the window closes",
+      "steps": ["tap", "the window closes"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 0
+    },
+    {
+      "name": "the window closes because the answer came",
+      "environmentIs": "slow",
+      "steps": ["tap", "the service answers", "the window closes"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the person leaves the page",
+      "steps": ["tap", "the page is left"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the system ends the page",
+      "steps": ["tap", "the page is lost"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1,
+      "interrupted": true
+    },
+    {
+      "name": "another account signs in, or nobody is signed in any more",
+      "steps": ["tap", "the account changes"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "another sign-in begins",
+      "steps": ["tap", "tap", "the service answers"],
+      "environment": ["cancel", "finish code", "start", "start"],
+      "opened": 2,
+      "closed": 1
+    },
+    {
+      "name": "an answer a second time",
+      "steps": ["tap", "the service answers", "the service answers"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "an answer after the page was left",
+      "steps": ["tap", "the page is left", "the service answers"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "an answer with another state, then the right one",
+      "steps": ["tap", "another state arrives", "the service answers"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "nine minutes at the service",
+      "steps": ["tap", "9m pass", "the service answers"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "eleven minutes at the service",
+      "steps": ["tap", "11m pass", "the service answers"],
+      "environment": ["start"],
+      "opened": 1,
+      "closed": 0,
+      "waits": true
+    },
+    {
+      "name": "eleven minutes, and the app is back in front",
+      "steps": ["tap", "11m pass", "the app is back in front"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the system took the port and the app is back in front",
+      "steps": ["tap", "the port is taken away", "the app is back in front", "the service answers"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "another app has the port",
+      "steps": ["tap", "another app takes the port", "the app is back in front"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1,
+      "interrupted": true
+    },
+    {
+      "name": "the Environment refuses the start",
+      "environmentIs": "refusing",
+      "steps": ["tap"],
+      "environment": ["start", "cancel"],
+      "opened": 0,
+      "closed": 0
+    },
+    {
+      "name": "the Environment sends the start elsewhere, as when the page's session ended",
+      "environmentIs": "redirecting",
+      "steps": ["tap"],
+      "environment": ["start", "cancel"],
+      "opened": 0,
+      "closed": 0
+    },
+    {
+      "name": "the Environment answers with an address of its own",
+      "environmentIs": "misleading",
+      "steps": ["tap"],
+      "environment": ["start", "cancel"],
+      "opened": 0,
+      "closed": 0
+    },
+    {
+      "name": "the Environment refuses the answer",
+      "environmentIs": "deaf",
+      "steps": ["tap", "the service answers"],
+      "environment": ["start", "finish code", "cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "no network when the answer comes",
+      "steps": ["tap", "the network goes", "the service answers", "the network is back"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the app ends in order",
+      "steps": ["tap", "the app ends"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the system ends the app, and the person starts it again",
+      "steps": ["tap", "the system ends the app", "the app starts"],
+      "environment": ["start", "cancel"],
+      "opened": 1,
+      "closed": 0,
+      "interrupted": true
+    },
+    {
+      "name": "the app ends after the answer was delivered",
+      "steps": ["tap", "the service answers", "the system ends the app", "the app starts"],
+      "environment": ["start", "finish code"],
+      "opened": 1,
+      "closed": 1
+    }
+  ],
+  "networks": [
+    {
+      "name": "each network is the way of its own Environment",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the service answers"],
+      "environment": ["second-org start", "second-org finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the next one begins in the other network",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": [
+        "tap in second-org",
+        "the service answers",
+        "tap in first-org",
+        "the service answers"
+      ],
+      "environment": [
+        "second-org start",
+        "second-org finish code",
+        "first-org start",
+        "first-org finish code"
+      ],
+      "opened": 2,
+      "closed": 2
+    },
+    {
+      "name": "one in the other network takes its place, and each Environment hears its own",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "tap in first-org"],
+      "environment": ["first-org start", "second-org cancel", "second-org start"],
+      "opened": 2,
+      "closed": 0,
+      "waits": true
+    },
+    {
+      "name": "another network that leaves the account changes nothing",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account loses first-org", "the service answers"],
+      "environment": ["second-org start", "second-org finish code"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "its own network leaves the account",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account loses second-org"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "its zone goes to another network, which never carries it",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account moves the zone of second-org to first-org"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "another account that has the same network",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        },
+        "second": {
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "another account signs in"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "another account without it",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        },
+        "second": {
+          "third-org": ["third-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "another account signs in"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "the session ends",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the account changes"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 1
+    },
+    {
+      "name": "one the system ended with the app is cancelled through its network",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": ["tap in second-org", "the system ends the app", "the app starts"],
+      "environment": ["second-org start", "second-org cancel"],
+      "opened": 1,
+      "closed": 0,
+      "interrupted": true
+    },
+    {
+      "name": "but never by another account",
+      "lists": {
+        "first": {
+          "first-org": ["first-org.lazurio.io"],
+          "second-org": ["second-org.lazurio.io"]
+        },
+        "second": {
+          "second-org": ["second-org.lazurio.io"]
+        }
+      },
+      "steps": [
+        "tap in second-org",
+        "the system ends the app",
+        "the app starts without a network",
+        "another account signs in",
+        "the network is there"
+      ],
+      "environment": ["second-org start"],
+      "opened": 1,
+      "closed": 0,
+      "interrupted": true
+    }
+  ]
+}

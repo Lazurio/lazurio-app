@@ -19,6 +19,9 @@ struct NavigationGuard {
 
     var signingIn: Bool { tracked.signingIn }
 
+    /// Whether the next question about the main frame is about a server's redirect.
+    var redirects: Bool { begun && tracked.underWay != nil }
+
     private mutating func take(_ event: NavigationStep) -> StepOutcome {
         let outcome = step(tracked, event)
         tracked = outcome.tracked
@@ -29,7 +32,7 @@ struct NavigationGuard {
     mutating func asked(_ address: String, _ frame: Frame) -> Refusal? {
         let plain = withoutFragment(address)
         let outcome: StepOutcome
-        if frame == .main, begun, tracked.underWay != nil {
+        if frame == .main, redirects {
             outcome = take(.redirect(plain, frame))
         } else {
             _ = take(.start(plain, frame))

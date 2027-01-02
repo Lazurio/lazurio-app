@@ -311,11 +311,11 @@ func (a *Auth) token(w http.ResponseWriter, r *http.Request) {
 			"nonce": given.asked.Get("nonce"), "exp": time.Now().Add(time.Minute).Unix(),
 		})
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"access_token": "wide", "refresh_token": given.session,
+			"access_token": "wide", "refresh_token": refreshOf(given.session, a.sessions[given.session]),
 			"id_token": "e30." + base64.RawURLEncoding.EncodeToString(claims) + ".c2ln",
 		})
 	case "refresh_token":
-		session := r.PostFormValue("refresh_token")
+		session := sessionOf(r.PostFormValue("refresh_token"))
 		access := map[string]string{handOverScope: "narrow-", listScope: "list-"}[r.PostFormValue("scope")]
 		switch {
 		case access == "" || !a.offers:
@@ -323,11 +323,29 @@ func (a *Auth) token(w http.ResponseWriter, r *http.Request) {
 		case a.sessions[session] == "":
 			refuse("invalid_grant")
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": access + session, "refresh_token": session})
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": access + session, "refresh_token": refreshOf(session, a.sessions[session])})
 		}
 	default:
 		refuse("unsupported_grant_type")
 	}
+}
+
+// refreshOf makes a refresh token that names its person, as Keycloak's do.
+func refreshOf(session, person string) string {
+	claims, _ := json.Marshal(map[string]string{"sub": person, "sid": session})
+	return "e30." + base64.RawURLEncoding.EncodeToString(claims) + ".c2ln"
+}
+
+func sessionOf(refresh string) string {
+	var claims struct {
+		Session string `json:"sid"`
+	}
+	if parts := strings.Split(refresh, "."); len(parts) == 3 {
+		if data, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
+			_ = json.Unmarshal(data, &claims)
+		}
+	}
+	return claims.Session
 }
 
 func (a *Auth) handOver(w http.ResponseWriter, r *http.Request) {

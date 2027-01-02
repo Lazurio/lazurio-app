@@ -79,6 +79,8 @@ type libraryEvent struct {
 	Joined string `json:"joined,omitempty"`
 	// The name of a network whose way is open again after a return.
 	WayOpen string `json:"wayOpen,omitempty"`
+	// What becomes of a sign-in to an Integration (mobile_integration.go).
+	Integration *integrationSaid `json:"integration,omitempty"`
 }
 
 var (
@@ -125,6 +127,8 @@ type signIn struct {
 	refused atomic.Bool
 	// signIns counts the sign-ins and the ends of a session, so a change in between is seen.
 	signIns atomic.Int64
+	// changed hears of each of them.
+	changed func()
 
 	returnMu sync.Mutex
 	awaited  *awaitedReturn
@@ -138,7 +142,7 @@ type awaitedReturn struct {
 func newSignIn(directory string, out io.Writer, logger *slog.Logger) *signIn {
 	person := &signIn{
 		issuer: lazurioAuthIssuer, directory: directory, out: out, logger: logger,
-		opened: make(chan struct{}),
+		opened: make(chan struct{}), changed: func() {},
 		http: &http.Client{
 			Timeout: authWithin,
 			// A connection kept over the app's sleep would be dead.
@@ -212,6 +216,7 @@ func (s *signIn) keep(next session) error {
 // pages hold.
 func (s *signIn) forget(account string) {
 	s.signIns.Add(1)
+	s.changed()
 	if err := s.keep(session{Account: account}); err != nil {
 		s.logger.Error("sign-in: the ended session stays", "error", err)
 	}
@@ -253,9 +258,7 @@ func (s *signIn) start(ctx context.Context) {
 		s.say(usesPage)
 		return
 	}
-	for _, registration := range s.networks.registrations() {
-		registration.change(func() { registration.outside = false }) // The window gets another page.
-	}
+	s.networks.windowElsewhere()
 	next := &awaitedReturn{path: "/callback/" + secret(), state: secret(), nonce: secret(), verifier: secret()}
 	s.returnMu.Lock()
 	s.awaited = next
@@ -444,13 +447,19 @@ func (s *signIn) finish(ctx context.Context, awaited *awaitedReturn, query url.V
 			return fmt.Errorf("the pages of the account before cannot be emptied: %w", err)
 		}
 	}
-	if err := s.networks.belongTo(account); err != nil {
+	return s.begin(session{RefreshToken: answer.Refresh, Account: account})
+}
+
+// begin makes the session the one that counts; the caller holds mu.
+func (s *signIn) begin(next session) error {
+	if err := s.networks.belongTo(next.Account); err != nil {
 		return err
 	}
-	if err := s.keep(session{RefreshToken: answer.Refresh, Account: account}); err != nil {
+	if err := s.keep(next); err != nil {
 		return fmt.Errorf("the session cannot be kept: %w", err)
 	}
 	s.signIns.Add(1)
+	s.changed()
 	s.logger.Info("sign-in: signed in")
 	s.say(libraryEvent{SignedIn: true})
 	s.networks.signedIn()

@@ -7,15 +7,29 @@ import AuthenticationServices
 @MainActor
 final class SignInWindow: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
+    /// Which window it is: one that was closed before says nothing about the next.
+    private var number = 0
 
-    func open(_ address: URL) {
+    /// Tells once when the person closes the window, or when it does not open.
+    func open(_ address: URL, closed: (@MainActor @Sendable () -> Void)? = nil) {
         close()
+        number += 1
+        let mine = number
         // The sign-in ends at the library's own address or on a page of the control server, and neither
         // calls the app back. The library says that it is done, and the app closes the window.
-        let next = ASWebAuthenticationSession(url: address, callbackURLScheme: "io.lazurio.app.sign-in") { _, _ in }
+        let next = ASWebAuthenticationSession(url: address, callbackURLScheme: "io.lazurio.app.sign-in") {
+            @Sendable [weak self] _, _ in
+            Task { @MainActor in self?.ended(mine, closed) }
+        }
         next.presentationContextProvider = self
         session = next
-        next.start()
+        if !next.start() { ended(mine, closed) }
+    }
+
+    private func ended(_ which: Int, _ closed: (@MainActor @Sendable () -> Void)?) {
+        guard which == number, session != nil else { return }
+        session = nil
+        closed?()
     }
 
     func close() {

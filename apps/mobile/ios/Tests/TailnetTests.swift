@@ -86,6 +86,12 @@ struct TailnetTests {
         #expect(
             try line(PhoneEvent(open: .init(key: Data([1, 2, 255]), hostname: "phone", earlierNode: "/n")))
                 == #"{"open":{"earlierNode":"/n","hostname":"phone","key":"AQL/"}}"#)
+        #expect(try line(PhoneEvent(.init(closed: true))) == #"{"integration":{"closed":true}}"#)
+        #expect(
+            try line(
+                PhoneEvent(
+                    .init(address: "https://a/b", page: "https://a/", top: true, inputMillis: 5, signingIn: false, cookies: "c=1")))
+                == #"{"integration":{"address":"https://a/b","cookies":"c=1","inputMillis":5,"page":"https://a/","signingIn":false,"top":true}}"#)
     }
 
     /// The fields of helpers/tailnet/mobile_sign_in.go, libraryEvent.

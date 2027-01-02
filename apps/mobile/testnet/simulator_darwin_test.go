@@ -242,6 +242,33 @@ func endApp(t *testing.T) {
 	simctl(t, "terminate", appID)
 }
 
+// killApp ends the app as the system does when it needs memory. The window is a part of the app here.
+func killApp(t *testing.T) {
+	t.Helper()
+	endApp(t)
+}
+
+// allowWindow answers the system, which asks whether the app may open a sign-in.
+func allowWindow(t *testing.T) {
+	t.Helper()
+	tapIn(t, springboard, "Continue")
+}
+
+// closeWindow closes the system's window over the app.
+func closeWindow(t *testing.T) {
+	t.Helper()
+	tap(t, "Cancel\nClose")
+}
+
+// elsewhere goes to another app for the time, for a code or a password. The app stands still meanwhile,
+// and the window with it.
+func elsewhere(t *testing.T, limit time.Duration) {
+	t.Helper()
+	home(t)
+	time.Sleep(limit)
+	front(t)
+}
+
 // lastPlace is the file in which the app keeps the page it was left on.
 func lastPlace(ctx context.Context) (string, error) {
 	data, err := phone.Simctl(ctx, "get_app_container", appID, "data")
@@ -267,7 +294,34 @@ const signInButton = "Sign in"
 func opensWindow(t *testing.T, button string) {
 	t.Helper()
 	tap(t, button)
-	tapIn(t, springboard, "Continue")
+	allowWindow(t)
+}
+
+// openSignIn also answers the system, which asks whether the app may open a sign-in, once the app asked
+// Lazurio Auth.
+func openSignIn(t *testing.T) {
+	t.Helper()
+	asked := func() int {
+		return len(network.Sites.Seen(func(r Request) bool {
+			return r.Host == authHost && strings.HasSuffix(r.Path, "/.well-known/openid-configuration")
+		}))
+	}
+	before := asked()
+	tap(t, signInButton)
+	eventually(t, 40*time.Second, "the app asks Lazurio Auth after the tap", func() bool { return asked() > before })
+	allowWindow(t)
+}
+
+// toOverview leaves a screen of the app by its button.
+func toOverview(t *testing.T, button string) {
+	t.Helper()
+	seen := func() int {
+		return len(network.Sites.Seen(func(r Request) bool { return r.App && r.Host == overviewHost && r.Path == "/" }))
+	}
+	before := seen()
+	tap(t, button)
+	eventually(t, 90*time.Second, "the Overview after the tap", func() bool { return seen() > before })
+	pageOf(t, "https://"+overviewHost+"/")
 }
 
 // absent checks that nothing of the app says the text.
@@ -315,8 +369,21 @@ func goBack(t *testing.T) {
 	do(t, "back", "")
 }
 
-// gaps is empty: WebKit asks the app about every one of these requests before it sends it.
-var gaps = map[string]string{}
+// stays is empty: WebKit asks the app about every one of these requests before it sends it, so each goes
+// on to the browser.
+var stays = map[string]bool{}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	simctl(t, "openurl", "https://"+foreignHost+address)
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		return len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0
+	})
+	front(t)
+}
 
 // openResult rests a finger at the app's top edge (ios/Trial/HiddenResult.swift).
 func openResult(t *testing.T) {

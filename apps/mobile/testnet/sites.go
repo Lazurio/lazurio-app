@@ -56,16 +56,18 @@ type answer struct {
 // Sites serves every site of the test world: any address gives the same page, unless it is one of
 // the few below or a test has set a redirect there.
 type Sites struct {
-	Auth      *Auth
-	mu        sync.Mutex
-	requests  []Request
-	redirects map[string]redirect
-	waits     map[string]time.Duration // before the answer; less than nothing: no answer at all
-	pages     []*Page
-	uploads   []string
-	file      []byte
-	session   int // the one session the Environment knows; an older cookie is no session
-	lately    []string
+	Auth *Auth
+	// Integrations plays the services and the Launchpad that connects them.
+	Integrations *Integrations
+	mu           sync.Mutex
+	requests     []Request
+	redirects    map[string]redirect
+	waits        map[string]time.Duration // before the answer; less than nothing: no answer at all
+	pages        []*Page
+	uploads      []string
+	file         []byte
+	session      int // the one session the Environment knows; an older cookie is no session
+	lately       []string
 }
 
 // note keeps what the app's pages did, for a test that failed. The caller holds the lock.
@@ -93,7 +95,7 @@ func newSites() *Sites {
 	for i := range file {
 		file[i] = byte(i * 7 >> 3)
 	}
-	return &Sites{Auth: newAuth(), redirects: map[string]redirect{}, file: file}
+	return &Sites{Auth: newAuth(), Integrations: newIntegrations(), redirects: map[string]redirect{}, file: file}
 }
 
 // FileSum is the SHA-256 of the file every site offers.
@@ -182,6 +184,7 @@ func (s *Sites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		http.Redirect(w, r, chatPrivate, http.StatusFound)
 	case s.Auth.serve(w, r):
+	case s.Integrations.serve(w, r):
 	case r.URL.Path == "/generate_204" || r.URL.Path == "/favicon.ico":
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/private" && !s.hasSession(r):

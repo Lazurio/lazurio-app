@@ -33,10 +33,9 @@ GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 tes
 
 ### Where Android's web view leaves a gap
 
-Android tells an app about fewer loads than Electron does, so the guard stands in three places (`NavigationGuard.kt`). What still passes, as the emulator's tests show:
+Android tells an app about fewer loads than Electron does, so the guard stands in three places (`NavigationGuard.kt`). It tells of no redirect that repeats a POST (307 and 308) and of no redirect inside a frame. So every page of Lazurio gets one more content policy before its first script runs (`PagePolicy.kt`): its frames and its forms stay in Lazurio, also when a server redirects them, and the request to the other site never leaves. The pages of a sign-in at GitHub get one too: no frames, and their forms stay at GitHub or come back to Lazurio. What remains:
 
-- **A server of Lazurio that redirects a POST with status 307 or 308** to another site. The request with its form reaches that site. The app then takes the page off the screen. A page alone cannot do this: its form is refused when it leads to another site directly.
-- **A server of Lazurio that redirects a frame inside its page** to another site. The frame shows that site. The site gets no more than any framed page: no password, no way to the app and no way to move the whole window.
+- **A form that a server sends on to another site with status 307 or 308**, which repeat the form there, opens nowhere, where the desktop opens the system's browser. Nothing of it leaves. Other forms open in the system's browser as on the desktop.
 - **A `blob:` or `data:` file**, which a page made itself, cannot be saved. It would need a script in the page that hands the bytes to the app, and pages have no way to the app. The app says so.
 
 ## iPhone and iPad
@@ -109,6 +108,24 @@ The return works without any change of Lazurio Auth: its client `lazurio-app` al
 
 The tests play Lazurio Auth, GitHub, Google and Apple (`testnet/auth.go`) with redirects and with a POST from one site to another. Real accounts, passkeys and the control server's own question need a person ([`ios/NAVOD.md`](ios/NAVOD.md), [`android/QA.md`](android/QA.md)). A passkey of a page **inside** the web view is another matter and is not promised (ADR 0010, point 4).
 
+### A sign-in to an Integration
+
+A person taps Connect in the Integrations of an Environment and signs in to the service in the system's window. That window belongs to the browser, which reaches no Environment, so the service returns to a port of the library (`helpers/tailnet/mobile_integration.go` and `mobile_integration_return.go`). It is the phone's side of the contract the desktop app has in `IntegrationSignIn.ts` (LazurioPlatform, `docs/integrations.md`, "A sign-in Lazurio App carries"), and it knows no service by name.
+
+1. The page navigates to `/api/integrations/app-return?session=…`. The app stops that and tells the library the address, the page, whether the page's main frame asked, how long ago the person touched it, and the web view's cookies for the Environment: `{"integration": {"address": …}}`. They stay in memory.
+2. The library takes the sign-in or says `{"integration": {"goesOn": true}}`. The address then loads as in any browser.
+3. It opens its port, asks the Environment for the service's address with the page's own session over the app's own network, checks it, and says `{"integration": {"open": …}}`. The page learns nothing of it.
+4. The service's answer closes the window and goes to the Environment once. The page, which asks the Environment how it goes, shows the outcome.
+5. The page's end, the window's end, another account, the end of its network in this app, ten minutes or the end of the app end the sign-in: the port closes and the Environment hears of it.
+
+`packages/shared/integrations/sign-in-cases.json` is the one table for both phones: what is taken over, which address opens, what the port takes and how whole sign-ins end. The library runs it. `TestIntegration…` in `testnet` go the same way in the whole app; `testnet/integrations.go` plays the Launchpad and the service.
+
+- **It belongs to one network:** the one its page's Environment is in when it begins, whichever others the person has. When the account loses that network, or its zone goes to another one, the library ends the sign-in first, gives its last word up to two seconds, and only then stops the node. No other network and no other account ever carries a part of it, not even the cancellation of a sign-in that an earlier run of the app left behind. The cases are `networks` in the table, and `TestNetworksIntegration…` in `testnet`.
+- **Behind the window.** On Android the browser holds on to the app's `KeptAwake`, so the port answers also after minutes. On an iPhone the window is a part of the app. Both stand still together while the person is in another app, and the library looks after its port at the return.
+- **When the system ends the app meanwhile,** no page is left to say so. The library keeps the handle of the open sign-in, sealed with the session and without the service's address, state or code. The next start tells the person to connect again, and the Environment to stop waiting. It asks with the gateway's cookie, which lasts for days and so outlives the app in the web view; without it the Environment ends the sign-in by itself after ten minutes. On Android the browser's window outlives the app. Whoever finishes there sees the browser's own page that nothing answers, and the message once they are back.
+- **Android does not say which frame of a page asks.** Once the page has loaded a frame (`NavigationGuard.framed`), the app asks the page itself whether any of its frames may take the window away (`FRAMES_STAY` in `PageView.kt`): each has to be an iframe with a `sandbox` that does not allow it. The Platform's frames, Buddy's window among them, are all such. With any other frame the app takes nothing over, and the sign-in goes on as in any browser. WebKit names the frame, so an iPhone needs none of this.
+- **A screen reader's double tap is no touch** to either system. The sign-in then goes on as in any browser, whose return does not reach the Environment.
+
 ### This device in the network
 
 After the sign-in the library registers the phone's own node in each of the person's networks without a page (`helpers/tailnet/mobile_registration.go`; the walk with every check of an address is in `mobile_registration_walk.go`). [ADR 0010](../../docs/adr/0010-phone-app.md), point 5, says what holds, and ADR 0011 why. An Admin still approves the device.
@@ -166,7 +183,7 @@ A new start of the node alone is enough for one that got stuck. `ios/library/stu
 
 Of the 14.4 seconds, 10 are the attempt before it, 1 is the wait for the stuck node and 3 are the new one's start. The measurement runs for a pull request that gets the label `phone-ios-stuck-node`.
 
-The library renews the connections of every network, and searches only the way to the Environment on the screen.
+The library renews the connections of every network at once, and searches only the way to the Environment on the screen. Renewing the open Environment's network first and the others after it was measured with three networks, on a build from before the networks of the account, with 15 minutes of sleep and six returns each way in a simulator of an iPhone: the slowest return took 7.4 s either way, and the mean was 4.4 s instead of 5.4 s, which so few returns do not tell from chance. In an emulator of Android, after one minute, both took 0.5 to 0.8 s. So the simpler way stays.
 
 An app takes part with two events in the third pipe and one habit:
 

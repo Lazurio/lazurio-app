@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -59,16 +58,6 @@ func run(m *testing.M) int {
 	if _, err := phone.ADB(ctx, "install", "-r", *appFile); err != nil {
 		log.Print(err)
 		return 1
-	}
-	// The browser's first start takes a busy computer longer than any test waits for a page.
-	if _, err := phone.Shell(ctx, "am start -a android.intent.action.VIEW -d https://"+foreignHost+"/first"); err != nil {
-		log.Print(err)
-	}
-	for began := time.Now(); len(network.Sites.Seen(byBrowser(foreignHost, "/first"))) == 0; time.Sleep(time.Second) {
-		if time.Since(began) > time.Minute {
-			log.Print("the browser opens no page")
-			break
-		}
 	}
 	return m.Run()
 }
@@ -127,6 +116,48 @@ func tap(t *testing.T, text string) {
 	if err := phone.Tap(within(t, 40*time.Second), text); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// tapInPicker taps once, when the system's picker is ready for it: its window has the focus
+// and the text stands where it stood a moment ago. While it opens, a tap is lost.
+func tapInPicker(t *testing.T, text string) {
+	t.Helper()
+	var before string
+	eventually(t, time.Minute, "the picker at rest with "+text, func() bool {
+		ctx := within(t, 10*time.Second)
+		focus, err := phone.Shell(ctx, "dumpsys window | grep mCurrentFocus")
+		if err != nil || !strings.Contains(focus, "documentsui") {
+			before = ""
+			return false
+		}
+		found, err := phone.Find(ctx, text)
+		if err != nil {
+			return false
+		}
+		last := before
+		before = found.Bounds
+		return last == before
+	})
+	tap(t, text)
+}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it: on a busy computer the system ends a browser that starts too slowly.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		shell(t, "am start -W -a android.intent.action.VIEW -d https://"+foreignHost+address+" com.android.chrome")
+		for range 30 {
+			if len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0 {
+				return true
+			}
+			time.Sleep(time.Second)
+		}
+		return false
+	})
+	time.Sleep(2 * time.Second) // Its window is drawn, and the system no longer waits for it.
+	front(t)
 }
 
 // front brings the app to the front as the launcher does.
@@ -195,7 +226,29 @@ func endApp(t *testing.T) {
 	shell(t, "am force-stop "+appID)
 }
 
+// killApp ends the app's process alone, as the system does when it needs memory: the browser's window
+// stays over what was the app.
+func killApp(t *testing.T) {
+	t.Helper()
+	process := strings.TrimSpace(shell(t, "pidof "+appID))
+	shell(t, "su 0 kill -9 "+process)
+}
+
+// allowWindow is nothing on Android: the system does not ask whether the app may open a sign-in.
+func allowWindow(*testing.T) {}
+
+// closeWindow closes the browser's window over the app.
+func closeWindow(t *testing.T) {
+	t.Helper()
+	goBack(t)
+}
+
+// elsewhere stays in the window: the app is behind it, which is what Android freezes an app for.
+func elsewhere(*testing.T, time.Duration) {}
+
 const signInButton = "Sign in with the browser"
+
+func openSignIn(t *testing.T) { t.Helper(); opensWindow(t, signInButton) }
 
 // opensWindow taps a button that opens the sign-in's window.
 func opensWindow(t *testing.T, button string) { t.Helper(); tap(t, button) }
@@ -247,11 +300,9 @@ func goBack(t *testing.T) {
 	shell(t, "input keyevent BACK")
 }
 
-// gaps are the pages of TestWhereAPageMayGo whose request Android's web view sends to another site
-// before the app hears of it, and its method. README.md says why.
-var gaps = map[string]string{
-	"post307": http.MethodPost, "post308": http.MethodPost, "frame302": http.MethodGet,
-}
+// stays are the forms of TestWhereAPageMayGo that lead nowhere: the page's policy stops them, as the web
+// view would send them to the other site before the app heard of it (PagePolicy.kt).
+var stays = map[string]bool{"post307": true, "post308": true}
 
 // pageShown is on the screen while no screen of the app's own covers the page.
 const pageShown = pageTitle

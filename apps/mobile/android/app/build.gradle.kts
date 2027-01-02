@@ -63,6 +63,7 @@ android {
         getByName("test") {
             resources.directories += "$repository/packages/shared/navigation"
             resources.directories += "$repository/packages/shared/networks"
+            resources.directories += "$repository/packages/shared/integrations"
         }
     }
 

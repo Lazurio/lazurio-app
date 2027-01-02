@@ -12,6 +12,7 @@ on:
       - apps/mobile/testnet/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
+      - packages/shared/integrations/**
       - packages/shared/networks/**
       - packages/shared/registration/**
       - proto/**

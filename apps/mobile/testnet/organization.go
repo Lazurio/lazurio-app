@@ -172,11 +172,22 @@ func (o *Organization) StartEnvironment() error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: o.world.Sites, ReadHeaderTimeout: 10 * time.Second}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		o.world.Sites.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), throughNetwork{}, o.name)))
+	})
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	o.env = server
 	config := &tls.Config{Certificates: []tls.Certificate{o.envCert}, MinVersion: tls.VersionTLS12}
 	go func() { _ = server.Serve(tls.NewListener(listener, config)) }()
 	return nil
+}
+
+// throughNetwork marks a request with the Organization whose network it came by.
+type throughNetwork struct{}
+
+func networkOf(r *http.Request) string {
+	name, _ := r.Context().Value(throughNetwork{}).(string)
+	return name
 }
 
 // StopEnvironment ends its services while its node stays in the network, so every new connection

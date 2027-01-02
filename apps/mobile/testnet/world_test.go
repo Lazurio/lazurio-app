@@ -35,11 +35,17 @@ func within(t *testing.T, limit time.Duration) context.Context {
 	return ctx
 }
 
+// pageOf waits for the page. A page of another site gets a process of its own, and a busy Mac once took
+// 42 seconds to start one that it starts in one otherwise.
 func pageOf(t *testing.T, address string) *Page {
 	t.Helper()
-	page, err := network.Sites.Page(within(t, 40*time.Second), address)
+	began := time.Now()
+	page, err := network.Sites.Page(within(t, 90*time.Second), address)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 20*time.Second {
+		t.Logf("SLOW: %s was there after %.0f s", address, took.Seconds())
 	}
 	return page
 }
@@ -86,9 +92,6 @@ func eventually(t *testing.T, limit time.Duration, what string, holds func() boo
 }
 
 const chat = "https://" + chatHost + "/"
-
-// openSignIn has the person open the sign-in, which goes on by itself from there.
-func openSignIn(t *testing.T) { t.Helper(); opensWindow(t, signInButton) }
 
 // goesTo leaves whatever page is there for the address.
 func goesTo(t *testing.T, address string) {

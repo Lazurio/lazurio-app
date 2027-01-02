@@ -37,6 +37,15 @@ struct MainView: View {
         .fileMover(isPresented: isOffering, file: model.offered) { model.placed($0) } onCancellation: {
             model.placed(nil)
         }
+        .alert("integration_interrupted_title", isPresented: isInterrupted) {
+            Button("ok") {}
+        } message: {
+            Text("integration_interrupted_lead")
+        }
+    }
+
+    private var isInterrupted: Binding<Bool> {
+        Binding { model.interrupted } set: { model.interrupted = $0 }
     }
 
     private var isOffering: Binding<Bool> {

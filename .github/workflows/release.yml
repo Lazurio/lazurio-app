@@ -741,7 +741,7 @@ jobs:
           node scripts/check-windows-signatures.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The isolated acceptance of exactly this candidate (trial/signed-acceptance.ps1): the public
-      # stable before it and the nightlies (.207 and this run's own) update to it once Stable is
+      # signed stable 0.1.15 and the nightlies (.207 and this run's own) update to it once Stable is
       # chosen, keeping their data; it refuses an unsigned and a foreign-signed newer update by
       # their signature. The earlier releases come from this repository, checked by provenance.
       - name: Isolated acceptance of the candidate
@@ -766,7 +766,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "The installer of $Tag has no provenance from this repository." }
             $file.FullName
           }
-          $stable = Get-Installer 'v0.1.14'
+          $stable = Get-Installer 'v0.1.15'
           $nightlies = @(@('v0.1.15-nightly.20261211.207', $env:SOURCE_TAG) | Select-Object -Unique |
             ForEach-Object { Get-Installer $_ })
           $feed = Join-Path $env:RUNNER_TEMP 'candidate-feed'

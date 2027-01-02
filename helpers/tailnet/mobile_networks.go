@@ -141,12 +141,31 @@ type member struct {
 	added bool
 }
 
+// sameAs tells whether a device in the one network is the same as in the other.
+func (l listedNetwork) sameAs(other listedNetwork) bool {
+	return l.Tailnet == other.Tailnet && l.ControlURL == other.ControlURL
+}
+
+// networkFor gives the network whose domains the host belongs to.
+func networkFor(networks []listedNetwork, host string) (listedNetwork, bool) {
+	name := normalizeDomain(host)
+	for _, network := range networks {
+		if slices.ContainsFunc(network.Domains, func(domain string) bool { return within(name, domain) }) {
+			return network, true
+		}
+	}
+	return listedNetwork{}, false
+}
+
 // networks looks after them. Only its own goroutine (follow) starts and stops nodes and takes lists.
 type networks struct {
 	signIn *signIn
 	host   nodeHost
 	logger *slog.Logger
 	now    func() time.Time
+	// changes hears which networks there will be, before a node stops or its domains go elsewhere, and
+	// again after it.
+	changes func(wanted []listedNetwork)
 
 	sayMu sync.Mutex
 	said  string
@@ -180,6 +199,7 @@ type networks struct {
 func newNetworks(person *signIn, logger *slog.Logger) *networks {
 	return &networks{
 		signIn: person, logger: logger, news: make(chan struct{}), members: map[string]*member{}, signedOut: true,
+		changes: func([]listedNetwork) {},
 		// Without the monotonic part, which stands still while a phone sleeps.
 		now: func() time.Time { return time.Now().Round(0) },
 	}
@@ -549,7 +569,9 @@ func (n *networks) stopAll() {
 		names = append(names, name)
 	}
 	n.mu.Unlock()
+	n.changes(nil)
 	n.stop(names)
+	n.changes(nil)
 }
 
 // stop stops the nodes of the networks, all at once, and tells whether each did in time.
@@ -588,12 +610,13 @@ func (n *networks) reconcile(ctx context.Context, later bool) {
 	var leaving []string
 	for name, member := range n.members {
 		if !slices.ContainsFunc(wanted, func(network listedNetwork) bool {
-			return network.Tailnet == name && network.ControlURL == member.network.ControlURL
+			return network.Tailnet == name && network.sameAs(member.network)
 		}) {
 			leaving = append(leaving, name)
 		}
 	}
 	n.mu.Unlock()
+	n.changes(wanted)
 	n.stop(leaving)
 
 	n.host.lead(wanted)
@@ -610,6 +633,7 @@ func (n *networks) reconcile(ctx context.Context, later bool) {
 		}
 		n.start(ctx, network, later)
 	}
+	n.changes(wanted)
 	n.say()
 }
 
@@ -776,15 +800,27 @@ func (n *networks) wayOpen(host string) {
 
 // tailnetOf names the network whose domains the host belongs to, or gives "".
 func (n *networks) tailnetOf(host string) string {
-	name := normalizeDomain(host)
+	network, _ := n.networkOf(host)
+	return network.Tailnet
+}
+
+// networkOf gives the running network whose domains the host belongs to.
+func (n *networks) networkOf(host string) (listedNetwork, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for tailnet, member := range n.members {
-		if slices.ContainsFunc(member.network.Domains, func(domain string) bool { return within(name, domain) }) {
-			return tailnet
-		}
+	running := make([]listedNetwork, 0, len(n.members))
+	for _, member := range n.members {
+		running = append(running, member.network)
 	}
-	return ""
+	return networkFor(running, host)
+}
+
+// windowElsewhere is called when the system's window gets another page than the control server's: no node
+// closes it any more.
+func (n *networks) windowElsewhere() {
+	for _, registration := range n.registrations() {
+		registration.change(func() { registration.outside = false })
+	}
 }
 
 // left and returned follow the app: nothing is read or registered while it is away.

@@ -24,8 +24,9 @@ data class Refusal(val address: String, val signIn: SignInRefusal?, val toBrowse
  *   included, but no redirect;
  * - [shown] sees every page of the main frame, after it was loaded.
  *
- * What passes the first two is a redirect that repeats a POST (307 and 308), which the third then
- * takes off the screen, and a redirect inside a subframe.
+ * What passes the first two is a redirect that repeats a POST (307 and 308) and a redirect inside a
+ * subframe. PagePolicy.kt stops both before they leave, and the third takes off the screen whatever
+ * should come through all the same.
  *
  * The web view asks from its own threads, hence the lock.
  */
@@ -33,6 +34,15 @@ class NavigationGuard {
     private var tracked = Tracked()
     private var failed: String? = null
     private var refused: String? = null
+
+    // Between the request for a page and the page itself a frame may belong to either.
+    private var nextAsked = false
+    private var nextFramed = false
+
+    /** Whether the page that is shown loaded any frame. Android never says which one navigates the window. */
+    @get:Synchronized
+    var framed = false
+        private set
 
     val signingIn: Boolean
         @Synchronized get() = tracked.signingIn
@@ -55,7 +65,14 @@ class NavigationGuard {
     fun requested(address: String, frame: Frame): Refusal? = navigates(withoutFragment(address), frame)
 
     private fun navigates(address: String, frame: Frame): Refusal? {
-        if (frame == Frame.Main) failed = null
+        if (frame == Frame.Main) {
+            failed = null
+            nextAsked = true
+            nextFramed = false
+        } else {
+            framed = true
+            nextFramed = true
+        }
         take(NavigationStep.Start(address, frame))
         val refusal = refusalOf(address, take(NavigationStep.Navigate(address, frame)))
         if (frame == Frame.Main) refused = refusal?.address
@@ -88,6 +105,8 @@ class NavigationGuard {
     fun shown(address: String): Shown {
         val plain = withoutFragment(address)
         if (plain == failed) return Shown.ErrorPage
+        framed = nextAsked && nextFramed
+        nextAsked = false
         if (plain == "about:blank") return Shown.Page
         val expected =
             tracked.underWay?.address == plain || mayLoad(tracked.signingIn, plain, Frame.Main)

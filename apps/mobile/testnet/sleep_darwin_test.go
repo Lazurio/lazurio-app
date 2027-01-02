@@ -217,3 +217,20 @@ func TestStartAfterThePersonEndedTheApp(t *testing.T) {
 	startsAt(t, chatHost)
 	stillSignedIn(t)
 }
+
+// The account loses the network while the person is at the service. Only an iPhone hears of it there: its
+// window is a part of the app, while Android's browser stands before it and the app reads nothing until
+// the person is back. What the library does then is in its own tests.
+func TestNetworksIntegrationEndsWithItsNetwork(t *testing.T) {
+	_, second := withBoth(t)
+	service(t, "stays", 0)
+	page := shows(t, "https://launchpad."+second.in.bob+"/integrations/app/clickup")
+	session := connects(t, page)
+	before := lists()
+	hasNetworks(mine, domain)
+	// A minute after the Overview, or nine more when the way here took longer.
+	eventually(t, 11*time.Minute, "the app asks for the networks", func() bool { return lists() > before })
+	cameBy(t, second.in, goes(t, session, time.Minute, "start", "cancel"))
+	front(t)
+	shows(t, chat)
+}

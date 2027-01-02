@@ -49,6 +49,7 @@ const (
 	downHost     = "t3code.eve." + domain // in the network, and nobody answers there
 	secondDomain = "secondorganization.lazurio.io"
 	secondChat   = "t3code.bob." + secondDomain
+	secondApps   = "launchpad.bob." + secondDomain
 	overviewHost = "dashboard.lazurio.ai"
 	authHost     = "auth.lazurio.ai"
 	gitHubHost   = "github.com"
@@ -198,7 +199,7 @@ func answerName(question []byte, find func(name string) (netip.Addr, bool)) ([]b
 func (n *Network) serveInternet() error {
 	certificate, err := n.Leaf(
 		[]string{
-			controlHost, "headscale." + secondDomain, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost,
+			controlHost, "headscale." + secondDomain, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost, serviceHost,
 			"*." + foreignHost, "www.google.com", "connectivitycheck.gstatic.com",
 		}, []net.IP{n.bind.AsSlice()})
 	if err != nil {
