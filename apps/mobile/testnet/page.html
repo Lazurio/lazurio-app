@@ -25,7 +25,7 @@
     // On an overloaded Mac a tap can last longer than 0.12 s, and WebKit then makes no click of it at
     // times. What the tests are about begins with the person's touch, so there its end is enough.
     if (/iPhone|iPad|Macintosh/.test(navigator.userAgent))
-      document.querySelector('button').ontouchend = () => {
+      document.querySelector("button").ontouchend = () => {
         const act = window.tapped;
         window.tapped = undefined; // A click may still follow.
         act?.();
