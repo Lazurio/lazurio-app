@@ -2,6 +2,8 @@
 # Films the connected phone's screen during a return (QA.md, "How often, and against which limits").
 #   qa-film.sh start         starts a film on the phone and comes back at once; it ends by itself after 3 minutes
 #   qa-film.sh stop <name>   ends it, brings it to this computer and deletes it on the phone
+#   qa-film.sh offset <command that prints date +%s.%N>
+#                            measures another clock, for example the Environment's over ssh
 #   qa-film.sh clock         shows this computer's time in UTC until Ctrl+C, for a film by another phone
 # The phone writes its own time into the picture, and stop says how far that is from this computer's.
 # Needs adb and Python 3, and ANDROID_SERIAL when more devices are connected.
@@ -12,6 +14,20 @@ on_phone=/sdcard/lazurio-return.mp4
 films="${LAZURIO_FILMS:-$HOME/lazurio-films}"
 
 runs() { adb shell pidof screenrecord > /dev/null; }
+
+# The other clock answers between two looks at this computer's, so half the time between them is the most
+# this can be wrong by. The best of ten.
+offset() {
+  python3 -c '
+import subprocess, sys, time
+def look():
+    before = time.time()
+    other = float(subprocess.check_output(sys.argv[1:]))
+    after = time.time()
+    return (after - before) / 2, other - (before + after) / 2
+error, offset = min(look() for _ in range(10))
+print(f"{offset:+.2f} s against this computer, give or take {error + 0.005:.2f} s")' "$@"
+}
 
 case "${1:-}" in
   start)
@@ -39,17 +55,13 @@ case "${1:-}" in
     adb shell rm "$on_phone"
     [ -s "$film" ] || { echo "qa-film: the film is empty" >&2; exit 1; }
     echo "$film"
-    # The phone answers between two looks at this computer's clock, so half the time between them is the
-    # most this can be wrong by. The best of ten.
-    python3 -c '
-import subprocess, time
-def look():
-    before = time.time()
-    phone = float(subprocess.check_output(["adb", "shell", "date +%s.%N"]))
-    after = time.time()
-    return (after - before) / 2, phone - (before + after) / 2
-error, offset = min(look() for _ in range(10))
-print(f"phone clock: {offset:+.2f} s against this computer, give or take {error:.2f} s")'
+    echo -n "phone clock: "
+    offset adb shell date +%s.%N
+    ;;
+  offset)
+    shift
+    [ $# -gt 0 ] || { echo "qa-film: the command that prints the other clock" >&2; exit 2; }
+    offset "$@"
     ;;
   clock)
     exec python3 -c '
@@ -59,7 +71,7 @@ while True:
     time.sleep(0.05)'
     ;;
   *)
-    echo "usage: qa-film.sh start | stop <name> | clock" >&2
+    echo "usage: qa-film.sh start | stop <name> | offset <command> | clock" >&2
     exit 2
     ;;
 esac

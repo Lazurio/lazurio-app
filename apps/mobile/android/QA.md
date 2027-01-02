@@ -131,9 +131,12 @@ One good return says little, so the plan asks for more, and **every attempt goes
 **The first message and the first data are two numbers, and the limit counts for the message.** The app measures the first data itself: the first byte from the Environment after the return. It cannot see a message, so each return is filmed. The blocks of the tests start and stop the film; the night has no cable and is filmed by another phone.
 
 1. **Lines to wait for.** In an Environment for tests only, as a film shows whatever the Chat shows, give an agent a task that keeps writing short lines, each with a number and the time from `date -u +%T.%N`. Check on a computer how far apart they come, and write the longest gap down. Above two seconds the lines are too slow for this test.
-2. **One clock.** After a return the Chat also shows lines that were written while the phone was away. Only a line **written after the return** counts, and its time is the Environment's. So the time of the return has to be on the same clock:
-   - The Environment and this computer follow the network's time. Check both before each round: `timedatectl show -p NTPSynchronized --value` must say `yes`; on a Mac `sntp time.apple.com` must show an offset below 0.1 s. Count 0.1 s for what is left between them.
-   - The phone's own clock may be off by seconds. `qa-film.sh stop` says by how much, and how exact that is.
+2. **One clock.** After a return the Chat also shows lines that were written while the phone was away. Only a line **surely written after the return** counts. The lines carry the Environment's time and the film the phone's, so measure both against this computer's clock:
+   - **The Environment**, before and after each round: `apps/mobile/android/qa-film.sh offset ssh ENVIRONMENT date +%s.%N`. It needs a way into that Environment by ssh. Without one the lines cannot be placed, and the round does not count.
+   - **The phone**, at every film: `qa-film.sh stop` prints it.
+
+   Each line says how far the clock is from this computer's and what it can be wrong by at most ("give or take"). When the two measurements of the Environment differ by more than their "give or take", a clock was moved in between: repeat the round.
+
 3. **The film.** `qa-film.sh stop` prints where the film is on this computer, in `~/lazurio-films`, and has already deleted it on the phone. The phone's own time is in the picture.
 4. **Reading it.** This makes two pictures for each second:
 
@@ -141,10 +144,11 @@ One good return says little, so the plan asks for more, and **every attempt goes
    ffmpeg -i FILM.mp4 -vf fps=2 FILM-%03d.png
    ```
 
-   - **The return** is the first picture with the app in front, or with the network's sign back. Take the phone's time in it and subtract what `stop` said of the phone's clock.
+   - **The return** is the first picture with the app in front, or with the network's sign back. It really happened up to half a second earlier.
+   - **From when a line counts:** the phone's time in that picture, minus the phone's offset, plus the Environment's offset, plus both "give or take".
    - **The first message** is the first picture with a line whose own time is later than that. The time between the two pictures is the number to write down, next to the app's "první data za" of the same return.
 
-5. **How exact it is.** Add up the longest gap between two lines, 0.5 s for the pictures, 0.1 s for the network's time and what `stop` said of the phone's clock. A return is within the limit only when its number **and this error together** are at most 10 s. One that is within it only without the error counts as not decided: repeat it.
+5. **How exact it is.** The rule above can only pick a later line than the real first one, never one from before the return. So the number is too large by up to the gap between two lines and the clocks' errors, and too small by at most the 0.5 s between two pictures. **A return is within the limit when its number plus 0.5 s is at most 10 s.** A larger one that would be within it without the gap and the errors is not decided: repeat it with faster lines.
 6. **Afterwards** delete everything: `rm -r ~/lazurio-films`.
 
 The numbers of the lines also show whether a message was lost or came twice.
@@ -212,7 +216,7 @@ Someone pulls the cable out. In the morning, at least seven hours later and with
 3. They unlock the phone and keep filming for 30 seconds without touching it.
 4. Only then they put the cable back.
 
-Read the film as above. The time of the return is the computer's clock in the first picture with the app in front, so the phone's clock does not matter here; the error is the longest gap between two lines, 0.1 s for the network's time and 0.1 s for the clock on the screen. Step through the film picture by picture. It stays on the other phone and is deleted there, also from its bin, once the numbers are written down.
+Read the film as above, picture by picture. The time of the return is the computer's clock in the first picture with the app in front, so a line counts from that time plus the Environment's offset, its "give or take" and 0.1 s for the clock on the screen. The phone's clock does not matter here, and instead of 0.5 s the time between two pictures of the film is added to the number. It stays on the other phone and is deleted there, also from its bin, once the numbers are written down.
 
 <!-- emulator: night-after -->
 
@@ -225,7 +229,31 @@ adb shell dumpsys batterystats --charged io.lazurio.app.trial | grep -m 5 -E 'Es
 
 The line of the return says how long the phone really slept ("z toho spánek telefonu") and whether the safety net acted.
 
-**The night to compare with** is the same phone in the same place, with the same other apps and about as long, but after test 7 has ended the app. Run the same two blocks, and start the app again only after the second one. What counts is the drop of the level per hour asleep. Without this night the battery of the others says nothing.
+**The night to compare with** is the same phone in the same place, with the same other apps and about as long, but the app is stopped the whole time. Without this night the battery of the others says nothing. In the evening:
+
+<!-- emulator: night-without-before -->
+
+```sh
+adb shell am force-stop io.lazurio.app.trial
+adb shell dumpsys batterystats --reset
+adb shell dumpsys battery | grep level
+adb shell 'pidof io.lazurio.app.trial || echo stopped'
+adb shell input keyevent SLEEP
+```
+
+It must print `stopped`. Someone pulls the cable out, and nobody opens the app or its notification. In the morning the cable goes back first, and only the last command starts the app again:
+
+<!-- emulator: night-without-after -->
+
+```sh
+adb shell 'pidof io.lazurio.app.trial || echo stopped'
+adb shell dumpsys battery | grep level
+adb shell input keyevent WAKEUP
+adb shell wm dismiss-keyguard
+adb shell am start -W -n io.lazurio.app.trial/io.lazurio.app.shell.MainActivity
+```
+
+If it prints a number instead of `stopped`, the app ran and the night does not count. What counts is the drop of the level per hour asleep.
 
 ### 4. Wi-Fi and mobile data
 

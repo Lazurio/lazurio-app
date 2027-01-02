@@ -58,14 +58,14 @@ func TestTheGuideForARealPhone(t *testing.T) {
 		case "kill":
 			page = pageOf(t, chat)
 			answers(t, page)
-		case "force-stop":
+		case "force-stop", "night-without-after":
 			page = inChat(t)
 		}
 	}
 	stillSignedIn(t)
 	for name, want := range map[string]string{
 		"sleep-doze": "IDLE", "kill": "ended", "result": "Výsledek zkoušky Lazurio App",
-		"memory": "TOTAL PSS", "sleep-minute": ".mp4", "network": ".mp4", "airplane": ".mp4",
+		"memory": "TOTAL PSS", "sleep-minute": ".mp4", "night-without-before": "stopped", "night-without-after": "stopped", "network": ".mp4", "airplane": ".mp4",
 	} {
 		if !strings.Contains(outputs[name], want) {
 			t.Errorf("%s did not print %q", name, want)

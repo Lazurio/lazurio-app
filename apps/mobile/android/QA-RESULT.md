@@ -16,7 +16,7 @@ Copy everything below the line into one comment in the pull request. Leave out a
 
 The limits are the proposed ones of the plan. The product owner confirms them, so "within" is no approval.
 
-**Returns.** One number for each attempt, in seconds and in their order. The first message is the one of the film and has the limit; the first data is the app's own number and has none. "Within 10 s" counts only attempts whose number and the error below together are at most 10 s. Mark an attempt that is within the limit only without the error with a question mark and repeat it. Mark an attempt in which the safety net acted with P, and one whose page did not come back by itself with X.
+**Returns.** One number for each attempt, in seconds and in their order. The first message is the one of the film and has the limit; the first data is the app's own number and has none. "Within 10 s" counts an attempt whose number plus the time between two pictures is at most 10 s. Mark one that is not decided (QA.md, step 5) with a question mark and repeat it. Mark an attempt in which the safety net acted with P, and one whose page did not come back by itself with X.
 
 | Test                         | First message, s | Longest | Within 10 s | First data, s | Longest |
 | ---------------------------- | ---------------- | ------- | ----------- | ------------- | ------- |
@@ -27,13 +27,14 @@ The limits are the proposed ones of the plan. The product owner confirms them, s
 | 4. Mobile data → Wi-Fi, 10×  |                  |         | … of 10     |               |         |
 | 5. Airplane mode, 10×        |                  |         | … of 10     |               |         |
 
-| How exact the first message is                                 | Films by the phone, s | Nights, s |
-| -------------------------------------------------------------- | --------------------- | --------- |
-| Longest gap between two lines                                  |                       |           |
-| Pictures of the film                                           | 0.5                   | 0.1       |
-| Environment and computer, both on the network's time: yes / no | 0.1                   | 0.1       |
-| The phone's clock, the largest "give or take" of `qa-film.sh`  |                       | –         |
-| **Together**                                                   |                       |           |
+| How exact the first message is                                  | Films by the phone, s | Nights, s |
+| --------------------------------------------------------------- | --------------------- | --------- |
+| Longest gap between two lines                                   |                       |           |
+| Time between two pictures                                       | 0.5                   |           |
+| The Environment's offset and "give or take", before the round   |                       |           |
+| The Environment's offset and "give or take", after the round    |                       |           |
+| The phone's offset and "give or take", the largest of the round |                       | –         |
+| The clock on the computer's screen                              | –                     | 0.1       |
 
 Attempts of test 2 in which `get deep` did not print `IDLE`:
 
@@ -45,6 +46,8 @@ Attempts of test 2 in which `get deep` did not print `IDLE`:
 | With the app, 2 |                   |           |                        |                 |                  |               | yes / no   |
 | With the app, 3 |                   |           |                        |                 |                  |               | yes / no   |
 | Without the app |                   |           |                        |                 | –                | –             | –          |
+
+The night without the app printed `stopped` in the evening: yes / no, and in the morning: yes / no. With a no it does not count.
 
 More battery than without the app, over a night of the same length: … points (proposed limit 3).
 

@@ -29,6 +29,14 @@ class PagePolicyTest {
     }
 
     @Test
+    fun aSignInAtGitHubHasNoFrameAndItsFormsStayThereOrComeBack() {
+        assertEquals(listOf("'none'"), sources("github.com", "frame-src"))
+        val forms = sources("github.com", "form-action")
+        assertEquals("https://github.com", forms.first())
+        assertEquals(sources(OVERVIEW_HOST, "form-action"), forms.drop(1))
+    }
+
+    @Test
     fun onlyASignInsFormMayLeadToGitHub() {
         assertTrue("https://github.com" in sources(LAZURIO_AUTH_HOST, "form-action"))
         assertTrue("https://github.com" !in sources(OVERVIEW_HOST, "form-action"))

@@ -135,6 +135,7 @@ func TestWebSignIn(t *testing.T) {
 	leave(t, page, "location.href = '/private'")
 	page = pageOf(t, gitHub+"/login")
 	find(t, "Signing in at "+gitHubHost)
+	nothingLeavesGitHub(t, page)
 	leave(t, page, "location.href = 'https://"+googleHost+"/o/oauth2/auth'")
 	find(t, "Signing in through "+googleHost)
 	if seen := sites.Seen(byApp(googleHost)); len(seen) > 0 {
@@ -153,6 +154,37 @@ func TestWebSignIn(t *testing.T) {
 			t.Error("the way back led into the sign-in")
 		}
 	}
+}
+
+// nothingLeavesGitHub tries on the sign-in's page what Android's web view does not tell the app of before
+// the request has left: a form and a frame that a server sends on to another site.
+func nothingLeavesGitHub(t *testing.T, page *Page) {
+	t.Helper()
+	const foreign = "https://" + foreignHost + "/from-github-"
+	form := func(action string) string {
+		return `const f = document.createElement('form'); f.method = 'POST'; f.action = '` + action + `';
+			f.innerHTML = '<input name="password" value="of-the-person">'; document.body.append(f); f.submit();`
+	}
+	frame := func(address string) string {
+		return "document.body.append(Object.assign(document.createElement('iframe'), {src: '" + address + "'}))"
+	}
+	for name, status := range map[string]int{
+		"form307": http.StatusTemporaryRedirect, "form308": http.StatusPermanentRedirect, "frame302": http.StatusFound,
+	} {
+		network.Sites.Redirect(gitHubHost+"/"+name, status, foreign+name)
+	}
+	for _, code := range []string{form("/form307"), form("/form308"), frame("/frame302"), frame(foreign + "frame")} {
+		leave(t, page, code)
+		time.Sleep(2 * time.Second)
+	}
+	if seen := network.Sites.Seen(func(r Request) bool {
+		return byApp(foreignHost)(r) && strings.HasPrefix(r.Path, "/from-github-")
+	}); len(seen) > 0 {
+		t.Errorf("the app asked another site during the sign-in: %+v", seen)
+	}
+	// The very page is still there, and the sign-in goes on.
+	runIn(t, page, "return location.href")
+	find(t, "Signing in at "+gitHubHost)
 }
 
 func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {

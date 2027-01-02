@@ -12,8 +12,9 @@ import io.lazurio.app.pages.LAZURIO_HOSTS
 /**
  * Keeps a server's redirect of a form or of a frame inside Lazurio. The web view tells the app of
  * neither before the request has left (NavigationGuard.kt), but it holds to the page's own content
- * policy, also for redirects. So every page of Lazurio gets one more policy before its first script
- * runs, which the page cannot take back. It gives the page no way to the app.
+ * policy, also for redirects. So every page the app shows, Lazurio's and those of a sign-in at GitHub,
+ * gets one more policy before its first script runs, which the page cannot take back. It gives the page
+ * no way to the app.
  *
  * The policy also stops a form that leads to another site directly, before the app hears of it. The
  * script then asks for that address as a link would, so the app's rules decide on it as before.
@@ -34,6 +35,8 @@ object PagePolicy {
     /** What a page of this host may put into its frames and where its forms may lead. */
     fun of(host: String): String {
         val own = lazurio.joinToString(" ")
+        // A sign-in's pages go on at GitHub or come back to Lazurio, and need no frame.
+        if (host == GITHUB_HOST) return "frame-src 'none'; form-action https://$GITHUB_HOST $own"
         // Only there a sign-in begins that may go on at GitHub.
         val signIn = if (host == LAZURIO_AUTH_HOST) " https://$GITHUB_HOST" else ""
         // A page's own data in a frame leads to no site.
@@ -50,7 +53,8 @@ object PagePolicy {
           const host = location.hostname;
           const ours = ${quoted(LAZURIO_HOSTS)}.includes(host) ||
             ${quoted(LAZURIO_DOMAINS)}.some((domain) => host === domain || host.endsWith('.' + domain));
-          if (location.protocol !== 'https:' || !ours) return;
+          const signIn = host === '$GITHUB_HOST';
+          if (location.protocol !== 'https:' || !(ours || signIn)) return;
           const lead = (form) => {
             try { return new URL(form.getAttribute('action') ?? '', document.baseURI); } catch { return null; }
           };
@@ -66,7 +70,8 @@ object PagePolicy {
             });
             if (form) location.href = stopped.startsWith(lead(form).href.split('#')[0]) ? stopped : lead(form).href;
           }, true);
-          const policy = host === '$LAZURIO_AUTH_HOST' ? '${of(LAZURIO_AUTH_HOST)}' : '${of("")}';
+          const policy = signIn ? "${of(GITHUB_HOST)}"
+            : host === '$LAZURIO_AUTH_HOST' ? "${of(LAZURIO_AUTH_HOST)}" : "${of("")}";
           const use = () => {
             const root = document.documentElement;
             if (!root) return false;
