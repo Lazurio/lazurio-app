@@ -27,6 +27,10 @@ xcrun simctl bootstatus "$udid" -b > /dev/null
 # meanwhile comes in time.
 # The Mac's own search looks at every file of the simulator meanwhile.
 sudo mdutil -a -i off > /dev/null 2>&1 || true
+# The service for push notifications tries to connect over and over there, and whoever keeps the log has
+# more to write than the Mac can. No test needs it.
+xcrun simctl spawn "$udid" launchctl bootout system/com.apple.apsd 2>&1 | head -n 2 || true
+sudo launchctl bootout system/com.apple.apsd 2>&1 | head -n 2 || true
 for _ in $(seq 60); do
   load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
   [ "$load" -lt 6 ] && break
