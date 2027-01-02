@@ -41,6 +41,9 @@ export interface StateKeyOptions {
   readonly path: string;
   // Development builds only: Linux without a keystore keeps working, with a warning.
   readonly allowWithoutKeystore: boolean;
+  // Only for a key that seals nothing (KeystoreCheck.ts): opening it does not wait until its
+  // folder is synced. A node's key never sets it (ADR 0003).
+  readonly sealsNothing?: true;
 }
 
 const fromBase64 = (text: string): Uint8Array =>
@@ -182,6 +185,7 @@ export const stateKey = Effect.fn("NodeKeys.stateKey")(function* (options: State
     }
     // A start that stopped after the link, or whose removal failed, left an entry maybe never
     // synced: no node uses the key before its folder is synced, at every start.
+    if (options.sealsNothing === true) return key;
     yield* syncFolder(options.path).pipe(
       Effect.mapError(() => failure("key-inaccessible", "its key file's folder cannot be synced")),
     );
