@@ -101,8 +101,11 @@ func (i *Integrations) serve(w http.ResponseWriter, r *http.Request) bool {
 	case r.Host != appsHost:
 		return false
 	case strings.HasPrefix(r.URL.Path, "/integrations"):
+		// The real gateway's cookie lasts 168 hours too (oauth2-proxy's default, which Machines keeps),
+		// so a web view still has it after the app ended.
 		http.SetCookie(w, &http.Cookie{
-			Name: gatewayCookie, Value: i.gateway, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+			MaxAge: 7 * 24 * 3600,
+			Name:   gatewayCookie, Value: i.gateway, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		})
 		return false // The page itself is the same as everywhere.
 	case r.Method == http.MethodGet && r.URL.Path == appReturnPath:

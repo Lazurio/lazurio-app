@@ -40,16 +40,19 @@ func onIntegrations(t *testing.T) *Page {
 func connects(t *testing.T, page *Page) string {
 	t.Helper()
 	session, address := network.Sites.Integrations.Handle()
-	before := len(network.Sites.Seen(byService))
+	before := opened()
 	tapped(t, page, "location.assign('"+address+"')")
 	allowWindow(t)
 	eventually(t, time.Minute, "the service in the system's window", func() bool {
-		return len(network.Sites.Seen(byService)) > before
+		return opened() > before
 	})
 	return session
 }
 
 func byService(r Request) bool { return !r.App && r.Host == serviceHost }
+
+// opened is how many times a browser asked the service.
+func opened() int { return len(network.Sites.Seen(byService)) }
 
 // goes waits until the Environment was asked for exactly this.
 func goes(t *testing.T, session string, limit time.Duration, want ...string) []IntegrationRequest {
@@ -174,11 +177,10 @@ func TestIntegrationAppEnded(t *testing.T) {
 
 // What the app does not take over goes on at the Environment, as in any browser.
 func TestIntegrationNotTakenOver(t *testing.T) {
-	ordinary := func(t *testing.T, session string) {
+	ordinary := func(t *testing.T, session string, before int) {
 		t.Helper()
-		before := len(network.Sites.Seen(byService))
 		goes(t, session, time.Minute, "GET")
-		eventually(t, time.Minute, "the service in the browser", func() bool { return len(network.Sites.Seen(byService)) >= before })
+		eventually(t, time.Minute, "the service in the browser", func() bool { return opened() > before })
 		time.Sleep(3 * time.Second)
 		goes(t, session, time.Second, "GET")
 		front(t)
@@ -187,15 +189,17 @@ func TestIntegrationNotTakenOver(t *testing.T) {
 		service(t, "", 0)
 		page := onIntegrations(t)
 		session, address := network.Sites.Integrations.Handle()
+		before := opened()
 		leave(t, page, "location.assign('"+address+"')")
-		ordinary(t, session)
+		ordinary(t, session, before)
 	})
 	t.Run("from another host of the Environment", func(t *testing.T) {
 		service(t, "", 0)
 		page := inChat(t)
 		session, address := network.Sites.Integrations.Handle()
+		before := opened()
 		tapped(t, page, "location.assign('"+address+"')")
-		ordinary(t, session)
+		ordinary(t, session, before)
 	})
 	t.Run("from a frame of another site", func(t *testing.T) {
 		service(t, "", 0)
@@ -205,7 +209,8 @@ func TestIntegrationNotTakenOver(t *testing.T) {
 		runIn(t, page, `const f = document.createElement('iframe'); f.style = 'position:fixed;inset:0;width:100%;height:100%;border:0';
 			const shown = new Promise((done) => { f.onload = done });
 			f.src = '`+chat+`framed#tapped=`+code+`'; document.body.append(f); await shown;`)
+		before := opened()
 		tap(t, pageShown)
-		ordinary(t, session)
+		ordinary(t, session, before)
 	})
 }
