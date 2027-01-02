@@ -177,6 +177,12 @@ func nothingLeavesGitHub(t *testing.T, page *Page) {
 	}
 	for _, code := range []string{form(signIn + "form307"), form(signIn + "form308"), frame(signIn + "frame302"), frame(foreign + "frame")} {
 		leave(t, page, code)
+		if strings.Contains(code, "/form30") && !stays["post307"] {
+			// Here the app hears of the redirect in time and says where the sign-in was to go.
+			find(t, "Signing in through "+foreignHost)
+			tap(t, "Back to GitHub")
+			continue
+		}
 		time.Sleep(2 * time.Second)
 	}
 	if seen := network.Sites.Seen(func(r Request) bool {
