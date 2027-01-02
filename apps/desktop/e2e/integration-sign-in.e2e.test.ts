@@ -12,7 +12,7 @@ import * as NodeHttps from "node:https";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The test resolves the app on disk.
 import * as NodePath from "node:path";
 
-import { afterAll, afterEach, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, expect, it } from "@effect/vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 
 import { selfSigned } from "./certificate.ts";
@@ -200,7 +200,10 @@ const show = async (address: string): Promise<Page> => {
     window.focus();
     view.webContents.focus();
   }, address);
-  const page = app.windows().find((candidate) => candidate.url() === address);
+  // The page is loaded, but Playwright may hear of its address a moment later, mostly on Windows.
+  const shown = () => app.windows().find((candidate) => candidate.url() === address);
+  await expect.poll(shown).toBeDefined();
+  const page = shown();
   if (page === undefined) throw new Error("no page");
   return page;
 };
