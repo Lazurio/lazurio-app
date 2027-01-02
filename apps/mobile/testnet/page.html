@@ -22,6 +22,18 @@
   <!-- One tap anywhere does what the test put into window.tapped. -->
   <button onclick="window.tapped?.()">Test page</button>
   <script>
+    // On an overloaded Mac a tap can last longer than 0.12 s, and WebKit then makes no click of it at
+    // times. What the tests are about begins with the person's touch, so there its end is enough.
+    if (/iPhone|iPad|Macintosh/.test(navigator.userAgent))
+      document.querySelector("button").ontouchend = (touch) => {
+        const act = window.tapped;
+        if (!act) return;
+        touch.preventDefault(); // No click follows, which would take the keyboard away again.
+        window.tapped = undefined;
+        act();
+      };
+  </script>
+  <script>
     // The page keeps one connection open, as the Chat does, asks something every second and opens
     // the connection again when no answer comes. Over the same connection a test runs its code.
     const id = crypto.randomUUID();
