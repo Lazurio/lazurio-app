@@ -1,0 +1,183 @@
+{
+  "short": {
+    "android": [
+      {
+        "name": "short",
+        "cases": [
+          "foreground:minutes=2",
+          "background:minutes=1",
+          "outage",
+          "idle:minutes=1",
+          "proxy-same",
+          "proxy-other:quiet=1,wake=1",
+          "helper-killed",
+          "restart:rounds=2",
+          "files:job=upload",
+          "files:job=link",
+          "files:job=blob"
+        ]
+      }
+    ],
+    "ios": [
+      {
+        "name": "short-buffers",
+        "version": 26,
+        "buffers": 4096,
+        "cases": [
+          "foreground:minutes=2",
+          "background:minutes=1",
+          "background:minutes=1,reopen=1",
+          "proxy-same",
+          "proxy-other:quiet=1,wake=1",
+          "restart:rounds=2",
+          "files:job=upload",
+          "files:job=link",
+          "files:job=blob"
+        ]
+      }
+    ]
+  },
+  "full": {
+    "android": [
+      {
+        "name": "foreground",
+        "cases": ["foreground:minutes=10,rounds=2"]
+      },
+      {
+        "name": "background-1",
+        "cases": ["background:minutes=1,rounds=4"]
+      },
+      {
+        "name": "background-5",
+        "cases": ["background:minutes=5,rounds=3"]
+      },
+      {
+        "name": "background-15",
+        "cases": ["background:minutes=15,rounds=2"]
+      },
+      {
+        "name": "network",
+        "cases": ["network:rounds=4", "outage:rounds=3"]
+      },
+      {
+        "name": "network-told",
+        "cases": ["network:rounds=4,tell=1", "outage:rounds=3,tell=1"]
+      },
+      {
+        "name": "idle",
+        "cases": ["idle:minutes=5,rounds=4"]
+      },
+      {
+        "name": "freeze",
+        "cases": ["freeze:minutes=1,rounds=4"]
+      },
+      {
+        "name": "freeze-5",
+        "cases": ["freeze:minutes=5,rounds=3"]
+      },
+      {
+        "name": "proxy",
+        "cases": [
+          "proxy-same:rounds=4",
+          "proxy-other:rounds=3",
+          "proxy-other:rounds=3,direct=1",
+          "proxy-other:rounds=3,quiet=1",
+          "proxy-other:rounds=4,quiet=1,wake=1",
+          "helper-killed:rounds=4"
+        ]
+      },
+      {
+        "name": "restart-files",
+        "cases": [
+          "restart:rounds=6",
+          "files:job=upload,handlers=0",
+          "files:job=link,handlers=0",
+          "files:job=blob,handlers=0",
+          "files:job=upload,rounds=3",
+          "files:job=link,rounds=3",
+          "files:job=blob,rounds=3"
+        ]
+      }
+    ],
+    "ios": [
+      {
+        "name": "foreground",
+        "version": 26,
+        "cases": [
+          "foreground:minutes=10",
+          "proxy-same:rounds=3",
+          "proxy-other:rounds=3",
+          "proxy-other:rounds=3,direct=1",
+          "proxy-other:rounds=2,quiet=1",
+          "proxy-other:rounds=3,quiet=1,wake=1"
+        ],
+        "buffers": ""
+      },
+      {
+        "name": "background",
+        "version": 26,
+        "cases": [
+          "background:minutes=1,rounds=3",
+          "background:minutes=1,rounds=3,reopen=1",
+          "background:minutes=5,rounds=2"
+        ],
+        "buffers": ""
+      },
+      {
+        "name": "background-15",
+        "version": 26,
+        "cases": ["background:minutes=14.3,rounds=2,glance=1", "background:minutes=15,rounds=1"],
+        "buffers": ""
+      },
+      {
+        "name": "background-15-buffers-1",
+        "version": 26,
+        "buffers": 4096,
+        "cases": ["background:minutes=14.1,rounds=2,glance=1", "background:minutes=15,rounds=1"]
+      },
+      {
+        "name": "background-15-buffers-2",
+        "version": 26,
+        "buffers": 4096,
+        "cases": ["background:minutes=14.3,rounds=2,glance=1", "background:minutes=15,rounds=1"]
+      },
+      {
+        "name": "background-15-buffers-3",
+        "version": 26,
+        "buffers": 4096,
+        "cases": ["background:minutes=14.5,rounds=2,glance=1", "background:minutes=15,rounds=1"]
+      },
+      {
+        "name": "restart-files",
+        "version": 26,
+        "cases": [
+          "restart:rounds=6",
+          "files:job=link,handlers=0",
+          "files:job=blob,handlers=0",
+          "files:job=upload,rounds=2",
+          "files:job=link,rounds=2",
+          "files:job=blob,rounds=2"
+        ],
+        "buffers": ""
+      },
+      {
+        "name": "older",
+        "version": 18,
+        "cases": [
+          "foreground:minutes=10",
+          "proxy-same:rounds=3",
+          "proxy-other:rounds=3",
+          "proxy-other:rounds=3,direct=1",
+          "proxy-other:rounds=2,quiet=1",
+          "proxy-other:rounds=3,quiet=1,wake=1",
+          "background:minutes=1,rounds=2",
+          "restart:rounds=3",
+          "files:job=upload,rounds=2",
+          "files:job=link,rounds=2",
+          "files:job=blob,rounds=2"
+        ],
+        "buffers": ""
+      }
+    ]
+  }
+}

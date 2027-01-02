@@ -62,6 +62,7 @@ const fakeAuth = (initial: AuthState) =>
         Effect.map((now) => (now === "signedIn" ? Option.some("test-session") : Option.none())),
       ),
       // The ID token's name, once signed in.
+      accountSubject: Effect.succeedNone,
       accountName: SubscriptionRef.get(state).pipe(
         Effect.map((now) => (now === "signedIn" ? Option.some("Bob Novák") : Option.none())),
       ),

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { withAppToken } from "./UserAgent.ts";
+import { withAppToken, withIntegrationReturn } from "./UserAgent.ts";
 
 describe("UserAgent", () => {
   it("keeps a user agent that already has the app's token", () => {
@@ -14,5 +14,11 @@ describe("UserAgent", () => {
       withAppToken("Mozilla/5.0 Other/0.1.2 Chrome/152", "0.1.2"),
       "Mozilla/5.0 Other/0.1.2 Chrome/152 LazurioApp/0.1.2",
     );
+  });
+
+  it("says once that it carries the sign-in of an Integration", () => {
+    const token = withIntegrationReturn("Mozilla/5.0 LazurioApp/0.1.2");
+    assert.strictEqual(token, "Mozilla/5.0 LazurioApp/0.1.2 LazurioIntegrationReturn/1");
+    assert.strictEqual(withIntegrationReturn(token), token);
   });
 });
