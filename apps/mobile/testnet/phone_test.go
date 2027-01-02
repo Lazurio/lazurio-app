@@ -118,6 +118,48 @@ func tap(t *testing.T, text string) {
 	}
 }
 
+// tapInPicker taps once, when the system's picker is ready for it: its window has the focus
+// and the text stands where it stood a moment ago. While it opens, a tap is lost.
+func tapInPicker(t *testing.T, text string) {
+	t.Helper()
+	var before string
+	eventually(t, time.Minute, "the picker at rest with "+text, func() bool {
+		ctx := within(t, 10*time.Second)
+		focus, err := phone.Shell(ctx, "dumpsys window | grep mCurrentFocus")
+		if err != nil || !strings.Contains(focus, "documentsui") {
+			before = ""
+			return false
+		}
+		found, err := phone.Find(ctx, text)
+		if err != nil {
+			return false
+		}
+		last := before
+		before = found.Bounds
+		return last == before
+	})
+	tap(t, text)
+}
+
+// browserReady leaves the phone's browser running with a page it has loaded, so that a test's one action
+// does not also have to start it: on a busy computer the system ends a browser that starts too slowly.
+func browserReady(t *testing.T) {
+	t.Helper()
+	address := fmt.Sprintf("/ready-%d", time.Now().UnixNano())
+	eventually(t, 3*time.Minute, "the browser is ready", func() bool {
+		shell(t, "am start -W -a android.intent.action.VIEW -d https://"+foreignHost+address+" com.android.chrome")
+		for range 30 {
+			if len(network.Sites.Seen(byBrowser(foreignHost, address))) > 0 {
+				return true
+			}
+			time.Sleep(time.Second)
+		}
+		return false
+	})
+	time.Sleep(2 * time.Second) // Its window is drawn, and the system no longer waits for it.
+	front(t)
+}
+
 // front brings the app to the front as the launcher does.
 func front(t *testing.T) {
 	t.Helper()

@@ -160,6 +160,7 @@ func loopback(t *testing.T, more ...string) func() []map[string]string {
 // The person sends a form that leads elsewhere and comes back to what they had written. The web view
 // reports the refused form as a page that failed, and that page is still there.
 func TestARefusedFormKeepsWhatWasWritten(t *testing.T) {
+	browserReady(t)
 	page := inChat(t)
 	runIn(t, page, `const f = Object.assign(document.createElement('form'), {method: 'POST', action: 'https://`+foreignHost+`/written'});
 		f.innerHTML = '<textarea name="text"></textarea>';
@@ -217,7 +218,7 @@ func TestFiles(t *testing.T) {
 	page := inChat(t)
 	shell(t, "rm -f /sdcard/Download/trial*.bin")
 	leave(t, page, "location.href = '/file.bin'")
-	tap(t, "SAVE")
+	tapInPicker(t, "SAVE")
 	// The phone names the file "trial (1).bin" while it still remembers one that is gone.
 	name, last := "", ""
 	t.Cleanup(func() {
@@ -243,15 +244,9 @@ func TestFiles(t *testing.T) {
 			await fetch('/upload', {method: 'POST', body: form});
 		};
 		i.click();`)
-	tap(t, name)
+	tapInPicker(t, name)
 	eventually(t, 40*time.Second, "the file at the Environment", func() bool {
 		uploads := network.Sites.Uploads()
-		if len(uploads) == 0 {
-			// The picker loses a tap while it still opens.
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-			defer cancel()
-			_ = phone.Tap(ctx, name)
-		}
 		return len(uploads) == 1 && uploads[0] == network.Sites.FileSum()
 	})
 
