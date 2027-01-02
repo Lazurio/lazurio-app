@@ -19,7 +19,7 @@ xcrun simctl shutdown all
 udid="$(xcrun simctl create trial "$device" "com.apple.CoreSimulator.SimRuntime.iOS-${system//./-}")"
 xcrun simctl boot "$udid" &
 # The names of the test world that are not in its tailnet. The simulator asks the Mac for names.
-echo "127.0.0.1 headscale.exampleorganization.lazurio.io dashboard.lazurio.ai auth.lazurio.ai github.com accounts.google.com appleid.apple.com attacker.example phone.attacker.example" |
+echo "127.0.0.1 headscale.exampleorganization.lazurio.io dashboard.lazurio.ai auth.lazurio.ai github.com accounts.google.com appleid.apple.com attacker.example phone.attacker.example service.example" |
   sudo tee -a /etc/hosts > /dev/null
 go test -c -o "$out/phone.test" .
 xcrun simctl bootstatus "$udid" -b > /dev/null

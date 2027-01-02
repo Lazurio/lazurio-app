@@ -253,6 +253,33 @@ func endApp(t *testing.T) {
 	simctl(t, "terminate", appID)
 }
 
+// killApp ends the app as the system does when it needs memory. The window is a part of the app here.
+func killApp(t *testing.T) {
+	t.Helper()
+	endApp(t)
+}
+
+// allowWindow answers the system, which asks whether the app may open a sign-in.
+func allowWindow(t *testing.T) {
+	t.Helper()
+	tapIn(t, springboard, "Continue")
+}
+
+// closeWindow closes the system's window over the app.
+func closeWindow(t *testing.T) {
+	t.Helper()
+	tap(t, "Cancel\nClose")
+}
+
+// elsewhere goes to another app for the time, for a code or a password. The app stands still meanwhile,
+// and the window with it.
+func elsewhere(t *testing.T, limit time.Duration) {
+	t.Helper()
+	home(t)
+	time.Sleep(limit)
+	front(t)
+}
+
 // lastPlace is the file in which the app keeps the page it was left on.
 func lastPlace(ctx context.Context) (string, error) {
 	data, err := phone.Simctl(ctx, "get_app_container", appID, "data")

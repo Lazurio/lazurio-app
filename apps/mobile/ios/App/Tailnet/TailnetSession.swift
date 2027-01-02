@@ -49,6 +49,21 @@ enum HandOver: Equatable {
     case forms
 }
 
+/// What the library says of a sign-in to an Integration (helpers/tailnet/mobile_integration.go).
+struct IntegrationSaid: Decodable, Equatable {
+    /// The app does not take it over, so the page goes on by itself.
+    var goesOn: Bool?
+    /// The service's address, for the system's window. Never for a log.
+    var open: String?
+    /// The window has nothing more to do.
+    var close: Bool?
+    /// What the Environment sets in the web view.
+    var cookies: [String]?
+    var environment: String?
+    /// It ended and no page tells the person. With `environment` the library waits for its cookies.
+    var interrupted: Bool?
+}
+
 enum NodeFailure: Equatable {
     /// The phone could not open the node's key or its saved state.
     case key
@@ -79,6 +94,8 @@ final class TailnetSession {
         func deviceChanged(_ device: Device)
 
         func handedOver(_ answer: HandOver)
+
+        func integration(_ said: IntegrationSaid)
     }
 
     private let tailnet: Tailnet
@@ -162,6 +179,29 @@ final class TailnetSession {
         conversation.tell(PhoneEvent(handOver: true))
     }
 
+    /// A page hands a sign-in to an Integration over. The library takes it or lets it go on.
+    func signInHandedOver(_ asked: IntegrationSignIn.Asked, cookies: String) {
+        guard let conversation else { return listener?.integration(IntegrationSaid(goesOn: true)) ?? () }
+        conversation.tell(
+            PhoneEvent(
+                .init(
+                    address: asked.address, page: asked.page, top: asked.top, inputMillis: asked.inputMillis,
+                    signingIn: asked.signingIn, cookies: cookies)))
+    }
+
+    /// The page of that sign-in is gone.
+    func signInsPageLeft(bySystem: Bool) {
+        conversation?.tell(PhoneEvent(bySystem ? .init(lost: true) : .init(left: true)))
+    }
+
+    /// The person closed the system's window, or it did not open.
+    func windowClosed() { conversation?.tell(PhoneEvent(.init(closed: true))) }
+
+    /// The cookies for a sign-in an earlier run of the app left behind, which the library ends.
+    func endInterrupted(_ environment: String, cookies: String) {
+        conversation?.tell(PhoneEvent(.init(cookies: cookies, interrupted: environment)))
+    }
+
     /// Starts over with a new conversation, once the old one has let go of the node's state.
     func restart() {
         report(.starting)
@@ -229,6 +269,7 @@ final class TailnetSession {
         if event.signedIn == true { listener?.signedIn() }
         if event.close == true { listener?.windowDone() }
         if let device = event.device { listener?.deviceChanged(device) }
+        if let said = event.integration { listener?.integration(said) }
         switch event.handOver {
         case "cookies": handedOver(.cookies(event.cookies ?? []))
         case "page": handedOver(.forms)
@@ -258,6 +299,7 @@ final class TailnetSession {
         proxy = nil
         // Nobody answers a page that still waits.
         handedOver(.signIn)
+        listener?.integration(IntegrationSaid(goesOn: true))
         if restartWanted {
             restartWanted = false
             start(network)
@@ -280,6 +322,21 @@ struct PhoneEvent: Encodable, Equatable {
     var connect: Bool?
     var openNode: Bool?
     var startOver: Bool?
+    var integration: Integration?
+
+    /// What becomes of a sign-in to an Integration (helpers/tailnet/mobile_integration.go, integrationAsked).
+    struct Integration: Encodable, Equatable {
+        var address: String?
+        var page: String?
+        var top: Bool?
+        var inputMillis: Int64?
+        var signingIn: Bool?
+        var cookies: String?
+        var left: Bool?
+        var lost: Bool?
+        var closed: Bool?
+        var interrupted: String?
+    }
 
     init(_ network: PhoneNetwork, directory: String? = nil) {
         networks = network.interfaces
@@ -315,6 +372,10 @@ struct PhoneEvent: Encodable, Equatable {
     init(startOver: Bool) {
         self.startOver = startOver
     }
+
+    init(_ integration: Integration) {
+        self.integration = integration
+    }
 }
 
 /// One event of the library's fourth pipe (helpers/tailnet/mobile_sign_in.go, libraryEvent).
@@ -325,4 +386,5 @@ struct LibraryEvent: Decodable, Equatable {
     var device: Device?
     var handOver: String?
     var cookies: [String]?
+    var integration: IntegrationSaid?
 }

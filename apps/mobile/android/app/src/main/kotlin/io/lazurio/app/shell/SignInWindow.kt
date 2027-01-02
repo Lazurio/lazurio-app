@@ -25,6 +25,7 @@ class SignInWindow(private val activity: Activity) {
     private val browser: String? = CustomTabsClient.getPackageName(activity, null)
     private var session: CustomTabsSession? = null
     private var waiting: String? = null
+    private var covers = false
 
     private val connection =
         object : CustomTabsServiceConnection() {
@@ -61,7 +62,14 @@ class SignInWindow(private val activity: Activity) {
         window.intent.setPackage(browser)
         window.intent.putExtra(KEEP_ALIVE, Intent(activity, KeptAwake::class.java))
         window.launchUrl(activity, Uri.parse(address))
+        covers = browser != null
     }
+
+    /**
+     * The app's window is in front again, so the browser's window that covered it is closed. A browser
+     * without such windows is an app of its own, which says nothing of that kind.
+     */
+    fun cameBack(): Boolean = covers.also { covers = false }
 
     fun close() {
         waiting = null

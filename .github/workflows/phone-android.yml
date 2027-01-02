@@ -11,6 +11,7 @@ on:
       - apps/mobile/**
       - helpers/tailnet/**
       - packages/shared/navigation/**
+      - packages/shared/integrations/**
       - packages/shared/registration/**
       - proto/**
       - scripts/lib/helper-build.ts
@@ -160,13 +161,15 @@ jobs:
             run: -test.run '^TestSignIn'
           - part: registration
             run: -test.run '^TestRegister'
+          - part: integrations
+            run: -test.run '^TestIntegration'
           - part: pages
             run: -test.run '^(TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword)$'
           - part: connection
             run: -test.run '^(TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
           # Every other test, so a new one runs without being named here.
           - part: rest
-            run: -test.skip '^(TestSignIn.*|TestRegister.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
+            run: -test.skip '^(TestSignIn.*|TestRegister.*|TestIntegration.*|TestWhereAPageMayGo|TestWindowsOfLazurioOpenInPlace|TestOtherSchemesOpenNothing|TestNoOtherAppGetsTheProxyPassword|TestReturn.*|TestOutage|TestStart.*|TestFromWifiToMobileAndBack)$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

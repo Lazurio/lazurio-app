@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Message
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
@@ -27,6 +30,7 @@ import io.lazurio.app.BuildConfig
 import io.lazurio.app.R
 import io.lazurio.app.pages.Destination
 import io.lazurio.app.pages.Frame
+import io.lazurio.app.pages.IntegrationSignIn
 import io.lazurio.app.pages.LAZURIO_AUTH_HOST
 import io.lazurio.app.pages.OVERVIEW_ADDRESS
 import io.lazurio.app.pages.PageName
@@ -35,6 +39,7 @@ import io.lazurio.app.pages.SignInRefusal
 import io.lazurio.app.pages.WebAddress
 import io.lazurio.app.pages.WindowOpen
 import io.lazurio.app.pages.destinationOf
+import io.lazurio.app.pages.isSameSite
 import io.lazurio.app.pages.pageNameOf
 import io.lazurio.app.tailnet.HandOver
 import io.lazurio.app.tailnet.ProxyAccess
@@ -67,12 +72,19 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
 
         /** The person came to another page of Lazurio: the one the app starts at next time. */
         fun placeChanged(address: String)
+
+        /** A page hands a sign-in to an Integration over, with its own session. */
+        fun signInHandedOver(asked: IntegrationSignIn.Asked, cookies: String)
+
+        /** That page is gone. [bySystem]: nobody left it, so the person has to hear of it. */
+        fun signInsPageLeft(bySystem: Boolean)
     }
 
     // Read by the web view's own threads too.
     @Volatile private var guard = NavigationGuard()
     private var web: WebView = newWebView()
     private val signIn = PageSignIn(OVERVIEW_ADDRESS)
+    private val integration = IntegrationSignIn()
 
     /** The last page a server answered with an error. */
     private var refusedPage: String? = null
@@ -154,6 +166,40 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
         if (waited != null) web.loadUrl(waited) else retryFailed()
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        integration.touched(SystemClock.elapsedRealtime())
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // The volume and the way back are keys of the phone, not of the page.
+        if (!event.isSystem) integration.touched(SystemClock.elapsedRealtime())
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Whether the library decides about the main frame's next address (pages/IntegrationSignIn.kt). */
+    private fun signInHandedOver(request: WebResourceRequest): Boolean {
+        val address = request.url.toString()
+        val page = if (state == PageState.Shown) this.address else ""
+        // Android does not say which frame asks. A frame of another site tells it by its name here.
+        val from = request.requestHeaders?.entries?.find { it.key.equals("Referer", true) }?.value
+        val asked =
+            integration.asked(
+                address,
+                page,
+                top = from == null || isSameSite(from, page),
+                signingIn = guard.signingIn,
+                now = SystemClock.elapsedRealtime(),
+            ) ?: return false
+        shell.signInHandedOver(asked, CookieManager.getInstance().getCookie(address).orEmpty())
+        return true
+    }
+
+    /** The app does not take the sign-in over: the address loads as in any browser. */
+    fun signInGoesOn() {
+        integration.goesOn()?.let(web::loadUrl)
+    }
+
     private fun waitForSignIn() {
         address = signIn.began
         become(PageState.SignIn)
@@ -220,6 +266,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
     }
 
     fun close() {
+        if (integration.shows("", loaded = true)) shell.signInsPageLeft(bySystem = true)
         forgetAsked()
         removeAllViews()
         web.destroy()
@@ -246,7 +293,10 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
                 displayZoomControls = false
                 // Pages tell the app from a browser by this, for example the Overview, which then
                 // leaves out its advice about Tailscale (apps/desktop/src/main/UserAgent.ts).
-                userAgentString = "$userAgentString LazurioApp/${BuildConfig.VERSION_NAME}"
+                // The last word: the app carries a sign-in to an Integration to the system's window
+                // and back, so the Environment may hand one over.
+                userAgentString =
+                    "$userAgentString LazurioApp/${BuildConfig.VERSION_NAME} LazurioIntegrationReturn/1"
             }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             setBackgroundColor(context.getColor(R.color.surface))
@@ -293,6 +343,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
     private inner class Pages : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val frame = if (request.isForMainFrame) Frame.Main else Frame.Sub
+            if (frame == Frame.Main && !request.isRedirect && signInHandedOver(request)) return true
             if (frame == Frame.Main && answered(request.url.toString())) return true
             val refusal =
                 guard.asked(request.url.toString(), frame, request.isRedirect) ?: return false
@@ -327,6 +378,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
         }
 
         override fun onPageStarted(view: WebView, address: String, icon: Bitmap?) {
+            if (integration.shows(address, loaded = true)) shell.signInsPageLeft(bySystem = false)
             when (guard.shown(address)) {
                 NavigationGuard.Shown.ErrorPage -> return
                 NavigationGuard.Shown.Foreign -> {
@@ -351,6 +403,9 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
         // Also a page that changes its address by itself, without a load.
         override fun doUpdateVisitedHistory(view: WebView, address: String, reload: Boolean) {
             if (state == PageState.Shown && destinationOf(address) == Destination.Lazurio) {
+                if (integration.shows(address, loaded = false)) {
+                    shell.signInsPageLeft(bySystem = false)
+                }
                 at(address)
                 shell.pageChanged()
             }
@@ -402,6 +457,7 @@ class PageView(context: Context, private val shell: Shell, start: String) : Fram
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             shell.pageProcessGone(detail.didCrash())
+            if (integration.shows("", loaded = true)) shell.signInsPageLeft(bySystem = true)
             forgetAsked()
             removeView(view)
             view.destroy()

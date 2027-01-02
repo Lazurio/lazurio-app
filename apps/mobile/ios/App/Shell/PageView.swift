@@ -16,6 +16,10 @@ final class PageView: NSObject {
         func handOver()
         /// The person is on another page of Lazurio, where the app comes back to.
         func placeChanged(_ address: String)
+        /// A page hands a sign-in to an Integration over, with its own session.
+        func signInHandedOver(_ asked: IntegrationSignIn.Asked, cookies: String)
+        /// That page is gone. By the system: nobody left it, so the person has to hear of it.
+        func signInsPageLeft(bySystem: Bool)
         /// Whether only the Organization's network reaches the address.
         func inNetwork(_ address: String) -> Bool
         func say(_ notice: Notice)
@@ -27,6 +31,7 @@ final class PageView: NSObject {
     @ObservationIgnored private weak var shell: Shell?
     @ObservationIgnored private var navigation = NavigationGuard()
     @ObservationIgnored private var signIn: PageSignIn
+    @ObservationIgnored private var integration = IntegrationSignIn()
     @ObservationIgnored private var addressFollower: NSKeyValueObservation?
     /// The window a page asked for, until its first address is known.
     @ObservationIgnored private var asked: AskedWindow?
@@ -54,13 +59,16 @@ final class PageView: NSObject {
     init(store: WKWebsiteDataStore, version: String, start: String, shell: Shell) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
-        // Pages tell the app from a browser by the last word, for example the Overview, which then
-        // leaves out its advice about Tailscale (apps/desktop/src/main/UserAgent.ts).
-        configuration.applicationNameForUserAgent = "Mobile/15E148 LazurioApp/\(version)"
+        // Pages tell the app from a browser by its name, for example the Overview, which then leaves out
+        // its advice about Tailscale (apps/desktop/src/main/UserAgent.ts). The last word says that the
+        // app carries a sign-in to an Integration to the system's window and back.
+        configuration.applicationNameForUserAgent =
+            "Mobile/15E148 LazurioApp/\(version) LazurioIntegrationReturn/1"
         configuration.allowsInlineMediaPlayback = true
         // Two fingers enlarge every page, also one that forbids it.
         configuration.ignoresViewportScaleLimits = true
-        web = WKWebView(frame: .zero, configuration: configuration)
+        let web = TouchedWebView(frame: .zero, configuration: configuration)
+        self.web = web
         self.shell = shell
         downloads = Downloads(shell: shell)
         address = start
@@ -76,6 +84,7 @@ final class PageView: NSObject {
         web.navigationDelegate = self
         web.uiDelegate = self
         followTheLeftEdge()
+        web.touched = { [weak self] in self?.integration.touched() }
         // Also a page that changes its address by itself, without a load.
         addressFollower = web.observe(\.url) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.addressChanged() }
@@ -124,11 +133,34 @@ final class PageView: NSObject {
 
     private func keep(_ lines: [String]) async {
         guard let auth = URL(string: "https://\(lazurioAuthHost)/") else { return }
-        for line in lines {
-            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: auth) {
-                await web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
-            }
+        await web.configuration.websiteDataStore.keep(lines, from: auth)
+    }
+
+    /// Whether the library decides about the main frame's next address (Pages/IntegrationSignIn.swift).
+    private func signInHandedOver(_ action: WKNavigationAction, _ address: String) -> Bool {
+        guard action.request.httpMethod == "GET", !navigation.redirects, let url = URL(string: address),
+            let asked = integration.asked(
+                address, page: state == .shown ? self.address : "",
+                top: action.sourceFrame.isMainFrame && action.sourceFrame.webView === web,
+                signingIn: navigation.signingIn)
+        else { return false }
+        let store = web.configuration.websiteDataStore.httpCookieStore
+        Task { [weak self] in
+            let cookies = cookieHeader(await store.allCookies(), for: url)
+            // The page may be gone by now, and nothing would end its sign-in any more.
+            guard let self, integration.waiting == address else { return }
+            shell?.signInHandedOver(asked, cookies: cookies)
         }
+        return true
+    }
+
+    /// The app does not take the sign-in over: the address loads as in any browser.
+    func signInGoesOn() {
+        if let address = integration.goesOn(), let url = URL(string: address) { web.load(URLRequest(url: url)) }
+    }
+
+    private func signInsPage(shows address: String, loaded: Bool, bySystem: Bool = false) {
+        if integration.shows(address, loaded: loaded) { shell?.signInsPageLeft(bySystem: bySystem) }
     }
 
     private func goOn(withForms: Bool) {
@@ -146,6 +178,7 @@ final class PageView: NSObject {
 
     /// Nothing of this page goes on: the web view is about to be emptied.
     func close() {
+        signInsPage(shows: "", loaded: true)
         limit?.cancel()
         addressFollower = nil
         shell = nil
@@ -249,6 +282,7 @@ final class PageView: NSObject {
         guard state == .shown, let address = web.url?.absoluteString,
             destinationOf(address) == .lazurio, !navigation.awaits(address)
         else { return }
+        signInsPage(shows: address, loaded: false)
         at(address)
         become(.shown)
     }
@@ -307,6 +341,10 @@ extension PageView: WKNavigationDelegate {
         // A window of its own: createWebViewWith gets the same question.
         guard let frame = action.targetFrame else { return decisionHandler(.allow) }
         if frame.isMainFrame, staysOnPage(action, address) { return decisionHandler(.allow) }
+        if frame.isMainFrame, signInHandedOver(action, address) {
+            decisionHandler(.cancel)
+            return navigation.stopped()
+        }
         if frame.isMainFrame {
             let step = signIn.asked(address, byGet: action.request.httpMethod == "GET")
             if step != .load {
@@ -360,6 +398,7 @@ extension PageView: WKNavigationDelegate {
         answered(navigation)
         signIn.ended()
         let address = webView.url?.absoluteString ?? ""
+        signInsPage(shows: address, loaded: true)
         switch self.navigation.shown(address) {
         case .foreign:
             webView.stopLoading()
@@ -404,6 +443,7 @@ extension PageView: WKNavigationDelegate {
     // The system takes the page's process away from an app that waits in the background.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         shell?.pageProcessGone()
+        signInsPage(shows: "", loaded: true, bySystem: true)
         asked = nil
         underWay = nil
         limit?.cancel()
@@ -519,6 +559,34 @@ extension PageView: WKUIDelegate {
                 answer(alert?.textFields?.first?.text ?? "")
             })
         top.present(alert, animated: true)
+    }
+}
+
+extension WKWebsiteDataStore {
+    /// Takes the Set-Cookie lines of a site that the app asked itself.
+    func keep(_ lines: [String], from site: URL) async {
+        for line in lines {
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: site) {
+                await httpCookieStore.setCookie(cookie)
+            }
+        }
+    }
+}
+
+/// The web view, which also tells when the person touches it or presses a key in it.
+private final class TouchedWebView: WKWebView {
+    var touched: () -> Void = {}
+
+    // The system asks where a touch belongs before anybody gets it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if hit != nil, event?.type == .touches { touched() }
+        return hit
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        touched()
+        super.pressesBegan(presses, with: event)
     }
 }
 

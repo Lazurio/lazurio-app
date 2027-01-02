@@ -61,4 +61,6 @@
     <string name="download_failed">Soubor se nepodařilo uložit. Zkuste to znovu.</string>
     <string name="download_in_page">Tento soubor aplikace zatím uložit neumí. Otevřete stránku v prohlížeči na počítači.</string>
     <string name="browser_missing">Prohlížeč se nepodařilo otevřít. Zkontrolujte, že v telefonu nějaký je.</string>
+    <string name="integration_interrupted_title">Připojení se nedokončilo</string>
+    <string name="integration_interrupted_lead">Přihlášení ke službě se přerušilo. Připojte ji v Integracích znovu.</string>
 </resources>

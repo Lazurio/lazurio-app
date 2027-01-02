@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-// The cases of packages/shared/integrations/phone-cases.json against a page, a service and an
+// The cases of packages/shared/integrations/sign-in-cases.json against a page, a service and an
 // Environment in memory. Whatever is secret says so in its name, and no log and no file may hold it.
 
 type integrationCases struct {
@@ -58,7 +58,7 @@ type handOverCase struct {
 
 func readIntegrationCases(t *testing.T) integrationCases {
 	t.Helper()
-	data, err := os.ReadFile("../../packages/shared/integrations/phone-cases.json")
+	data, err := os.ReadFile("../../packages/shared/integrations/sign-in-cases.json")
 	if err != nil {
 		t.Fatal(err)
 	}

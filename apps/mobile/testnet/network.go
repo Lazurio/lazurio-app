@@ -222,7 +222,7 @@ func answerName(question []byte, find func(name string) (netip.Addr, bool)) ([]b
 func (n *Network) serveInternet() error {
 	certificate, err := n.Leaf(
 		[]string{
-			controlHost, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost,
+			controlHost, overviewHost, authHost, gitHubHost, googleHost, appleHost, foreignHost, serviceHost,
 			"*." + foreignHost, "www.google.com", "connectivitycheck.gstatic.com",
 		}, []net.IP{n.bind.AsSlice()})
 	if err != nil {
