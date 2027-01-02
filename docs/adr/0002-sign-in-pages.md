@@ -35,6 +35,7 @@ Launchpad connects Integrations that are not on its list yet through Composio's 
    - The person is already signed in to these services there.
    - Providers such as Google refuse sign-ins in embedded browsers.
    - The connection is kept at the service, not in the app's session, so the Launchpad shows it once the person returns.
+   - On a phone a direct sign-in of an Integration returns through the app as on a computer, in the system's window over the app ([ADR 0010](0010-phone-app.md), point 5).
 4. **The window takes the sign-in over from the app** (the product owner, 2026-12-05: „Přihlášení v okně Lazurio App: Nápovědu nepřidávat a hned postavit opravu, při které okno převezme přihlášení z prohlížeče jedním dotazem; stavět po společné zkoušce na zkušebním stroji a na Windows. Ano.“; 2026-12-27: one sign-in is the first work on the app).
    - Once the app's own client is signed in (ADR 0008, point 7), and at each start while it stays signed in, the main process sends one `POST` to Lazurio Auth's `lazurio-session-handover/session` in the window's partition (`WindowSignIn.ts`).
    - It carries a token of exactly the scope `lazurio-session-handover`, with no body, no query and no `Origin`. Auth answers `204` with its login cookies for the same session, so the window's pages sign in through it as before, without a new or stronger session.
