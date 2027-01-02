@@ -1203,6 +1203,19 @@
       "joined": ["second-org"]
     },
     {
+      "name": "one that moves to another control server gets another device there",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["signIn", "the account has at another server example-org", "wait 2m"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org", "moved-org"],
+      "joined": ["example-org"],
+      "devices": 2
+    },
+    {
       "name": "a network the account lost is left",
       "steps": ["signIn", "the account loses second-org", "wait 2m"],
       "networks": {
@@ -1323,7 +1336,7 @@
     },
     {
       "name": "and takes none away",
-      "steps": ["signIn", "the account gets a wrong entry", "the Overview"],
+      "steps": ["signIn", "the account gets a wrong entry", "the Overview", "wait 11s"],
       "networks": {
         "example-org": "running",
         "second-org": "running"
@@ -1358,6 +1371,29 @@
       "confirmed": ["example-org"]
     },
     {
+      "name": "a node that does not start says so, and a try starts it",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["server: node does not start", "signIn", "server works", "try again example-org"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "no try touches one that runs",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["signIn", "try again example-org"],
+      "starts": 1,
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
+    },
+    {
       "name": "a network the Admin disconnects waits alone",
       "steps": ["signIn", "admin disconnects second-org"],
       "networks": {
@@ -1371,7 +1407,7 @@
     },
     {
       "name": "and does not come back with a new list or start",
-      "steps": ["signIn", "admin disconnects second-org", "the Overview", "app ends"],
+      "steps": ["signIn", "admin disconnects second-org", "the Overview", "wait 11s", "app ends"],
       "networks": {
         "example-org": "running",
         "second-org": "tap"
@@ -1421,6 +1457,22 @@
       "owner": "second"
     },
     {
+      "name": "the list of the account before counts for nobody once it comes",
+      "lists": {
+        "first": ["example-org"],
+        "second": ["third-org"]
+      },
+      "steps": ["signIn"],
+      "during": {
+        "list": "signIn as another"
+      },
+      "networks": {
+        "third-org": "running"
+      },
+      "confirmed": ["third-org"],
+      "owner": "second"
+    },
+    {
       "name": "nothing of the account before comes back",
       "steps": ["signIn", "signIn as another", "app ends"],
       "networks": {
@@ -1459,6 +1511,17 @@
       "confirmed": ["example-org", "second-org"],
       "signedOut": true,
       "kept": 2
+    },
+    {
+      "name": "an end heard after the next sign-in stops nothing",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "steps": ["signIn", "the end of an earlier session is heard"],
+      "networks": {
+        "example-org": "running"
+      },
+      "confirmed": ["example-org"]
     },
     {
       "name": "the same account's sign-in brings them back without a registration",
@@ -1574,6 +1637,19 @@
         "first": ["example-org"]
       },
       "today": "example-org",
+      "confirmed": ["example-org"]
+    },
+    {
+      "name": "a device of a server that is none of Lazurio's is left",
+      "lists": {
+        "first": ["example-org"]
+      },
+      "today": "https://control.example.com",
+      "session": "first",
+      "steps": ["wait 2m", "app ends"],
+      "networks": {
+        "example-org": "running"
+      },
       "confirmed": ["example-org"]
     }
   ],

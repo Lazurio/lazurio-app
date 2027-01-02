@@ -65,15 +65,17 @@ type world struct {
 	clock   time.Duration
 	devices map[string]*fakeNode // the nodes that run
 	starts  []string             // every start of a node
-	app     *signIn
-	end     context.CancelFunc
-	ended   bool
-	away    bool
-	last    networksEvent
-	notices []string // the networks the person was told of
-	opened  []string
-	closed  int
-	fromApp []string // the requests to control servers
+	// The keys of the nodes' states so far.
+	nodeKeys []string
+	app      *signIn
+	end      context.CancelFunc
+	ended    bool
+	away     bool
+	last     networksEvent
+	notices  []string // the networks the person was told of
+	opened   []string
+	closed   int
+	fromApp  []string // the requests to control servers
 }
 
 type confirmation struct{ network, person string }
@@ -82,6 +84,7 @@ type confirmation struct{ network, person string }
 type fakeNode struct {
 	w        *world
 	network  string
+	control  string // the label of its control server
 	identity string
 	current  string // the id of its newest registration
 	address  string // what it says of its sign-in, "" when it lost it
@@ -171,6 +174,9 @@ func (w *world) startNode(network listedNetwork, hostname, folder string, key []
 			w.t.Errorf("two nodes of %s", network.Tailnet)
 		}
 	}
+	if w.server == "node does not start" {
+		return nil, nil, false, errors.New("no node")
+	}
 	file := filepath.Join(folder, "device")
 	kept, err := os.ReadFile(file) //nolint:gosec // The test's own.
 	hadNone := errors.Is(err, fs.ErrNotExist)
@@ -183,7 +189,12 @@ func (w *world) startNode(network listedNetwork, hostname, folder string, key []
 	if sealedWith != hex.EncodeToString(key) {
 		return nil, nil, false, errStateUnreadable
 	}
-	node := &fakeNode{w: w, network: network.Tailnet, identity: identity}
+	if hadNone && slices.Contains(w.nodeKeys, sealedWith) {
+		w.t.Error("another device has the key of one before")
+	}
+	w.nodeKeys = append(w.nodeKeys, sealedWith)
+	control := strings.TrimSuffix(strings.TrimPrefix(network.ControlURL, "https://headscale."), ".lazurio.io")
+	node := &fakeNode{w: w, network: network.Tailnet, control: control, identity: identity}
 	w.devices[network.Tailnet] = node
 	w.starts = append(w.starts, network.Tailnet)
 	if w.joined[identity] == "" {
@@ -255,14 +266,24 @@ func (d *fakeNode) ask() {
 	w := d.w
 	w.asked++
 	d.current = fmt.Sprintf("hskey-authreq-%024d", w.asked)
-	switch d.address = controlOf(d.network) + registerPath + d.current; w.server {
+	switch d.address = controlOf(d.control) + registerPath + d.current; w.server {
 	case "address /auth/":
-		d.address = controlOf(d.network) + "/auth/" + d.current
+		d.address = controlOf(d.control) + "/auth/" + d.current
 	case "address of another host":
 		d.address = "https://other.example.com" + registerPath + d.current
 	case "address with a query":
 		d.address += "?next=1"
 	}
+}
+
+// nodeAt is the node that belongs to the control server; the caller holds mu.
+func (w *world) nodeAt(control string) *fakeNode {
+	for _, node := range w.devices {
+		if node.control == control {
+			return node
+		}
+	}
+	return nil
 }
 
 // joins lets the node in.
@@ -343,7 +364,7 @@ func (w *world) control(answer http.ResponseWriter, r *http.Request, network str
 	if w.server == "control server down" || w.server == "control server down "+network {
 		return "", nil, true
 	}
-	node := w.devices[network]
+	node := w.nodeAt(network)
 	switch id, confirms := strings.CutPrefix(r.URL.Path, confirmPath); {
 	case confirms:
 		w.confirmed = append(w.confirmed, confirmation{network, w.sessions["confirming"]})
@@ -761,6 +782,14 @@ func (w *world) do(step string) {
 		change(func() {
 			w.lists[w.person] = slices.DeleteFunc(slices.Clone(w.lists[w.person]), func(name string) bool { return name == network })
 		})
+	case step == "the account has at another server":
+		change(func() {
+			w.lists[w.person] = []string{fmt.Sprintf(`{"tailnet": %q, "controlUrl": %q, "domains": [%q]}`, network, controlOf("moved-org"), network+".lazurio.io")}
+		})
+	case step == "try again":
+		account.again(network, false)
+	case step == "the end of an earlier session is heard":
+		account.ended()
 	case word == "wait":
 		length, err := time.ParseDuration(rest)
 		if err != nil {

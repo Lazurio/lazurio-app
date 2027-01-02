@@ -44,6 +44,7 @@ type accountCase struct {
 	SignedOut bool                `json:"signedOut"`
 	Problem   string              `json:"problem"`
 	Devices   int                 `json:"devices"`
+	Starts    int                 `json:"starts"`
 	Owner     string              `json:"owner"`
 	Kept      *int                `json:"kept"`
 }
@@ -157,6 +158,9 @@ func runAccountCase(t *testing.T, c accountCase) {
 	if c.Devices != 0 && len(w.joined) != c.Devices {
 		t.Errorf("%d devices, not %d", len(w.joined), c.Devices)
 	}
+	if c.Starts != 0 && len(w.starts) != c.Starts {
+		t.Errorf("the nodes started %d times", len(w.starts))
+	}
 	w.end()
 	w.ownsNodes(c)
 	w.finish()
@@ -171,7 +175,11 @@ func (w *world) today(network string) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	profiles, _ := json.Marshal(map[string]any{"ab12": map[string]any{"ID": "ab12", "Key": "profile-ab12", "ControlURL": controlOf(network)}})
+	control := controlOf(network)
+	if strings.Contains(network, "://") {
+		control = network
+	}
+	profiles, _ := json.Marshal(map[string]any{"ab12": map[string]any{"ID": "ab12", "Key": "profile-ab12", "ControlURL": control}})
 	if err := store.WriteState(ipn.KnownProfilesStateKey, profiles); err != nil {
 		w.t.Fatal(err)
 	}
