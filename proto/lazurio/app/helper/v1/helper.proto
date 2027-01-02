@@ -27,6 +27,7 @@ message AppMessage {
 
     // The tailnet helper (lazurio.app.tailnet.v1).
     lazurio.app.tailnet.v1.StartNode start_node = 10;
+    lazurio.app.tailnet.v1.RequestLogin request_login = 11;
 
     // The Device helper (lazurio.app.device.v1).
     lazurio.app.device.v1.ConfigureDevice configure_device = 20;
@@ -51,6 +52,7 @@ message HelperMessage {
     // The tailnet helper (lazurio.app.tailnet.v1).
     lazurio.app.tailnet.v1.NodeState node_state = 10;
     lazurio.app.tailnet.v1.ProxyEndpoint proxy_endpoint = 11;
+    lazurio.app.tailnet.v1.LoginRequested login_requested = 12;
 
     // The Device helper (lazurio.app.device.v1).
     lazurio.app.device.v1.DeviceReady device_ready = 20;

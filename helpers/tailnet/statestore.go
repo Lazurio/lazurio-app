@@ -40,6 +40,10 @@ type sealedStore struct {
 	path  string
 	aead  cipher.AEAD
 	state map[ipn.StateKey][]byte
+	// hadNone says that the directory held no state at all when the store opened, neither the sealed
+	// file nor the clear one: the node was never registered. A state that is there and empty, or that
+	// was taken over, counts as one.
+	hadNone bool
 }
 
 // openSealedStore opens the node's sealed state in directory. A node that kept its state in the
@@ -104,6 +108,7 @@ func (s *sealedStore) takeOverPlainState(directory string) error {
 	plainPath := filepath.Join(directory, plainStateFile)
 	plain, err := os.ReadFile(plainPath) //nolint:gosec // The node's own state directory, which validateStart checks, and a fixed name.
 	if errors.Is(err, os.ErrNotExist) {
+		s.hadNone = true
 		return nil
 	}
 	if err != nil {

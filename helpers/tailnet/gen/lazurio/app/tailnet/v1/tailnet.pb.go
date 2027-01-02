@@ -120,6 +120,91 @@ func (x *StartNode) GetStateKey() []byte {
 	return nil
 }
 
+// Asks the control server for a new sign-in of a node that runs and waits for one, without starting
+// the node again: a node whose key expired, or that was removed from its tailnet, waits without an
+// address until something asks. The helper answers LoginRequested, and the address follows in a
+// NodeState of its own.
+type RequestLogin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tailnet       string                 `protobuf:"bytes,1,opt,name=tailnet,proto3" json:"tailnet,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestLogin) Reset() {
+	*x = RequestLogin{}
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestLogin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestLogin) ProtoMessage() {}
+
+func (x *RequestLogin) ProtoReflect() protoreflect.Message {
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestLogin.ProtoReflect.Descriptor instead.
+func (*RequestLogin) Descriptor() ([]byte, []int) {
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *RequestLogin) GetTailnet() string {
+	if x != nil {
+		return x.Tailnet
+	}
+	return ""
+}
+
+// The helper asked for the sign-in. It says nothing of the address.
+type LoginRequested struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoginRequested) Reset() {
+	*x = LoginRequested{}
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoginRequested) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoginRequested) ProtoMessage() {}
+
+func (x *LoginRequested) ProtoReflect() protoreflect.Message {
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoginRequested.ProtoReflect.Descriptor instead.
+func (*LoginRequested) Descriptor() ([]byte, []int) {
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{2}
+}
+
 // The state of one node.
 type NodeState struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -137,7 +222,7 @@ type NodeState struct {
 
 func (x *NodeState) Reset() {
 	*x = NodeState{}
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[1]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -149,7 +234,7 @@ func (x *NodeState) String() string {
 func (*NodeState) ProtoMessage() {}
 
 func (x *NodeState) ProtoReflect() protoreflect.Message {
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[1]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -162,7 +247,7 @@ func (x *NodeState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeState.ProtoReflect.Descriptor instead.
 func (*NodeState) Descriptor() ([]byte, []int) {
-	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{1}
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *NodeState) GetTailnet() string {
@@ -245,14 +330,18 @@ func (*NodeState_Stopped) isNodeState_State() {}
 
 // The node is connecting to its control server.
 type Starting struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only in the reply to StartNode: the node had no state at all before this start, neither the
+	// sealed one nor the earlier one in the clear, so it was never registered. The app finishes the
+	// registration of such a node by itself (docs/adr/0011). A helper that does not know says false.
+	HadNoState    bool `protobuf:"varint,1,opt,name=had_no_state,json=hadNoState,proto3" json:"had_no_state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Starting) Reset() {
 	*x = Starting{}
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[2]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -264,7 +353,7 @@ func (x *Starting) String() string {
 func (*Starting) ProtoMessage() {}
 
 func (x *Starting) ProtoReflect() protoreflect.Message {
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[2]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -277,21 +366,31 @@ func (x *Starting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Starting.ProtoReflect.Descriptor instead.
 func (*Starting) Descriptor() ([]byte, []int) {
-	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{2}
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{4}
 }
 
-// The person has to sign in before the node can join; the app opens the address in the system's
-// browser. Approval of the Device follows the Organization's rules and is not reported here.
+func (x *Starting) GetHadNoState() bool {
+	if x != nil {
+		return x.HadNoState
+	}
+	return false
+}
+
+// The person has to sign in before the node can join. The app finishes the registration itself or
+// offers the address (docs/adr/0011). Approval of the Device follows the Organization's rules and is
+// not reported here.
 type NeedsLogin struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LoginUrl      string                 `protobuf:"bytes,1,opt,name=login_url,json=loginUrl,proto3" json:"login_url,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The address of the newest sign-in, which replaces every earlier one. Empty when the node waits
+	// for a sign-in and has no address: then an earlier one no longer counts (see RequestLogin).
+	LoginUrl      string `protobuf:"bytes,1,opt,name=login_url,json=loginUrl,proto3" json:"login_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NeedsLogin) Reset() {
 	*x = NeedsLogin{}
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[3]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -303,7 +402,7 @@ func (x *NeedsLogin) String() string {
 func (*NeedsLogin) ProtoMessage() {}
 
 func (x *NeedsLogin) ProtoReflect() protoreflect.Message {
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[3]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -316,7 +415,7 @@ func (x *NeedsLogin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NeedsLogin.ProtoReflect.Descriptor instead.
 func (*NeedsLogin) Descriptor() ([]byte, []int) {
-	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{3}
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *NeedsLogin) GetLoginUrl() string {
@@ -326,17 +425,22 @@ func (x *NeedsLogin) GetLoginUrl() string {
 	return ""
 }
 
-// The node is part of the tailnet.
+// The node is part of the tailnet. Sent again when any of it changes.
 type Running struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Addresses     []string               `protobuf:"bytes,1,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Addresses []string               `protobuf:"bytes,1,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	// The node's name in the tailnet, as its control server gave it.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The node's current public key, "nodekey:" and 64 lower-case hexadecimal digits. The app shows
+	// the code an Admin compares, which is made from it.
+	NodeKey       string `protobuf:"bytes,3,opt,name=node_key,json=nodeKey,proto3" json:"node_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Running) Reset() {
 	*x = Running{}
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[4]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -348,7 +452,7 @@ func (x *Running) String() string {
 func (*Running) ProtoMessage() {}
 
 func (x *Running) ProtoReflect() protoreflect.Message {
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[4]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -361,7 +465,7 @@ func (x *Running) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Running.ProtoReflect.Descriptor instead.
 func (*Running) Descriptor() ([]byte, []int) {
-	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{4}
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Running) GetAddresses() []string {
@@ -369,6 +473,20 @@ func (x *Running) GetAddresses() []string {
 		return x.Addresses
 	}
 	return nil
+}
+
+func (x *Running) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Running) GetNodeKey() string {
+	if x != nil {
+		return x.NodeKey
+	}
+	return ""
 }
 
 // The node stopped, with a reason for the log.
@@ -381,7 +499,7 @@ type Stopped struct {
 
 func (x *Stopped) Reset() {
 	*x = Stopped{}
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[5]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -393,7 +511,7 @@ func (x *Stopped) String() string {
 func (*Stopped) ProtoMessage() {}
 
 func (x *Stopped) ProtoReflect() protoreflect.Message {
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[5]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -406,7 +524,7 @@ func (x *Stopped) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stopped.ProtoReflect.Descriptor instead.
 func (*Stopped) Descriptor() ([]byte, []int) {
-	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{5}
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Stopped) GetReason() string {
@@ -431,7 +549,7 @@ type ProxyEndpoint struct {
 
 func (x *ProxyEndpoint) Reset() {
 	*x = ProxyEndpoint{}
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[6]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -443,7 +561,7 @@ func (x *ProxyEndpoint) String() string {
 func (*ProxyEndpoint) ProtoMessage() {}
 
 func (x *ProxyEndpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[6]
+	mi := &file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -456,7 +574,7 @@ func (x *ProxyEndpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProxyEndpoint.ProtoReflect.Descriptor instead.
 func (*ProxyEndpoint) Descriptor() ([]byte, []int) {
-	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{6}
+	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ProxyEndpoint) GetHost() string {
@@ -499,7 +617,10 @@ const file_lazurio_app_tailnet_v1_tailnet_proto_rawDesc = "" +
 	"\bhostname\x18\x03 \x01(\tR\bhostname\x12'\n" +
 	"\x0fstate_directory\x18\x04 \x01(\tR\x0estateDirectory\x12\x18\n" +
 	"\adomains\x18\x05 \x03(\tR\adomains\x12\x1b\n" +
-	"\tstate_key\x18\x06 \x01(\fR\bstateKey\"\xaf\x02\n" +
+	"\tstate_key\x18\x06 \x01(\fR\bstateKey\"(\n" +
+	"\fRequestLogin\x12\x18\n" +
+	"\atailnet\x18\x01 \x01(\tR\atailnet\"\x10\n" +
+	"\x0eLoginRequested\"\xaf\x02\n" +
 	"\tNodeState\x12\x18\n" +
 	"\atailnet\x18\x01 \x01(\tR\atailnet\x12>\n" +
 	"\bstarting\x18\x02 \x01(\v2 .lazurio.app.tailnet.v1.StartingH\x00R\bstarting\x12E\n" +
@@ -507,14 +628,17 @@ const file_lazurio_app_tailnet_v1_tailnet_proto_rawDesc = "" +
 	"needsLogin\x12;\n" +
 	"\arunning\x18\x04 \x01(\v2\x1f.lazurio.app.tailnet.v1.RunningH\x00R\arunning\x12;\n" +
 	"\astopped\x18\x05 \x01(\v2\x1f.lazurio.app.tailnet.v1.StoppedH\x00R\astoppedB\a\n" +
-	"\x05state\"\n" +
-	"\n" +
-	"\bStarting\")\n" +
+	"\x05state\",\n" +
+	"\bStarting\x12 \n" +
+	"\fhad_no_state\x18\x01 \x01(\bR\n" +
+	"hadNoState\")\n" +
 	"\n" +
 	"NeedsLogin\x12\x1b\n" +
-	"\tlogin_url\x18\x01 \x01(\tR\bloginUrl\"'\n" +
+	"\tlogin_url\x18\x01 \x01(\tR\bloginUrl\"V\n" +
 	"\aRunning\x12\x1c\n" +
-	"\taddresses\x18\x01 \x03(\tR\taddresses\"!\n" +
+	"\taddresses\x18\x01 \x03(\tR\taddresses\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
+	"\bnode_key\x18\x03 \x01(\tR\anodeKey\"!\n" +
 	"\aStopped\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"o\n" +
 	"\rProxyEndpoint\x12\x12\n" +
@@ -535,21 +659,23 @@ func file_lazurio_app_tailnet_v1_tailnet_proto_rawDescGZIP() []byte {
 	return file_lazurio_app_tailnet_v1_tailnet_proto_rawDescData
 }
 
-var file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_lazurio_app_tailnet_v1_tailnet_proto_goTypes = []any{
-	(*StartNode)(nil),     // 0: lazurio.app.tailnet.v1.StartNode
-	(*NodeState)(nil),     // 1: lazurio.app.tailnet.v1.NodeState
-	(*Starting)(nil),      // 2: lazurio.app.tailnet.v1.Starting
-	(*NeedsLogin)(nil),    // 3: lazurio.app.tailnet.v1.NeedsLogin
-	(*Running)(nil),       // 4: lazurio.app.tailnet.v1.Running
-	(*Stopped)(nil),       // 5: lazurio.app.tailnet.v1.Stopped
-	(*ProxyEndpoint)(nil), // 6: lazurio.app.tailnet.v1.ProxyEndpoint
+	(*StartNode)(nil),      // 0: lazurio.app.tailnet.v1.StartNode
+	(*RequestLogin)(nil),   // 1: lazurio.app.tailnet.v1.RequestLogin
+	(*LoginRequested)(nil), // 2: lazurio.app.tailnet.v1.LoginRequested
+	(*NodeState)(nil),      // 3: lazurio.app.tailnet.v1.NodeState
+	(*Starting)(nil),       // 4: lazurio.app.tailnet.v1.Starting
+	(*NeedsLogin)(nil),     // 5: lazurio.app.tailnet.v1.NeedsLogin
+	(*Running)(nil),        // 6: lazurio.app.tailnet.v1.Running
+	(*Stopped)(nil),        // 7: lazurio.app.tailnet.v1.Stopped
+	(*ProxyEndpoint)(nil),  // 8: lazurio.app.tailnet.v1.ProxyEndpoint
 }
 var file_lazurio_app_tailnet_v1_tailnet_proto_depIdxs = []int32{
-	2, // 0: lazurio.app.tailnet.v1.NodeState.starting:type_name -> lazurio.app.tailnet.v1.Starting
-	3, // 1: lazurio.app.tailnet.v1.NodeState.needs_login:type_name -> lazurio.app.tailnet.v1.NeedsLogin
-	4, // 2: lazurio.app.tailnet.v1.NodeState.running:type_name -> lazurio.app.tailnet.v1.Running
-	5, // 3: lazurio.app.tailnet.v1.NodeState.stopped:type_name -> lazurio.app.tailnet.v1.Stopped
+	4, // 0: lazurio.app.tailnet.v1.NodeState.starting:type_name -> lazurio.app.tailnet.v1.Starting
+	5, // 1: lazurio.app.tailnet.v1.NodeState.needs_login:type_name -> lazurio.app.tailnet.v1.NeedsLogin
+	6, // 2: lazurio.app.tailnet.v1.NodeState.running:type_name -> lazurio.app.tailnet.v1.Running
+	7, // 3: lazurio.app.tailnet.v1.NodeState.stopped:type_name -> lazurio.app.tailnet.v1.Stopped
 	4, // [4:4] is the sub-list for method output_type
 	4, // [4:4] is the sub-list for method input_type
 	4, // [4:4] is the sub-list for extension type_name
@@ -562,7 +688,7 @@ func file_lazurio_app_tailnet_v1_tailnet_proto_init() {
 	if File_lazurio_app_tailnet_v1_tailnet_proto != nil {
 		return
 	}
-	file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[1].OneofWrappers = []any{
+	file_lazurio_app_tailnet_v1_tailnet_proto_msgTypes[3].OneofWrappers = []any{
 		(*NodeState_Starting)(nil),
 		(*NodeState_NeedsLogin)(nil),
 		(*NodeState_Running)(nil),
@@ -574,7 +700,7 @@ func file_lazurio_app_tailnet_v1_tailnet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lazurio_app_tailnet_v1_tailnet_proto_rawDesc), len(file_lazurio_app_tailnet_v1_tailnet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

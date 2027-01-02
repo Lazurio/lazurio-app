@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 type fakeTailnets struct {
 	started []*tailnetv1.StartNode
+	asked   []string
 	// out, when set, receives a NeedsLogin event as soon as the node may report.
 	out *Outbox
 }
@@ -41,6 +43,18 @@ func (f *fakeTailnets) Start(request *tailnetv1.StartNode) (*tailnetv1.NodeState
 		Tailnet: request.GetTailnet(),
 		State:   &tailnetv1.NodeState_Starting{Starting: &tailnetv1.Starting{}},
 	}, begin, nil
+}
+
+func (f *fakeTailnets) RequestLogin(_ context.Context, tailnet string) error {
+	f.asked = append(f.asked, tailnet)
+	switch tailnet {
+	case "running":
+		return errNoSignInWaits
+	case "broken":
+		return errors.New("no node of broken runs")
+	default:
+		return nil
+	}
 }
 
 var testEndpoint = &tailnetv1.ProxyEndpoint{Host: "127.0.0.1", Port: 4242, Username: "u", Password: "p"}
@@ -144,4 +158,22 @@ func TestServeNamesAStartWhoseSealedStateDoesNotOpen(t *testing.T) {
 		endpoint,
 		failure(3, failureStateUnreadable, "open the node's sealed state: the sealed state does not open with this state key"),
 	})
+}
+
+func TestServeAsksForASignInWithoutStartingTheNodeAgain(t *testing.T) {
+	tailnets := &fakeTailnets{}
+	ask := func(id uint64, tailnet string) *helperv1.AppMessage {
+		return &helperv1.AppMessage{RequestId: id, Kind: &helperv1.AppMessage_RequestLogin{RequestLogin: &tailnetv1.RequestLogin{Tailnet: tailnet}}}
+	}
+	replies := runServe(t, []*helperv1.AppMessage{ask(1, "example"), ask(2, "running"), ask(3, "broken")}, tailnets)
+	expect(t, replies, []*helperv1.HelperMessage{
+		hello,
+		endpoint,
+		{RequestId: 1, Kind: &helperv1.HelperMessage_LoginRequested{LoginRequested: &tailnetv1.LoginRequested{}}},
+		failure(2, failureNoSignInWaits, "the node waits for no sign-in"),
+		failure(3, "request_login_failed", "no node of broken runs"),
+	})
+	if len(tailnets.started) != 0 {
+		t.Fatalf("started %d nodes, want none", len(tailnets.started))
+	}
 }

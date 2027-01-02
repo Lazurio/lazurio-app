@@ -75,7 +75,9 @@ func leave(t *testing.T, page *Page, code string) {
 func tapped(t *testing.T, page *Page, code string) {
 	t.Helper()
 	runIn(t, page, "window.tapped = () => { window.tapped = undefined; "+code+" }")
-	tap(t, "Test page")
+	// Its one button fills the page. On Android the page is found by its title: at times uiautomator
+	// reads nothing inside a web view.
+	tap(t, pageShown)
 }
 
 // eventually waits until the condition holds.
