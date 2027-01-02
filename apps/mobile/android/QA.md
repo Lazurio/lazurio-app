@@ -81,9 +81,9 @@ The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Andr
    adb install -r trial/lazurio-app-trial-<run>.apk
    ```
 
-4. Open the app and let the person sign in and the Admin approve the phone. Until then the app says "Nejde se připojit", with the device's name and comparison code, which have to be the ones the Admin sees. It opens the Environment by itself afterwards.
+4. Open the app and let the person sign in and the Admin approve the phone. Until then the app says "Nejde se připojit", with the device's name and comparison code, which have to be the ones the Admin sees. It opens the Environment by itself afterwards. A person in more Organizations needs the approval of each one's Admin, and the Environments of one do not wait for the other.
 
-   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether a page asked if this device is meant, which it should not, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
+   The person signs in **once**. Write down what they had to do: which way they chose (Google, Apple, a passkey, a password), whether the app offered "Otevřít v prohlížeči", which it should not, whether the window closed by itself, and whether a page asked for a sign-in afterwards, which it should not.
 
    No test can try a passkey, so a person with one saved for GitHub does, on a phone with a screen lock:
 
@@ -267,7 +267,7 @@ Do this last, because the phone has to be approved again afterwards. Keep the Ch
    adb shell date -u +%H:%M:%S
    ```
 
-2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should say "Připojte toto zařízení" and do nothing by itself. A tap on "Připojit" then connects the phone without a sign-in, and the Admin has to approve it again.
+2. Leave the Chat in front for six minutes, with the screen on, and read the result. "Poslední přijatý bajt z Prostředí" is the last moment the phone still got data. Report the difference between the two times, and what the app shows: it should say "Připojte se k Lazuriu" and do nothing by itself. An Environment of another Organization still opens. A tap on "Připojit" then connects the phone without a sign-in, and the Admin has to approve it again.
 
 ### 10. Memory and battery
 

@@ -14,9 +14,10 @@ Nepotřebujete kabel ani počítač. Nikdo se k vašemu telefonu nepřipojuje.
 
 1. Nainstalujte si z App Storu aplikaci **TestFlight** od Applu.
 2. Otevřete na telefonu e-mail s pozvánkou a klepněte na odkaz. TestFlight nabídne **Lazurio App zkouška**, zvolte **Instalovat**. Na ploše se jmenuje **Lazurio zkouška**.
-3. Otevřete App a klepněte na **Přihlásit se**. Telefon se zeptá, jestli App smí otevřít přihlášení, zvolte **Pokračovat**. Otevře se okno prohlížeče. Přihlaste se v něm tak, jak jste zvyklí: heslem, přes Google, přes Apple nebo přístupovým klíčem (Face ID, Touch ID). Okno se pak zavře samo a App telefon do sítě Organizace připojí. Kdyby se v okně přece jen objevila stránka s potvrzením zařízení, potvrďte ji a zapište si to.
+3. Otevřete App a klepněte na **Přihlásit se**. Telefon se zeptá, jestli App smí otevřít přihlášení, zvolte **Pokračovat**. Otevře se okno prohlížeče. Přihlaste se v něm tak, jak jste zvyklí: heslem, přes Google, přes Apple nebo přístupovým klíčem (Face ID, Touch ID). Okno se pak zavře samo a App telefon připojí ke všem Organizacím, které ve svém účtu máte. Kdyby App ukázala tlačítko **Otevřít v prohlížeči**, klepněte na něj, zařízení na stránce potvrďte a zapište si to.
 4. Objeví-li se „Nejde se připojit“, napište Adminovi Organizace, že máte nový telefon. Pošlete mu název zařízení a porovnávací kód z obrazovky, aby poznal, že schvaluje opravdu ten váš. Jakmile ho schválí a Prostředí poběží, stránka se načte sama.
-5. Otevřete své Prostředí a v něm Chat. Znovu se už přihlašovat nemáte. Kdyby si App o přihlášení řekla podruhé, zapište si to.
+5. Jste-li ve více Organizacích, schvaluje váš telefon Admin každé z nich zvlášť. Prostředí té, která ho už schválila, se otevře hned.
+6. Otevřete své Prostředí a v něm Chat. Znovu se už přihlašovat nemáte. Kdyby si App o přihlášení řekla podruhé, zapište si to.
 
 Zpět se vrátíte tahem prstu od levého okraje obrazovky, na Macu nebo s klávesnicí zkratkou ⌘[.
 
@@ -47,6 +48,8 @@ Na pořadí nezáleží. Před každým krokem mějte otevřený Chat. Po návra
 5. **Režim Letadlo:** zapněte ho na půl minuty a pak ho vypněte.
 6. **Zavření App:** zavřete App v přepínači aplikací tahem nahoru a znovu ji otevřete. Přihlašovat byste se už neměli.
 7. **Soubory:** pošlete v Chatu fotku nebo soubor a nějaký soubor si stáhněte.
+8. **Více Organizací:** máte-li Prostředí ve dvou, otevřete Chat v jednom, zamkněte telefon na 15 minut, vraťte se a pak otevřete Chat ve druhém. Zapište si, jestli se některý ozval později než za 10 sekund.
+9. **Nová Organizace:** když vás někdo přidá do další, otevřete v App Přehled. Dole se má na chvíli objevit „Přibylo připojení“ a znovu se přihlašovat nemáte.
 
 Když se Chat neozve ani za minutu, zapište si čas a co jste před tím dělali. Teprve pak App zavřete a otevřete.
 
