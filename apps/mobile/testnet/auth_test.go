@@ -177,7 +177,10 @@ func TestSignInWithAnotherAccount(t *testing.T) {
 	network.Sites.Auth.Change(func(a *Auth) { a.person = "second" })
 	toPrivateSignedOut(t)
 	asked++ // Another account's device is another device.
+	joined := network.SignIns.Load()
 	signsInAgain(t)
+	// An app that ends before its device joined asks for a tap at the next start.
+	joins(t, joined)
 	// The page of the account before does not come back, nor at the next start: the app begins at its
 	// Overview.
 	pageOf(t, "https://"+overviewHost+"/")
