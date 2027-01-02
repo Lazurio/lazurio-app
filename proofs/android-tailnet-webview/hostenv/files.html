@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>File trial</title>
+    <style>
+      body {
+        margin: 0;
+        font:
+          16px system-ui,
+          sans-serif;
+      }
+      #go {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #2a4bd7;
+        color: #fff;
+        border: 0;
+        width: 100%;
+        height: 100%;
+        font-size: 22px;
+        text-decoration: none;
+      }
+      #file {
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+      }
+    </style>
+  </head>
+  <body>
+    <input id="file" type="file" />
+    <script>
+      // One control over the whole page, so a tap anywhere is the person's own tap on it.
+      const params = new URLSearchParams(location.search);
+      const run = params.get("run");
+      const job = params.get("do");
+      const file = document.getElementById("file");
+      const hex = (buffer) =>
+        [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const report = (result) =>
+        fetch(`/files/result?run=${run}`, {
+          method: "POST",
+          body: JSON.stringify({ do: job, ...result }),
+        });
+
+      let go;
+      if (job === "link") {
+        go = document.createElement("a");
+        go.href = `/files/trial.bin?run=${run}&attachment=1`;
+        go.download = "trial-link.bin";
+        go.addEventListener("click", () => void report({ step: "clicked" }));
+      } else {
+        go = document.createElement("button");
+      }
+      go.id = "go";
+      go.textContent = job;
+      document.body.append(go);
+
+      if (job === "upload") {
+        go.addEventListener("click", () => {
+          file.click();
+          void report({ step: "clicked" });
+        });
+        file.addEventListener("cancel", () => void report({ step: "cancelled" }));
+        file.addEventListener("change", async () => {
+          const picked = file.files[0];
+          if (!picked) return report({ step: "nothing picked" });
+          try {
+            const pageSha256 = hex(
+              await crypto.subtle.digest("SHA-256", await picked.arrayBuffer()),
+            );
+            const started = performance.now();
+            const response = await fetch(`/files/upload?run=${run}`, {
+              method: "POST",
+              body: picked,
+            });
+            const server = await response.json();
+            await report({
+              step: "done",
+              name: picked.name,
+              size: picked.size,
+              pageSha256,
+              server,
+              ms: Math.round(performance.now() - started),
+            });
+          } catch (error) {
+            await report({ step: "failed", error: String(error) });
+          }
+        });
+      }
+
+      if (job === "blob") {
+        // As the Chat's file preview does: fetch the file, then click a link to its object URL and
+        // revoke that URL half a minute later.
+        const keep = Number(params.get("keep") ?? 30000);
+        go.addEventListener("click", async () => {
+          await report({ step: "clicked" });
+          try {
+            const started = performance.now();
+            const response = await fetch(`/files/trial.bin?run=${run}`);
+            const blob = await response.blob();
+            const ms = Math.round(performance.now() - started);
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "trial-blob.bin";
+            anchor.click();
+            setTimeout(() => URL.revokeObjectURL(url), keep);
+            await report({ step: "saved", size: blob.size, ms });
+          } catch (error) {
+            await report({ step: "failed", error: String(error) });
+          }
+        });
+      }
+      void report({ step: "ready" });
+    </script>
+  </body>
+</html>
