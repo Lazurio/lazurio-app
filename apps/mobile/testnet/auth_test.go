@@ -88,11 +88,19 @@ func TestSignInOnce(t *testing.T) {
 	})
 }
 
+// The app starts at the private page it was left on and signs it in by itself, although the
+// Environment's own session ended meanwhile.
 func TestSignInOutlivesTheApp(t *testing.T) {
 	auth(t, func(*Auth) {})
 	privatePage(t)
 	endApp(t)
-	privatePage(t)
+	network.Sites.EndSession()
+	before := signsSoFar()
+	startsAt(t, chatHost)
+	pageOf(t, chatPrivate)
+	if after := signsSoFar(); after.inApp != before.inApp || after.inWindow != before.inWindow || after.handOvers != before.handOvers+1 {
+		t.Errorf("the page signs in by %+v, before it %+v", after, before)
+	}
 	stillSignedIn(t)
 }
 
@@ -159,9 +167,12 @@ func TestSignInWithAnotherAccount(t *testing.T) {
 	network.Sites.Auth.Change(func(a *Auth) { a.person = "second" })
 	toPrivate(t)
 	signsInAgain(t)
-	// The page of the account before does not come back: the app begins at its Overview.
+	// The page of the account before does not come back, nor at the next start: the app begins at its
+	// Overview.
 	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)
+	endApp(t)
+	startsAt(t, overviewHost)
 	page = inChat(t)
 	if left := runIn(t, page, look); left != "0,,0,0" {
 		t.Errorf("of the first account stays %q", left)

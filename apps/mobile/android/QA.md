@@ -315,7 +315,7 @@ The fourth command must print `ended`. If it prints a number, the system still h
 
 ### 7. Force stop
 
-This is what "Vynutit ukončení" in the phone's settings does, and it is a test of its own: after it the system also forgets where the app was, so the app starts on the Overview. The sign-in must stay.
+This is what "Vynutit ukončení" in the phone's settings does, and it is a test of its own: after it the system also forgets where the app was, but the app does not. It must come back to the same page of the Chat, and the sign-in must stay.
 
 <!-- emulator: force-stop -->
 

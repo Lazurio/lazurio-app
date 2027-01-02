@@ -59,6 +59,8 @@ func TestTheGuideForARealPhone(t *testing.T) {
 			page = pageOf(t, chat)
 			answers(t, page)
 		case "force-stop", "night-without-after":
+			// Where the app starts is TestStartAfterForceStop's: here the page of the process before may
+			// still look alive.
 			page = inChat(t)
 		}
 	}

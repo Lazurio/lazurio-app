@@ -64,13 +64,16 @@ The scenarios in a simulator run only in the workflow **Phone (iOS)** (`testnet/
 
 For iOS the tailscale library holds 64 packets at once, a number for the small memory of a network extension. After a sleep of about 15 minutes that was too few for the connection to come back. The app has no such limit of memory, so `library/build-library.sh` builds a copy of the library in which one file says 4,096 (`library/mem_ios.go` says why). `library/patch-tailscale.sh` knows the checksum of the original, so **the build stops when a newer tailscale changes that file**: read what changed, change `mem_ios.go` to match, and write the new checksum into the script. A unit test reads the number back from the library inside the built app, and the result of the trial shows it.
 
+### Where the app starts
+
+At the page the person left it on, whoever ended the app and however long ago. Both apps keep its address in a file of their own that no backup takes along, never a page of a sign-in. Sign-out and another account forget it. When the page does not load, its screen leads to the Overview, and the next start is there.
+
 ### What differs from Android
 
 - WebKit asks the app about every load before it sends it, also about a redirect of a form and of a frame. The gaps of Android's web view are closed here.
 - A `blob:` or `data:` file can be saved, because WebKit hands it to the app without a script in the page.
 - The web view keeps the proxy's password to itself and never asks the app for it.
 - WebKit says only after a minute that an Environment does not answer, so the app gives up after 20 seconds itself.
-- iOS brings no page back after it ended the app, so the app keeps the last one itself. It forgets it when the person ends the app, but iOS tells that only to an app that still runs: one that slept starts at its last page.
 - The text of pages follows the system's size on an iPhone, up to 1.5 times. The web view of an iPad cannot do that; two fingers enlarge a page on both.
 - iOS does not tell an app why its earlier process ended, and has no counter of the battery's charge. The result leaves both out.
 

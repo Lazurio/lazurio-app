@@ -77,7 +77,7 @@ func picture(t *testing.T) {
 			defer cancel()
 			phone.Picture(ctx, strings.ReplaceAll(t.Name(), "/", "-"))
 			// The next test starts from the first page, wherever this one got stuck.
-			_, _ = phone.Shell(ctx, "am force-stop "+appID)
+			_, _ = phone.Shell(ctx, "am force-stop "+appID+"; run-as "+appID+" rm -f no_backup/last-place")
 		}
 	})
 }

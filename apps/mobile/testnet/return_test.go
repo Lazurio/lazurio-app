@@ -287,7 +287,6 @@ func TestUpdateKeepsTheSignIn(t *testing.T) {
 		t.Error("the new build is no newer")
 	}
 	front(t)
-	pageOf(t, "https://"+overviewHost+"/")
 	find(t, pageShown)
 	inChat(t)
 	stillSignedIn(t)

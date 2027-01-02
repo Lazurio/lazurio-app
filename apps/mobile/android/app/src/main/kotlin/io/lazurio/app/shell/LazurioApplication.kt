@@ -56,6 +56,9 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
     lateinit var session: TailnetSession
         private set
 
+    lateinit var lastPlace: LastPlace
+        private set
+
     private lateinit var networks: PhoneNetworks
     private val front = Front()
 
@@ -70,6 +73,7 @@ open class LazurioApplication : Application(), TailnetSession.Listener {
             FileOutputStream(File(cacheDir, "tailnet.log"), true).use { Os.dup2(it.fd, 2) }
         }
         tailnet = Tailnet.ofApp(this)
+        lastPlace = LastPlace(File(noBackupFilesDir, "last-place"))
         session =
             TailnetSession(tailnet, File(noBackupFilesDir, "tailnet"), nodeName(Build.MODEL), this)
         networks =

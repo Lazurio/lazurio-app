@@ -214,9 +214,6 @@ func TestReturnAfterTheSystemEndedTheApp(t *testing.T) {
 func TestStartAfterThePersonEndedTheApp(t *testing.T) {
 	inChat(t)
 	do(t, "quit", "")
-	front(t)
-	pageOf(t, "https://"+overviewHost+"/")
-	find(t, pageShown)
-	inChat(t)
+	startsAt(t, chatHost)
 	stillSignedIn(t)
 }

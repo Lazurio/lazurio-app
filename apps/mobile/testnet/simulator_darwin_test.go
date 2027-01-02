@@ -101,6 +101,9 @@ func picture(t *testing.T) {
 		saveLog(ctx, name)
 		// The next test starts from the first page, wherever this one got stuck.
 		_, _ = phone.Simctl(ctx, "terminate", appID)
+		if file, err := lastPlace(ctx); err == nil {
+			_ = os.Remove(file)
+		}
 	})
 }
 
@@ -205,6 +208,24 @@ func signedIn(t *testing.T) {
 func endApp(t *testing.T) {
 	t.Helper()
 	simctl(t, "terminate", appID)
+}
+
+// lastPlace is the file in which the app keeps the page it was left on.
+func lastPlace(ctx context.Context) (string, error) {
+	data, err := phone.Simctl(ctx, "get_app_container", appID, "data")
+	return filepath.Join(strings.TrimSpace(data), "Library/Application Support/private/last-place"), err
+}
+
+// leftOn makes the page the one the app was left on.
+func leftOn(t *testing.T, address string) {
+	t.Helper()
+	file, err := lastPlace(within(t, time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(address), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // openSignIn also answers the system, which asks whether the app may open a sign-in, once the app asked

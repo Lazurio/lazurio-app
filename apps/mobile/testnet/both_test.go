@@ -167,6 +167,33 @@ func TestAnEnvironmentThatDoesNotAnswer(t *testing.T) {
 	find(t, pageShown)
 }
 
+// startsAt opens the app, which was ended, and waits until it loaded a page of the site by itself.
+func startsAt(t *testing.T, host string) {
+	t.Helper()
+	seen := len(network.Sites.Seen(byApp(host)))
+	front(t)
+	eventually(t, 40*time.Second, "the app starts at "+host, func() bool {
+		return len(network.Sites.Seen(byApp(host))) > seen
+	})
+	find(t, pageShown)
+}
+
+// The page the person left the app on is no longer there. They get to the Overview, and the app does
+// not begin at the lost page once more.
+func TestStartWhereTheLastPageIsLost(t *testing.T) {
+	inChat(t)
+	endApp(t)
+	leftOn(t, "https://"+downHost+"/")
+	front(t)
+	find(t, "The Environment does not answer yet")
+	tap(t, "Back to the Overview")
+	pageOf(t, "https://"+overviewHost+"/")
+	find(t, pageShown)
+	endApp(t)
+	startsAt(t, overviewHost)
+	stillSignedIn(t)
+}
+
 // The Organization takes the phone's access away: the last byte's time stays in the record, the app
 // asks for a new sign-in by itself, and after it the same app works again.
 func TestAccessTakenAwayAndGivenBack(t *testing.T) {
