@@ -175,6 +175,11 @@ func nothingLeavesGitHub(t *testing.T, page *Page) {
 	} {
 		network.Sites.Redirect(gitHubHost+signIn+name, status, foreign+name)
 	}
+	// The tests of a whole run may come here more than once.
+	arrived := func(name string) int {
+		return len(network.Sites.Seen(func(r Request) bool { return byApp(gitHubHost)(r) && r.Path == signIn+name }))
+	}
+	before := map[string]int{"form307": arrived("form307"), "form308": arrived("form308")}
 	for _, code := range []string{form(signIn + "form307"), form(signIn + "form308"), frame(signIn + "frame302"), frame(foreign + "frame")} {
 		leave(t, page, code)
 		if strings.Contains(code, "/form30") && !stays["post307"] {
@@ -191,9 +196,9 @@ func nothingLeavesGitHub(t *testing.T, page *Page) {
 		t.Errorf("the app asked another site during the sign-in: %+v", seen)
 	}
 	// The forms did go to GitHub, so what stopped is its answer.
-	for _, name := range []string{"form307", "form308"} {
-		if len(network.Sites.Seen(func(r Request) bool { return byApp(gitHubHost)(r) && r.Path == signIn+name })) != 1 {
-			t.Errorf("%s did not reach GitHub once", name)
+	for name, earlier := range before {
+		if now := arrived(name); now != earlier+1 {
+			t.Errorf("%s reached GitHub %d times", name, now-earlier)
 		}
 	}
 	// The very page is still there, and the sign-in goes on.
