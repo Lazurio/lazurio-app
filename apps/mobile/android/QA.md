@@ -20,7 +20,7 @@ Ask for these ahead. Nobody types a password, a code or an account through adb, 
 
 ## Before you begin
 
-The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Android SDK's build-tools, `gh` and Python 3. `sign-trial.sh` says what is missing.
+The computer needs `adb` (Android SDK platform-tools), JDK 17 or newer, the Android SDK's build-tools, `gh`, Python 3 and `ffmpeg`. `sign-trial.sh` says what is missing.
 
 1. List the phones. There must be **exactly one line, and it must be the phone meant for this trial**. If anything else is connected, an emulator included, stop and disconnect it.
 
@@ -128,12 +128,19 @@ One good return says little, so the plan asks for more, and **every attempt goes
 | Memory after an hour of work, and after ten returns | 1 series of 5 numbers | the system never ends the app in front, and the memory no longer grows       |
 | Messages over all of it                             | all                   | none is lost and none comes twice; no page that does not come back by itself |
 
-**The first message and the first data are two numbers, and the limit counts for the message.** The app measures the first data itself: the first byte from the Environment after the return. It cannot see a message, so the phone films its screen:
+**The first message and the first data are two numbers, and the limit counts for the message.** The app measures the first data itself: the first byte from the Environment after the return. It cannot see a message, so each return is filmed. The blocks of the tests start and stop the film; the night has no cable and is filmed by another phone.
 
-1. An agent writes a line into the Chat every second while the test runs: a number and the time in UTC. In an Environment for tests only, as the film shows what the Chat shows.
-2. Start the film on the computer right before the phone wakes, or before the network comes back: `adb shell screenrecord --time-limit 60 /sdcard/Download/return.mp4`
-3. The time from the moment the app is in front, or the network's sign is back, to the first line that is newer than the return is the **first message**. Write it down next to the app's "první data za".
-4. The film stays on the computer and is deleted with the phone's copy once the numbers are written down.
+1. **Lines to wait for.** In an Environment for tests only, as a film shows whatever the Chat shows, give an agent a task that keeps writing short lines, each with a number and the time from `date -u`. Check on a computer how far apart they come. That gap is the error of the measurement, so write it down; above two seconds the lines are too slow for this test.
+2. **The film.** `qa-film.sh stop` prints where the film is on this computer, in `~/lazurio-films`, and has already deleted it on the phone. The phone's own time is in the picture.
+3. **Reading it.** This makes two pictures for each second:
+
+   ```sh
+   ffmpeg -i FILM.mp4 -vf fps=2 FILM-%03d.png
+   ```
+
+   Find the first picture with the app in front, or with the network's sign back, and the first one with a line that is newer than that moment. The time between them is the **first message**. Write it down next to the app's "první data za" of the same return.
+
+4. **Afterwards** delete everything: `rm -r ~/lazurio-films`.
 
 The numbers of the lines also show whether a message was lost or came twice.
 
@@ -147,10 +154,13 @@ Between two attempts use the Chat for a minute, so that each begins with a conne
 adb shell input keyevent SLEEP
 sleep 60
 adb shell input keyevent WAKEUP
+apps/mobile/android/qa-film.sh start
 adb shell wm dismiss-keyguard
+sleep 30
+apps/mobile/android/qa-film.sh stop sleep-minute
 ```
 
-A phone with a PIN stays locked after the last command: the holder unlocks it.
+A phone with a PIN stays locked after `dismiss-keyguard`: the holder unlocks it within those 30 seconds, and the return begins there.
 
 ### 2. A quarter of an hour in Doze
 
@@ -168,7 +178,10 @@ adb shell dumpsys deviceidle get deep
 adb shell dumpsys deviceidle unforce
 adb shell dumpsys battery reset
 adb shell input keyevent WAKEUP
+apps/mobile/android/qa-film.sh start
 adb shell wm dismiss-keyguard
+sleep 30
+apps/mobile/android/qa-film.sh stop sleep-doze
 ```
 
 `get deep` must print `IDLE`. If it prints anything else, the phone was not in Doze: write that down.
@@ -187,7 +200,13 @@ adb shell dumpsys battery | grep level
 adb shell input keyevent SLEEP
 ```
 
-Someone pulls the cable out. In the morning, at least seven hours later, the holder unlocks the phone, waits until the Chat shows something new, and puts the cable back.
+Someone pulls the cable out. In the morning, at least seven hours later and with the lines of step 1 running again:
+
+1. The holder films the locked phone with the camera of **another phone**, so that the whole screen can be read.
+2. They unlock the phone and keep filming for 30 seconds without touching it. A cable or a command before that would wake the phone early and spoil the test.
+3. Only then they put the cable back.
+
+The first message is the time in that film between the app in front and the first newer line. The player's own time is enough; the film stays on the other phone and is deleted there, also from its bin, once the number is written down.
 
 <!-- emulator: night-after -->
 
@@ -209,10 +228,12 @@ The phone needs a SIM with data. Keep the app in front and the screen on.
 <!-- emulator: network -->
 
 ```sh
+apps/mobile/android/qa-film.sh start
 adb shell svc wifi disable
 sleep 30
 adb shell svc wifi enable
 sleep 30
+apps/mobile/android/qa-film.sh stop network
 ```
 
 There must be two new lines under "Změny sítě", "mobilní data" and "Wi-Fi", each with its first data.
@@ -222,10 +243,12 @@ There must be two new lines under "Změny sítě", "mobilní data" and "Wi-Fi", 
 <!-- emulator: airplane -->
 
 ```sh
+apps/mobile/android/qa-film.sh start
 adb shell cmd connectivity airplane-mode enable
 sleep 30
 adb shell cmd connectivity airplane-mode disable
 sleep 30
+apps/mobile/android/qa-film.sh stop airplane
 ```
 
 While it is on, a label over the top of the page says "Bez připojení" and the page stays. If the phone refuses the command, switch the mode by hand and write that down.
