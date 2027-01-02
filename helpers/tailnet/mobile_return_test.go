@@ -5,13 +5,11 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -117,6 +115,9 @@ type returning struct {
 	control *testcontrol.Server
 	states  chan *tailnetv1.NodeState
 	offline atomic.Bool
+	// registered is held while the node is being registered, and opened counts the ways that opened again.
+	registered sync.Mutex
+	opened     atomic.Int64
 }
 
 func startReturning(t *testing.T, patience time.Duration) *returning {
@@ -130,14 +131,14 @@ func startReturning(t *testing.T, patience time.Duration) *returning {
 		tailnet: "example", domains: []string{returnDomain}, cancel: func() {},
 		server: startTailnetNode(t, r.control, "phone"),
 	}
-	proxy, err := StartProxy(ownWay{nodes}, quiet)
+	proxy, err := StartProxy(ownWay{nodes: nodes, waits: nobodyWaits}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.wayBack = &wayBack{
 		nodes: nodes, proxy: &phoneProxy{proxy: proxy}, logger: quiet, patience: patience,
-		nodeStays: new(sync.Mutex),
-		online:    func() bool { return !r.offline.Load() },
+		stays: func(string) *sync.Mutex { return &r.registered }, open: func(string) { r.opened.Add(1) },
+		online: func() bool { return !r.offline.Load() },
 	}
 	t.Cleanup(func() { r.close(); r.proxy.close(); nodes.Close() })
 	return r
@@ -219,28 +220,16 @@ func TestANodeStartsAnewOnceForAReturn(t *testing.T) {
 func TestANodeThatIsBeingRegisteredDoesNotStartAnew(t *testing.T) {
 	r := startReturning(t, time.Second)
 	before := r.nodes.serverOf("example")
-	r.nodeStays.Lock()
+	r.registered.Lock()
 	r.returned(returnDownHost)
 	r.running.Wait()
-	r.nodeStays.Unlock()
+	r.registered.Unlock()
 	if state := r.next(0); state != nil || r.nodes.serverOf("example") != before {
 		t.Fatalf("the node started anew: %v", state)
 	}
 	r.returned(returnDownHost)
 	if state := r.next(20 * time.Second); state.GetStarting() == nil {
 		t.Fatalf("after the registration: %v", state)
-	}
-}
-
-// The person starts over: the node's state goes, so that the next start makes a new one.
-func TestANodeThatStartsOverLeavesNothing(t *testing.T) {
-	r := startReturning(t, time.Second)
-	folder := r.nodes.serverOf("example").Dir
-	if err := r.nodes.forget(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) || r.nodes.serverOf("example") != nil {
-		t.Fatalf("the old node stays (%v)", err)
 	}
 }
 

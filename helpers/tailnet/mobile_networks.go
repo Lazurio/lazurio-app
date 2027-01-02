@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/ipn"
@@ -263,7 +264,7 @@ func (n *networks) read(ctx context.Context) {
 		}
 		if err != nil {
 			n.problem = problemUnreachable
-			if errors.Is(err, errListRefused) || errors.Is(err, errNoDirectory) {
+			if errors.Is(err, errListRefused) {
 				n.problem = problemRefused
 			}
 			n.logger.Warn("networks: the list is not read", "error", err)
@@ -343,7 +344,12 @@ func (n *networks) open(key []byte, hostname, earlier string) {
 			}
 			n.adopt(key)
 		}
-		n.moveEarlier(key)
+		if !n.moveEarlier(key) && found {
+			// It was not taken over: nobody registered it, or it is of another account.
+			if err := os.RemoveAll(n.earlier); err != nil {
+				n.logger.Error("networks: the earlier node stays", "error", err)
+			}
+		}
 		n.mu.Unlock()
 		n.clean()
 		if kept.RefreshToken != "" {
@@ -376,11 +382,14 @@ func (n *networks) adopt(key []byte) {
 }
 
 // moveEarlier puts the earlier node, the one sealed with the app's own key, where adopt said it belongs,
-// also after a start that was cut off in between. The caller holds mu.
-func (n *networks) moveEarlier(key []byte) {
+// also after a start that was cut off in between, and tells whether it has a place. The caller holds mu.
+func (n *networks) moveEarlier(key []byte) bool {
+	if !exists(n.earlier) {
+		return true
+	}
 	for folder, kept := range n.saved.Keys {
 		to := filepath.Join(n.accountFolder(), folder)
-		if !bytes.Equal(kept, key) || exists(to) || !exists(n.earlier) {
+		if !bytes.Equal(kept, key) || exists(to) {
 			continue
 		}
 		err := os.MkdirAll(filepath.Dir(to), 0o700)
@@ -390,7 +399,9 @@ func (n *networks) moveEarlier(key []byte) {
 		if err != nil {
 			n.logger.Error("networks: the earlier node stays where it was", "error", err)
 		}
+		return true
 	}
+	return false
 }
 
 func exists(path string) bool {
@@ -454,6 +465,10 @@ func (n *networks) clean() {
 // cannot be compared counts as another.
 func (n *networks) belongTo(account string) error {
 	n.mu.Lock()
+	if !n.opened {
+		n.mu.Unlock()
+		return errNoStore
+	}
 	if n.saved.Owner == account {
 		n.mu.Unlock()
 		return nil
@@ -525,9 +540,10 @@ func (n *networks) stopAll() {
 	n.stop(names)
 }
 
-// stop stops the nodes of the networks, all at once.
-func (n *networks) stop(names []string) {
+// stop stops the nodes of the networks, all at once, and tells whether each did in time.
+func (n *networks) stop(names []string) bool {
 	var stopping sync.WaitGroup
+	var stuck atomic.Bool
 	for _, name := range names {
 		n.mu.Lock()
 		leaving := n.members[name]
@@ -541,10 +557,12 @@ func (n *networks) stop(names []string) {
 		stopping.Go(func() {
 			if !n.host.stop(name) {
 				n.logger.Warn("networks: a node does not stop")
+				stuck.Store(true)
 			}
 		})
 	}
 	stopping.Wait()
+	return !stuck.Load()
 }
 
 // reconcile makes the running nodes those of the account's list. Each network of the list runs, because
@@ -608,11 +626,11 @@ func (n *networks) start(ctx context.Context, network listedNetwork, later bool)
 			return
 		}
 	}
-	if n.away {
+	path, hostname, away := filepath.Join(n.accountFolder(), folder), n.hostname, n.away
+	n.mu.Unlock()
+	if away {
 		started.registration.left()
 	}
-	path, hostname := filepath.Join(n.accountFolder(), folder), n.hostname
-	n.mu.Unlock()
 
 	node, begin, hadNoState, err := n.host.start(network, hostname, path, key)
 	if err != nil {
@@ -646,8 +664,8 @@ func (n *networks) again(tailnet string, over bool) {
 		folder := nodeFolder(network)
 		path := filepath.Join(n.accountFolder(), folder)
 		n.mu.Unlock()
-		n.stop([]string{tailnet})
-		if over {
+		// A node that does not stop could write its old state into the folder of the new one.
+		if stopped := n.stop([]string{tailnet}); over && stopped {
 			n.mu.Lock()
 			next := n.saved
 			next.Keys = map[string][]byte{}

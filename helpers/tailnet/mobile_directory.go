@@ -48,8 +48,8 @@ type directory struct {
 	appRegistration json.RawMessage
 }
 
-// errNoDirectory is an answer that is no list; errListRefused one whose list the app does not take. No
-// error names a network, because the log is not for the names of customers.
+// errNoDirectory is Lazurio Auth's own refusal; errListRefused an answer the app does not take. No error
+// names a network, because the log is not for the names of customers.
 var (
 	errNoDirectory = errors.New("no list of networks from Lazurio Auth")
 	errListRefused = errors.New("the list of networks is refused")
@@ -90,7 +90,7 @@ func (s *signIn) readDirectory(ctx context.Context) (directory, error) {
 func directoryOf(fields map[string]json.RawMessage) (directory, error) {
 	var schema string
 	if json.Unmarshal(fields["schema"], &schema) != nil || schema != directorySchema {
-		return directory{}, errNoDirectory
+		return directory{}, errListRefused
 	}
 	listed, err := networksOf(fields["networks"], false)
 	if err != nil {
@@ -130,18 +130,18 @@ func directoryOf(fields map[string]json.RawMessage) (directory, error) {
 func networksOf(field json.RawMessage, personal bool) ([]listedNetwork, error) {
 	var entries []map[string]json.RawMessage
 	if json.Unmarshal(field, &entries) != nil || entries == nil {
-		return nil, errNoDirectory
+		return nil, errListRefused
 	}
 	networks := make([]listedNetwork, 0, len(entries))
 	for _, entry := range entries {
 		network := listedNetwork{Personal: personal}
 		if !textOf(entry["tailnet"], &network.Tailnet) || !textOf(entry["controlUrl"], &network.ControlURL) {
-			return nil, errNoDirectory
+			return nil, errListRefused
 		}
 		if field, found := entry["domains"]; found {
 			var domains []*string
 			if json.Unmarshal(field, &domains) != nil || domains == nil || slices.Contains(domains, nil) {
-				return nil, errNoDirectory
+				return nil, errListRefused
 			}
 			for _, domain := range domains {
 				if name := normalizeDomain(*domain); !slices.Contains(network.Domains, name) {

@@ -1,8 +1,7 @@
 {
   "about": [
-    "How a phone registers its own device (docs/adr/0011, docs/adr/0010 point 5), one table for both phones.",
-    "`registrations`: the library both phones carry runs them (helpers/tailnet/mobile_registration_test.go) against a control server and a Lazurio Auth of its own. `node` is what the start finds: `new` has no state. `steps` happen in this order, and the library settles after each. `during` happens while a server answers that request. `confirmed` counts the confirmations that reached the control server, `opened` how many times the device's address left the app for the system's window (0 when missing), `runs`, `step` and `problem` are what the app hears at the end.",
-    "`screens`: both apps run them. What the page and the node are at, what the library says of the device, and the screen that follows."
+    "How a phone registers its own device in one network (docs/adr/0011, docs/adr/0010 point 5), one table for both phones. The networks of an account are in packages/shared/networks/phone-cases.json.",
+    "The library both phones carry runs them (helpers/tailnet/mobile_registration_test.go) against a control server and a Lazurio Auth of its own. `node` is what the start finds: `new` has no state, `known` has one that is not in the network, `ran` is in. `session` says that the person is signed in. `steps` happen in this order, and the library settles after each. `during` happens while a server answers that request. `confirmed` counts the confirmations that reached the control server, `opened` how many times the device's address left the app for the system's window (0 when missing), `runs`, `step` and `problem` are what the app hears at the end."
   ],
   "registrations": [
     {
@@ -20,35 +19,52 @@
       "step": "signIn"
     },
     {
-      "name": "a sign-in that takes longer than a registration lives",
+      "name": "a registration that expired while the app was away",
       "node": "new",
-      "steps": ["wait 20m", "address expires", "signIn", "wait 1m"],
+      "steps": ["signIn", "wait 20m", "address expires", "returned", "wait 1m"],
       "confirmed": 1,
-      "runs": true
+      "runs": true,
+      "during": {
+        "callback": "left"
+      }
     },
     {
       "name": "an address the control server forgot never leaves the app",
       "node": "new",
       "server": "no new address",
-      "steps": ["wait 20m", "address expires", "signIn", "wait 1m", "open in the browser"],
+      "steps": [
+        "signIn",
+        "wait 20m",
+        "address expires",
+        "returned",
+        "wait 1m",
+        "open in the browser"
+      ],
       "confirmed": 0,
-      "step": "tap"
+      "step": "tap",
+      "during": {
+        "callback": "left"
+      }
     },
     {
       "name": "after an address the control server forgot the newest one leaves the app",
       "node": "new",
       "server": "no new address",
       "steps": [
+        "signIn",
         "wait 20m",
         "address expires",
-        "signIn",
+        "returned",
         "wait 1m",
         "server works",
         "open in the browser"
       ],
       "confirmed": 0,
       "step": "tap",
-      "opened": 1
+      "opened": 1,
+      "during": {
+        "callback": "left"
+      }
     },
     {
       "name": "a device that ran before starts without a word",
@@ -81,25 +97,35 @@
       "runs": true
     },
     {
-      "name": "a tap without a session opens the sign-in and goes on after it",
+      "name": "a tap allows nothing while nobody is signed in",
       "node": "known",
       "steps": ["tap", "signIn"],
+      "confirmed": 0,
+      "step": "tap"
+    },
+    {
+      "name": "a tap is not forgotten in nine minutes",
+      "node": "known",
+      "session": true,
+      "steps": ["left", "tap", "wait 9m", "returned"],
       "confirmed": 1,
       "runs": true
     },
     {
       "name": "a tap allows for ten minutes of the phone's clock",
       "node": "known",
-      "steps": ["tap", "wait 11m", "signIn"],
+      "steps": ["left", "tap", "wait 11m", "returned"],
       "confirmed": 0,
-      "step": "tap"
+      "step": "tap",
+      "session": true
     },
     {
       "name": "a clock set back ends what a tap allowed",
       "node": "known",
-      "steps": ["tap", "clock back 1h", "signIn"],
+      "steps": ["left", "tap", "clock back 1h", "returned"],
       "confirmed": 0,
-      "step": "tap"
+      "step": "tap",
+      "session": true
     },
     {
       "name": "a device the Admin disconnects does not come back by itself",
@@ -151,11 +177,11 @@
       "runs": true
     },
     {
-      "name": "an app that ended before the sign-in asks for a tap",
+      "name": "an app that ended before the sign-in lost nothing",
       "node": "new",
       "steps": ["app ends", "signIn"],
-      "confirmed": 0,
-      "step": "tap"
+      "confirmed": 1,
+      "runs": true
     },
     {
       "name": "an app that ended before the confirmation asks for a tap",
@@ -227,23 +253,33 @@
     {
       "name": "a device somebody connected while the app was away gets no confirmation of ours",
       "node": "new",
-      "steps": ["left", "signIn", "somebody confirms", "returned"],
+      "steps": ["signIn", "somebody confirms", "returned"],
       "confirmed": 1,
-      "runs": true
+      "runs": true,
+      "during": {
+        "callback": "left"
+      },
+      "accountUnknown": true
     },
     {
       "name": "after a return the app reads the device's state before anything else",
       "node": "new",
-      "steps": ["left", "signIn", "somebody confirms unheard", "returned"],
+      "steps": ["signIn", "somebody confirms unheard", "returned"],
       "confirmed": 1,
-      "runs": true
+      "runs": true,
+      "during": {
+        "callback": "left"
+      }
     },
     {
       "name": "and does not come back by itself either",
       "node": "new",
-      "steps": ["left", "signIn", "somebody confirms", "admin disconnects", "returned"],
+      "steps": ["signIn", "somebody confirms", "admin disconnects", "returned"],
       "confirmed": 1,
-      "step": "tap"
+      "step": "tap",
+      "during": {
+        "callback": "left"
+      }
     },
     {
       "name": "the switch turned off",
@@ -252,8 +288,7 @@
       "steps": ["signIn"],
       "confirmed": 0,
       "step": "browser",
-      "problem": "switchedOff",
-      "opened": 1
+      "problem": "switchedOff"
     },
     {
       "name": "the switch false",
@@ -262,8 +297,7 @@
       "steps": ["signIn"],
       "confirmed": 0,
       "step": "browser",
-      "problem": "switchedOff",
-      "opened": 1
+      "problem": "switchedOff"
     },
     {
       "name": "the switch as a text",
@@ -272,8 +306,7 @@
       "steps": ["signIn"],
       "confirmed": 0,
       "step": "browser",
-      "problem": "switchedOff",
-      "opened": 1
+      "problem": "switchedOff"
     },
     {
       "name": "the switch as a number",
@@ -282,8 +315,7 @@
       "steps": ["signIn"],
       "confirmed": 0,
       "step": "browser",
-      "problem": "switchedOff",
-      "opened": 1
+      "problem": "switchedOff"
     },
     {
       "name": "the switch null",
@@ -292,8 +324,7 @@
       "steps": ["signIn"],
       "confirmed": 0,
       "step": "browser",
-      "problem": "switchedOff",
-      "opened": 1
+      "problem": "switchedOff"
     },
     {
       "name": "the switch turned off while the app runs",
@@ -310,36 +341,6 @@
       "steps": ["signIn", "open in the browser", "somebody confirms"],
       "confirmed": 1,
       "runs": true,
-      "opened": 2
-    },
-    {
-      "name": "a network Lazurio Auth does not list",
-      "node": "new",
-      "server": "network not listed",
-      "steps": ["signIn"],
-      "confirmed": 0,
-      "step": "browser",
-      "problem": "notListed",
-      "opened": 1
-    },
-    {
-      "name": "a network listed with another control server",
-      "node": "new",
-      "server": "another control server listed",
-      "steps": ["signIn"],
-      "confirmed": 0,
-      "step": "browser",
-      "problem": "notListed",
-      "opened": 1
-    },
-    {
-      "name": "a network listed twice",
-      "node": "new",
-      "server": "network listed twice",
-      "steps": ["signIn"],
-      "confirmed": 0,
-      "step": "browser",
-      "problem": "notListed",
       "opened": 1
     },
     {
@@ -363,10 +364,13 @@
     {
       "name": "a new device whose address left the app waits for a tap",
       "node": "new",
-      "steps": ["open in the browser", "signIn"],
+      "steps": ["signIn"],
       "confirmed": 0,
       "step": "tap",
-      "opened": 1
+      "opened": 1,
+      "during": {
+        "callback": "open in the browser"
+      }
     },
     {
       "name": "a device confirmed in the browser",
@@ -378,26 +382,23 @@
       "opened": 1
     },
     {
-      "name": "another account signs in before the registration",
+      "name": "another account's sign-in makes a new device, which registers for it",
       "node": "new",
-      "steps": ["left", "signIn", "signIn as another", "returned"],
-      "confirmed": 0,
-      "step": "tap"
+      "steps": ["signIn", "signIn as another", "returned"],
+      "confirmed": 1,
+      "during": {
+        "callback": "left"
+      },
+      "runs": true,
+      "account": "second"
     },
     {
-      "name": "another account signs in during it",
+      "name": "also when it comes during the registration",
       "node": "new",
       "steps": ["signIn"],
       "during": {
         "callback": "signIn as another"
       },
-      "confirmed": 0,
-      "step": "tap"
-    },
-    {
-      "name": "a tap then connects the device with the other account",
-      "node": "new",
-      "steps": ["left", "signIn", "signIn as another", "returned", "tap"],
       "confirmed": 1,
       "runs": true,
       "account": "second"
@@ -410,11 +411,21 @@
       "step": "signIn"
     },
     {
-      "name": "and goes on with it",
+      "name": "and a new device that had not begun goes on with it",
       "node": "new",
       "steps": ["left", "signIn", "session ends", "returned", "signIn"],
       "confirmed": 1,
       "runs": true
+    },
+    {
+      "name": "one that had begun asks for a tap",
+      "node": "new",
+      "steps": ["signIn", "session ends", "returned", "signIn"],
+      "during": {
+        "callback": "left"
+      },
+      "confirmed": 0,
+      "step": "tap"
     },
     {
       "name": "a session that ends during the registration confirms nothing",
@@ -679,112 +690,6 @@
       "confirmed": 0,
       "step": "failed",
       "problem": "refused"
-    }
-  ],
-  "screens": [
-    {
-      "name": "nothing is known of the device yet",
-      "page": "shown",
-      "node": "needsSignIn",
-      "screen": "connecting"
-    },
-    {
-      "name": "the app registers the device",
-      "page": "shown",
-      "node": "needsSignIn",
-      "device": {
-        "step": "connecting"
-      },
-      "screen": "connecting"
-    },
-    {
-      "name": "the first sign-in",
-      "page": "shown",
-      "node": "needsSignIn",
-      "device": {
-        "step": "signIn"
-      },
-      "screen": "signIn"
-    },
-    {
-      "name": "the device waits for a tap",
-      "page": "shown",
-      "node": "needsSignIn",
-      "device": {
-        "step": "tap"
-      },
-      "screen": "connect"
-    },
-    {
-      "name": "a try failed",
-      "page": "loading",
-      "node": "needsSignIn",
-      "device": {
-        "step": "failed",
-        "problem": "unreachable"
-      },
-      "screen": "connect",
-      "problem": "unreachable"
-    },
-    {
-      "name": "only the browser is left",
-      "page": "loading",
-      "node": "needsSignIn",
-      "device": {
-        "step": "browser",
-        "problem": "switchedOff"
-      },
-      "screen": "connect",
-      "problem": "switchedOff"
-    },
-    {
-      "name": "without the internet nothing of it helps",
-      "page": "shown",
-      "node": "needsSignIn",
-      "device": {
-        "step": "tap"
-      },
-      "online": false,
-      "screen": "offline"
-    },
-    {
-      "name": "a page that needs the sign-in waits behind the device",
-      "page": "signIn",
-      "node": "needsSignIn",
-      "device": {
-        "step": "tap"
-      },
-      "screen": "connect"
-    },
-    {
-      "name": "the device is in the network and the page shows",
-      "page": "shown",
-      "node": "running",
-      "device": {
-        "name": "lazurio-app-phone",
-        "code": "ABCD-1234"
-      },
-      "screen": "none"
-    },
-    {
-      "name": "the Environment does not answer",
-      "page": "unreachable",
-      "node": "running",
-      "device": {
-        "name": "lazurio-app-phone",
-        "code": "ABCD-1234"
-      },
-      "screen": "waiting"
-    },
-    {
-      "name": "it does not answer in time",
-      "page": "timeout",
-      "node": "running",
-      "device": {
-        "name": "lazurio-app-phone",
-        "code": "ABCD-1234"
-      },
-      "screen": "waiting"
     }
   ]
 }

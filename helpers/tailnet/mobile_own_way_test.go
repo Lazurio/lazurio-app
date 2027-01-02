@@ -44,7 +44,7 @@ func TestAnEnvironmentIsNeverReachedOverTheDevicesOwnNetwork(t *testing.T) {
 		}
 	}
 
-	dial, ok := ownWay{r.nodes}.DialerFor(host)
+	dial, ok := ownWay{nodes: r.nodes, waits: nobodyWaits}.DialerFor(host)
 	if !ok {
 		t.Fatal("the node does not serve the name")
 	}
@@ -63,7 +63,7 @@ func TestAnEnvironmentIsNeverReachedOverTheDevicesOwnNetwork(t *testing.T) {
 func TestAnAttemptThatWaitsOpensOnceTheEnvironmentIsKnown(t *testing.T) {
 	r := startReturning(t, time.Second)
 	const host = "approved." + returnDomain
-	dial, _ := ownWay{r.nodes}.DialerFor(host)
+	dial, _ := ownWay{nodes: r.nodes, waits: nobodyWaits}.DialerFor(host)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	opened := make(chan error, 1)
@@ -86,7 +86,7 @@ func TestAnAttemptThatWaitsOpensOnceTheEnvironmentIsKnown(t *testing.T) {
 }
 
 func TestANameOfNoTailnetHasNoWay(t *testing.T) {
-	if _, ok := (ownWay{&Nodes{nodes: map[string]*node{}}}).DialerFor("chat.example.org"); ok {
+	if _, ok := (ownWay{nodes: &Nodes{nodes: map[string]*node{}}, waits: nobodyWaits}).DialerFor("chat.example.org"); ok {
 		t.Fatal("a name of no tailnet got a way")
 	}
 }
@@ -113,7 +113,7 @@ func TestAnEnvironmentIsFoundThroughTheTailnetsResolver(t *testing.T) {
 	phone := r.nodes.nodes["example"].server
 	forgetRoutes(t, phone)
 
-	dial, _ := ownWay{r.nodes}.DialerFor(host)
+	dial, _ := ownWay{nodes: r.nodes, waits: nobodyWaits}.DialerFor(host)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, "443"))
@@ -201,3 +201,5 @@ func answerNames(packets net.PacketConn, host string, address netip.Addr) {
 		}
 	}
 }
+
+func nobodyWaits(string) bool { return false }
