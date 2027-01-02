@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,11 +41,6 @@ const (
 	// supersededAtOnce is how many times in a row an address that changed during the walk is followed at
 	// once.
 	supersededAtOnce = 3
-
-	directoryScope  = "lazurio-network-directory"
-	directorySchema = "lazurio.network-directory.v1"
-	// appRegistrationField is Lazurio Auth's switch beside `networks` (Auth, docs/network-directory-read.md).
-	appRegistrationField = "appRegistration"
 )
 
 // againAfter are the waits after tries that met no answer; the last one repeats.
@@ -54,12 +50,12 @@ var againAfter = []time.Duration{15 * time.Second, 45 * time.Second, 5 * time.Mi
 // mobile_registration_trial.go sets it, which no build but the trial's holds.
 var missingAllowed = false
 
-// deviceEvent is what the app shows of this device. The app hears it anew after each change.
+// deviceEvent is what the app shows of this device in one network (networksEvent).
 type deviceEvent struct {
 	// While the node waits for its registration: "connecting", "signIn", "tap" (the person's tap
 	// connects it), "failed" or "browser" (only the control server's page can finish it).
 	Step string `json:"step,omitempty"`
-	// Why the last try ended: "unreachable", "refused", "notFinished", "switchedOff" or "notListed".
+	// Why the last try ended: "unreachable", "refused", "notFinished" or "switchedOff".
 	Problem string `json:"problem,omitempty"`
 	// While the node runs: how whoever approves the device knows it.
 	Name    string `json:"name,omitempty"`
@@ -82,7 +78,6 @@ const (
 	problemRefused     = "refused"
 	problemNotFinished = "notFinished"
 	problemSwitchedOff = "switchedOff"
-	problemNotListed   = "notListed"
 )
 
 // registrationNode is the node as the registration sees it; ownNode is the real one.
@@ -112,11 +107,13 @@ func (o ownNode) look(ctx context.Context) (*tailnetv1.NodeState, error) {
 
 func (o ownNode) requestLogin(ctx context.Context) error { return o.nodes.RequestLogin(ctx, o.tailnet) }
 
-// registration looks after the one node a phone has.
+// registration looks after the node of one network.
 type registration struct {
 	signIn *signIn
 	logger *slog.Logger
-	now    func() time.Time
+	// changed is called after each change, without mu.
+	changed func()
+	now     func() time.Time
 
 	// nodeStays is held while the node is being registered: a return must not start it anew then
 	// (mobile_return.go).
@@ -125,7 +122,6 @@ type registration struct {
 	mu sync.Mutex
 	// news is closed and replaced at each change.
 	news chan struct{}
-	said deviceEvent
 
 	node                registrationNode
 	tailnet, controlURL string
@@ -155,16 +151,17 @@ type registration struct {
 	failures          int
 	superseded        int
 
+	// outside is set while the system's window has the control server's page of the node.
+	outside bool
+
 	away bool
 	// stop breaks a try off; nothing after the confirmation went out.
 	stop context.CancelFunc
 }
 
-func newRegistration(person *signIn, logger *slog.Logger) *registration {
+func newRegistration(person *signIn, logger *slog.Logger, changed func()) *registration {
 	return &registration{
-		signIn: person, logger: logger, news: make(chan struct{}),
-		// Nothing the app shows, so it hears the first state whatever a conversation before this one said.
-		said: deviceEvent{Step: "none"},
+		signIn: person, logger: logger, changed: changed, news: make(chan struct{}),
 		// Without the monotonic part, which stands still while a phone sleeps.
 		now: func() time.Time { return time.Now().Round(0) },
 	}
@@ -173,15 +170,29 @@ func newRegistration(person *signIn, logger *slog.Logger) *registration {
 // change applies a change and tells whoever waits for one, the app included.
 func (r *registration) change(apply func()) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	apply()
 	close(r.news)
 	r.news = make(chan struct{})
-	if view := r.view(); view != r.said {
-		r.said = view
-		r.signIn.say(libraryEvent{Device: &view})
-	}
+	r.mu.Unlock()
+	r.changed()
 }
+
+// seen is what the app shows of the device, and whether the node waits for its registration or runs.
+func (r *registration) seen() (device deviceEvent, waits, runs bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.view(), r.waits, r.runs
+}
+
+// waitsForPerson tells whether the node waits and the app does nothing about it by itself.
+func (r *registration) waitsForPerson() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started && r.waits && !r.underWay && (!r.live() || r.needsSignIn)
+}
+
+// isPersonal says who approves the device: Lazurio's operator in a personal network.
+func (r *registration) isPersonal(personal bool) { r.change(func() { r.personal = personal }) }
 
 // view is what the app shows; the caller holds mu.
 func (r *registration) view() deviceEvent {
@@ -199,7 +210,7 @@ func (r *registration) view() deviceEvent {
 		}
 	case !r.waits || !r.started:
 		return deviceEvent{}
-	case r.problem == problemSwitchedOff || r.problem == problemNotListed:
+	case r.problem == problemSwitchedOff:
 		return deviceEvent{Step: stepBrowser, Problem: r.problem}
 	case r.problem != "":
 		return deviceEvent{Step: stepFailed, Problem: r.problem}
@@ -213,9 +224,9 @@ func (r *registration) view() deviceEvent {
 }
 
 // begin takes the reply to the node's start: whether it had no state at all before.
-func (r *registration) begin(node registrationNode, start *tailnetv1.StartNode, hadNoState bool) {
+func (r *registration) begin(node registrationNode, tailnet, controlURL string, hadNoState bool) {
 	r.change(func() {
-		r.node, r.tailnet, r.controlURL, r.started = node, start.GetTailnet(), start.GetControlUrl(), true
+		r.node, r.tailnet, r.controlURL, r.started = node, tailnet, controlURL, true
 		if hadNoState && !r.spent {
 			r.permit(time.Time{})
 		}
@@ -251,15 +262,16 @@ func (r *registration) breakOff() {
 // reported takes what the node says of itself; its newest report counts.
 func (r *registration) reported(state *tailnetv1.NodeState) {
 	r.change(func() {
-		if r.tailnet != "" && state.GetTailnet() != "" && state.GetTailnet() != r.tailnet {
-			return
-		}
 		login, running := state.GetNeedsLogin(), state.GetRunning()
 		r.waits, r.runs, r.address, r.running = login != nil, running != nil, "", running
 		switch {
 		case running != nil:
 			r.end()
 			r.problem, r.needsSignIn = "", false
+			if r.outside {
+				r.outside = false
+				r.signIn.say(libraryEvent{Close: true})
+			}
 			if key := running.GetNodeKey(); key != r.nodeKey {
 				// Without the app's own confirmation nobody here can tell whose account confirmed it.
 				r.accountUnknown = r.walked && !r.confirmed && !r.underWay
@@ -275,14 +287,6 @@ func (r *registration) reported(state *tailnetv1.NodeState) {
 			}
 		}
 	})
-}
-
-// connect is the person's tap, which also signs in whoever has to.
-func (s *signIn) connect(ctx context.Context) {
-	s.registration.tap()
-	if _, signedIn := s.current(ctx); !signedIn {
-		s.start(ctx)
-	}
 }
 
 // tap is the person's tap: the device may be connected again, also after a try that failed.
@@ -309,8 +313,8 @@ func (r *registration) left() {
 
 func (r *registration) returned() { r.change(func() { r.away = false }) }
 
-// anotherAccount ends every permission: it was given with the account before.
-func (r *registration) anotherAccount() {
+// over ends the registration for good: the network leaves the app, or another account signed in.
+func (r *registration) over() {
 	r.change(func() {
 		r.end()
 		r.breakOff()
@@ -348,7 +352,9 @@ func (r *registration) leaveApp(ctx context.Context) string {
 		r.askForAddress(ctx)
 		r.until(ctx, askedAddressWithin, r.settled)
 	}
-	return r.usable()
+	address := r.usable()
+	r.change(func() { r.outside = address != "" })
+	return address
 }
 
 // settled tells whether there is nothing more to wait for: the node has an address that its control
@@ -599,55 +605,24 @@ func (r *registration) askForAddress(ctx context.Context) {
 // allowed reads the person's networks at Lazurio Auth and tells why the app may not register the node,
 // or an empty outcome when it may.
 func (r *registration) allowed(ctx context.Context) outcome {
-	answer, err := r.signIn.networks(ctx)
+	answer, err := r.signIn.readDirectory(ctx)
 	switch {
-	case errors.Is(err, errSignInAgain):
+	case errors.Is(err, errSignInAgain), errors.Is(err, errUnauthorized):
 		return outcome{next: nextSignIn}
 	case err != nil:
 		r.logger.Warn("registration: networks not read", "error", err)
 		return outcome{nextAgain, problemUnreachable}
-	case !registrationAllowed(answer.AppRegistration, missingAllowed):
+	case !registrationAllowed(answer.appRegistration, missingAllowed):
 		return outcome{nextEnds, problemSwitchedOff}
 	}
-	named, personal := 0, false
-	origin := originOf(r.controlURL)
-	for i, network := range append(answer.Networks, answer.Personal...) {
-		if network.Tailnet != r.tailnet {
-			continue
-		}
-		named++
-		personal = i >= len(answer.Networks)
-		if origin == "" || originOf(network.ControlURL) != origin {
-			return outcome{nextEnds, problemNotListed}
-		}
+	if !slices.ContainsFunc(answer.networks, func(network listedNetwork) bool {
+		return network.Tailnet == r.tailnet && network.ControlURL == r.controlURL
+	}) {
+		// The account lost the network just now: the list, read anew, takes it out of the app.
+		r.signIn.networks.readSoon()
+		return outcome{nextEnds, problemRefused}
 	}
-	if named != 1 {
-		return outcome{nextEnds, problemNotListed}
-	}
-	r.change(func() { r.personal = personal })
 	return outcome{}
-}
-
-// needsBrowser tells, after a sign-in and before signedIn, whether only the control server's page can
-// register the node, though the app might do it by itself: then the system's window goes on there. A
-// node that waits for the person's tap needs nothing yet, and an answer of Lazurio Auth that does not
-// come is a matter for the app's own tries.
-func (r *registration) needsBrowser(ctx context.Context) bool {
-	r.mu.Lock()
-	may := r.started && r.waits && r.live()
-	r.mu.Unlock()
-	if !may {
-		return false
-	}
-	refused := r.allowed(ctx)
-	if refused.next != nextEnds {
-		return false
-	}
-	r.change(func() {
-		r.end()
-		r.problem = refused.problem
-	})
-	return true
 }
 
 // registrationAllowed reads Lazurio Auth's switch: only the literal `true` allows a registration.
@@ -656,53 +631,6 @@ func registrationAllowed(value json.RawMessage, missingAllowed bool) bool {
 		return missingAllowed
 	}
 	return string(value) == "true"
-}
-
-// directory is the part of Lazurio Auth's list of networks a registration needs.
-type directory struct {
-	Networks, Personal []directoryNetwork
-	// Nil when the answer does not hold the switch.
-	AppRegistration json.RawMessage
-}
-
-type directoryNetwork struct {
-	Tailnet    string `json:"tailnet"`
-	ControlURL string `json:"controlUrl"`
-}
-
-var errNoDirectory = errors.New("no list of networks from Lazurio Auth")
-
-// networks reads the person's networks: one GET with the token only.
-func (s *signIn) networks(ctx context.Context) (directory, error) {
-	access, err := s.access(ctx, directoryScope)
-	if err != nil {
-		return directory{}, err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.issuer+"/lazurio-network-directory/networks", nil)
-	if err != nil {
-		return directory{}, err
-	}
-	request.Header.Set("Authorization", "Bearer "+access)
-	// By hand, because Go's own reading of a struct takes a name in any case.
-	var fields map[string]json.RawMessage
-	status, _, err := s.ask(request, &fields)
-	var schema string
-	switch {
-	case err != nil:
-		return directory{}, err
-	case status == http.StatusUnauthorized:
-		return directory{}, errSignInAgain
-	case status != http.StatusOK, json.Unmarshal(fields["schema"], &schema) != nil, schema != directorySchema:
-		return directory{}, errNoDirectory
-	}
-	answer := directory{AppRegistration: fields[appRegistrationField]}
-	if json.Unmarshal(fields["networks"], &answer.Networks) != nil {
-		return directory{}, errNoDirectory
-	}
-	if personal, found := fields["personalNetworks"]; found && json.Unmarshal(personal, &answer.Personal) != nil {
-		return directory{}, errNoDirectory
-	}
-	return answer, nil
 }
 
 // handInto has Lazurio Auth sign the store in with the session of the app.

@@ -21,7 +21,12 @@ import (
 // Admin has not approved yet has no peers, so with another VPN on the device in the same tailnet
 // the pages came through that VPN: the app looked approved, and lost everything once the VPN was
 // switched. The device's other networks are never the app's way to an Environment.
-type ownWay struct{ nodes *Nodes }
+type ownWay struct {
+	nodes *Nodes
+	// waits tells whether a network's node gets in only once the person does something: then nobody waits
+	// for it, and the page makes room for the app's own screen at once.
+	waits func(tailnet string) bool
+}
 
 // peerAgainAfter is how often a dial looks whether the Environment is among the peers by now, so a
 // page that waits for the Admin's approval opens within the same attempt.
@@ -46,6 +51,9 @@ func (o ownWay) DialerFor(hostname string) (DialFunc, bool) {
 				if err == nil && dialer.UseNetstackForIP(target.Addr()) {
 					return dialer.NetstackDialTCP(ctx, target)
 				}
+			}
+			if o.waits(candidate.tailnet) {
+				return nil, errNoPeer
 			}
 			select {
 			case <-ctx.Done():

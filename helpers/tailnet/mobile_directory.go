@@ -57,7 +57,13 @@ var (
 
 // readDirectory reads the person's networks: one GET with the token only.
 func (s *signIn) readDirectory(ctx context.Context) (directory, error) {
+	session, _ := s.current(ctx)
 	access, err := s.access(ctx, directoryScope)
+	if errors.Is(err, errNoScope) && slices.Contains(s.offered(ctx), directoryScope) {
+		// A sign-in from before the app asked for the list: only a new one has it.
+		s.endsWithoutScope(session)
+		return directory{}, errSignInAgain
+	}
 	if err != nil {
 		return directory{}, err
 	}
