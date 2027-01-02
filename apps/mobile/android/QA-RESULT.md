@@ -16,27 +16,27 @@ Copy everything below the line into one comment in the pull request. Leave out a
 
 The limits are the proposed ones of the plan. The product owner confirms them, so "within" is no approval.
 
-**Returns.** One number for each attempt, in seconds from the return to the first data, in their order. Mark an attempt in which the safety net acted with P, and one whose page did not come back by itself with X.
+**Returns.** One number for each attempt, in seconds and in their order. The first message is the one of the film and has the limit; the first data is the app's own number and has none. Mark an attempt in which the safety net acted with P, and one whose page did not come back by itself with X.
 
-| Test                         | Attempts, s | Longest | Within 10 s |
-| ---------------------------- | ----------- | ------- | ----------- |
-| 1. One minute asleep, 10×    |             |         | … of 10     |
-| 2. A quarter of an hour, 10× |             |         | … of 10     |
-| 2. An hour, 10×              |             |         | … of 10     |
-| 4. Wi-Fi → mobile data, 10×  |             |         | … of 10     |
-| 4. Mobile data → Wi-Fi, 10×  |             |         | … of 10     |
-| 5. Airplane mode, 10×        |             |         | … of 10     |
+| Test                         | First message, s | Longest | Within 10 s | First data, s | Longest |
+| ---------------------------- | ---------------- | ------- | ----------- | ------------- | ------- |
+| 1. One minute asleep, 10×    |                  |         | … of 10     |               |         |
+| 2. A quarter of an hour, 10× |                  |         | … of 10     |               |         |
+| 2. An hour, 10×              |                  |         | … of 10     |               |         |
+| 4. Wi-Fi → mobile data, 10×  |                  |         | … of 10     |               |         |
+| 4. Mobile data → Wi-Fi, 10×  |                  |         | … of 10     |               |         |
+| 5. Airplane mode, 10×        |                  |         | … of 10     |               |         |
 
 Attempts of test 2 in which `get deep` did not print `IDLE`:
 
 **Nights**
 
-| Night           | On the battery, h | Asleep, h | Battery before → after | Points per hour | First data, s | Safety net |
-| --------------- | ----------------- | --------- | ---------------------- | --------------- | ------------- | ---------- |
-| With the app, 1 |                   |           |                        |                 |               | yes / no   |
-| With the app, 2 |                   |           |                        |                 |               | yes / no   |
-| With the app, 3 |                   |           |                        |                 |               | yes / no   |
-| Without the app |                   |           |                        |                 | –             | –          |
+| Night           | On the battery, h | Asleep, h | Battery before → after | Points per hour | First message, s | First data, s | Safety net |
+| --------------- | ----------------- | --------- | ---------------------- | --------------- | ---------------- | ------------- | ---------- |
+| With the app, 1 |                   |           |                        |                 |                  |               | yes / no   |
+| With the app, 2 |                   |           |                        |                 |                  |               | yes / no   |
+| With the app, 3 |                   |           |                        |                 |                  |               | yes / no   |
+| Without the app |                   |           |                        |                 | –                | –             | –          |
 
 More battery than without the app, over a night of the same length: … points (proposed limit 3).
 

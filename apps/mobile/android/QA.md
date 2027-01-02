@@ -118,19 +118,26 @@ One good return says little, so the plan asks for more, and **every attempt goes
 
 | What                                                | Attempts              | Proposed limit                                                               |
 | --------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------- |
-| One minute asleep                                   | 10                    | the first data within 10 s of the return, in every attempt                   |
+| One minute asleep                                   | 10                    | the first message within 10 s of the return, in every attempt                |
 | A quarter of an hour in Doze                        | 10                    | the same                                                                     |
 | An hour in Doze                                     | 10                    | the same                                                                     |
-| Wi-Fi to mobile data, and back                      | 10 each way           | the first data within 10 s of the network's return, in every attempt         |
+| Wi-Fi to mobile data, and back                      | 10 each way           | the first message within 10 s of the network's return, in every attempt      |
 | Airplane mode for 30 s                              | 10                    | the same                                                                     |
-| A night with the Chat open                          | 3                     | the first data within 10 s of the return, in every attempt                   |
+| A night with the Chat open                          | 3                     | the first message within 10 s of the return, in every attempt                |
 | A night without the app, on the same phone          | 1, better 3           | with the app at most 3 percentage points more battery                        |
 | Memory after an hour of work, and after ten returns | 1 series of 5 numbers | the system never ends the app in front, and the memory no longer grows       |
 | Messages over all of it                             | all                   | none is lost and none comes twice; no page that does not come back by itself |
 
-Between two attempts use the Chat for a minute, so that each begins with a connection that works. Run the block of a test again for each attempt. Write the numbers down as you go: the app's own record keeps them, but a new installation starts it anew.
+**The first message and the first data are two numbers, and the limit counts for the message.** The app measures the first data itself: the first byte from the Environment after the return. It cannot see a message, so the phone films its screen:
 
-To see a lost or a doubled message, let an agent write numbered lines into the Chat while the phone is away, and compare them after the return.
+1. An agent writes a line into the Chat every second while the test runs: a number and the time in UTC. In an Environment for tests only, as the film shows what the Chat shows.
+2. Start the film on the computer right before the phone wakes, or before the network comes back: `adb shell screenrecord --time-limit 60 /sdcard/Download/return.mp4`
+3. The time from the moment the app is in front, or the network's sign is back, to the first line that is newer than the return is the **first message**. Write it down next to the app's "první data za".
+4. The film stays on the computer and is deleted with the phone's copy once the numbers are written down.
+
+The numbers of the lines also show whether a message was lost or came twice.
+
+Between two attempts use the Chat for a minute, so that each begins with a connection that works. Run the block of a test again for each attempt. Write the numbers down as you go: the app's own record keeps them, but a new installation starts it anew.
 
 ### 1. One minute asleep
 

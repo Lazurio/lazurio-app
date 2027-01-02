@@ -15,8 +15,8 @@ import io.lazurio.app.pages.LAZURIO_HOSTS
  * policy, also for redirects. So every page of Lazurio gets one more policy before its first script
  * runs, which the page cannot take back. It gives the page no way to the app.
  *
- * It refuses more than the other rules: a form whose answer leads to another site does not open in
- * the system's browser either. The Dashboard and the Launchpad forbid that themselves.
+ * The policy also stops a form that leads to another site directly, before the app hears of it. The
+ * script then asks for that address as a link would, so the app's rules decide on it as before.
  */
 object PagePolicy {
     val supported: Boolean
@@ -51,6 +51,21 @@ object PagePolicy {
           const ours = ${quoted(LAZURIO_HOSTS)}.includes(host) ||
             ${quoted(LAZURIO_DOMAINS)}.some((domain) => host === domain || host.endsWith('.' + domain));
           if (location.protocol !== 'https:' || !ours) return;
+          const lead = (form) => {
+            try { return new URL(form.getAttribute('action') ?? '', document.baseURI); } catch { return null; }
+          };
+          // Only a form of this very page that itself names the other site, never what a server made of it.
+          if (window === top) addEventListener('securitypolicyviolation', (event) => {
+            if (event.effectiveDirective !== 'form-action') return;
+            const stopped = event.blockedURI;
+            const form = [...document.querySelectorAll('form')].reverse().find((candidate) => {
+              const address = lead(candidate);
+              const inside = ['', '_self', '_top', '_blank'].includes(candidate.getAttribute('target') ?? '');
+              return inside && address && address.origin !== location.origin &&
+                (stopped === address.origin || stopped.split('?')[0] === address.href.split(/[?#]/)[0]);
+            });
+            if (form) location.href = stopped.startsWith(lead(form).href.split('#')[0]) ? stopped : lead(form).href;
+          }, true);
           const policy = host === '$LAZURIO_AUTH_HOST' ? '${of(LAZURIO_AUTH_HOST)}' : '${of("")}';
           const use = () => {
             const root = document.documentElement;

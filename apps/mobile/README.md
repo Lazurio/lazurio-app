@@ -35,7 +35,7 @@ GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 tes
 
 Android tells an app about fewer loads than Electron does, so the guard stands in three places (`NavigationGuard.kt`). It tells of no redirect that repeats a POST (307 and 308) and of no redirect inside a frame. So every page of Lazurio gets one more content policy before its first script runs (`PagePolicy.kt`): its frames and its forms stay in Lazurio, also when a server redirects them, and the request to the other site never leaves. What remains:
 
-- **A form whose answer leads to another site** opens nowhere, not even in the system's browser as on the desktop. The Dashboard and the Launchpad forbid such forms themselves; only a sign-in's form may go on at GitHub.
+- **A form that a server sends on to another site with status 307 or 308**, which repeat the form there, opens nowhere, where the desktop opens the system's browser. Nothing of it leaves. Other forms open in the system's browser as on the desktop.
 - **A `blob:` or `data:` file**, which a page made itself, cannot be saved. It would need a script in the page that hands the bytes to the app, and pages have no way to the app. The app says so.
 
 ## What the library does for both phones

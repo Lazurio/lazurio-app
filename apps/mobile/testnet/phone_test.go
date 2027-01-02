@@ -171,10 +171,9 @@ func goBack(t *testing.T) {
 	shell(t, "input keyevent BACK")
 }
 
-// stays are the forms of TestWhereAPageMayGo that lead nowhere, because the page's policy refuses a form
-// whose answer leads to another site (PagePolicy.kt). Without it the web view would send the last two to
-// the other site before the app heard of them.
-var stays = map[string]bool{"post302": true, "post303": true, "post307": true, "post308": true}
+// stays are the forms of TestWhereAPageMayGo that lead nowhere: the page's policy stops them, as the web
+// view would send them to the other site before the app heard of it (PagePolicy.kt).
+var stays = map[string]bool{"post307": true, "post308": true}
 
 // pageShown is on the screen while no screen of the app's own covers the page.
 const pageShown = pageTitle
