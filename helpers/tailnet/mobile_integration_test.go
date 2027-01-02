@@ -708,9 +708,7 @@ func TestIntegrationNetworks(t *testing.T) {
 			to := c.returnTo
 			c.mu.Unlock()
 			if !one.Waits {
-				if status, _ := visit(to + "?state=" + secretState + "&code=late"); status != 0 {
-					t.Errorf("after the end the port answers %d", status)
-				}
+				c.closesPort(to)
 			}
 		})
 	}
