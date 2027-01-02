@@ -231,6 +231,11 @@ func TestNetworksIntegrationEndsWithItsNetwork(t *testing.T) {
 	// A minute after the Overview, or nine more when the way here took longer.
 	eventually(t, 11*time.Minute, "the app asks for the networks", func() bool { return lists() > before })
 	cameBy(t, second.in, goes(t, session, time.Minute, "start", "cancel"))
+	// The page's network is gone, and with it the test's way into the page. The person gets on.
+	endApp(t)
 	front(t)
+	find(t, "The page can’t be opened")
+	tap(t, "Back to the Overview")
+	showsTheOverview(t)
 	shows(t, chat)
 }
